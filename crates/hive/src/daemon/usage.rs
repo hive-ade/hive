@@ -1,16 +1,18 @@
 //! The usage windows `hive statusline` reports (12.1; the 7-day one, 15.3; either alone, 28.1):
 //! the service's side, apart from the statusline itself so it runs wherever the service does.
 //! Also their pace and the alerts at 80% and 95% (17.23). The latest windows are kept in
-//! `<data>/hive/usage.json` across restarts (21.8).
+//! `<data>/hive/usage.json` across restarts (21.8). And the bounds of the prompt cache it reports
+//! of its own session (36.17), which the session's agent keeps (`states::Agent::cache`).
 
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use hive_protocol::{Control, SessionWindow, UsageWindow};
+use hive_protocol::{Control, PromptCache, SessionWindow, UsageWindow};
 use serde::{Deserialize, Serialize};
 
 use crate::json_store::read_in_place;
+use crate::transcript::TOKEN_LIMIT;
 use crate::wrapper::write_atomic;
 
 /// Most Claude config folders the service keeps a window for; a new one past it is ignored.
@@ -23,6 +25,10 @@ const SESSION_LENGTH: u64 = 5 * 3600;
 const WEEK_LENGTH: u64 = 7 * 86400;
 /// The shares of a window that alert, once each per window, lowest first.
 const THRESHOLDS: [u8; 2] = [80, 95];
+
+/// Furthest a prompt cache's expiry is ahead, in seconds: the longest lifetime Claude Code has
+/// (`ttl` `"1h"`), and a minute more.
+const CACHE_LONGEST: u64 = 3600 + 60;
 
 /// Largest `usage.json` read: more than the most it holds once written ([`FOLDERS`] folders of
 /// [`FOLDER_LIMIT`] bytes, each byte at most 6 once escaped as JSON, with their windows).
@@ -80,6 +86,20 @@ fn limit_at(window: &SessionWindow, length: u64, now: u64) -> Option<u64> {
     }
     let at = start + elapsed * 100 / used;
     (at < window.resets_at).then_some(at / 60 * 60)
+}
+
+/// `cache` (from a hook connection: untrusted) as an agent keeps it at `now` (Unix seconds): one
+/// past its expiry is cold, one expiring later than any cache can is none, and a count of tokens
+/// no session reaches is not known.
+pub fn prompt_cache(cache: PromptCache, now: u64) -> Option<PromptCache> {
+    let expires_at = cache.expires_at.filter(|&at| at > now);
+    if expires_at.is_some_and(|at| at - now > CACHE_LONGEST) {
+        return None;
+    }
+    Some(PromptCache {
+        expires_at,
+        recache_tokens: cache.recache_tokens.filter(|&n| n <= TOKEN_LIMIT),
+    })
 }
 
 /// The highest threshold `window` reached.
@@ -269,6 +289,28 @@ mod tests {
             _ => None,
         };
         messages.into_iter().filter_map(alert).collect()
+    }
+
+    #[test]
+    fn a_prompt_cache_is_bounded_and_cold_once_past_its_expiry() {
+        let cache = |expires_at, recache_tokens| PromptCache {
+            expires_at,
+            recache_tokens,
+        };
+        let at = |expires_at| prompt_cache(cache(Some(expires_at), Some(7)), 1000);
+        let cold = Some(cache(None, Some(7)));
+        assert_eq!(at(1001), Some(cache(Some(1001), Some(7))));
+        assert_eq!(at(1000), cold);
+        assert_eq!(at(0), cold);
+        assert_eq!(prompt_cache(cache(None, Some(7)), 1000), cold);
+        // An hour and a minute ahead at most.
+        assert_eq!(at(1000 + 3660), Some(cache(Some(4660), Some(7))));
+        assert_eq!(at(1000 + 3661), None);
+        assert_eq!(at(u64::MAX), None);
+        let tokens = |n| prompt_cache(cache(None, n), 1000).unwrap().recache_tokens;
+        assert_eq!(tokens(Some(100_000_000)), Some(100_000_000));
+        assert_eq!(tokens(Some(100_000_001)), None);
+        assert_eq!(tokens(None), None);
     }
 
     #[test]

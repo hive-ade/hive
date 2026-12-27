@@ -168,7 +168,10 @@ jobs:
         with:
           bun-version-file: .bun-version
       # Joined before anything signs it: `lipo` would keep each slice's own signature as it is.
-      - run: |
+      - env:
+          # `hive-plugins`' AWS-LC is always built from its source, never one installed here (36.6).
+          AWS_LC_SYS_USE_SYSTEM: "0"
+        run: |
           cargo build --release --locked -p hive -p hive-plugins --target aarch64-apple-darwin
           cargo build --release --locked -p hive -p hive-plugins --target x86_64-apple-darwin
           mkdir -p src-tauri/resources
