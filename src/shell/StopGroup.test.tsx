@@ -1,8 +1,8 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { asMac } from "../../test/mac";
 import { App } from "../App";
-import { notify } from "../notify";
+import { forgetTone, notify } from "../notify";
 import type { AgentState, HostMessage, Stop } from "../protocol";
 import { apply } from "../reduce";
 import { initialState, pendingAgents, useHive } from "../store";
@@ -11,6 +11,8 @@ import { agentStatus } from "../transport/mock";
 
 // 36.11: the agents that stopped together are one row of the bell, which opens to their own.
 
+// The last tone is one for every test file: another's clock may be ahead of this one's.
+beforeEach(forgetTone);
 afterEach(() => {
   cleanup();
   useHive.setState(initialState, true);
