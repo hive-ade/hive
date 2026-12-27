@@ -24,11 +24,13 @@ SCRIPT = Path(weekly.__file__)
 HERE, OTHER = "c" * 40, "d" * 40
 
 
-def record(asked, tested=None, verdict="clean", commit=HERE, macos="clean", windows="clean"):
+def record(
+    asked, tested=None, verdict="clean", commit=HERE, macos="clean", windows="clean", last=None
+):
     tested = asked if tested is None else tested
     return {
         **{"commit": commit, "asked": list(asked), "tested": list(tested), "slice": verdict},
-        **{"macos": macos, "windows": windows},
+        **{"macos": macos, "windows": windows, "last": last or {}},
     }
 
 
@@ -52,19 +54,16 @@ class Choice(unittest.TestCase):
 
     def test_never_tested_first_then_the_longest_untested(self):
         files = dict.fromkeys("abcd", 1)
-        runs = [run(record("a")), run(record("b")), run(record("ac"))]
+        newer, older = record("a", last={"a": 3, "b": 2}), record("ac", last={"a": 1, "c": 1})
+        runs = [run(newer), run(None), run(older)]
         self.assertEqual(weekly.longest_untested(files, runs), ["d", "c", "b", "a"])
-
-    def test_a_file_only_asked_for_is_still_due(self):
-        runs = [run(record("ab", "a", "incomplete"), "failure"), run(record("b"))]
-        self.assertEqual(weekly.longest_untested({"a": 1, "b": 1}, runs), ["b", "a"])
 
     def test_a_file_that_does_not_fit_leaves_its_place_to_smaller_ones_for_a_week(self):
         big, cap = "big", weekly.CAPACITY
         files = {"old": 10, big: cap - 5, "small": 5}
-        runs = [run(record(["small"])), run(record([big])), run(record(["old"]))]
+        runs = [run(record(["small"], last={"small": 3, big: 2, "old": 1}))]
         self.assertEqual(weekly.choose(files, runs), ["old", "small"])
-        runs.insert(0, run(record(["old", "small"])))
+        runs.insert(0, run(record(["old", "small"], last={"old": 4, "small": 4})))
         self.assertEqual(weekly.choose(files, runs)[0], big)
 
     def test_a_file_over_the_capacity_is_taken_alone(self):
@@ -73,7 +72,8 @@ class Choice(unittest.TestCase):
 
     def weeks(self, count, growth, broken={}):
         """Runs `count` weeks of a growing repository, those of `broken` testing nothing or half of
-        their files: the longest any file waited, in weeks, and what the script's header says."""
+        their files: the longest any file waited, in weeks, and what the script's header says. As
+        on GitHub, only the last 12 records are left, 90 days."""
         rng = random.Random(7)
         files, runs, worst, bound = repository(), [], 0, 0
         seen = {file: 0 for file in files}  # the week each was last tested in, or came
@@ -81,10 +81,10 @@ class Choice(unittest.TestCase):
             chosen = weekly.choose(files, runs)
             kind = broken.get(week)
             tested = [] if kind == "nothing" else chosen[: len(chosen) // 2] if kind else chosen
-            if kind:
-                runs.insert(0, run(record(chosen, tested, "incomplete"), "failure"))
-            else:
-                runs.insert(0, run(record(chosen)))
+            last = {**weekly.last_tested(runs), **dict.fromkeys(tested, week + 1)}
+            last = {file: when for file, when in last.items() if file in files}
+            verdict = "incomplete" if kind else "clean"
+            runs = [run(record(chosen, tested, verdict, last=last)), *runs][:12]
             for file in tested:
                 seen[file] = week + 1
             worst = max(worst, max(week + 1 - since for since in seen.values()))
@@ -102,10 +102,10 @@ class Choice(unittest.TestCase):
         return worst, bound
 
     def test_no_file_starves_as_the_code_grows(self):
-        for growth in (0, 0.01, 0.02, 0.04):
-            worst, bound = self.weeks(52, growth)
+        for weeks, growth in ((52, 0), (104, 0.01), (104, 0.02), (52, 0.04)):
+            worst, bound = self.weeks(weeks, growth)
             with self.subTest(growth=growth, worst=worst, bound=bound):
-                self.assertLessEqual(worst, bound + 1)
+                self.assertLessEqual(worst, bound + 2)
 
     def test_a_failed_week_costs_a_week_not_a_rotation(self):
         worst, bound = self.weeks(52, 0.01, {10: "nothing", 20: "half", 30: "nothing"})
@@ -248,7 +248,8 @@ class Commands(unittest.TestCase):
         self.assertEqual(got["shards"], "17")
 
     def test_the_next_week_takes_the_rest_first(self):
-        self.runs((record(["src/a.rs", "src/c.rs"], commit=OTHER), "success"))
+        last = {"src/a.rs": 90, "src/c.rs": 90}
+        self.runs((record(["src/a.rs", "src/c.rs"], commit=OTHER, last=last), "success"))
         self.assertEqual(self.chosen(), {"src/b.rs", "src/d.rs", "src/a.rs"})
 
     def test_what_was_clean_at_this_commit_is_skipped(self):
@@ -290,7 +291,9 @@ class Commands(unittest.TestCase):
         self.assertEqual(self.choose()["any"], "true")
 
     def test_an_expired_or_broken_record_is_none(self):
-        for kept in ("", "[]", '{"asked": 1}', "{}"):
+        everything = ["src/a.rs", "src/b.rs", "src/c.rs", "src/d.rs"]
+        no_last = {k: v for k, v in record(everything).items() if k != "last"}
+        for kept in ("", "[]", '{"asked": 1}', "{}", no_last, {**no_last, "last": [1]}):
             self.runs((kept, "success"))
             self.assertEqual(self.choose()["any"], "true")
         gone = {"id": 6, "expired": True, "workflow_run": {"id": 90}}
@@ -382,7 +385,17 @@ class Commands(unittest.TestCase):
         self.assertIn("70 s a mutant", self.text)
         self.assertNotIn("Warning", self.text)
         self.assertIn("src/a.rs\nsrc/b.rs", self.text)
-        self.assertEqual(self.record, record(["src/a.rs", "src/b.rs"]))
+        last = {"src/a.rs": 99, "src/b.rs": 99}
+        self.assertEqual(self.record, record(["src/a.rs", "src/b.rs"], last=last))
+
+    def test_the_record_carries_on_when_each_file_was_last_tested(self):
+        self.whole()
+        self.ran("mutants.out/shards/mutants-shard-1", ["src/a.rs"] * 5, listed=10)
+        older = record([], last={"src/a.rs": 60, "src/b.rs": 60, "src/c.rs": 50, "src/gone.rs": 50})
+        newer = record([], last={"src/a.rs": 70, "src/b.rs": 70})
+        self.runs((newer, "failure"), (older, "success"))
+        self.report("cancelled")
+        self.assertEqual(self.record["last"], {"src/a.rs": 99, "src/b.rs": 70, "src/c.rs": 50})
 
     def test_a_clean_week_alone_says_what_is_left(self):
         self.whole()

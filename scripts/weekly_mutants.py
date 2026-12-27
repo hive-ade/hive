@@ -8,11 +8,12 @@
                       in the run's summary and, on `main`, in the issue `ci.sh survivors` prints,
                       and write the run's record; exit 1 unless the run was clean
 
-Each run records the files it tested in an artifact (RECORD) GitHub keeps for 90 days, and in its
-summary. That is all the state there is:
+Each run records the files it tested in an artifact (RECORD) and in its summary. The record also
+carries on the run each file was last tested by, so none is forgotten when GitHub deletes the older
+records, after 90 days. That is all the state there is:
 
 - A run takes the files longest untested first, by those records, up to CAPACITY mutants; a file in
-  no record (new, renamed, or not tested for 90 days) comes before the others. So a file left out is
+  no record (new or renamed, or all of them after 90 days without a run) comes before the others. So a file left out is
   ahead of every file tested since, however much the code grows: only files never tested can pass it.
   With T mutants a file is tested again within about T / CAPACITY weeks, a week more for each run
   that tested nothing. (A file of more than CAPACITY mutants alone would be taken by itself, and
@@ -20,7 +21,8 @@ summary. That is all the state there is:
 - A file counts as tested when all its mutants were, in a run cut short too: such a run is resumed,
   not repeated.
 - The issue closes after a clean rotation: the latest runs, back to the first that was not clean,
-  tested every file that has mutants now. An incomplete run ends a rotation as survivors do. What
+  tested every file that has mutants now. An incomplete run ends a rotation as survivors do. (One
+  longer than the 90 days, three times today's mutants, would not close it: raise CAPACITY.) What
   changes in a file after its week was tested by the branch that changed it (mutants.yml).
 """
 
@@ -62,8 +64,9 @@ def record_in(archive: bytes) -> dict | None:
     try:
         record = json.loads(zipfile.ZipFile(io.BytesIO(archive)).read(f"{RECORD}.json"))
         ok = isinstance(record["asked"], list) and isinstance(record["tested"], list)
+        ok = ok and all(isinstance(run, int) for run in record["last"].values())
         return record if ok and record["commit"] and record["slice"] else None
-    except (KeyError, TypeError, ValueError, zipfile.BadZipFile):
+    except (AttributeError, KeyError, TypeError, ValueError, zipfile.BadZipFile):
         return None
 
 
@@ -131,14 +134,20 @@ def sizes(listing: str) -> dict[str, int]:
     return dict(Counter(line.split(":", 1)[0] for line in listing.splitlines() if line))
 
 
+def last_tested(runs: list[dict]) -> dict[str, int]:
+    """The latest run (its id: they only grow) that tested each file, by the records there are."""
+    last: dict[str, int] = {}
+    for run in runs:
+        for file, number in (run["record"] or {}).get("last", {}).items():
+            last[file] = max(number, last.get(file, 0))
+    return last
+
+
 def longest_untested(files: dict[str, int], runs: list[dict]) -> list[str]:
     """`files` in the order they are due. Those due since the same run are mixed by a checksum, or
     a week would hold one module's files, and some modules' tests take much longer than others'."""
-    last: dict[str, int] = {}
-    for age, run in enumerate(runs):
-        for file in (run["record"] or {}).get("tested", []):
-            last.setdefault(file, age)
-    return sorted(files, key=lambda file: (-last.get(file, len(runs)), zlib.crc32(file.encode())))
+    last = last_tested(runs)
+    return sorted(files, key=lambda file: (last.get(file, 0), zlib.crc32(file.encode())))
 
 
 def choose(files: dict[str, int], runs: list[dict]) -> list[str]:
@@ -288,7 +297,10 @@ def report_command() -> bool:
             )
             body.append(f"  **Warning**: {slow}.")
             print(f"::warning::{slow}")
-    record |= {"asked": sorted(asked), "tested": tested}
+    runs = history_or_none()
+    last = {**last_tested(runs or []), **dict.fromkeys(tested, int(env["GITHUB_RUN_ID"]))}
+    record.update(asked=sorted(asked), tested=tested)
+    record["last"] = {file: run for file, run in last.items() if file in files}
 
     found = [ran]
     whole = True  # the platforms' files are clean at this commit
@@ -307,7 +319,6 @@ def report_command() -> bool:
 
     is_clean, close = clean(record), False
     if is_clean:
-        runs = history_or_none()
         if runs is None:
             body.append("- Rotation: not known, the earlier runs could not be read.")
         elif left := rotation_left(files, tested, runs):
