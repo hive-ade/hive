@@ -225,12 +225,27 @@ export const MOCK_STATES: [string, AgentState, Subagent[], string | null][] = [
   ["api/.claude/worktrees/refactor-auth", "idle", [], null],
 ];
 
+/**
+ * `?mock=states`: the prompt caches (36.17) of the agents that wait for you, by state: how long
+ * each still lasts (ms; null: cold), and the context to read again (the cold one's is large).
+ */
+export const MOCK_CACHES: Partial<Record<AgentState, { left: number | null; context: number }>> = {
+  waiting_permission: { left: 8.5 * 60_000, context: 46_000 },
+  waiting_you: { left: null, context: 124_000 },
+};
+
 function mockStates(): ServiceMessage[] {
   return MOCK_STATES.flatMap(([dir, state, subagents, activity], i) => {
     const path = `/home/user/projects/${dir}`;
     const id = `mock-state-${i + 1}`;
     const project = `/home/user/projects/${dir.split("/")[0]}`;
     const place = { project, worktree: path, cwd: path };
+    const cached = MOCK_CACHES[state];
+    const cache = cached && {
+      expires_at: cached.left === null ? null : Math.floor((Date.now() + cached.left) / 1000),
+      recache_tokens: cached.context,
+    };
+    const caches: ServiceMessage[] = cache ? [{ type: "agent_cache", id, cache }] : [];
     return [
       { type: "agent_detected", channel: 1000 + i, id, ...place },
       {
@@ -242,10 +257,11 @@ function mockStates(): ServiceMessage[] {
       {
         type: "agent_usage",
         id,
-        context_tokens: (i + 1) * 23_000,
+        context_tokens: cached?.context ?? (i + 1) * 23_000,
         context_limit: 200_000,
         output_tokens: (i + 1) * 4_100,
       },
+      ...caches,
     ];
   });
 }

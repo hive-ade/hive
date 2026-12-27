@@ -327,13 +327,16 @@ pub enum Control {
     /// `hive statusline` → service (on a hook connection, 12.1): the 5-hour window Claude
     /// Code's statusline input shows for the Claude config folder `claude_dir`
     /// (`$CLAUDE_CONFIG_DIR`, else `$HOME/.claude`), and its 7-day window (15.3; absent from an
-    /// older `hive statusline`), each when it shows one; at least one of them (28.1).
+    /// older `hive statusline`), each when it shows one (28.1). `session` is what the input says
+    /// of its own session (36.17), when it names one. At least one of the three.
     StatuslineUsage {
         claude_dir: String,
         #[serde(default)]
         usage: Option<SessionWindow>,
         #[serde(default)]
         week: Option<SessionWindow>,
+        #[serde(default)]
+        session: Option<StatuslineSession>,
     },
     /// The current account's 5-hour window (12.1) and its 7-day window (15.3; absent from an
     /// older service), each `None` when none came yet or it is past its own reset; either may
@@ -491,6 +494,13 @@ pub enum Control {
         context_tokens: u64,
         context_limit: u64,
         output_tokens: u64,
+    },
+    /// The agent's prompt cache (36.17), from its statusline, on its terminal's channel: sent
+    /// when it changes and, when there is one, right after the app's `Welcome`. `None` once its
+    /// Claude Code says nothing of it anymore.
+    AgentCache {
+        id: String,
+        cache: Option<PromptCache>,
     },
     /// The agent's session ended, or its terminal exited.
     AgentRemoved {
@@ -3285,6 +3295,27 @@ pub struct SessionWindow {
     pub resets_at: u64,
 }
 
+/// What Claude Code's statusline input says of its own session (36.17), in `StatuslineUsage`: a
+/// report replaces the one before it, so a field left out is one the session no longer has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatuslineSession {
+    /// The input's `session_id`: the agent's id.
+    pub id: String,
+    /// Its prompt cache; `None` before its first answer, with caching off, or from an older
+    /// Claude Code.
+    #[serde(default)]
+    pub cache: Option<PromptCache>,
+}
+
+/// A session's prompt cache (`prompt_cache` of Claude Code's statusline input, 36.17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptCache {
+    /// When it goes cold (Unix epoch seconds); `None` when it is cold already.
+    pub expires_at: Option<u64>,
+    /// The tokens the next request reads again once it is cold, when known.
+    pub recache_tokens: Option<u64>,
+}
+
 /// Which usage window a `UsageAlert` is about (17.23).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -4641,6 +4672,7 @@ mod tests {
             claude_dir: "/c".into(),
             usage: Some(usage),
             week: None,
+            session: None,
         };
         assert_eq!(decode(old), report);
         // The 7-day window alone (28.1).
@@ -4649,8 +4681,28 @@ mod tests {
             claude_dir: "/c".into(),
             usage: None,
             week: Some(usage),
+            session: None,
         };
         assert_eq!(decode(week_only), report);
+        // What its session's statusline says of it (36.17), alone, and with fields to come.
+        let session = br#"{"type":"statusline_usage","claude_dir":"/c","session":{"id":"s","cache":{"expires_at":9,"recache_tokens":45000},"later":1}}"#;
+        let report = |cache| Control::StatuslineUsage {
+            claude_dir: "/c".into(),
+            usage: None,
+            week: None,
+            session: Some(StatuslineSession {
+                id: "s".into(),
+                cache,
+            }),
+        };
+        let warm = report(Some(PromptCache {
+            expires_at: Some(9),
+            recache_tokens: Some(45_000),
+        }));
+        assert_eq!(decode(session), warm);
+        assert_eq!(Frame::control(0, &warm).to_control().unwrap(), warm);
+        let bare = br#"{"type":"statusline_usage","claude_dir":"/c","session":{"id":"s"}}"#;
+        assert_eq!(decode(bare), report(None));
         // A new one carries both.
         let both = Control::SessionUsage {
             usage: Some(usage),

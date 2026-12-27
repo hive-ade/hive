@@ -200,6 +200,8 @@ export type ServiceMessage =
       quiet?: boolean;
     } & Omit<BackgroundCommand, "since_ms" | "ended">)
   | ({ type: "agent_usage"; id: string } & AgentUsage)
+  // 36.17: the agent's prompt cache; null once its Claude Code says nothing of it.
+  | { type: "agent_cache"; id: string; cache: PromptCache | null }
   // The current account's 5-hour window (12.1); null when none came yet or it reset.
   // `week` (15.3) is absent from an older service, and so are the pace's `limit_at` and
   // `week_limit_at` (17.23: when each reaches 100% at its pace, Unix s; null when it lasts).
@@ -1177,6 +1179,12 @@ export type SessionWindow = { used_percentage: number; resets_at: number };
 export type UsageWindow = "session" | "week";
 
 export type AgentUsage = { context_tokens: number; context_limit: number; output_tokens: number };
+
+/**
+ * An agent's prompt cache (36.17): when it goes cold (Unix s; null: cold already), and the tokens
+ * its next prompt reads again once cold (null: not known).
+ */
+export type PromptCache = { expires_at: number | null; recache_tokens: number | null };
 
 /**
  * Mirrors `hive_protocol::Settings`: the service's settings file, read and saved whole. The
