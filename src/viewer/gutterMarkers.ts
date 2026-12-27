@@ -66,6 +66,22 @@ export function lineDiff(a: string, b: string): readonly Change[] {
 const TEXT_DIFF_MS = 100;
 
 /**
+ * `c` in a shape whose lines `Chunk` reads right (37.21). A change that starts at a line's end in
+ * both texts is, for `Chunk`, one of the lines after it. Whole lines added or removed at a blank
+ * line start there too, since such a line's start is its end, and their first line would show no
+ * mark. Taking in the blank line after them makes the line it passes over the one both texts have.
+ */
+function wholeLines(a: string, b: string, c: Change): Change {
+  const lineStart = (text: string, at: number) => at === 0 || text[at - 1] === "\n";
+  const blank = (text: string, at: number) => lineStart(text, at) && text[at] === "\n";
+  const lines = lineStart(a, c.toA) && lineStart(b, c.toB);
+  const oneSided = c.fromA === c.toA || c.fromB === c.toB;
+  return oneSided && lines && blank(a, c.fromA) && blank(b, c.fromB)
+    ? new Change(c.fromA, c.toA + 1, c.fromB, c.toB + 1)
+    : c;
+}
+
+/**
  * The differences of two texts as the diff view draws them (37.21): the changed lines, then the
  * characters within each. The library's own way, characters over the whole text, has no limit that
  * serves. Its default makes one change of any span over 16,000 characters, so of 15 small edits
@@ -76,7 +92,7 @@ const TEXT_DIFF_MS = 100;
  */
 export function textDiff(a: string, b: string, ms = TEXT_DIFF_MS): readonly Change[] {
   const end = Date.now() + ms;
-  return lineDiff(a, b).flatMap((c) => {
+  const changes = lineDiff(a, b).flatMap((c) => {
     const timeout = end - Date.now();
     if (timeout <= 0) return [c];
     const [before, after] = [a.slice(c.fromA, c.toA), b.slice(c.fromB, c.toB)];
@@ -84,6 +100,7 @@ export function textDiff(a: string, b: string, ms = TEXT_DIFF_MS): readonly Chan
       (d) => new Change(c.fromA + d.fromA, c.fromA + d.toA, c.fromB + d.fromB, c.fromB + d.toB),
     );
   });
+  return changes.map((c) => wholeLines(a, b, c));
 }
 
 /** How the diff view's chunks are diffed. */

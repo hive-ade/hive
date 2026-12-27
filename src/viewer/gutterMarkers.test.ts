@@ -3,7 +3,7 @@ import { undo } from "@codemirror/commands";
 import { Chunk } from "@codemirror/merge";
 import { toText } from "./buffer";
 import { createEditor, type Editor } from "./editor";
-import { lineDiff, MARKER_DIFF, markerLines, textDiff } from "./gutterMarkers";
+import { lineDiff, MARKER_DIFF, markerLines, TEXT_DIFF, textDiff } from "./gutterMarkers";
 
 const marks = (base: string, text: string) =>
   markerLines(Chunk.build(toText(base), toText(text), MARKER_DIFF), toText(text));
@@ -249,4 +249,61 @@ test("the diff view's changes are the characters within each changed line (37.21
   ]);
   expect(changed(a, b, coarse)).toBe(b);
   expect(textDiff(a, a)).toEqual([]);
+});
+
+/** What the diff view draws of `a` and `b`: each chunk's lines of both. */
+const drawn = (a: string, b: string, conf = TEXT_DIFF) =>
+  Chunk.build(toText(a), toText(b), conf).map((c) => [
+    `${a}\n`.slice(c.fromA, c.toA),
+    `${b}\n`.slice(c.fromB, c.toB),
+  ]);
+/** `a` with the lines of each chunk put in place of its own. */
+const applied = (a: string, b: string, conf = TEXT_DIFF) => {
+  let [text, at] = ["", 0];
+  // A chunk's end is past the last line's break, there or not.
+  for (const c of Chunk.build(toText(a), toText(b), conf)) {
+    text += `${a}\n`.slice(at, c.fromA) + `${b}\n`.slice(c.fromB, c.toB);
+    at = c.toA;
+  }
+  return text + `${a}\n`.slice(at);
+};
+const COARSE = { override: (a: string, b: string) => textDiff(a, b, 0) };
+
+test("lines added or removed at a blank line are all marked, the blank ones too (37.21)", () => {
+  const a = "import a\n\nfn one\n}\n\nfn two\n}\n";
+  const b = "import b\n\nfn one\n}\n\nfn new\n}\n\nfn two\n}\n";
+  expect(applied(a, b)).toBe(`${b}\n`);
+  expect(applied(b, a)).toBe(`${a}\n`);
+  // One blank line more, or less, is not nothing.
+  for (const conf of [TEXT_DIFF, COARSE]) {
+    expect(drawn("a\n\nb\n", "a\n\n\nb\n", conf)).toEqual([["", "\n"]]);
+    expect(drawn("a\n\n\nb\n", "a\n\nb\n", conf)).toEqual([["\n", ""]]);
+    expect(drawn("\nb\n", "\n\nb\n", conf)).toEqual([["", "\n"]]);
+  }
+});
+
+test("the lines the diff view marks turn one text into the other, whatever was edited (37.21)", () => {
+  let seed = 1;
+  /** A number below `n` (mulberry32), the same ones on every run. */
+  const random = (n: number) => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) % n;
+  };
+  const LINES = ["", "", "", "}", "a", "ab c", "  foo(bar);", "  foo(baz);", "fn x"];
+  const some = (n: number) =>
+    Array.from({ length: random(n) }, () => LINES[random(LINES.length)] as string);
+  for (let i = 0; i < 3000; i++) {
+    const before = some(14);
+    const after = [...before];
+    for (let edits = random(4); edits >= 0; edits--) {
+      after.splice(random(after.length + 1), random(3), ...some(4));
+    }
+    const [a, b] = [before.join("\n"), after.join("\n")];
+    expect([a, applied(a, b)]).toEqual([a, `${b}\n`]);
+    expect([a, applied(a, b, COARSE)]).toEqual([a, `${b}\n`]);
+    // No chunk says a change where there is none.
+    expect(drawn(a, b).filter(([old, now]) => old === now)).toEqual([]);
+  }
 });
