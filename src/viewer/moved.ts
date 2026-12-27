@@ -163,18 +163,38 @@ const oldSide = (moved: MovedLines) =>
         if (line.first) row.before(label(line.block, moved));
       });
     };
+    // One asked for before these marks went must not draw them again.
+    let gone = false;
     const draw = () => {
       view.requestMeasure({
         key: draw,
         read: () => {},
-        write: () => view.contentDOM.querySelectorAll(".cm-deletedChunk").forEach(mark),
+        write: () => {
+          if (!gone) view.contentDOM.querySelectorAll(".cm-deletedChunk").forEach(mark);
+        },
       });
     };
     draw();
+    // The labels are stops of the Tab key: WebKit skips a button inside an editable text.
+    const tab = (event: KeyboardEvent) => {
+      if (event.key !== "Tab" || event.ctrlKey || event.altKey || event.metaKey) return;
+      const links = [...view.contentDOM.querySelectorAll<HTMLElement>(".cm-movedLink")];
+      const at = links.indexOf(document.activeElement as HTMLElement);
+      const top = view.scrollDOM.getBoundingClientRect().top;
+      const inView = links.find((link) => link.getBoundingClientRect().top >= top) ?? links[0];
+      const back = at > 0 ? links[at - 1] : at === 0 ? view.contentDOM : undefined;
+      const next = event.shiftKey ? back : at < 0 ? inView : links[at + 1];
+      if (!next) return;
+      event.preventDefault();
+      next.focus();
+    };
+    view.contentDOM.addEventListener("keydown", tab);
     view.contentDOM.addEventListener("click", draw);
     return {
       update: draw,
       destroy() {
+        gone = true;
+        view.contentDOM.removeEventListener("keydown", tab);
         view.contentDOM.removeEventListener("click", draw);
         for (const chunk of marked.keys()) clear(chunk);
       },

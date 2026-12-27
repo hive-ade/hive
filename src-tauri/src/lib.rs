@@ -3723,6 +3723,7 @@ const REMOTE_TO_UI: &[&str] = &[
     "session_deleted",
     "delete_session_failed",
     "line_author",
+    "moved",
     "session_files",
     // The host's own resume cards and notes (36.12), which a teammate is never sent.
     "resume_card",

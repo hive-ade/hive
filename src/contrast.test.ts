@@ -208,13 +208,22 @@ test("a moved line is a grey, neither added nor removed, in every palette (37.16
       const rgb = parseHex(t["--diff-moved"])?.rgb as Rgb;
       expect({ id, grey: Math.max(...rgb) - Math.min(...rgb) < 20 }).toEqual({ id, grey: true });
       expect(t["--diff-moved-line"].slice(0, 7)).toBe(t["--diff-moved"]);
-      // Told from the plain lines and from the other two.
+      // Told from the plain lines and from the other two: by its tint, and by an edge of the
+      // colour itself, 3:1 on each (WCAG 1.4.11), where code at AA leaves only pale tints.
       const line = (...tints: string[]) =>
         parseHex(layered(t["--bg"], ...tints.map((v) => t[v])))?.rgb as Rgb;
       const moved = line("--diff-moved-line");
       for (const other of [line(), line("--diff-added-line"), line("--diff-removed-line")]) {
         const apart = moved.reduce((sum, v, i) => sum + Math.abs(v - other[i]), 0);
-        expect({ id, other, far: apart > 20 }).toEqual({ id, other, far: true });
+        expect({ id, other, far: apart > 11 }).toEqual({ id, other, far: true });
+        expect({ id, other, edge: contrast(rgb, other) >= 3 }).toEqual({ id, other, edge: true });
+      }
+      if (!id.startsWith("hive-")) continue;
+      // Its code stays readable, as on Hive's added and removed lines.
+      for (const ink of Object.keys(t).filter((v) => /^--syn-[a-z]+$/.test(v))) {
+        if (ink === "--syn-comment") continue;
+        const passes = contrast(parseHex(t[ink])?.rgb as Rgb, moved) >= 4.5;
+        expect({ id, ink, passes }).toEqual({ id, ink, passes: true });
       }
     }
   }

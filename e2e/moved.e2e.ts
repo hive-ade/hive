@@ -54,6 +54,35 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await expect(file.locator(".cm-changedLine.cm-movedLine")).toHaveCount(3);
     const moved = await tint(page, ".cm-changedLine.cm-movedLine");
     expect(moved).not.toBe(await tint(page, ".cm-changedLine:not(.cm-movedLine)"));
+    // The removed ones too, over their chunk's red: the pane's own colour under the grey.
+    const pane = await page
+      .locator(".cm-editor")
+      .first()
+      .evaluate((e) => {
+        const probe = document.createElement("i");
+        probe.style.color = "var(--pane)";
+        e.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      });
+    const under = file.locator(".cm-deletedLine.cm-movedLine").first();
+    await expect(under).toHaveCSS("background-color", pane);
+    await expect(under).toHaveCSS("background-image", /linear-gradient.*linear-gradient/);
+    // The edge of a removed block is beside its code, which stays in line with the rest's.
+    const chunk = file.locator(".cm-deletedChunk").first();
+    const starts = (selector: string) =>
+      chunk
+        .locator(selector)
+        .first()
+        .evaluate((row) => {
+          const range = document.createRange();
+          range.selectNodeContents(row);
+          return [row.getBoundingClientRect().x, range.getBoundingClientRect().x].map(Math.round);
+        });
+    const [edge = 0, code = 0] = await starts(".cm-movedLine");
+    expect(code - edge).toBeGreaterThan(2);
+    expect(code).toBe((await starts(".cm-deletedLine:not(.cm-movedLine)"))[1]);
     // Nothing is hidden: it counts as added and removed as before.
     await expect(file.locator(".file-view-bar")).toContainText("+6−18");
     await expect(file.locator(".cm-deletedLine")).toHaveCount(18);

@@ -37,6 +37,10 @@ export type Doc = { content: string; original: string | null };
 /** The code's colours: `tok-*` classes, coloured by the theme in src/styles.css (30.5a). */
 const codeColors = syntaxHighlighting(codeHighlighter);
 
+/** The left edge of the lines that moved (37.16). */
+const MOVED_EDGE =
+  "linear-gradient(to right, var(--diff-moved) var(--space-1), transparent var(--space-1))";
+
 /**
  * The prototype's look (screen 1g), every colour and size a token of the theme (30.5a): its
  * surfaces, cursor and diff colours.
@@ -74,23 +78,26 @@ const theme = Prec.highest(
     ".cm-deletedChunk .cm-deletedText": { background: "var(--diff-removed-text)" },
     "&.cm-merge-b .cm-changedLineGutter": { background: "var(--diff-added)" },
     ".cm-deletedLineGutter": { background: "var(--diff-removed)" },
-    // The lines that moved (37.16): the grey of `diff.moved` in place of both colours, the label
-    // over each block a row as high as a line.
+    // The lines that moved (37.16): the grey of `diff.moved` in place of both colours, and an edge
+    // of it, since a pale tint is near the other two; each block's label is a row as high as a line.
     "&.cm-merge-b .cm-changedLine.cm-movedLine, .cm-movedLabel": {
-      backgroundColor: "var(--diff-moved-line)",
+      background: `${MOVED_EDGE}, var(--diff-moved-line)`,
     },
     ".cm-deletedChunk .cm-movedLine, .cm-deletedChunk .cm-movedLabel": {
-      background: "linear-gradient(var(--diff-moved-line), var(--diff-moved-line)), var(--pane)",
+      // The chunk is padded itself, where a line is: its rows go out to the same edge.
+      marginLeft: "calc(-1 * var(--space-3))",
+      background: `${MOVED_EDGE}, linear-gradient(var(--diff-moved-line), var(--diff-moved-line)), var(--pane)`,
     },
     "&.cm-merge-b .cm-movedLine .cm-changedText, .cm-deletedChunk .cm-movedLine .cm-deletedText": {
       background: "none",
     },
-    ".cm-movedLabel": { height: "1lh", padding: "0 6px 0 2px", overflow: "clip" },
+    ".cm-movedLabel": { height: "1lh", paddingLeft: "var(--space-1)", overflow: "clip" },
+    ".cm-deletedChunk .cm-movedLine": { paddingLeft: "var(--space-3)" },
     "&.cm-merge-b .cm-movedLink": {
       display: "flex",
       alignItems: "baseline",
       // Within the pane, past the gutter, however long the lines: what is over is cut inside.
-      maxWidth: "min(calc(100cqw - 78px), 100ch)",
+      maxWidth: "min(calc(100cqw - 14ch), 100ch)",
       height: "1lh",
       padding: "0 var(--space-2)",
       border: "none",
@@ -102,7 +109,10 @@ const theme = Prec.highest(
       whiteSpace: "pre",
       cursor: "pointer",
       "&:hover": { textDecoration: "underline" },
-      "&:focus-visible": { outline: "2px solid var(--focus)", outlineOffset: "-2px" },
+      "&:focus-visible": {
+        outline: "var(--focus-w) solid var(--focus)",
+        outlineOffset: "calc(-1 * var(--focus-w))",
+      },
     },
     "&.cm-merge-b .cm-scroller": { containerType: "inline-size" },
     ".cm-movedPath": { display: "flex", minWidth: "0", flex: "0 1 auto" },
