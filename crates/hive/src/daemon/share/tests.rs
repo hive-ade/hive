@@ -2233,6 +2233,10 @@ async fn a_teammates_reload_projects_and_space_are_its_own_sessions_alone() {
     let mut agents = state.agents.lock().await;
     let mut his = crate::states::Agent::new(7, Instant::now(), 0);
     his.title = Some("claude-3".into());
+    his.cache = Some(hive_protocol::PromptCache {
+        expires_at: None,
+        recache_tokens: None,
+    });
     agents.insert("his".into(), his);
     agents.insert(
         "hers".into(),
@@ -2251,6 +2255,9 @@ async fn a_teammates_reload_projects_and_space_are_its_own_sessions_alone() {
     ));
     let (_, title) = queued(&mut bob_rx).await;
     assert!(matches!(title, Control::AgentTitle { .. }), "{title:?}");
+    let (channel, cache) = queued(&mut bob_rx).await;
+    assert!(matches!(cache, Control::AgentCache { ref id, .. } if id == "his"));
+    assert_eq!(channel, 1);
     assert!(bob_rx.try_recv().is_err());
     assert!(alice_rx.try_recv().is_err());
     // His projects as at his welcome: the shared space's, and nothing of the owner's lists
