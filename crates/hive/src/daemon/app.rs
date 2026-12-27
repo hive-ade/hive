@@ -2424,6 +2424,7 @@ mod tests {
             cwd: Some("/r/w".into()),
             kind: EventKind::SubagentStarted,
             activity: None,
+            asks: None,
             raw: serde_json::Value::Null,
         };
         owning.apply("u", &start, 0, Instant::now(), &|cwd| Some(cwd.to_owned()));
@@ -2460,6 +2461,8 @@ mod tests {
             notify: false,
             subagents: vec![],
             activity: None,
+            asks: None,
+            asks_since_ms: None,
             since_ms: 0,
             background: vec![],
             kept: false,

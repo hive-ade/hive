@@ -684,11 +684,13 @@ pub fn wait_exit(child: &mut Child) -> ExitStatus {
 }
 
 /// Checks that an `agent_state`'s times are recent wall clock times, then zeroes them so
-/// messages compare exactly.
+/// messages compare exactly (a dialog's is there with what it asks, 36.10).
 fn timeless(message: &mut Control) {
     let Control::AgentState {
         since_ms,
         subagents,
+        asks,
+        asks_since_ms,
         ..
     } = message
     else {
@@ -698,7 +700,8 @@ fn timeless(message: &mut Control) {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_millis() as u64;
-    let times = subagents.iter_mut().map(|s| &mut s.since_ms);
+    assert_eq!(asks.is_some(), asks_since_ms.is_some());
+    let times = (subagents.iter_mut().map(|s| &mut s.since_ms)).chain(asks_since_ms.as_mut());
     for since in std::iter::once(since_ms).chain(times) {
         assert!(
             now - 60_000 < *since && *since <= now,

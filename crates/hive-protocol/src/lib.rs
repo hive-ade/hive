@@ -416,6 +416,18 @@ pub enum Control {
         subagents: Vec<SubagentState>,
         /// What the agent itself is doing (its current tool call), cleared when its turn ends.
         activity: Option<String>,
+        /// What the dialog shown asks (36.10): the first line of the permission's command, of the
+        /// question or of the plan. Untrusted text, cleaned and cut by the adapter; a command may
+        /// hold a secret, so this field is for the agent's recipients only, and is put in no log,
+        /// OS notification, `hive agents` or plugin. `activity` has its own rule: for a Bash call
+        /// with no description it is the command's first line, wherever `activity` is shown.
+        /// Omitted without one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asks: Option<String>,
+        /// Wall clock (ms since the Unix epoch) when the dialog that `asks` opened: later than
+        /// `since_ms` when another one came first. Omitted without `asks`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asks_since_ms: Option<u64>,
         /// Wall clock (ms since the Unix epoch) when the displayed `state` began.
         since_ms: u64,
         /// Its background commands (28.8): the running ones, oldest first, and those that
@@ -3912,6 +3924,8 @@ pub struct AgentEvent {
     /// A short description of the tool call a `ToolStarted`/`PermissionRequested` is about
     /// (e.g. "Editing src/x.ts"), for the sidebar.
     pub activity: Option<String>,
+    /// What the dialog it opens asks (36.10), for the bell's list: see `AgentState`'s.
+    pub asks: Option<String>,
     /// The provider payload, unchanged.
     pub raw: serde_json::Value,
 }
@@ -4727,6 +4741,8 @@ mod tests {
             notify: false,
             subagents: vec![],
             activity: None,
+            asks: None,
+            asks_since_ms: None,
             since_ms: 5,
             background: vec![running, ended],
             kept: true,
@@ -4811,6 +4827,8 @@ mod tests {
                 since_ms: 7,
             }],
             activity: None,
+            asks: None,
+            asks_since_ms: None,
             since_ms: 5,
             background: vec![],
             kept: false,

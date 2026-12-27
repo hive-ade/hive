@@ -138,11 +138,13 @@ impl State {
         let sent = self.sent_to(agent, &sessions);
         let alerted = self.alerted(agent, alarm(message), &sent, false);
         for (session, mut alerted) in sent.iter().zip(alerted).filter(|(s, _)| to(s)) {
+            // A reminder alerts someone who may still not read what it asks.
+            let told = alerted.recipient;
             if reminds {
                 alerted.recipient = true;
                 alerted.notify = !agent.watchers.contains(&self.app_key(session));
             }
-            if let Some(shown) = as_alerted(message, alerted) {
+            if let Some(shown) = as_alerted(message, alerted, told) {
                 session.deliver(agent.channel, &shown, (scope.as_ref(), &taken));
             }
         }
@@ -228,8 +230,9 @@ fn alarm(message: &Control) -> Alarm {
     }
 }
 
-/// `message` as one session is sent it, `alerted` as it is; `None`: not sent to it.
-fn as_alerted(message: &Control, alerted: Alerted) -> Option<Control> {
+/// `message` as one session is sent it, `alerted` as it is, with what the agent asks only when
+/// `told` (36.10: a command may hold a secret, so only its recipients are); `None`: not sent to it.
+fn as_alerted(message: &Control, alerted: Alerted, told: bool) -> Option<Control> {
     let mut message = message.clone();
     match &mut message {
         Control::AgentState {
@@ -238,8 +241,12 @@ fn as_alerted(message: &Control, alerted: Alerted) -> Option<Control> {
             alert,
             kept,
             remind_at,
+            asks,
+            asks_since_ms,
             ..
         } => {
+            *asks = asks.take().filter(|_| told);
+            *asks_since_ms = asks_since_ms.filter(|_| told);
             // Reminded of later (36.9), its state alerts nobody meanwhile.
             let now = alerted.remind_at.is_none();
             *pending = alerted.pending;

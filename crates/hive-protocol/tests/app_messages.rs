@@ -448,6 +448,8 @@ fn samples() -> Vec<Control> {
                 since_ms: 1,
             }],
             activity: Some(s("Reading a.rs")),
+            asks: Some(s("make deploy")),
+            asks_since_ms: Some(2),
             since_ms: 1,
             background: vec![
                 BackgroundCommand {
