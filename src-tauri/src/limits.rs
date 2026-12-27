@@ -104,6 +104,9 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     ("terminal_notification", "body"),
     ("agent_state", "command"),
     ("agent_state", "description"),
+    // What an agent or a subagent runs with (36.18; its service keeps 128 bytes).
+    ("agent_state", "model"),
+    ("agent_usage", "model"),
     ("background_finished", "command"),
     ("background_finished", "description"),
     ("commits", "short"),
