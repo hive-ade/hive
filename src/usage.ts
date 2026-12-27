@@ -1,4 +1,4 @@
-import type { PromptCache, ServiceMessage, SessionWindow } from "./protocol";
+import type { PromptCache, Running, ServiceMessage, SessionWindow } from "./protocol";
 
 // The words for the usage windows the service sends (15.3) and their pace and alerts (17.23):
 // the service decides every number and time; this only writes them in local time.
@@ -51,6 +51,16 @@ export function tokens(n: number): string {
   // Below what would round to "1000k".
   if (n < 999_500) return `${Math.round(n / 1000)}k`;
   return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
+/**
+ * "Model: claude-opus-5-5 · Effort: high": what an agent or subagent runs with (36.18), a line of
+ * its tooltip; either alone, and null when neither is known.
+ */
+export function runsWith(running: Running | undefined): string | null {
+  const model = running?.model && `Model: ${running.model}`;
+  const effort = running?.effort && `Effort: ${running.effort}`;
+  return [model, effort].filter(Boolean).join(" · ") || null;
 }
 
 /** The tokens to read again from which a cache gone cold is said (36.17): reading them costs. */
