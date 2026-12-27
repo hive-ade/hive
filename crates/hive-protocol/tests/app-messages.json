@@ -189,6 +189,14 @@
     "output_tokens": 2
   },
   {
+    "type": "agent_cache",
+    "id": "s",
+    "cache": {
+      "expires_at": 1738429200,
+      "recache_tokens": 45000
+    }
+  },
+  {
     "type": "session_usage",
     "usage": {
       "used_percentage": 42,
