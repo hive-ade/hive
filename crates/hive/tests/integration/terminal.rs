@@ -62,7 +62,7 @@ fn ptys_open(pid: u32) -> usize {
         .count()
 }
 
-fn gone(pid: i32) -> bool {
+pub(crate) fn gone(pid: i32) -> bool {
     !hive::procs::list(hive::procs::Source::System)
         .iter()
         .any(|p| p.pid == pid)
