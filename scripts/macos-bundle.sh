@@ -260,9 +260,12 @@ check() {
     case $text in *Hive*) ;; *) die "$key does not name Hive: $text" ;; esac
   done
 
-  local icon
+  local icon assets
   icon=$(plutil -extract CFBundleIconName raw -o - "$plist" 2>/dev/null) || die "Info.plist has no CFBundleIconName"
-  assetutil --info "$app/Contents/Resources/Assets.car" 2>/dev/null | grep -q "\"Name\" : \"$icon\"" ||
+  # Read whole first: `grep -q` stops at the icon, and `assetutil`, still writing, would end with
+  # SIGPIPE, a failure under pipefail.
+  assets=$(assetutil --info "$app/Contents/Resources/Assets.car" 2>/dev/null) || assets=""
+  grep -q "\"Name\" : \"$icon\"" <<<"$assets" ||
     die "Assets.car has no $icon icon"
 
   if [ -n "$option" ]; then
