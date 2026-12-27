@@ -22,7 +22,9 @@ test("the mark opens the list by keyboard, and a file opens in the worktree", as
   const field = list(page).getByRole("combobox", { name: "Filter files" });
   await expect(field).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect(list(page)).toHaveCount(0);
+  // Out of the page, not only hidden: its `close` event comes some milliseconds after the focus is
+  // back, and would close the next one.
+  await expect(page.locator("dialog.picker")).toHaveCount(0);
   await expect(mark).toBeFocused();
   await page.keyboard.press("Enter");
   await field.fill("session");
