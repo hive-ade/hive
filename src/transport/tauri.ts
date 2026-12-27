@@ -126,7 +126,8 @@ export const tauriTransport: Transport = {
   },
   listChanges: (path, base) => hosted("list_changes", { path, base }),
   listCommits: (path) => hosted("list_commits", { path }),
-  markSeen: (path, base, files, seen) => hosted("mark_seen", { path, base, files, seen }),
+  markSeen: (path, base, files, seen, shown) =>
+    hosted("mark_seen", { path, base, files, seen, shown }),
   listComments: (path) => hosted("list_comments", { path }),
   addComment: (path, file, from, to, body) => hosted("add_comment", { path, file, from, to, body }),
   resolveComment: (path, id, resolved) => hosted("resolve_comment", { path, id, resolved }),
@@ -146,7 +147,8 @@ export const tauriTransport: Transport = {
   setNote: (target, text, host) => send("set_note", { target, text, host: host ?? undefined }),
   moveSession: (id, configDir) => hosted("move_session", { id, configDir }),
   searchFiles: (worktree, query) => hosted("search_files", { worktree, query }),
-  openFile: (worktree, path, base) => hosted("open_file", { worktree, path, base }),
+  openFile: (worktree, path, base, sinceSeen = false) =>
+    hosted("open_file", { worktree, path, base, sinceSeen }),
   openTable: (worktree, path) => hosted("open_table", { worktree, path }),
   editTable: (worktree, path, content, edit) =>
     hosted("edit_table", { worktree, path, content, edit }),

@@ -4,9 +4,11 @@ import {
   PLACES_LIMIT,
   saveAlertEvery,
   savedAlertEvery,
+  savedFileOrder,
   savedLayout,
   savedSpacePlaces,
   savedUnseenOnly,
+  saveFileOrder,
   saveLayout,
   saveSpacePlaces,
   saveUnseenOnly,
@@ -90,6 +92,24 @@ test("Unseen only is kept between runs (row 8)", () => {
   expect(s().unseenOnly).toBe(true);
   const write = stubStorage();
   saveUnseenOnly({ ...s() }, s());
+  expect(write).not.toHaveBeenCalled();
+});
+
+test("the Diff's file order is kept between runs, reading order first (37.14)", () => {
+  expect(savedFileOrder()).toBe("reading");
+  useHive.setState({ fileOrder: "path" });
+  expect(savedFileOrder()).toBe("path");
+  useHive.setState({ fileOrder: "reading" });
+  expect(savedFileOrder()).toBe("reading");
+  expect(savedFileOrder(null)).toBe("reading");
+  expect(savedFileOrder(blocked)).toBe("reading");
+  expect(savedFileOrder({ getItem: () => "size" })).toBe("reading");
+  const full = stubStorage(true);
+  useHive.setState({ fileOrder: "path" });
+  expect(full).toHaveBeenCalledWith("hive.fileOrder", "path");
+  expect(s().fileOrder).toBe("path");
+  const write = stubStorage();
+  saveFileOrder({ ...s() }, s());
   expect(write).not.toHaveBeenCalled();
 });
 

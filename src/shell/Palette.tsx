@@ -5,8 +5,9 @@ import { undoable } from "../closed";
 import { follow } from "../following";
 import { shortcutText } from "../keymap";
 import { people, placeText, shownName } from "../presence";
-import { type AgentState, pluginLabel } from "../protocol";
+import { type AgentState, type Changes, pluginLabel } from "../protocol";
 import { whoWrote } from "../provenance";
+import { grouped } from "../reading";
 import { runScript, worktreeScripts } from "../scripts";
 import { commandHolds, commandsOf, currentProject, goToAgent, jumpToAgent } from "../shortcuts";
 import {
@@ -21,6 +22,8 @@ import {
   select,
   setPanelView,
   setRightPanel,
+  setSinceSeen,
+  sinceSeenShown,
   spaceProjects,
   treeAgents,
   useHive,
@@ -39,7 +42,14 @@ import { isMac } from "../window";
 import { askRemoveProject } from "./ConfirmDialog";
 import { BranchIcon } from "./icons";
 import { checkUpdates } from "./PluginsSettings";
-import { leaveFile, markSeen, panelViews, SEARCH_DELAY_MS, unseenFiles } from "./RightPanel";
+import {
+  leaveFile,
+  markSeen,
+  panelViews,
+  SEARCH_DELAY_MS,
+  sinceSeenOffered,
+  unseenFiles,
+} from "./RightPanel";
 import { openSettings, saveSettings } from "./SettingsDialog";
 import { STATE_LABEL, StateCell } from "./StateCell";
 
@@ -146,6 +156,18 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
         run: () => markSeen(changes, paths, true),
       });
     }
+    // One group of the reading order (37.14), in one request: the keyboard's way to its eye,
+    // which unmarks a group seen whole.
+    for (const group of changes && s.fileOrder === "reading" ? grouped(changes.files) : []) {
+      const unseen = group.files.filter((f) => f.seen !== "seen");
+      const some = unseen.length > 0;
+      const paths = (some ? unseen : group.files).map((f) => f.path);
+      extra.push({
+        label: `Mark the group as ${some ? "seen" : "not seen"}: ${group.label}`,
+        detail: worktree.name,
+        run: () => markSeen(changes as Changes, paths, some),
+      });
+    }
   }
   // As the rail's icons (25.3): the views the shown place has; each opens the panel on it.
   for (const { view, label } of panelViews(place?.project)) {
@@ -155,6 +177,17 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
         setPanelView(view);
         setRightPanel("files");
       },
+    });
+  }
+  // The open file's diff since it was marked seen, or whole again (37.12), as its header's button.
+  if (s.fileShown && sinceSeenOffered(s)) {
+    const since = sinceSeenShown(s);
+    extra.push({
+      label: since
+        ? "Since I saw it: show the whole diff"
+        : "Since I saw it: show only what changed",
+      detail: s.openFile?.path,
+      run: () => setSinceSeen(!since),
     });
   }
   const open = openComments(s);

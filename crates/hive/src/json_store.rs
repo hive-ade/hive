@@ -100,6 +100,19 @@ impl<T: Serialize + DeserializeOwned> JsonStore<T> {
         }
     }
 
+    /// The file's `T`, or the default when there is no file; `None` when the one there cannot be
+    /// used. As [`JsonStore::peek`], nothing is moved aside or said.
+    pub fn told(&self) -> Option<T>
+    where
+        T: Default,
+    {
+        match self.found() {
+            Found::Valid(value) => Some(value),
+            Found::Missing => Some(T::default()),
+            _ => None,
+        }
+    }
+
     /// Saves `value`. Refused, with the reason, when it would be over the cap or the file in
     /// place could not be used when last read (it is never written over); the folder is made
     /// when missing.

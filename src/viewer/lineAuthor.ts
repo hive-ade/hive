@@ -55,14 +55,14 @@ export function lineAtHeight(
 /**
  * The line number menu for file `f`'s view: a right click in the gutter opens it at the
  * pointer, on the line there; anywhere else the native menu stays. On the view's wrapper:
- * CodeMirror's own handlers hear its text only, not the gutter.
+ * CodeMirror's own handlers hear its text only, not the gutter. `oldSide` is asked at each click.
  */
-export function lineMenu(f: OpenFile, oldSide: boolean): Extension {
+export function lineMenu(f: OpenFile, oldSide: () => boolean): Extension {
   return ViewPlugin.define((view) => {
     const open = (event: MouseEvent) => {
       const target = event.target as Element;
       if (!target.closest(".cm-gutters")) return;
-      const place = placeAtHeight(view, event.clientY - view.documentTop, oldSide);
+      const place = placeAtHeight(view, event.clientY - view.documentTop, oldSide());
       if (!place) return;
       event.preventDefault();
       // Under the line asked about (35.1): the answer opens there and never covers that line.

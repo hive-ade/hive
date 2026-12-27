@@ -897,6 +897,7 @@ async fn references_and_definitions_come_from_the_server_or_the_worktrees_text()
         worktree: root.clone(),
         path: path.into(),
         base: DiffBase::Head,
+        since_seen: false,
     };
     let file = |m| match m {
         Control::File {

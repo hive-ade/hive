@@ -30,6 +30,8 @@ test("files panel: shows the selected worktree's changes; Ctrl+Shift+B toggles i
   await page.getByRole("option", { name: "HEAD" }).click();
   await expect(base).toHaveText("HEAD");
   const files = panel.getByRole("tree", { name: "Files" });
+  // By path; the reading order (37.14) is reading-order.e2e.ts's.
+  await panel.getByRole("button", { name: "Reading order" }).click();
   // Only the changed files; folders start collapsed.
   await expect(files.getByRole("treeitem")).toHaveCount(3);
   await expect(files.getByRole("treeitem", { name: "README.md" })).toHaveCount(0);

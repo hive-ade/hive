@@ -22,7 +22,12 @@ const line = (...parts: BlockInfo[]) => ({ ...parts[0], type: parts }) as unknow
 
 /** A unified diff of `content` against `original`, its height map answering with `at`. */
 function diff(content: string, original: string, at: BlockInfo, oldSide = true) {
-  viewer = createViewer(document.body, "a.ts", () => {}, lineMenu(file, oldSide));
+  viewer = createViewer(
+    document.body,
+    "a.ts",
+    () => {},
+    lineMenu(file, () => oldSide),
+  );
   viewer.show({ content, original });
   spyOn(viewer.view, "lineBlockAtHeight").mockReturnValue(at);
   return viewer.view;

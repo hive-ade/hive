@@ -1,6 +1,8 @@
 use std::os::unix::ffi::OsStrExt;
 
-use hive_protocol::{ChangedFile, Control, DiffBase, FileStatus, Role, SeenMark, Staged};
+use hive_protocol::{
+    ChangedFile, Control, DiffBase, FileClass, FileStatus, Role, SeenMark, Staged,
+};
 
 use crate::common::{Conn, stop};
 use crate::worktree::Repo;
@@ -34,6 +36,13 @@ fn file(path: &str, status: FileStatus, added: Option<u64>, removed: Option<u64>
             _ => Staged::No,
         }),
         seen: None,
+        // By their names, all these tests need (37.14).
+        class: if path.ends_with(".txt") {
+            FileClass::Docs
+        } else {
+            FileClass::Code
+        },
+        since_seen: false,
     }
 }
 
@@ -79,6 +88,7 @@ async fn a_worktree_lists_what_differs_from_head() {
             error: Some(error),
             turns: vec![],
             seen_by: vec![],
+            not_marked: None,
         }
     );
     follow(&mut conn, &root).await;
@@ -88,6 +98,7 @@ async fn a_worktree_lists_what_differs_from_head() {
         Some("No branch to compare with: this is the main worktree, or it is detached".to_owned());
     let mut renamed = file("new name.txt", FileStatus::Renamed, Some(0), Some(0));
     renamed.old_path = Some("old name.txt".into());
+    renamed.class = FileClass::Renamed;
     assert_eq!(
         changes(&mut conn, &root).await,
         Control::Changes {
@@ -112,6 +123,7 @@ async fn a_worktree_lists_what_differs_from_head() {
             error: None,
             turns: vec![],
             seen_by: vec![],
+            not_marked: None,
         }
     );
 
@@ -141,6 +153,7 @@ async fn a_worktree_lists_what_differs_from_head() {
             error: None,
             turns: vec![],
             seen_by: vec![],
+            not_marked: None,
         }
     );
 
@@ -164,6 +177,29 @@ fn marks(reply: Control) -> Vec<(String, Option<SeenMark>)> {
     files.into_iter().map(|f| (f.path, f.seen)).collect()
 }
 
+/// The base side of the file `path` of `worktree`, asked since it was seen or not (37.12), and
+/// whether it was answered so.
+async fn open(
+    conn: &mut Conn,
+    worktree: &str,
+    path: &str,
+    since_seen: bool,
+) -> (Option<String>, Option<bool>) {
+    let open = Control::OpenFile {
+        worktree: worktree.into(),
+        path: path.into(),
+        base: DiffBase::Branch,
+        since_seen,
+    };
+    conn.send(0, open).await;
+    match conn.control().await.1 {
+        Control::File {
+            base, since_seen, ..
+        } => (base, since_seen),
+        other => panic!("expected file: {other:?}"),
+    }
+}
+
 #[tokio::test]
 async fn seen_marks_are_kept_invalidated_and_dropped_with_the_worktree() {
     let repo = Repo::new();
@@ -181,6 +217,7 @@ async fn seen_marks_are_kept_invalidated_and_dropped_with_the_worktree() {
         base: DiffBase::Branch,
         files: vec!["README".into(), "nope".into()],
         seen: true,
+        shown: None,
     };
     conn.send(0, mark).await;
     let seen = Some(SeenMark::Seen);
@@ -191,9 +228,13 @@ async fn seen_marks_are_kept_invalidated_and_dropped_with_the_worktree() {
     assert!(std::fs::read_to_string(&file).unwrap().contains(&wt));
     drop(conn);
     stop(daemon);
+    // What no mark names (left by a crash) goes at the next start.
+    let left = repo.env.path("data/hive/seen/copy-3");
+    std::fs::write(&left, "left").unwrap();
     daemon = repo.env.daemon();
     let mut conn = repo.env.connect(Role::App).await;
     assert_eq!(marks(changes(&mut conn, &wt).await), expected);
+    crate::common::wait_until(|| !left.exists());
 
     // A new change to it: changed since seen.
     std::fs::write(format!("{wt}/README"), "changed again").unwrap();
@@ -201,9 +242,46 @@ async fn seen_marks_are_kept_invalidated_and_dropped_with_the_worktree() {
         ("README".to_owned(), Some(SeenMark::Changed)),
         ("new.txt".to_owned(), None),
     ];
+    let Control::Changes { files, .. } = changes(&mut conn, &wt).await else {
+        panic!("expected changes")
+    };
     assert_eq!(marks(changes(&mut conn, &wt).await), changed);
+    // Offered since it was seen (37.12), and compared with that text when asked.
+    let offered: Vec<bool> = files.iter().map(|f| f.since_seen).collect();
+    assert_eq!(offered, [true, false]);
+    assert_eq!(
+        open(&mut conn, &wt, "README", false).await,
+        (Some("hello".to_owned()), None)
+    );
+    let was = Some("changed".to_owned());
+    assert_eq!(
+        open(&mut conn, &wt, "README", true).await,
+        (was, Some(true))
+    );
+    // Never seen: its base, said not to be what was asked.
+    assert_eq!(
+        open(&mut conn, &wt, "new.txt", true).await,
+        (None, Some(false))
+    );
+    // Marked as it was shown, not as an agent left it since: said, and the mark stays.
+    let shown = |version: &str| Control::MarkSeen {
+        path: wt.clone(),
+        base: DiffBase::Branch,
+        files: vec!["README".into()],
+        seen: true,
+        shown: Some(version.into()),
+    };
+    conn.send(0, shown("an older version")).await;
+    let refused = conn.control().await.1;
+    let Control::Changes { not_marked, .. } = &refused else {
+        panic!("{refused:?}")
+    };
+    assert_eq!(not_marked.as_deref(), Some("README"));
+    assert_eq!(marks(refused), changed);
+    let texts = || std::fs::read_dir(repo.env.path("data/hive/seen")).map_or(0, Iterator::count);
+    assert_eq!(texts(), 1);
 
-    // Removed, the worktree takes its marks along.
+    // Removed, the worktree takes its marks along, and their texts.
     let remove = Control::RemoveWorktree {
         path: wt.clone(),
         force: true,
@@ -215,6 +293,7 @@ async fn seen_marks_are_kept_invalidated_and_dropped_with_the_worktree() {
         "{removed:?}"
     );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "{}");
+    assert_eq!(texts(), 0);
     drop(conn);
     stop(daemon);
 }

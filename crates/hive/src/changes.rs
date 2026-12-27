@@ -9,12 +9,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use hive_protocol::{
-    ChangedFile, CommitInfo, Control, DiffBase, FileStatus, Project, Staged, TurnBase,
+    ChangedFile, CommitInfo, Control, DiffBase, FileClass, FileStatus, Project, Staged, TurnBase,
 };
 
+use crate::class::{self, Was};
 use crate::git::{self, read_limited};
 use crate::projects;
-use crate::seen::Asker;
+use crate::seen::{Asked, Asker};
 use crate::snapshot::{self, Since, Snapshots, Turn};
 
 /// Untracked files larger than this are not counted (their lines show as unknown).
@@ -26,8 +27,10 @@ const UNTRACKED_BUDGET: u64 = 33_554_432; // 32 MiB
 pub(crate) const BINARY_PROBE: usize = 8000;
 /// Most bytes of JSON for the files of one `changes` message, well under `MAX_PAYLOAD`.
 const MESSAGE_BUDGET: usize = 3_145_728; // 3 MiB
-/// What a file's seen mark (27.1) may add to its JSON, set after the budget was counted.
-const SEEN_ROOM: usize = r#","seen":"changed""#.len();
+/// What a file's seen mark (27.1, 37.12) may add to its JSON, set after the budget was counted.
+const SEEN_ROOM: usize = r#","seen":"changed","since_seen":true"#.len();
+/// What a file's class (37.14) may add: told only of the files that fit.
+const CLASS_ROOM: usize = r#","class":"generated""#.len();
 
 /// The `git status` whose entries [`parse_status`] reads.
 pub const STATUS: [&str; 5] = [
@@ -194,26 +197,27 @@ pub fn answer<'s>(
 }
 
 /// The `mark_seen` answer (27.1): the `files` of the worktree `path` marked seen or not
-/// (`marks`) against `asked`, then its `changes`; `error` when the marks cannot be saved.
+/// (`marks`) against `asked`, then its `changes`, with the one not marked, as it changed since
+/// it was shown; `error` when the marks cannot be saved.
 pub fn mark<'s>(
     projects: &[Project],
     turned: (&Snapshots, &HashMap<String, String>),
     path: String,
     asked: &DiffBase,
     seen: impl Into<Asker<'s>>,
-    files: (&[String], bool),
+    marks: Asked<'_>,
 ) -> Control {
-    marked(projects, turned, path, asked, &seen.into(), Some(files)).0
+    marked(projects, turned, path, asked, &seen.into(), Some(marks)).0
 }
 
-/// [`answer`], first marking `files` seen or not when given.
+/// [`answer`], first marking files seen or not when `marks` are given.
 fn marked(
     projects: &[Project],
     (snapshots, titles): (&Snapshots, &HashMap<String, String>),
     path: String,
     asked: &DiffBase,
     asker: &Asker<'_>,
-    files: Option<(&[String], bool)>,
+    marks: Option<Asked<'_>>,
 ) -> (Control, Option<Totals>) {
     let followed = projects::followed(projects, &path).map(|(dir, branch)| {
         // Read once: the base and the turns listed agree, though a snapshot is taken meanwhile.
@@ -224,14 +228,17 @@ fn marked(
         Ok((mut against, mut kept)) => {
             let mut listed = listing(&mut against, &mut kept);
             let mut seen_by = Vec::new();
+            let mut moved = None;
             if let Ok(changes) = &mut listed {
                 let (seen, person) = (asker.seen, (asker.person, asker.listed));
-                let marking = files.map(|(paths, marks)| {
-                    seen.mark_listed(person, &path, &against, &changes.files, paths, marks)
-                });
-                if let Some(Err(err)) = marking {
-                    let message = format!("Cannot mark the files as seen: {err}");
-                    return (Control::Error { message }, None);
+                let marking = marks
+                    .map(|marks| seen.mark_listed(person, &path, &against, &changes.files, marks));
+                match marking.unwrap_or(Ok(None)) {
+                    Ok(file) => moved = file,
+                    Err(err) => {
+                        let message = format!("Cannot mark the files as seen: {err}");
+                        return (Control::Error { message }, None);
+                    }
                 }
                 seen_by = seen.apply_with(asker, &path, &against, &mut changes.files);
             }
@@ -242,11 +249,11 @@ fn marked(
             });
             let totals = totals.filter(|_| against.base == DiffBase::Head);
             let turns = turns(kept, titles);
-            let message = message(path, Some(against), listed, (turns, seen_by));
-            (message, totals)
+            let told = (turns, seen_by, moved);
+            (message(path, Some(against), listed, told), totals)
         }
         Err(err) => (
-            message(path, None, Err(err), (Vec::new(), Vec::new())),
+            message(path, None, Err(err), (Vec::new(), Vec::new(), None)),
             None,
         ),
     }
@@ -302,9 +309,14 @@ pub fn since_turn(dir: &Path, since: &Since, off: &git::FiltersOff) -> io::Resul
     let (raw, numstat) = since.list()?;
     let counts = parse_numstat(&numstat);
     let staged = parse_staged(&git::output_off(dir, off, &STATUS, &[0])?);
-    Ok(collect(
+    let base = class::Base {
         dir,
-        parse_raw(&raw),
+        tree: &since.turn.tree,
+        git: &|| since.git(),
+    };
+    Ok(collect(
+        &base,
+        (parse_raw(&raw), &parse_was(&raw)),
         (&counts, &staged),
         UNTRACKED_BUDGET,
     ))
@@ -379,18 +391,24 @@ pub fn list(dir: &Path, commit: Option<&str>, off: &git::FiltersOff) -> io::Resu
     let status = parse_status(&out);
     let staged = parse_staged(&out);
     let changed = status.len() as u64;
-    let (base, entries) = match commit {
+    let (base, entries, was) = match commit {
         Some(commit) => {
-            let mut entries = committed(dir, commit, off)?;
+            let raw = raw(dir, commit, off)?;
+            let mut entries = parse_raw(&raw);
             entries.extend(status.into_iter().filter(|e| e.1 == FileStatus::Untracked));
-            (commit.to_owned(), entries)
+            (commit.to_owned(), entries, parse_was(&raw))
         }
-        None => (head(dir)?, status),
+        None => (head(dir)?, status, parse_was(&out)),
     };
     let counts = parse_numstat(&read(&numstat(&base))?);
+    let base = class::Base {
+        dir,
+        tree: &base,
+        git: &|| git::background(dir),
+    };
     Ok(Changes {
         changed,
-        ..collect(dir, entries, (&counts, &staged), UNTRACKED_BUDGET)
+        ..collect(&base, (entries, &was), (&counts, &staged), UNTRACKED_BUDGET)
     })
 }
 
@@ -422,8 +440,83 @@ pub(crate) fn head(dir: &Path) -> io::Result<String> {
 /// The tracked files that differ between `commit` and the worktree (committed since, staged
 /// or not), with the filter drivers `off` turned off.
 pub fn committed(dir: &Path, commit: &str, off: &git::FiltersOff) -> io::Result<Vec<Entry>> {
-    let args = ["diff", "--raw", "-z", "--find-renames", commit, "--"];
-    Ok(parse_raw(&git::output_off(dir, off, &args, &[0])?))
+    raw(dir, commit, off).map(|out| parse_raw(&out))
+}
+
+/// The `git diff --raw` from `commit` to the worktree that [`parse_raw`] and [`parse_was`] read.
+fn raw(dir: &Path, commit: &str, off: &git::FiltersOff) -> io::Result<Vec<u8>> {
+    let args = [
+        "diff",
+        "--raw",
+        "-z",
+        "--no-abbrev",
+        "--find-renames",
+        commit,
+        "--",
+    ];
+    git::output_off(dir, off, &args, &[0])
+}
+
+/// What each file was on the side compared with (37.14), by its path now, in the output of
+/// `git diff --raw -z` or `git status --porcelain=v2 -z`. One that was not there is left out: a
+/// new file, a copy (`status.renames=copies`), an unmerged one. A rename is `moved` when both
+/// sides are the same content and mode; line counts would not do, a binary file has none.
+pub fn parse_was(out: &[u8]) -> HashMap<Vec<u8>, Was> {
+    let mut was = HashMap::new();
+    let mut records = out.split(|&b| b == 0);
+    while let Some(record) = records.next() {
+        let fields = |n| record.splitn(n, |&b| b == b' ').collect::<Vec<_>>();
+        // Its path, its old one, its mode and id there, and whether they are the same now.
+        let (path, from, mode, id, same) = match record.first() {
+            // `1 XY sub mH mI mW hH hI <path>`.
+            Some(b'1') => {
+                let [_, _, _, mode, _, _, id, _, path] = fields(9)[..] else {
+                    continue;
+                };
+                (path, path, mode, id, false)
+            }
+            // `2 XY sub mH mI mW hH hI <R or C><score> <path>`, then the old path. The
+            // worktree's side is the index's when `Y` is `.`.
+            Some(b'2') => {
+                let from = records.next().unwrap_or_default();
+                let [_, xy, _, mode, m_index, _, id, index, code, path] = fields(10)[..] else {
+                    continue;
+                };
+                if !code.starts_with(b"R") {
+                    continue;
+                }
+                let same = xy.ends_with(b".") && (mode, id) == (m_index, index);
+                (path, from, mode, id, same)
+            }
+            // `:<mode> <mode> <id> <id> <status>`, then the path; for a rename the old one,
+            // then the new one. A side only on disk has the null id.
+            Some(b':') => {
+                let path = records.next().unwrap_or_default();
+                let [mode, to, id, after, code] = fields(5)[..] else {
+                    continue;
+                };
+                let mode = &mode[1..];
+                if code.starts_with(b"R") {
+                    let new = records.next().unwrap_or_default();
+                    (new, path, mode, id, (mode, id) == (to, after))
+                } else {
+                    (path, path, mode, id, false)
+                }
+            }
+            _ => continue,
+        };
+        if id.iter().all(|&b| b == b'0') {
+            continue;
+        }
+        let file = Was {
+            path: from.to_vec(),
+            // Not a link's target, nor a submodule's commit.
+            blob: mode.starts_with(b"100").then(|| lossy(id)),
+            moved: same,
+        };
+        was.insert(path.to_vec(), file);
+    }
+    was
 }
 
 /// Parses `git diff --raw -z --find-renames`: `:<modes> <ids> <status>`, then the path, or
@@ -454,12 +547,16 @@ pub fn parse_raw(out: &[u8]) -> Vec<Entry> {
 }
 
 /// The `changes` answer for `path`, listed against `against` when the worktree was found, with
-/// the `turns` it can be compared with.
+/// the `turns` it can be compared with, who has seen what, and the file that was not marked.
 pub fn message(
     path: String,
     against: Option<Against>,
     listed: io::Result<Changes>,
-    (turns, seen_by): (Vec<TurnBase>, Vec<hive_protocol::multiplayer::SeenBy>),
+    (turns, seen_by, not_marked): (
+        Vec<TurnBase>,
+        Vec<hive_protocol::multiplayer::SeenBy>,
+        Option<String>,
+    ),
 ) -> Control {
     let (changes, error) = match listed {
         Ok(changes) => {
@@ -481,6 +578,7 @@ pub fn message(
         error,
         turns,
         seen_by,
+        not_marked,
     }
 }
 
@@ -625,19 +723,21 @@ pub fn totals(dir: &Path, entries: &[Entry], counts: &Counts) -> Totals {
 }
 
 /// Joins the status entries with their line counts (counted here for untracked files, reading
-/// at most `budget` bytes of them), sorted by path, and keeps what fits in a message.
+/// at most `budget` bytes of them), sorted by path, and keeps what fits in a message, each
+/// with its class from what it was on the side `base` ([`parse_was`]).
 fn collect(
-    dir: &Path,
-    entries: Vec<Entry>,
+    base: &class::Base,
+    (entries, was): (Vec<Entry>, &HashMap<Vec<u8>, Was>),
     (counts, staged): (&Counts, &HashMap<Vec<u8>, Staged>),
     mut budget: u64,
 ) -> Changes {
-    let mut files: Vec<ChangedFile> = entries
+    // Each with its path as git gave it, which may not be UTF-8.
+    let mut files: Vec<(ChangedFile, Vec<u8>)> = entries
         .into_iter()
         .map(|entry| {
-            let (added, removed) = lines(dir, &entry, counts, &mut budget);
+            let (added, removed) = lines(base.dir, &entry, counts, &mut budget);
             let (path, status, from) = entry;
-            ChangedFile {
+            let file = ChangedFile {
                 staged: staged.get(&path).copied(),
                 path: lossy(&path),
                 status,
@@ -645,26 +745,40 @@ fn collect(
                 added,
                 removed,
                 seen: None,
-            }
+                class: FileClass::Code,
+                since_seen: false,
+            };
+            (file, path)
         })
         .collect();
-    files.sort_by(|a, b| a.path.cmp(&b.path));
+    files.sort_by(|(a, _), (b, _)| a.path.cmp(&b.path));
     let mut changes = Changes {
-        added: files.iter().filter_map(|f| f.added).sum(),
-        removed: files.iter().filter_map(|f| f.removed).sum(),
+        added: files.iter().filter_map(|(f, _)| f.added).sum(),
+        removed: files.iter().filter_map(|(f, _)| f.removed).sum(),
         ..Changes::default()
     };
     let total = files.len();
     let mut budget = MESSAGE_BUDGET;
-    for file in files {
-        let size = serde_json::to_vec(&file).unwrap_or_default().len() + 1 + SEEN_ROOM;
-        let Some(left) = budget.checked_sub(size) else {
+    let mut kept = 0;
+    for (file, _) in &files {
+        let json = serde_json::to_vec(file).unwrap_or_default().len();
+        let Some(left) = budget.checked_sub(json + 1 + SEEN_ROOM + CLASS_ROOM) else {
             break;
         };
         budget = left;
-        changes.files.push(file);
+        kept += 1;
     }
-    changes.truncated = total - changes.files.len();
+    files.truncate(kept);
+    changes.truncated = total - kept;
+    let paths: Vec<_> = files
+        .iter()
+        .map(|(_, path)| (path.as_slice(), was.get(path)))
+        .collect();
+    let classes = class::classes(base, &paths);
+    let classed = files.into_iter().zip(classes);
+    changes.files = classed
+        .map(|((file, _), class)| ChangedFile { class, ..file })
+        .collect();
     changes
 }
 
@@ -738,6 +852,8 @@ mod tests {
             removed: counts.1,
             staged: None,
             seen: None,
+            class: FileClass::Code,
+            since_seen: false,
         }
     }
 
@@ -873,6 +989,15 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
         assert!(reader.join().unwrap().is_ok());
     }
 
+    /// A side to compare with that git knows nothing of.
+    fn outside(dir: &Path) -> class::Base<'_> {
+        class::Base {
+            dir,
+            tree: "HEAD",
+            git: &|| Err(io::Error::other("no git")),
+        }
+    }
+
     #[test]
     fn the_budget_stops_reading_untracked_files() {
         let dir = tempfile::tempdir().unwrap();
@@ -882,7 +1007,12 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
         let untracked = |name: &str| (name.as_bytes().to_vec(), FileStatus::Untracked, None);
         let entries = ["a", "b", "c", "d"].map(untracked).to_vec();
         // `a` and `b` fit exactly; `c` does not, and `d` is not read after it though it would fit.
-        let changes = collect(dir.path(), entries, (&HashMap::new(), &HashMap::new()), 7);
+        let changes = collect(
+            &outside(dir.path()),
+            (entries, &HashMap::new()),
+            (&HashMap::new(), &HashMap::new()),
+            7,
+        );
         let counted: Vec<_> = changes.files.iter().map(|f| f.added).collect();
         assert_eq!(counted, [Some(2), Some(1), None, None]);
         assert_eq!(changes.added, 3);
@@ -905,13 +1035,15 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
             (b"a".to_vec(), (Some(1), Some(2))),
         ]);
         let changes = collect(
-            dir.path(),
-            entries,
+            &outside(dir.path()),
+            (entries, &HashMap::new()),
             (&counts, &HashMap::new()),
             UNTRACKED_BUDGET,
         );
         let mut renamed = file("a", FileStatus::Renamed, (Some(1), Some(2)));
         renamed.old_path = Some("old".into());
+        let mut text = file("u.txt", FileStatus::Untracked, (Some(2), Some(0)));
+        text.class = FileClass::Docs;
         assert_eq!(
             changes,
             Changes {
@@ -919,7 +1051,7 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
                     renamed,
                     file("b", FileStatus::Modified, (Some(3), Some(1))),
                     file("bin", FileStatus::Modified, (None, None)),
-                    file("u.txt", FileStatus::Untracked, (Some(2), Some(0))),
+                    text,
                     file("ub", FileStatus::Untracked, (None, None)),
                 ],
                 added: 6,
@@ -945,8 +1077,8 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
             .map(|(p, _, _)| (p.clone(), (Some(1), Some(0))))
             .collect();
         let changes = collect(
-            dir.path(),
-            many,
+            &outside(dir.path()),
+            (many, &HashMap::new()),
             (&counts, &HashMap::new()),
             UNTRACKED_BUDGET,
         );
@@ -956,7 +1088,7 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
         let json: usize = changes
             .files
             .iter()
-            .map(|f| serde_json::to_vec(f).unwrap().len() + 1 + SEEN_ROOM)
+            .map(|f| serde_json::to_vec(f).unwrap().len() + 1 + SEEN_ROOM + CLASS_ROOM)
             .sum();
         assert!(json <= MESSAGE_BUDGET, "{json}");
         let next = serde_json::to_vec(&file(
@@ -967,8 +1099,187 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
         .unwrap()
         .len()
             + 1
-            + SEEN_ROOM;
+            + SEEN_ROOM
+            + CLASS_ROOM;
         assert!(json + next > MESSAGE_BUDGET, "the next file did not fit");
+    }
+
+    #[test]
+    fn only_a_rename_with_both_sides_the_same_is_moved() {
+        let moved = |out: &[u8]| {
+            let was = parse_was(out).into_iter().filter(|(_, was)| was.moved);
+            let mut paths: Vec<String> = was.map(|(path, _)| lossy(&path)).collect();
+            paths.sort();
+            paths
+        };
+        let status = b"2 R. N... 100644 100644 100644 aa aa R100 a b\0from\0\
+2 RM N... 100644 100644 100644 aa aa R100 edited on disk\0from\0\
+2 R. N... 100644 100644 100644 aa bb R100 lines swapped\0from\0\
+2 R. N... 100644 100755 100755 aa aa R100 made executable\0from\0\
+2 C. N... 100644 100644 100644 aa aa C100 copied\0from\0\
+1 .M N... 100644 100644 100644 aa aa 2\0? 2 R. N... 1 1 1 a a R100 x\0? w x y z\0\
+2 R. N... 100644 100644 100644 cc cc R100 last\0from\0";
+        assert_eq!(moved(status), ["a b", "last"]);
+        let raw = b":100644 100644 aa aa R100\0from\0to\0\
+:100644 100644 aa 00 R100\0from\0on disk only\0\
+:100644 100755 aa aa R100\0from\0made executable\0\
+:100644 100644 aa aa M\0:100644 100644 bb bb R100\0\
+:100644 100644 bb bb R090\0from\0last\0";
+        assert_eq!(moved(raw), ["last", "to"]);
+        assert_eq!(moved(b""), [""; 0]);
+    }
+
+    #[test]
+    fn what_a_file_was_is_told_unless_it_was_not_there() {
+        let was = |out: &[u8]| {
+            let of = |(path, was): (Vec<u8>, Was)| (lossy(&path), lossy(&was.path), was.blob);
+            let mut was: Vec<_> = parse_was(out).into_iter().map(of).collect();
+            was.sort();
+            was
+        };
+        let file = |path: &str, from: &str, blob: Option<&str>| {
+            (path.to_owned(), from.to_owned(), blob.map(str::to_owned))
+        };
+        let status = b"1 .M N... 100644 100644 100644 aa aa a b\0\
+1 D. N... 100755 000000 000000 bb 00 gone\0\
+1 A. N... 000000 100644 100644 00 cc new\0\
+1 .T N... 120000 120000 100644 dd dd link\0\
+2 RM N... 100644 100644 100644 ee ff R090 to\0from\0\
+2 C. N... 100644 100644 100644 ee ee C100 copy\0from\0\
+u UU N... 100644 100644 100644 100644 a1 a2 a3 both\0? free\0\
+1 .M\x002 R.\0cut\0? 1 .M N... 100644 100644 100644 aa aa y\0";
+        let want = [
+            file("a b", "a b", Some("aa")),
+            file("gone", "gone", Some("bb")),
+            file("link", "link", None),
+            file("to", "from", Some("ee")),
+        ];
+        assert_eq!(was(status), want);
+        let raw = b":100644 100644 aa 00 M\0a b\0:100755 000000 bb 00 D\0gone\0\
+:000000 100644 00 cc A\0new\0:160000 160000 dd 00 M\0module\0\
+:100644 100644 ee 00 R090\0from\0to\0:100644 M\0cut\0";
+        let want = [
+            file("a b", "a b", Some("aa")),
+            file("gone", "gone", Some("bb")),
+            file("module", "module", None),
+            file("to", "from", Some("ee")),
+        ];
+        assert_eq!(was(raw), want);
+    }
+
+    /// With git told to look for copies, a copy is a new file: it is not folded as a move, nor
+    /// by the header it took along (37.14).
+    #[test]
+    fn a_copy_is_to_be_read() {
+        let repo = tempfile::tempdir().unwrap();
+        let dir = repo.path();
+        run(dir, &["init", "-q", "-b", "main"]);
+        run(dir, &["config", "status.renames", "copies"]);
+        run(dir, &["config", "diff.renames", "copies"]);
+        let text = "// @generated\n1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+        std::fs::write(dir.join("a.rs"), text).unwrap();
+        run(dir, &["add", "-A"]);
+        run(dir, &["commit", "-q", "-m", "first"]);
+        let first = rev(dir);
+        std::fs::write(dir.join("a.rs"), format!("{text}10\n")).unwrap();
+        std::fs::write(dir.join("b.rs"), text).unwrap();
+        run(dir, &["add", "-A"]);
+        let status = git::output(dir, &STATUS, &[0]).unwrap();
+        assert!(lossy(&status).contains(" C100 b.rs"), "{status:?}");
+        for commit in [None, Some(first.as_str())] {
+            let listed = list(dir, commit, &git::FiltersOff::NONE).unwrap();
+            let class = |f: &ChangedFile| (f.path.clone(), f.class);
+            let classes: Vec<_> = listed.files.iter().map(class).collect();
+            use FileClass::{Code, Generated};
+            let want = [("a.rs".into(), Generated), ("b.rs".into(), Code)];
+            assert_eq!(classes, want);
+        }
+    }
+
+    /// Every rule of the class (37.14) on a listing git made, against `HEAD` and a commit.
+    #[test]
+    fn a_listing_tells_each_files_class() {
+        let repo = tempfile::tempdir().unwrap();
+        let dir = repo.path();
+        run(dir, &["init", "-q", "-b", "main"]);
+        let write = |name: &str, bytes: &[u8]| {
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let text = "one\ntwo\nthree\nfour\nfive\nsix\n";
+        write("moved.rs", text.as_bytes());
+        write("edited.rs", text.replace("one", "uno").as_bytes());
+        write("logo.png", b"\x89PNG\0picture");
+        write("guide.txt", b"on: push\n");
+        write("gone.lock", b"x\n");
+        write("gone.rs", b"// @generated\n");
+        write("Cargo.lock", b"a\n");
+        write("api/client.rs", b"fn a() {}\n");
+        write("api/mine.rs", b"// @generated\n");
+        write("src/schema.rs", b"// @generated by a tool\n");
+        write("src/plain.rs", b"fn a() {}\n");
+        write(
+            ".gitattributes",
+            b"api/** linguist-generated\napi/mine.rs -linguist-generated\n",
+        );
+        run(dir, &["add", "-A"]);
+        run(dir, &["commit", "-q", "-m", "first"]);
+        let first = rev(dir);
+        run(dir, &["mv", "moved.rs", "moved2.rs"]);
+        run(dir, &["mv", "edited.rs", "edited2.rs"]);
+        run(dir, &["mv", "logo.png", "logo2.png"]);
+        std::fs::create_dir_all(dir.join(".github/workflows")).unwrap();
+        run(dir, &["mv", "guide.txt", ".github/workflows/ci.yml"]);
+        std::fs::remove_file(dir.join("gone.lock")).unwrap();
+        std::fs::remove_file(dir.join("gone.rs")).unwrap();
+        write("edited2.rs", text.replace("one", "eins").as_bytes());
+        write("Cargo.lock", b"b\n");
+        write("api/client.rs", b"fn b() {}\n");
+        write("api/mine.rs", b"// @generated\n1\n");
+        write("src/schema.rs", b"// @generated by a tool\n1\n");
+        write("src/schema_test.rs", b"#[test]\n");
+        write("README.md", b"# Hive\n");
+        // Marks of this change's own fold nothing.
+        write("src/plain.rs", b"// @generated\nfn a() {}\n");
+        write(
+            "src/new.rs",
+            b"// @generated\nstruct New;\nimpl New {}\n// unlike gone.rs\n",
+        );
+        write("api/new.rs", b"fn a() {}\n");
+        let classes = |commit: Option<&str>| {
+            let listed = list(dir, commit, &git::FiltersOff::NONE).unwrap();
+            let class = |f: ChangedFile| (f.path, f.class);
+            listed.files.into_iter().map(class).collect::<Vec<_>>()
+        };
+        use FileClass::{Code, Docs, Generated, Renamed, Tests};
+        let want = [
+            (".github/workflows/ci.yml", Docs),
+            ("Cargo.lock", Generated),
+            ("README.md", Docs),
+            ("api/client.rs", Generated),
+            ("api/mine.rs", Code),
+            ("api/new.rs", Code),
+            ("edited2.rs", Code),
+            // No lockfile's name: only an ending.
+            ("gone.lock", Code),
+            // No header is left in it to say so.
+            ("gone.rs", Code),
+            ("logo2.png", Renamed),
+            ("moved2.rs", Renamed),
+            ("src/new.rs", Code),
+            ("src/plain.rs", Code),
+            ("src/schema.rs", Generated),
+            ("src/schema_test.rs", Tests),
+        ];
+        let want = want.map(|(path, class)| (path.to_owned(), class));
+        assert_eq!(classes(None), want);
+        assert_eq!(classes(Some(&first)), want);
+        // The same once it is committed, against where it came from.
+        run(dir, &["add", "-A"]);
+        run(dir, &["commit", "-q", "-m", "second"]);
+        assert_eq!(classes(None), []);
+        assert_eq!(classes(Some(&first)), want);
     }
 
     #[test]
@@ -1077,6 +1388,7 @@ garbage\0\
             error: None,
             turns: vec![],
             seen_by: vec![],
+            not_marked: None,
         }
     }
 
@@ -1138,6 +1450,7 @@ garbage\0\
         );
         let mut renamed = file("s", FileStatus::Renamed, (Some(0), Some(0)));
         renamed.old_path = Some("r".into());
+        renamed.class = FileClass::Renamed;
         let mut modified = file("a", FileStatus::Modified, (Some(2), Some(1)));
         let mut untracked = file("u", FileStatus::Untracked, (Some(1), Some(0)));
         // Only what is left to commit can be staged: not the branch's commits (27.6).
@@ -1241,7 +1554,7 @@ garbage\0\
                 path.clone(),
                 &DiffBase::Head,
                 &seen,
-                (&a, true)
+                (&a[..], true).into()
             ),
             changes(&path, DiffBase::Head, None, vec![seen_a, untracked.clone()])
         );
@@ -1266,7 +1579,7 @@ garbage\0\
                 path.clone(),
                 &DiffBase::Head,
                 &capped,
-                (&a, true)
+                (&a[..], true).into()
             ),
             Control::Error {
                 message: "Cannot mark the files as seen: capped.json would be over 2 bytes".into()
@@ -1278,7 +1591,7 @@ garbage\0\
             path.clone(),
             &DiffBase::Head,
             &seen,
-            (&a, false),
+            (&a[..], false).into(),
         );
         assert_eq!(
             answer(
@@ -1359,6 +1672,7 @@ garbage\0\
                 error: Some(why),
                 turns: vec![],
                 seen_by: vec![],
+                not_marked: None,
             }
         );
 
@@ -1384,6 +1698,7 @@ garbage\0\
                     error: Some("/nope is not a worktree of a followed project".into()),
                     turns: vec![],
                     seen_by: vec![],
+                    not_marked: None,
                 },
                 None
             )
@@ -1418,7 +1733,7 @@ garbage\0\
             path.clone(),
             &head,
             &seen,
-            (&f, true),
+            (&f[..], true).into(),
         );
         let commit = DiffBase::Commit { id: first };
         let turn = DiffBase::Turn {
@@ -1461,6 +1776,42 @@ garbage\0\
         assert!(failed, "{listed:?}");
     }
 
+    /// A turn's files are only in Hive's store: their marks are read there (37.14).
+    #[test]
+    fn a_turns_marks_are_read_from_its_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = crate::paths::canonical(tmp.path()).unwrap();
+        let root = top.join("r");
+        let snapshots = no_snapshots(&top);
+        std::fs::create_dir(&root).unwrap();
+        run(&root, &["init", "-q", "-b", "main"]);
+        commit(&root, "a");
+        let write = |name: &str, text: &str| std::fs::write(root.join(name), text).unwrap();
+        write(".gitattributes", "marked.rs linguist-generated\n");
+        write("marked.rs", "1\n");
+        write("header.rs", "// @generated\n");
+        write("plain.rs", "1\n");
+        let path = root.display().to_string();
+        snapshots.take(&root, &path, "s1", 7).unwrap();
+        // The turn marks the third itself.
+        write(".gitattributes", "*.rs linguist-generated\n");
+        write("marked.rs", "2\n");
+        write("header.rs", "// @generated\n2\n");
+        write("plain.rs", "// @generated\n2\n");
+        let since = snapshots.since(&root, &path, "s1").unwrap();
+        let listed = since_turn(&root, &since, &git::FiltersOff::NONE).unwrap();
+        let class = |f: &ChangedFile| (f.path.clone(), f.class);
+        let classes: Vec<_> = listed.files.iter().map(class).collect();
+        use FileClass::{Code, Docs, Generated};
+        let want = [
+            (".gitattributes", Docs),
+            ("header.rs", Generated),
+            ("marked.rs", Generated),
+            ("plain.rs", Code),
+        ];
+        assert_eq!(classes, want.map(|(path, class)| (path.to_owned(), class)));
+    }
+
     #[test]
     fn a_turn_base_lists_what_changed_since_the_agents_last_turn() {
         use serde_json::json;
@@ -1496,6 +1847,7 @@ garbage\0\
         let (listed, totals) = answer(&projects, &snapshots, path.clone(), &base, &titles, &seen);
         let mut renamed = file("s", FileStatus::Renamed, (Some(0), Some(0)));
         renamed.old_path = Some("r".into());
+        renamed.class = FileClass::Renamed;
         // What of each is staged (27.6), from `git status`: none of it; `gone` was untracked,
         // so nothing of it is left to commit.
         renamed.staged = Some(Staged::No);
@@ -1539,12 +1891,14 @@ garbage\0\
             error: None,
             turns,
             seen_by: vec![],
+            not_marked: None,
         };
         assert_eq!((listed, totals), (expected, None));
         // Marked seen against the turn (27.1): kept under that base, changed by a new edit.
         let a = ["a".to_owned()];
         let turned = (&snapshots, &titles);
-        let marked = mark(&projects, turned, path.clone(), &base, &seen, (&a, true));
+        let marks = (&a[..], true).into();
+        let marked = mark(&projects, turned, path.clone(), &base, &seen, marks);
         // Each file's mark, as the app reads it (`null`: none).
         let marks = |reply: &Control| {
             let reply = serde_json::to_value(reply).unwrap();
@@ -1795,7 +2149,7 @@ garbage\0\
                 "/w".into(),
                 Some(against),
                 Ok(changes),
-                (turns.clone(), vec![])
+                (turns.clone(), vec![], None)
             ),
             Control::Changes {
                 path: "/w".into(),
@@ -1808,6 +2162,7 @@ garbage\0\
                 error: None,
                 turns,
                 seen_by: vec![],
+                not_marked: None,
             }
         );
         let cut = Changes {
@@ -1820,7 +2175,7 @@ garbage\0\
             ..Against::default()
         };
         assert_eq!(
-            message("/w".into(), Some(head), Ok(cut), (vec![], vec![])),
+            message("/w".into(), Some(head), Ok(cut), (vec![], vec![], None)),
             Control::Changes {
                 path: "/w".into(),
                 base: DiffBase::Head,
@@ -1832,6 +2187,7 @@ garbage\0\
                 error: Some("too many changes: 7 files not shown".into()),
                 turns: vec![],
                 seen_by: vec![],
+                not_marked: None,
             }
         );
         assert_eq!(
@@ -1839,7 +2195,7 @@ garbage\0\
                 "/w".into(),
                 None,
                 Err(io::Error::other("nope")),
-                (vec![], vec![])
+                (vec![], vec![], None)
             ),
             Control::Changes {
                 path: "/w".into(),
@@ -1852,6 +2208,7 @@ garbage\0\
                 error: Some("nope".into()),
                 turns: vec![],
                 seen_by: vec![],
+                not_marked: None,
             }
         );
     }

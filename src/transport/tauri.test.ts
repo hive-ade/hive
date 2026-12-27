@@ -165,7 +165,7 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.setView(null, false, true, AT, "gpu");
   await tauriTransport.setView(null, false, true, AT, null);
   await tauriTransport.listChanges("/r", "head");
-  await tauriTransport.markSeen("/r", "head", ["a"], true);
+  await tauriTransport.markSeen("/r", "head", ["a"], true, "1-a");
   await tauriTransport.listComments("/r");
   await tauriTransport.addComment("/r", "a", 1, 2, "b");
   await tauriTransport.resolveComment("/r", 3, true);
@@ -183,6 +183,7 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.listSessionFiles("s");
   await tauriTransport.searchFiles("/r", "q");
   await tauriTransport.openFile("/r", "a.ts", "head");
+  await tauriTransport.openFile("/r", "a.ts", "head", true);
   await tauriTransport.openTable("/r", "a.csv");
   await tauriTransport.editTable("/r", "a.csv", "a\n", { op: "remove_row", at: 0 });
   await tauriTransport.saveFile("/r", "a.ts", "x", "v");
@@ -296,7 +297,7 @@ test("terminal and project actions call their commands", async () => {
     ["set_view", { terminal: null, focused: false, visible: true, at: AT, host: "gpu" }],
     ["set_view", { terminal: null, focused: false, visible: true, at: AT }],
     ["list_changes", { path: "/r", base: "head" }],
-    ["mark_seen", { path: "/r", base: "head", files: ["a"], seen: true }],
+    ["mark_seen", { path: "/r", base: "head", files: ["a"], seen: true, shown: "1-a" }],
     ["list_comments", { path: "/r" }],
     ["add_comment", { path: "/r", file: "a", from: 1, to: 2, body: "b" }],
     ["resolve_comment", { path: "/r", id: 3, resolved: true }],
@@ -313,7 +314,8 @@ test("terminal and project actions call their commands", async () => {
     ["who_wrote", { worktree: "/r", path: "a.ts", line: 3, side: "base", base: "branch" }],
     ["list_session_files", { id: "s" }],
     ["search_files", { worktree: "/r", query: "q" }],
-    ["open_file", { worktree: "/r", path: "a.ts", base: "head" }],
+    ["open_file", { worktree: "/r", path: "a.ts", base: "head", sinceSeen: false }],
+    ["open_file", { worktree: "/r", path: "a.ts", base: "head", sinceSeen: true }],
     ["open_table", { worktree: "/r", path: "a.csv" }],
     [
       "edit_table",
