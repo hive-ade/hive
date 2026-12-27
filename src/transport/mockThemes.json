@@ -53,7 +53,7 @@
           "white": "#a9afbc",
           "yellow": "#dec184"
         },
-        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "font_size": 13.0,
         "line_height": 1.2
       },
@@ -94,7 +94,7 @@
         "--field-h": "28px",
         "--focus": "#74ade8",
         "--focus-w": "2px",
-        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "--font-mono": "\"IBM Plex Mono\", monospace",
         "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
         "--fs-body": "13px",
@@ -256,7 +256,7 @@
           "white": "#a9afbc",
           "yellow": "#dec184"
         },
-        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "font_size": 13.0,
         "line_height": 1.2
       },
@@ -297,7 +297,7 @@
         "--field-h": "28px",
         "--focus": "#e5c07b",
         "--focus-w": "2px",
-        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "--font-mono": "\"IBM Plex Mono\", monospace",
         "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
         "--fs-body": "13px",
@@ -477,7 +477,7 @@
           "white": "#bbbbbb",
           "yellow": "#d2b67c"
         },
-        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "font_size": 13.0,
         "line_height": 1.2
       },
@@ -518,7 +518,7 @@
         "--field-h": "28px",
         "--focus": "#a626a4",
         "--focus-w": "2px",
-        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "--font-mono": "\"IBM Plex Mono\", monospace",
         "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
         "--fs-body": "13px",
@@ -677,7 +677,7 @@
           "white": "#bcbec0",
           "yellow": "#e3c566"
         },
-        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "font_size": 13.0,
         "line_height": 1.2
       },
@@ -718,7 +718,7 @@
         "--field-h": "28px",
         "--focus": "#eff0f1",
         "--focus-w": "2px",
-        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "--font-mono": "\"IBM Plex Mono\", monospace",
         "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
         "--fs-body": "13px",
@@ -877,7 +877,7 @@
           "white": "#545557",
           "yellow": "#826500"
         },
-        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "font_size": 13.0,
         "line_height": 1.2
       },
@@ -918,7 +918,7 @@
         "--field-h": "28px",
         "--focus": "#19191b",
         "--focus-w": "2px",
-        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "--font-mono": "\"IBM Plex Mono\", monospace",
         "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
         "--fs-body": "13px",
@@ -1079,7 +1079,7 @@
           "white": "#a9afbc",
           "yellow": "#dec184"
         },
-        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "font_size": 13.0,
         "line_height": 1.2
       },
@@ -1120,7 +1120,7 @@
         "--field-h": "28px",
         "--focus": "#74ade8",
         "--focus-w": "2px",
-        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "--font-mono": "\"IBM Plex Mono\", monospace",
         "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
         "--fs-body": "13px",
@@ -1281,7 +1281,7 @@
           "white": "#bbbbbb",
           "yellow": "#d2b67c"
         },
-        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "font_size": 13.0,
         "line_height": 1.2
       },
@@ -1322,7 +1322,7 @@
         "--field-h": "28px",
         "--focus": "#3d5bcc",
         "--focus-w": "2px",
-        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "--font-mono": "\"IBM Plex Mono\", monospace",
         "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
         "--fs-body": "13px",
@@ -1485,7 +1485,7 @@
         "white": "#a9afbc",
         "yellow": "#dec184"
       },
-      "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+      "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
       "font_size": 13.0,
       "line_height": 1.2
     },
@@ -1526,7 +1526,7 @@
       "--field-h": "28px",
       "--focus": "#c678dd",
       "--focus-w": "2px",
-      "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+      "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
       "--font-mono": "\"IBM Plex Mono\", monospace",
       "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
       "--fs-body": "13px",
@@ -1709,7 +1709,7 @@
           "white": "#bbbbbb",
           "yellow": "#d2b67c"
         },
-        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "font_size": 13.0,
         "line_height": 1.2
       },
@@ -1750,7 +1750,7 @@
         "--field-h": "28px",
         "--focus": "#3d5bcc",
         "--focus-w": "2px",
-        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "--font-mono": "\"IBM Plex Mono\", monospace",
         "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
         "--fs-body": "13px",
@@ -1912,7 +1912,7 @@
           "white": "#a9afbc",
           "yellow": "#dec184"
         },
-        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "font_size": 13.0,
         "line_height": 1.2
       },
@@ -1953,7 +1953,7 @@
         "--field-h": "28px",
         "--focus": "#e5c07b",
         "--focus-w": "2px",
-        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "--font-mono": "\"IBM Plex Mono\", monospace",
         "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
         "--fs-body": "13px",
@@ -2133,7 +2133,7 @@
           "white": "#bbbbbb",
           "yellow": "#d2b67c"
         },
-        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "font_size": 13.0,
         "line_height": 1.2
       },
@@ -2174,7 +2174,7 @@
         "--field-h": "28px",
         "--focus": "#a626a4",
         "--focus-w": "2px",
-        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "--font-mono": "\"IBM Plex Mono\", monospace",
         "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
         "--fs-body": "13px",
@@ -2333,7 +2333,7 @@
           "white": "#bcbec0",
           "yellow": "#e3c566"
         },
-        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "font_size": 13.0,
         "line_height": 1.2
       },
@@ -2374,7 +2374,7 @@
         "--field-h": "28px",
         "--focus": "#eff0f1",
         "--focus-w": "2px",
-        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "--font-mono": "\"IBM Plex Mono\", monospace",
         "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
         "--fs-body": "13px",
@@ -2533,7 +2533,7 @@
           "white": "#545557",
           "yellow": "#826500"
         },
-        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "font_size": 13.0,
         "line_height": 1.2
       },
@@ -2574,7 +2574,7 @@
         "--field-h": "28px",
         "--focus": "#19191b",
         "--focus-w": "2px",
-        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "--font-mono": "\"IBM Plex Mono\", monospace",
         "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
         "--fs-body": "13px",
@@ -2735,7 +2735,7 @@
           "white": "#a9afbc",
           "yellow": "#dec184"
         },
-        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "font_size": 13.0,
         "line_height": 1.2
       },
@@ -2776,7 +2776,7 @@
         "--field-h": "28px",
         "--focus": "#74ade8",
         "--focus-w": "2px",
-        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "--font-mono": "\"IBM Plex Mono\", monospace",
         "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
         "--fs-body": "13px",
@@ -2937,7 +2937,7 @@
           "white": "#bbbbbb",
           "yellow": "#d2b67c"
         },
-        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "font_size": 13.0,
         "line_height": 1.2
       },
@@ -2978,7 +2978,7 @@
         "--field-h": "28px",
         "--focus": "#3d5bcc",
         "--focus-w": "2px",
-        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "--font-mono": "\"IBM Plex Mono\", monospace",
         "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
         "--fs-body": "13px",

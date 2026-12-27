@@ -479,7 +479,7 @@
           "white": "#a9afbc",
           "yellow": "#dec184"
         },
-        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "font_family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "font_size": 13.0,
         "line_height": 1.2
       },
@@ -520,7 +520,7 @@
         "--field-h": "28px",
         "--focus": "#e8a87c",
         "--focus-w": "2px",
-        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
+        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
         "--font-mono": "\"IBM Plex Mono\", monospace",
         "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
         "--fs-body": "13px",

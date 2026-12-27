@@ -62,7 +62,8 @@ function font(s: ThemeState) {
   const { font_family, font_size } = s.settings.terminal;
   const theme = shownTheme(s)?.terminal;
   return {
-    family: font_family ?? theme?.font_family ?? '"Hive Mono", "Symbols Nerd Font", monospace',
+    family:
+      font_family ?? theme?.font_family ?? '"Hive Mono", "Symbols Nerd Font", "Twemoji", monospace',
     size: font_size ?? theme?.font_size ?? 13,
   };
 }
@@ -158,10 +159,19 @@ export function ligatureRanges(text: string): [number, number][] {
  * terminals already rendered by then measure and draw again. A terminal never waits for
  * them: keys typed into a new one are not lost.
  */
-const BUNDLED_FACES = ['1em "Hive Mono"', 'bold 1em "Hive Mono"', '1em "Symbols Nerd Font"'];
+const BUNDLED_FACES = [
+  '1em "Hive Mono"',
+  'bold 1em "Hive Mono"',
+  '1em "Symbols Nerd Font"',
+  '1em "Twemoji"',
+];
+/** A face loads only for a text in its `unicode-range`: a letter's, and Twemoji's (36.8). */
+const IN_RANGE = "a🦀";
 async function loadBundledFonts(): Promise<void> {
   if (!("fonts" in document)) return;
-  await Promise.all(BUNDLED_FACES.map((face) => document.fonts.load(face).catch(() => [])));
+  await Promise.all(
+    BUNDLED_FACES.map((face) => document.fonts.load(face, IN_RANGE).catch(() => [])),
+  );
   for (const { term } of entries.values()) {
     if (!term.element) continue;
     // A new font family is what makes xterm measure again and drop its glyph cache.

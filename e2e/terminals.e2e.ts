@@ -17,11 +17,16 @@ function screen(page: Page, id: number): Promise<string> {
 const fonts = (page: Page) =>
   page.evaluate(() =>
     [...document.fonts]
-      .filter((face) => /Hive Mono|Symbols Nerd Font/.test(face.family))
+      .filter((face) => /Hive Mono|Symbols Nerd Font|Twemoji/.test(face.family))
       .map((face) => `${face.family.replaceAll('"', "")} ${face.weight} ${face.status}`)
       .sort(),
   );
-const LOADED = ["Hive Mono 400 loaded", "Hive Mono 700 loaded", "Symbols Nerd Font 100 900 loaded"];
+const LOADED = [
+  "Hive Mono 400 loaded",
+  "Hive Mono 700 loaded",
+  "Symbols Nerd Font 100 900 loaded",
+  "Twemoji 100 900 loaded",
+];
 
 test("terminals: tabs, typing, switching, copy and paste, exit and close", async ({
   page,
@@ -39,7 +44,7 @@ test("terminals: tabs, typing, switching, copy and paste, exit and close", async
   await expect(tree.getByRole("button", { name: "fix-login" })).toBeVisible();
   // Nothing selected, so there is no worktree to open a terminal in.
   await expect(plus).toBeDisabled();
-  // Hive Mono (regular and bold) and the Nerd Font symbols are loaded before a terminal is made.
+  // Hive Mono (regular and bold), the Nerd Font symbols and the emoji are loaded before a terminal is made.
   await expect.poll(() => fonts(page)).toEqual(LOADED);
 
   await tree.getByRole("button", { name: "fix-login" }).click();

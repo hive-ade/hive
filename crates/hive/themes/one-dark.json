@@ -126,8 +126,8 @@
   "fonts": {
     "ui": { "family": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif" },
     "ui-mono": { "family": "\"IBM Plex Mono\", monospace" },
-    "code": { "family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace", "size": 12, "line-height": 18 },
-    "terminal": { "family": "\"Hive Mono\", \"Symbols Nerd Font\", monospace", "size": 13 }
+    "code": { "family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace", "size": 12, "line-height": 18 },
+    "terminal": { "family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace", "size": 13 }
   },
   "text": {
     "title": 15,
