@@ -902,6 +902,11 @@ fn a_large_file_both_changed_is_told_apart_and_the_others_are_compared() {
     // Names git's attributes must be told of in quotes, or as no pattern.
     let odd = ["lock ", "st*r", "q\"[x]\\", "!d/#\u{e9}\t"];
     let text = |by: &str, line: usize| edited(line, &format!("{by}{}", "x".repeat(40)));
+    odd.iter().for_each(|file| w.write("repo", file, TEXT));
+    w.commit("repo");
+    for name in ["one", "two"] {
+        run(&w.at(name), &["reset", "-q", "--hard", "main"]);
+    }
     for file in odd {
         w.write("one", file, &text("one", 1));
         w.write("two", file, &text("two", 1));
@@ -940,6 +945,256 @@ fn a_large_file_both_changed_is_told_apart_and_the_others_are_compared() {
     let merged = "!d/#\u{e9}\t lock  q\"[x]\\ st*r";
     let merged = [format!("one: two[{merged}]"), format!("two: one[{merged}]")];
     assert_eq!(w.found(), merged);
+}
+
+#[test]
+fn a_large_file_that_conflicts_whatever_is_in_it_is_told_as_a_conflict() {
+    let mut w = World::new(&["one", "two"]);
+    w.radar.limits.file = 15;
+    // Deleted by one and edited by the other, then added by both: nothing like the other.
+    let new = |by: &str| format!("{by}\n").repeat(20);
+    std::fs::remove_file(w.at("one/a")).unwrap();
+    w.write("two", "a", &edited(1, "two"));
+    for name in ["one", "two"] {
+        w.write(name, "new", &new(name));
+    }
+    assert_eq!(w.found(), ["one: two[a! new]", "two: one[a new]"]);
+    // By the main branch the same.
+    w.write("repo", "a", &edited(1, "main"));
+    w.write("repo", "new", &new("main"));
+    w.changed("repo");
+    let found = [
+        "one: main[a! new] two[a! new]",
+        "two: main[new] one[a new] main{a}",
+    ];
+    assert_eq!(w.found(), found);
+}
+
+#[test]
+fn a_worktree_whose_index_is_no_file_is_not_compared() {
+    let w = World::new(&["one", "two"]);
+    w.write("one", "a", &edited(1, "one"));
+    w.write("two", "a", &edited(1, "two"));
+    let index = w.at("repo/.git/worktrees/one/index");
+    std::fs::remove_file(&index).unwrap();
+    std::fs::create_dir(&index).unwrap();
+    assert_eq!(w.found(), ["one: ?2 failed", "two: ?1 failed"]);
+}
+
+#[test]
+fn whose_a_conflict_is_waits_for_the_main_branchs_answer() {
+    let mut w = World::new(&["one"]);
+    w.write("one", "a", &edited(1, "one"));
+    w.write("one", "b", &edited(1, "one"));
+    w.write("repo", "a", &edited(1, "main"));
+    w.commit("repo");
+    w.add("two");
+    w.write("two", "c", "two\n");
+    w.write("one", "c", "one\n");
+    let all = ["one: main[a] two[c]", "two: one[c]"];
+    assert_eq!(w.found(), all);
+    // Of the main branch and the worktree `name`.
+    let set_of = |name: &str, merge: Option<Merge>| {
+        let key = pair(MAIN, &w.path(name));
+        w.kept(|kept| {
+            let mut answer = kept.answers.remove(&key);
+            if let (Some(answer), Some(merge)) = (&mut answer, merge) {
+                answer.merge = merge;
+                kept.answers.insert(key.clone(), answer.clone());
+            }
+            told(&w.radar.report(kept, &w.project))
+        })
+    };
+    let set = |merge| set_of("one", merge);
+    let not = Merge::Not(NotCompared::Failed);
+    assert_eq!(set(Some(not.clone())), ["one: two[c] ?1 failed", all[1]]);
+    // It conflicts with it nowhere: what it brought two is told of the two.
+    let clean = ["one: two[a c]", "two: one[a c]"];
+    assert_eq!(set(Some(Merge::Clean)), clean);
+    assert_eq!(set(None), ["one: two[c] ?1 waiting", all[1]]);
+    // Nothing else between the two: not blamed, nor told as clean.
+    std::fs::remove_file(w.at("two/c")).unwrap();
+    w.write("two", "b", &edited(8, "two"));
+    w.changed("two");
+    assert_eq!(w.found(), ["one: main[a]"]);
+    // The other, whose part in it is none, is not asked about.
+    let found = ["one: main[a]", "two: ?1 failed"];
+    assert_eq!(set_of("two", Some(not.clone())), found);
+    assert_eq!(set_of("two", Some(Merge::Clean)), found[..1]);
+    assert_eq!(set(Some(not)), ["one: ?2 failed", "two: ?1 failed"]);
+    assert_eq!(set(None), ["one: ?2 waiting", "two: ?1 waiting"]);
+}
+
+/// A small tree: files by path, their contents in lines.
+type Tree = BTreeMap<String, Vec<u64>>;
+
+/// A few random changes to `tree`; `random(n)` is under `n`.
+fn change(tree: &mut Tree, random: &mut impl FnMut(u64) -> u64) {
+    const FOLDERS: [&str; 5] = ["", "d/", "e/", "d/x/", "g/"];
+    for _ in 0..=random(3) {
+        let path = format!(
+            "{}{}",
+            FOLDERS[random(5) as usize],
+            ["a", "b", "c"][random(3) as usize]
+        );
+        let files: Vec<String> = tree.keys().cloned().collect();
+        let Some(file) = files.get(random(files.len().max(1) as u64) as usize) else {
+            tree.insert(path, (0..12).map(|_| random(u64::MAX)).collect());
+            continue;
+        };
+        match random(8) {
+            0..=2 => {
+                let lines = tree.get_mut(file).unwrap();
+                let line = random(lines.len() as u64) as usize;
+                lines[line] = random(u64::MAX);
+            }
+            3 => {
+                tree.insert(path, (0..12).map(|_| random(u64::MAX)).collect());
+            }
+            4 => {
+                tree.remove(file);
+            }
+            5 | 6 => {
+                let lines = tree.remove(file).unwrap();
+                tree.insert(path, lines);
+            }
+            _ => {
+                let [from, to] = [1 + random(4), random(5)].map(|i| FOLDERS[i as usize]);
+                let moved: Vec<_> = files
+                    .iter()
+                    .filter_map(|f| Some((f, f.strip_prefix(from)?)))
+                    .collect();
+                for (file, rest) in moved {
+                    let lines = tree.remove(file).unwrap();
+                    tree.insert(format!("{to}{rest}"), lines);
+                }
+            }
+        }
+    }
+}
+
+/// Over random trees, what git itself says of the three merges: `late`, which left the main branch
+/// after `early`, has no part in a conflict of the two on a file it never touched, whose versions
+/// are those of `early`'s conflict with the main branch alone; and it has one in every other.
+#[test]
+fn whose_a_conflict_is_agrees_with_git() {
+    let cases = 40;
+    let w = World::new(&["one"]);
+    assert_eq!(w.run(), []);
+    let mut seed: u64 = 37;
+    let mut random = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) % n
+    };
+    // Four commits each: where `early` left, the main branch then `late` on it, and `early`.
+    let mut import = String::new();
+    let mut commit = |name: String, from: Option<String>, tree: &Tree| {
+        import += &format!("commit refs/heads/{name}\ncommitter a <a@a> 1 +0000\ndata 0\n");
+        if let Some(from) = from {
+            import += &format!("from refs/heads/{from}\n");
+        }
+        import += "deleteall\n";
+        for (path, lines) in tree {
+            let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+            import += &format!("M 100644 inline {path}\ndata {}\n{text}\n", text.len());
+        }
+    };
+    let mut trees = Vec::new();
+    for case in 0..cases {
+        let mut base = Tree::new();
+        (0..3).for_each(|_| change(&mut base, &mut random));
+        let (mut early, mut main) = (base.clone(), base.clone());
+        change(&mut early, &mut random);
+        change(&mut main, &mut random);
+        let mut late = main.clone();
+        change(&mut late, &mut random);
+        commit(format!("b{case}"), None, &base);
+        commit(format!("m{case}"), Some(format!("b{case}")), &main);
+        commit(format!("e{case}"), Some(format!("b{case}")), &early);
+        commit(format!("l{case}"), Some(format!("m{case}")), &late);
+        trees.push([early, late]);
+    }
+    let repo = w.at("repo");
+    let import = git::output_with(&repo, &["fast-import", "--quiet"], import.as_bytes());
+    import.unwrap();
+    let store = w.kept(|kept| kept.store.clone().unwrap());
+    let store = Store { dir: store };
+    new_merged_objects(&store).unwrap();
+    let runner = Run {
+        store: &store,
+        limits: &LIMITS,
+        until: Instant::now() + Duration::from_secs(600),
+        stopped: &AtomicBool::new(false),
+    };
+    let (mut brought, mut own, mut clean) = (0, 0, 0);
+    for (case, trees) in trees.iter().enumerate() {
+        let [main, early, late] = ["m", "e", "l"].map(|name| {
+            let name = format!("refs/heads/{name}{case}");
+            let id = git::output(&repo, &["rev-parse", &name], &[0]).unwrap();
+            let id = String::from_utf8(id).unwrap().trim().to_owned();
+            Tip {
+                head: id.clone(),
+                commit: id,
+                dirty: Vec::new(),
+                marks: None,
+            }
+        });
+        let bases = &mut HashMap::new();
+        let [of_early, of_late] = [&early, &late].map(|side| {
+            let since = runner.since(bases, &main, side, &mut None);
+            since.unwrap().unwrap()
+        });
+        // The one listed first is either.
+        let turned = case % 2 == 1;
+        let git = |other: &Tip| {
+            let [one, other] = if turned {
+                [other, &early]
+            } else {
+                [&early, other]
+            };
+            runner
+                .merge(&one.commit, &other.commit, &Vec::new())
+                .unwrap()
+        };
+        let with_main = git(&main);
+        // What is not merged with the main branch does not conflict with it.
+        assert!(of_early.main != Ok(None) || with_main.is_none(), "{case}");
+        let of_main = |file: &Conflict| {
+            let same = with_main.iter().flatten().any(|other| other == file);
+            same && of_late.diff.change(&file.path).is_none()
+        };
+        let Some(files) = git(&late) else {
+            clean += 1;
+            continue;
+        };
+        let suspected = of_early.suspects(&of_late) && of_late.suspects(&of_early);
+        assert!(suspected || files.iter().all(of_main), "{case}: {files:?}");
+        let (one, other) = ((&early, &of_early), (&late, &of_late));
+        let (one, other) = if turned { (other, one) } else { (one, other) };
+        let pair = runner.pair(bases, (one.0, Some(one.1)), other).unwrap();
+        let Merge::Found(found, large) = &pair else {
+            panic!("{case}: {pair:?}");
+        };
+        assert_eq!((found.all, large.all), (files.len(), 0), "{case}");
+        let side = usize::from(turned);
+        assert!(found.alone[1 - side].is_empty(), "{case}");
+        for file in &files {
+            let alone = found.alone[side].contains(&hashed(&file.path));
+            assert_eq!(alone, of_main(file), "{case}: {file:?}");
+            *if alone { &mut brought } else { &mut own } += 1;
+        }
+        // Each is told whether it has the file.
+        for name in &found.names {
+            let path = String::from_utf8(name.path.clone()).unwrap();
+            let [early, late] = trees.each_ref().map(|tree| !tree.contains_key(&path));
+            let lacks = if turned { [late, early] } else { [early, late] };
+            assert_eq!(name.lacks, lacks, "{case}: {path}");
+        }
+    }
+    let enough = cases / 10;
+    assert!(brought > enough && own > enough && clean > enough);
 }
 
 /// The sizes of the files of the worktree `name`, its `.git` left out.
@@ -1112,8 +1367,8 @@ fn what_the_main_branch_brought_is_told_of_it_whatever_else_was_added_or_deleted
     ["repo", "one", "two"]
         .iter()
         .for_each(|name| w.changed(name));
-    // Those one added itself are in doubt.
-    assert_eq!(w.found(), ["one: main[a+4] two[c+3]", "two: one[c+3]"]);
+    // Those one added too: two has the main branch's.
+    assert_eq!(w.found(), ["one: main[a+4] two[c]", "two: one[c]"]);
 }
 
 #[test]
@@ -1669,6 +1924,19 @@ fn a_conflict_of_two_that_share_commits_is_theirs_and_the_main_branchs() {
         "three: one[c]",
     ];
     assert_eq!(w.found(), found);
+}
+
+#[test]
+fn what_the_main_branch_brought_one_of_two_that_share_commits_is_told_of_both() {
+    let w = World::new(&["one", "two"]);
+    w.write("one", "b", &edited(1, "shared"));
+    w.commit("one");
+    run(&w.at("two"), &["reset", "-q", "--hard", "one"]);
+    w.write("one", "a", &edited(1, "one"));
+    w.write("repo", "a", &edited(1, "main"));
+    w.commit("repo");
+    run(&w.at("two"), &["merge", "-q", "--no-edit", "main"]);
+    assert_eq!(w.found(), ["one: main[a] two[a]", "two: one[a]"]);
 }
 
 #[test]

@@ -32,9 +32,10 @@ pub(super) struct Change {
 /// What is too large of a merge that may be tried ([`Diff::weighed`]).
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Weighed<'a> {
-    /// The files both changed with a version over the limit, and the names they may have been
-    /// renamed to: git is told not to merge their contents.
-    pub(super) large: Vec<&'a [u8]>,
+    /// The files whose contents both changed, with a version over the limit, and the names they
+    /// may have been renamed to: git is told not to merge them, so it says that they conflict.
+    /// With each, whether it conflicts whatever its contents: both added it.
+    pub(super) large: Vec<(&'a [u8], bool)>,
     /// One side added a file over the limit: in a folder the other renamed, git would merge it
     /// under a name nobody can tell beforehand.
     pub(super) large_added: bool,
@@ -131,12 +132,20 @@ impl Diff {
         folders.map(|(folder, _)| folder).collect()
     }
 
-    /// The files `self` changed that `main`, what the main branch changed since `self` left it,
-    /// deleted or renamed ([`hashed`], sorted).
-    pub(super) fn gone(&self, main: &Self) -> Vec<u64> {
-        let gone = main.changes.iter().filter(|c| c.now.is_none());
-        let gone = gone.filter(|c| self.change(&c.path).is_some());
-        sorted(gone.map(|c| hashed(&c.path)).collect())
+    /// Whether `main`, what the main branch changed since `self` left it, deleted or renamed a file
+    /// `self` changed, or one of the two may have renamed a folder the other added a file in: a
+    /// side that left later has that under a name this one does not.
+    pub(super) fn strayed(&self, main: &Self) -> bool {
+        main.gone().any(|c| self.change(&c.path).is_some()) || self.moved(main)
+    }
+
+    /// Whether the side has the file `path`, by what it and `other` changed since one commit; one
+    /// neither did is there only by a merge.
+    pub(super) fn has(&self, path: &[u8], other: &Self) -> bool {
+        match self.change(path) {
+            Some(change) => change.now.is_some(),
+            None => other.change(path).is_some_and(|c| c.was.is_some()),
+        }
     }
 
     /// The bytes git would read to merge `self` and `other`, both from one commit: the files both
@@ -170,17 +179,21 @@ impl Diff {
         if self.weight(other) > all {
             return None;
         }
-        let over = |ours: &&Change| {
-            let theirs = other.change(&ours.path);
-            let versions = |theirs: &Change| ours.was.max(ours.now).max(theirs.now);
-            theirs.is_some_and(|theirs| versions(theirs) > Some(most))
-        };
-        let both = self.changes.iter().filter(over).map(|c| &c.path[..]);
+        // One that a side deleted is not merged, whatever its size.
+        let both = self.changes.iter().filter(|ours| {
+            let versions = other.change(&ours.path).and_then(|theirs| {
+                let now = ours.now?.max(theirs.now?);
+                Some(now.max(ours.was.unwrap_or(0)))
+            });
+            versions > Some(most)
+        });
+        let both = both.map(|c| (&c.path[..], c.was.is_none()));
         let names = self.renamed(other, most).into_iter();
         let names = names.chain(other.renamed(self, most));
-        let mut large: Vec<_> = both.chain(names).collect();
+        let mut large: Vec<_> = both.chain(names.map(|name| (name, false))).collect();
+        // Both may have renamed one file to a name both added.
         large.sort_unstable();
-        large.dedup();
+        large.dedup_by_key(|(name, _)| *name);
         let mut added = self.added().chain(other.added());
         Some(Weighed {
             large_added: added.any(|c| c.now > Some(most)),
@@ -192,13 +205,18 @@ impl Diff {
         self.changes.iter().filter(|c| c.was.is_none())
     }
 
+    fn gone(&self) -> impl Iterator<Item = &Change> {
+        self.changes.iter().filter(|c| c.now.is_none())
+    }
+
     /// The files `self` added that may be another name of one both changed and it deleted,
     /// when a version of either is over `most`. Git takes a file for a renamed one when half of
     /// the larger is the same: it is at least half as large, and at most twice.
     fn renamed<'a>(&'a self, other: &Self, most: u64) -> Vec<&'a [u8]> {
-        let gone = self.changes.iter().filter(|c| c.now.is_none());
         // The size of the file it deleted, and the other's.
-        let gone = gone.filter_map(|c| Some((c.was?, other.change(&c.path)?.now.unwrap_or(0))));
+        let gone = self
+            .gone()
+            .filter_map(|c| Some((c.was?, other.change(&c.path)?.now.unwrap_or(0))));
         let gone: Vec<(u64, u64)> = gone.collect();
         let over = |&&(was, theirs): &&(u64, u64)| was.max(theirs) > most;
         // Few, as what a merge reads has a bound.
@@ -224,8 +242,8 @@ impl Since {
     /// What it costs to keep, in bytes ([`super::Limits::names`]).
     pub(super) fn held(&self) -> usize {
         let large = self.main.as_ref().ok().and_then(Option::as_ref);
-        let hashes = (self.own.len() + self.gone.len()) * HASH;
-        self.diff.held() + hashes + large.map_or(0, |large| super::held(large))
+        let names = large.into_iter().flatten().map(|(name, _)| name);
+        self.diff.held() + self.own.len() * HASH + super::held(names)
     }
 
     /// Whether merging the side with `other` may conflict, but for what the main branch brought
@@ -235,22 +253,6 @@ impl Since {
         meet(&self.own, &other.own)
             || self.diff.may_conflict(&other.diff)
             || (apart && (self.strayed || other.strayed))
-    }
-
-    /// Whether the side only edited `file` where it is, and the main branch has it there still.
-    fn edited(&self, file: &[u8]) -> bool {
-        let in_place = |c: &Change| c.was.is_some() && c.now.is_some();
-        self.diff.change(file).is_some_and(in_place)
-            && self.gone.binary_search(&hashed(file)).is_err()
-    }
-
-    /// Whether, in a merge of the two, a conflict on `file` can only be between what this side did
-    /// to it and what the main branch brought the other. Decided file by file: only this one
-    /// changed it, where it is, and nothing the other changed has another name now. In doubt,
-    /// false. The two left the main branch at different commits and share none of their own
-    /// ([`Since::apart`]).
-    pub(super) fn alone(&self, other: &Self, file: &[u8]) -> bool {
-        self.edited(file) && other.diff.change(file).is_none() && other.gone.is_empty()
     }
 
     /// Whether the main branch may have brought one of them what the other has not.

@@ -46,11 +46,10 @@ fn a_diffs_paths_and_folders_are_told_apart() {
     // added file.
     assert_eq!(diff.held(), 4 + 2 * NAME + 4 * HASH);
     let side = Since {
-        gone: vec![1],
-        main: Ok(Some(vec![b"abc".to_vec()])),
+        main: Ok(Some(vec![(b"abc".to_vec(), true)])),
         ..since("1", &["d/x", "+a"], &[1, 2])
     };
-    assert_eq!(side.held(), diff.held() + 3 * HASH + 3 + NAME);
+    assert_eq!(side.held(), diff.held() + 2 * HASH + 3 + NAME);
 }
 
 #[test]
@@ -82,7 +81,6 @@ fn since(base: &str, files: &[&str], own: &[u64]) -> Since {
         base: base.into(),
         diff: Arc::new(diff(files)),
         own: own.to_vec(),
-        gone: Vec::new(),
         strayed: false,
         main: Ok(None),
     }
@@ -90,13 +88,14 @@ fn since(base: &str, files: &[&str], own: &[u64]) -> Since {
 
 #[test]
 fn a_side_is_suspected_of_what_the_main_branch_may_hide() {
-    let gone = |side: &[&str], main: &[&str]| diff(side).gone(&diff(main));
-    let main = ["old", "gone", "-x", "-y", "+z"];
-    assert_eq!(
-        gone(&["old", "-gone", "x", "y"], &main),
-        sorted(vec![hashed(b"x"), hashed(b"y")])
-    );
-    assert!(gone(&["old", "-gone"], &main).is_empty());
+    let lost = |side: &[&str], main: &[&str]| diff(side).strayed(&diff(main));
+    let main = ["old", "gone", "-d/x", "+e/x"];
+    assert!(lost(&["a", "d/x"], &main) && lost(&["-d/x"], &main));
+    assert!(lost(&["+d/new"], &main));
+    // One added in a folder this side may have renamed.
+    assert!(lost(&["-g/x", "+h/x"], &["+g/new"]));
+    assert!(!lost(&["old", "-gone", "d/y", "e/x", "+f/x"], &main[..3]));
+    assert!(!lost(&["old", "d/y", "e/x"], &main));
     let (a, b) = (since("1", &["a"], &[1]), since("2", &["b"], &[2]));
     assert!(!a.suspects(&b) && a.apart(&b));
     assert!(a.suspects(&since("2", &["a"], &[])));
@@ -113,29 +112,12 @@ fn a_side_is_suspected_of_what_the_main_branch_may_hide() {
 }
 
 #[test]
-fn whose_conflict_a_file_is_is_decided_file_by_file() {
-    // It added a file and the other has one deleted and one added elsewhere: that says nothing
-    // of the file it edited.
-    let edits = since("1", &["a", "+src/new", "-was", "+is"], &[]);
-    let other = since("2", &["b", "-docs/old", "+lib/new"], &[]);
-    assert!(edits.alone(&other, b"a") && !other.alone(&edits, b"a"));
-    assert!(other.alone(&edits, b"b"));
-    // Added, deleted or renamed by it, or not its own.
-    for file in ["src/new", "was", "is", "c"] {
-        assert!(!edits.alone(&other, file.as_bytes()), "{file}");
-    }
-    // The other did something to it too.
-    for theirs in ["a", "-a", "+a"] {
-        assert!(!edits.alone(&since("2", &[theirs], &[]), b"a"), "{theirs}");
-    }
-    // The main branch has it no more, or something the other changed.
-    let gone = |files: &[&str], file: &str| Since {
-        gone: vec![hashed(file.as_bytes())],
-        ..since("1", files, &[])
-    };
-    assert!(!gone(&["a", "b"], "a").alone(&other, b"a"));
-    assert!(gone(&["a", "c"], "c").alone(&other, b"a"));
-    assert!(!edits.alone(&gone(&["c"], "c"), b"a"));
+fn a_side_has_a_file_unless_it_deleted_it_or_never_had_one_of_that_name() {
+    let side = diff(&["a", "-gone", "+lib/new"]);
+    let other = diff(&["gone", "b", "-c", "+new"]);
+    let has = |file: &str| side.has(file.as_bytes(), &other);
+    assert_eq!(["a", "lib/new", "b", "c"].map(has), [true; 4]);
+    assert_eq!(["gone", "new", "none"].map(has), [false; 3]);
 }
 
 #[test]
@@ -163,10 +145,10 @@ fn a_file_too_large_to_merge_is_named_with_every_name_it_may_have() {
         let (one, other) = (diff(one), diff(other));
         let of = |one: &Diff, other: &Diff| {
             let weighed = one.weighed(other, 100, 9999).unwrap();
+            let sure = |sure: &bool| if *sure { "!" } else { "" };
             let names = weighed.large.iter();
-            let mut names: Vec<_> = names.map(|n| String::from_utf8_lossy(n).into()).collect();
-            names.sort();
-            (weighed.large_added, names)
+            let names = names.map(|(n, s)| String::from_utf8_lossy(n).into_owned() + sure(s));
+            (weighed.large_added, names.collect::<Vec<String>>())
         };
         let found = of(&one, &other);
         assert_eq!(of(&other, &one), found);
@@ -176,21 +158,20 @@ fn a_file_too_large_to_merge_is_named_with_every_name_it_may_have() {
     let none = (false, names(&[]));
     assert_eq!(weighed(&["a=100", "b=101"], &["a=100", "c=101"]), none);
     assert_eq!(weighed(&["a=100"], &["a=101"]), (false, names(&["a"])));
-    // Large before both made it small: its deletion is told by its size then.
-    assert_eq!(weighed(&["-a=101"], &["a=101>9"]), (false, names(&["a"])));
+    assert_eq!(weighed(&["a=101>1"], &["a=101>9"]), (false, names(&["a"])));
+    // Not merged when one deleted it, and in conflict all the same when both added it.
+    assert_eq!(weighed(&["-a=101"], &["a=101>999"]), none);
+    assert_eq!(weighed(&["+a=9"], &["+a=101"]), (true, names(&["a!"])));
     // Renamed: the new name is at least half as large, at most twice.
     let renamed = ["-a=120", "+half=60", "+less=59", "+more=242", "+twice=240"];
-    let found = ["a", "half", "twice"];
+    let found = ["half", "twice"];
     assert_eq!(weighed(&renamed, &["a=120>9"]), (true, names(&found)));
     // Whatever the other has there, and once.
     let both = ["a=120>9", "+half=1", "+twice=1"];
     assert_eq!(weighed(&renamed, &both), (true, names(&found)));
     // The one it was renamed from is large only on the other side, or only under its new name.
     let renamed = ["-a=90", "+new=80"];
-    assert_eq!(
-        weighed(&renamed, &["a=90>101"]),
-        (false, names(&["a", "new"]))
-    );
+    assert_eq!(weighed(&renamed, &["a=90>101"]), (false, names(&["new"])));
     assert_eq!(weighed(&renamed, &["a=90>100"]), none);
     let larger = weighed(&["-a=90", "+new=101", "+other=100"], &["a=90>1"]);
     assert_eq!(larger, (true, names(&["new"])));
@@ -244,36 +225,47 @@ fn a_rule_names_one_file_whatever_is_in_its_name() {
 
 #[test]
 fn the_files_told_are_the_pairs_own_first_and_all_are_counted() {
-    let of = |file: &[u8]| match file[0] {
-        b'x' => Some(0),
-        b'y' => Some(1),
-        _ => None,
+    // `x…` is of the first one alone, `y…` of the second; `b` and `x1` are not in the second.
+    let of = |names: &[&str], most| {
+        let file = |name: &&str| {
+            let alone = [("x", 0), ("y", 1)];
+            let alone = alone.iter().find(|(start, _)| name.starts_with(start));
+            let lacks = [false, *name == "b" || *name == "x1"];
+            let path = name.as_bytes().to_vec();
+            (Name { path, lacks }, alone.map(|(_, side)| *side))
+        };
+        Files::of(names.iter().map(file).collect(), most)
     };
-    let names: Vec<&[u8]> = vec![b"x2", b"b", b"y", b"a", b"x1"];
-    let files = Files::of(names.clone(), of, 4);
-    assert_eq!(files.names, [&b"a"[..], b"b", b"x1", b"x2"]);
+    let names = |files: &Files| -> Vec<String> {
+        let names = files.names.iter();
+        let names = names.map(|name| String::from_utf8_lossy(&name.path).into());
+        names.collect()
+    };
+    let files = of(&["x2", "b", "y", "a", "x1"], 4);
+    assert_eq!(names(&files), ["a", "b", "x1", "x2"]);
     let x = sorted(vec![hashed(b"x1"), hashed(b"x2")]);
-    assert_eq!((files.all, &files.by), (5, &[x, vec![hashed(b"y")]]));
+    assert_eq!((files.all, &files.alone), (5, &[x, vec![hashed(b"y")]]));
     assert_eq!(files.held(), 6 + 4 * NAME + 3 * HASH);
-    let found = Merge::Found(files.clone(), Files::of(vec![b"abc"], of, 1));
+    let found = Merge::Found(files.clone(), of(&["abc"], 1));
     assert_eq!(found.held(), files.held() + 3 + NAME);
-    let told = |hidden: &[&str], files: &Files| {
+    let told = |hidden: &[&str], files: &Files, side| {
         let hidden = hidden.iter().map(|name| hashed(name.as_bytes())).collect();
-        let told = files.told(&hidden, |name| name == b"b" || name == b"x1");
+        let told = files.told(&hidden, side);
         told.map(|told| (told.files.join(" "), told.more, told.absent.join(" ")))
     };
     let expected = |files: &str, more, absent: &str| Some((files.into(), more, absent.into()));
-    assert_eq!(told(&[], &files), expected("a b x1 x2", 1, "b x1"));
+    assert_eq!(told(&[], &files, 1), expected("a b x1 x2", 1, "b x1"));
+    assert_eq!(told(&[], &files, 0), expected("a b x1 x2", 1, ""));
     // One hidden is not counted, whether it was named or not.
-    assert_eq!(told(&["x1"], &files), expected("a b x2", 1, "b"));
-    assert_eq!(told(&["x1", "y"], &files), expected("a b x2", 0, "b"));
-    let hidden = Files::of(vec![b"x1", b"y"], of, 1);
-    assert_eq!(told(&["y"], &hidden), expected("x1", 0, "x1"));
-    assert_eq!(told(&["x1", "y"], &hidden), None);
+    assert_eq!(told(&["x1"], &files, 1), expected("a b x2", 1, "b"));
+    assert_eq!(told(&["x1", "y"], &files, 1), expected("a b x2", 0, "b"));
+    let hidden = of(&["x1", "y"], 1);
+    assert_eq!(told(&["y"], &hidden, 1), expected("x1", 0, "x1"));
+    assert_eq!(told(&["x1", "y"], &hidden, 1), None);
     // In their order, wherever they were kept.
-    let files = Files::of(vec![b"x", b"z"], of, 9);
-    assert_eq!(files.names, [b"z", b"x"]);
-    assert_eq!(told(&[], &files), expected("x z", 0, ""));
+    let files = of(&["x", "z"], 9);
+    assert_eq!(names(&files), ["z", "x"]);
+    assert_eq!(told(&[], &files, 1), expected("x z", 0, ""));
 }
 
 #[test]
@@ -323,13 +315,22 @@ fn a_merges_exit_and_output_are_read_as_git_documents_them() {
     let id = "0123456789012345678901234567890123456789";
     let of = |code, rest: &str| merged(Some(code), format!("{id}\0{rest}").as_bytes());
     assert_eq!(of(0, ""), Some(None));
-    let files = vec![b"b c".to_vec(), b"a\n".to_vec()];
-    assert_eq!(of(1, "b c\0a\n\0"), Some(Some(files)));
+    let file = |path: &str, versions: &[&str]| Conflict {
+        path: path.into(),
+        versions: versions.iter().map(|v| hashed(v.as_bytes())).collect(),
+    };
+    let files = vec![
+        file("a\n", &["100755 11 2"]),
+        file("b\tc", &["100644 12 1", "100644 34 3"]),
+    ];
+    let said = "100644 12 1\tb\tc\x00100644 34 3\tb\tc\x00100755 11 2\ta\n\0";
+    assert_eq!(of(1, said), Some(Some(files)));
     assert_eq!(of(1, ""), Some(Some(Vec::new())));
-    // Git printed no tree.
+    // Git printed no tree, or something else.
     for (code, out) in [(1, ""), (1, "a\0"), (0, "")] {
         assert_eq!(merged(Some(code), out.as_bytes()), None);
     }
+    assert_eq!(of(1, "a\0"), None);
 }
 
 #[test]
@@ -346,6 +347,9 @@ fn gits_version_is_read_and_a_run_is_followed_by_a_rest() {
     // Less and less when only pairs are left, run after run.
     let rests = [0, 1, 5, 6, 7, 8, 9, u32::MAX].map(|idle| rest(secs(1), idle).as_secs());
     assert_eq!(rests, [9, 9, 9, 18, 36, 72, 72, 72]);
+    // After the run, however long it was.
+    let start = Instant::now();
+    assert_eq!(rested(start, secs(20), 6), start + secs(20 + 360));
 }
 
 #[test]

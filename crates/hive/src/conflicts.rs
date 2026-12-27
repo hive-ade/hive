@@ -124,6 +124,11 @@ fn rest(took: Duration, idle: u32) -> Duration {
     REST.max(took.saturating_mul(REST_TIMES << doubled))
 }
 
+/// The end of that rest, for a run that began at `start`.
+fn rested(start: Instant, took: Duration, idle: u32) -> Instant {
+    start + took + rest(took, idle)
+}
+
 /// The radar: what changed since the last run, and what each repository's last run read.
 pub struct Radar {
     /// Hive's `radar` folder, with a store per project.
@@ -261,14 +266,15 @@ struct Since {
     diff: Arc<Diff>,
     /// Its own commits, not the main branch's ([`hashed`], sorted).
     own: Vec<u64>,
-    /// The files it changed that the main branch deleted or renamed since then ([`hashed`],
-    /// sorted): a side that left later has them under a name this one does not.
-    gone: Vec<u64>,
-    /// There are some, or the main branch may have renamed a folder it added a file in.
+    /// What the main branch changed since then may have another name now ([`Diff::strayed`]).
     strayed: bool,
     /// What [`Run::weighed`] says of merging it with the main branch.
-    main: Result<Option<Vec<Vec<u8>>>, NotCompared>,
+    main: Result<Option<Large>, NotCompared>,
 }
+
+/// The files of a merge that are too large for it, and whether each conflicts all the same
+/// ([`diff::Weighed::large`]).
+type Large = Vec<(Vec<u8>, bool)>;
 
 /// The commits two histories share last.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -311,52 +317,57 @@ impl Merge {
 /// The files a merge named.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Files {
-    /// The first ones, those of [`Files::by`] last.
-    names: Vec<Vec<u8>>,
+    /// The first ones, those of [`Files::alone`] last.
+    names: Vec<Name>,
     all: usize,
-    /// Those only the first, or only the second, of the pair edited ([`hashed`], sorted): they are
-    /// told of the main branch when that one conflicts with it there. Of the main branch's pairs,
-    /// every file, in the first.
-    by: [Vec<u64>; 2],
+    /// Those only the first, or only the second, of the pair has a part in ([`hashed`], sorted):
+    /// the main branch brought the other its part, and they are told of that one when it conflicts
+    /// there too. Of the main branch's pairs, every file, in the second.
+    alone: [Vec<u64>; 2],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Name {
+    path: Vec<u8>,
+    /// Which of the pair has no file of that name.
+    lacks: [bool; 2],
 }
 
 impl Files {
-    /// `files`, at most `most` of them by name; `by`: which of the pair alone edited one.
-    fn of(files: Vec<&[u8]>, by: impl Fn(&[u8]) -> Option<usize>, most: usize) -> Self {
+    /// `files`, each with which of the pair is alone in it, at most `most` of them by name.
+    fn of(mut files: Vec<(Name, Option<usize>)>, most: usize) -> Self {
         let all = files.len();
-        let of = files.into_iter().map(|file| (by(file), file));
-        let mut of: Vec<_> = of.map(|(by, file)| (by.is_some(), file, by)).collect();
-        of.sort_unstable();
-        let only = |side: usize| {
-            let only = of.iter().filter(|(_, _, by)| *by == Some(side));
-            sorted(only.map(|(_, file, _)| hashed(file)).collect())
-        };
-        let by = [only(0), only(1)];
-        let names = of.iter().take(most).map(|(_, file, _)| file.to_vec());
+        let alone = [0, 1].map(|side| {
+            let alone = files.iter().filter(|(_, alone)| *alone == Some(side));
+            sorted(alone.map(|(name, _)| hashed(&name.path)).collect())
+        });
+        files
+            .sort_unstable_by(|(one, a), (other, b)| (a.is_some(), one).cmp(&(b.is_some(), other)));
+        files.truncate(most);
         Self {
-            names: names.collect(),
+            names: files.into_iter().map(|(name, _)| name).collect(),
             all,
-            by,
+            alone,
         }
     }
 
     fn held(&self) -> usize {
-        held(&self.names) + (self.by[0].len() + self.by[1].len()) * HASH
+        let alone = self.alone[0].len() + self.alone[1].len();
+        held(self.names.iter().map(|name| &name.path)) + alone * HASH
     }
 
-    /// What to tell of them but for those of `hidden`; nothing for none. `lacks`: whether the
-    /// worktree told of does not have a file.
-    fn told(&self, hidden: &HashSet<u64>, lacks: impl Fn(&[u8]) -> bool) -> Option<Named> {
-        let mut shown: Vec<&[u8]> = self.names.iter().map(|name| &name[..]).collect();
-        shown.retain(|name| !hidden.contains(&hashed(name)));
+    /// What to tell of them, but for those of `hidden`, to the pair's `side`; nothing for none.
+    fn told(&self, hidden: &HashSet<u64>, side: usize) -> Option<Named> {
+        let mut shown: Vec<&Name> = self.names.iter().collect();
+        shown.retain(|name| !hidden.contains(&hashed(&name.path)));
         shown.sort_unstable();
-        let hidden = self.by.iter().flatten().filter(|by| hidden.contains(by));
+        let hidden = self.alone.iter().flatten().filter(|by| hidden.contains(by));
         let left = self.all.saturating_sub(hidden.count());
-        let text = |name: &&[u8]| String::from_utf8_lossy(name).into_owned();
+        let text = |name: &&Name| String::from_utf8_lossy(&name.path).into_owned();
         (left > 0).then(|| Named {
             files: shown.iter().map(text).collect(),
             more: left.saturating_sub(shown.len()) as u64,
-            absent: shown.iter().filter(|name| lacks(name)).map(text).collect(),
+            absent: shown.iter().filter(|n| n.lacks[side]).map(text).collect(),
         })
     }
 }
@@ -401,8 +412,8 @@ impl<'a> Main<'a> {
 }
 
 /// The bytes `names` cost to keep ([`Limits::names`]).
-fn held(names: &[Vec<u8>]) -> usize {
-    names.iter().map(|name| name.len() + NAME).sum()
+fn held<'a>(names: impl IntoIterator<Item = &'a Vec<u8>>) -> usize {
+    names.into_iter().map(|name| name.len() + NAME).sum()
 }
 
 impl Side {
@@ -678,9 +689,9 @@ impl Radar {
             let merged = self.compare(kept, project, &mut Room { used, most }, now);
             let took = start.elapsed();
             if merged {
-                kept.pairs_rest = Some(now + took + rest(took, kept.idle));
+                kept.pairs_rest = Some(rested(now, took, kept.idle));
             }
-            kept.rests = Some(now + took + rest(took, 0));
+            kept.rests = Some(rested(now, took, 0));
             other.insert(&project.id);
         }
         for project in followed {
@@ -970,39 +981,45 @@ impl Kept {
             Merge::Not(why) => return Told::Not(*why),
             Merge::Clean => return Told::Nothing,
         };
-        // Those the main branch brought one of the two are told of the main branch.
-        let brought = |(only, key): (usize, &str)| {
-            let only = [&sure.by[only], &large.by[only]].into_iter().flatten();
-            let only = only.filter(|file| self.on_main(key, **file));
-            only.copied().collect::<Vec<u64>>()
-        };
-        let hidden = [(0, &key.0[..]), (1, &key.1)];
-        let hidden: HashSet<u64> = hidden.into_iter().flat_map(brought).collect();
-        let lacks = |file: &[u8]| {
-            let file = Path::new(path).join(git::os_string(file));
-            std::fs::symlink_metadata(file).is_err()
-        };
-        let named = |files: &Files| files.told(&hidden, lacks);
+        // Those the main branch brought one of the two are told of the main branch. Until that
+        // one's own pair is answered, nobody can tell which they are.
+        let mut hidden = HashSet::new();
+        let mut unknown = None;
+        let sides = [&key.0, &key.1].into_iter().enumerate();
+        for (side, key) in sides.filter(|_| other != MAIN) {
+            let files = [&sure.alone[side], &large.alone[side]];
+            let files: Vec<u64> = files.into_iter().flatten().copied().collect();
+            let answer = self.answers.get(&pair(MAIN, key));
+            match answer.map(|answer| &answer.merge) {
+                Some(Merge::Clean) => {}
+                Some(Merge::Found(sure, large)) => {
+                    let main = [&sure.alone[1], &large.alone[1]];
+                    let on = |file: &u64| main.iter().any(|on| on.binary_search(file).is_ok());
+                    hidden.extend(files.into_iter().filter(on));
+                }
+                _ if files.is_empty() => {}
+                Some(Merge::Not(why)) => {
+                    hidden.extend(files);
+                    unknown = Some(*why);
+                }
+                None => {
+                    hidden.extend(files);
+                    unknown = Some(NotCompared::Waiting);
+                }
+            }
+        }
+        let side = usize::from(key.0 != path);
         // It names no file at all.
         let other_kind = sure.all + large.all == 0;
-        match (named(sure), named(large)) {
+        match (sure.told(&hidden, side), large.told(&hidden, side)) {
             _ if other_kind => Told::Found(Some(Named::default()), None, old),
-            (None, None) if old => Told::Not(NotCompared::Waiting),
-            (None, None) => Told::Nothing,
+            (None, None) => match unknown {
+                Some(why) => Told::Not(why),
+                None if old => Told::Not(NotCompared::Waiting),
+                None => Told::Nothing,
+            },
             (sure, large) => Told::Found(sure, large, old),
         }
-    }
-
-    /// Whether the side at `path` conflicts with the main branch on `file` ([`hashed`]), or may.
-    fn on_main(&self, path: &str, file: u64) -> bool {
-        let answer = self.answers.get(&pair(MAIN, path));
-        answer.is_some_and(|answer| match &answer.merge {
-            Merge::Found(sure, large) => {
-                let on = |files: &Files| files.by[0].binary_search(&file).is_ok();
-                on(sure) || on(large)
-            }
-            _ => false,
-        })
     }
 }
 
@@ -1192,7 +1209,7 @@ impl Pass<'_> {
             // Its files are only counted then.
             if let (false, Merge::Found(sure, large)) = (fits, &mut answer.merge) {
                 for files in [sure, large] {
-                    (files.names, files.by) = Default::default();
+                    (files.names, files.alone) = Default::default();
                 }
             }
             self.kept.answers.insert(key, answer);
