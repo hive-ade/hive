@@ -767,6 +767,7 @@ fn samples() -> Vec<Control> {
                 removed: 2,
                 staged: true,
                 whole: false,
+                coarse: false,
             }],
             note: Some(s("why")),
             failed: Some(m()),

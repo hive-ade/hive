@@ -586,7 +586,8 @@
         "added": 1,
         "removed": 2,
         "staged": true,
-        "whole": false
+        "whole": false,
+        "coarse": false
       }
     ],
     "note": "why",

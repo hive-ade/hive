@@ -123,6 +123,16 @@ fn a_change_is_discarded_only_when_its_lines_ends_are_known() {
     assert_eq!(undone(b"A\nb\n", b"a\nb\n").unwrap(), b"a\nb\n");
     // Both ends in the file.
     assert_eq!(undone(b"A\r\nb\n", b"a\nb\n"), None);
+    // The index's `\r\n` with none on disk: git may or may not store them so.
+    assert_eq!(undone(b"A\nb\n", b"a\r\nb\n"), None);
+    let line = |raw: &[u8]| super::undone(raw, raw, b"a\r\nb\n", &span);
+    assert_eq!(line(b"A\nb\n"), None);
+    assert_eq!(line(b"A\nb\r\n").unwrap(), b"a\r\nb\r\n");
+    // Not in the lines that come back.
+    assert_eq!(
+        super::undone(b"A\nb\n", b"A\nb\n", b"a\nb\r\n", &span).unwrap(),
+        b"a\nb\n"
+    );
     // Git would not store the index's `\r\n` again.
     assert_eq!(undone(b"A\r\nb\r\n", b"a\r\nb\n"), None);
 }
@@ -217,7 +227,8 @@ impl Fixture {
         self.git(&["ls-files", "--stage"])
     }
 
-    /// The hunks of `path`, each `<line> +<added> -<removed>`, `s` when staged, `w` when whole.
+    /// The hunks of `path`, each `<line> +<added> -<removed>`, `s` when staged, `w` when whole,
+    /// `c` when coarse.
     fn hunks(&self, path: &str) -> Vec<String> {
         let read = read(&self.dir, path).unwrap();
         let shown = read.hunks.into_iter().enumerate().map(|(at, (hunk, _))| {
@@ -225,6 +236,7 @@ impl Fixture {
             let mut shown = format!("{} +{} -{}", hunk.line, hunk.added, hunk.removed);
             shown.push_str(if hunk.staged { " s" } else { "" });
             shown.push_str(if hunk.whole { " w" } else { "" });
+            shown.push_str(if hunk.coarse { " c" } else { "" });
             shown
         });
         shown.collect()
@@ -489,6 +501,68 @@ fn what_cannot_be_staged_exactly_is_refused() {
     // At the limit, it is read.
     repo.write("large.txt", &"a".repeat(TEXT_LIMIT as usize));
     assert_eq!(repo.hunks("large.txt"), ["1 +1 -1"]);
+    // And in the index.
+    repo.git(&["add", "large.txt"]);
+    repo.write("large.txt", "b");
+    assert_eq!(repo.hunks("large.txt"), ["1 +1 -1 s", "1 +1 -1"]);
+}
+
+#[test]
+fn past_the_edits_looked_for_the_changes_are_one_that_is_staged_not_discarded() {
+    // Every other line is another: two edits each.
+    let text = |other: &str, n: usize| -> String {
+        let line = |i: usize| match i % 2 {
+            0 => format!("{i}\n"),
+            _ => format!("{other}{i}\n"),
+        };
+        (0..n * 2).map(line).collect()
+    };
+    let most = anchor::MAX_EDITS / 2;
+    let repo = Fixture::new(&[("a.txt", &text("a", most + 1)), ("b.txt", &text("a", most))]);
+    repo.write("a.txt", &text("b", most + 1));
+    repo.write("b.txt", &text("b", most));
+    assert_eq!(repo.hunks("b.txt").len(), most);
+    assert_eq!(repo.note("b.txt"), "");
+    assert_eq!(repo.hunks("a.txt"), ["2 +1001 -1001 c"]);
+    assert_eq!(repo.note("a.txt"), COARSE);
+    assert!(COARSE.contains(&anchor::MAX_EDITS.to_string()));
+    let ask = repo.ask("a.txt", HunkAction::Discard, 0);
+    assert_eq!(without(&repo.dir, "a.txt", &ask), Err(COARSE.to_owned()));
+    repo.apply("a.txt", HunkAction::Stage, 0).unwrap();
+    // Staged, nothing is said of it.
+    assert_eq!(repo.hunks("a.txt"), ["2 +1001 -1001 s c"]);
+    assert_eq!(repo.note("a.txt"), "");
+    // At the edge: as many lines as edits looked for.
+    let span = |old: usize, new: usize| Span {
+        old: 1..old + 1,
+        new: 1..new + 1,
+    };
+    assert!(!coarse(&span(400, 600)));
+    assert!(coarse(&span(400, 601)));
+}
+
+#[test]
+fn a_name_is_quoted_as_git_does() {
+    assert_eq!(quoted("a b~/\"q\\"), "a b~/\\\"q\\\\");
+    assert_eq!(quoted("é\u{1f}\u{7f}"), "\\303\\251\\037\\177");
+}
+
+#[test]
+fn a_replaced_object_is_taken_as_it_is() {
+    let repo = Fixture::new(&[("a.txt", "a\nb\n")]);
+    repo.write("a.txt", "one\nb\n");
+    let id = |text: &str| {
+        repo.write("text", text);
+        let id = repo.git(&["hash-object", "-w", "text"]);
+        id.trim().to_owned()
+    };
+    let (other, new, old) = (id("other\n"), id("one\nb\n"), id("a\nb\n"));
+    for replaced in [&new, &old] {
+        repo.git(&["replace", replaced, &other]);
+    }
+    assert_eq!(repo.hunks("a.txt"), ["1 +1 -1"]);
+    repo.apply("a.txt", HunkAction::Stage, 0).unwrap();
+    assert!(repo.index().contains(&new), "{}", repo.index());
 }
 
 #[test]
@@ -560,7 +634,7 @@ fn reading_runs_none_of_the_repositorys_programs_and_staging_none_for_the_file()
     repo.write("b.txt", "B\n");
     assert_eq!(repo.note("b.txt"), FILTER);
     // The driver comes between the check and the read: still not run.
-    let raced = Repo::new(&repo.dir, "b.txt").unwrap().work().unwrap();
+    let raced = Repo::of(&repo.dir, "b.txt").unwrap().work().unwrap();
     assert!(raced.oid.is_some());
     assert_eq!(repo.hunks("a.txt"), ["1 +1 -1"]);
     assert!(!ran.exists());
@@ -606,7 +680,7 @@ fn a_hunk_of_another_file_index_or_head_is_refused() {
 #[test]
 fn the_index_is_only_replaced_when_it_holds_what_was_read() {
     let repo = Fixture::new(&[("a.txt", "a\n")]);
-    let at = Repo::new(&repo.dir, "a.txt").unwrap();
+    let at = Repo::of(&repo.dir, "a.txt").unwrap();
     let was = at.entry().unwrap().unwrap().oid;
     let before = repo.index();
     let other = at.hash(&["-w", "--stdin"], b"other\n").unwrap();

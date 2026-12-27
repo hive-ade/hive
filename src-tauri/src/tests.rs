@@ -3381,6 +3381,8 @@ fn commands_reach_the_managed_hive() {
             list_workflows,
             run_workflow,
             stage_files,
+            list_hunks,
+            apply_hunk,
             commit,
             get_push_target,
             push,
@@ -3559,6 +3561,9 @@ fn commands_reach_the_managed_hive() {
     let list_workflows = json!({"project": "/r", "worktree": "/r/w"});
     let run_workflow = json!({"project": "/r", "workflow": "ci.yml", "branch": "b", "inputs": [{"name": "n", "value": "v"}]});
     let stage_files = json!({"worktree": "/r/w", "paths": ["a"], "staged": true});
+    let list_hunks = json!({"worktree": "/r/w", "path": "a"});
+    let ask = json!({"action": "stage", "id": 1, "version": "v", "index": "i"});
+    let apply_hunk = json!({"worktree": "/r/w", "path": "a", "ask": ask});
     let commit = json!({"worktree": "/r/w", "message": "m"});
     let worktree = json!({"worktree": "/r/w"});
     let at = json!({"remote": "origin", "merge": "refs/heads/b"});
@@ -3671,6 +3676,8 @@ fn commands_reach_the_managed_hive() {
         ("list_workflows", &list_workflows),
         ("run_workflow", &run_workflow),
         ("stage_files", &stage_files),
+        ("list_hunks", &list_hunks),
+        ("apply_hunk", &apply_hunk),
         ("commit", &commit),
         ("get_push_target", &worktree),
         ("push", &push),
@@ -3860,6 +3867,8 @@ fn commands_reach_the_managed_hive() {
         ("list_workflows", list_workflows),
         ("run_workflow", run_workflow),
         ("stage_files", stage_files),
+        ("list_hunks", list_hunks),
+        ("apply_hunk", apply_hunk),
         ("commit", commit),
         ("get_push_target", worktree.clone()),
         ("push", push),

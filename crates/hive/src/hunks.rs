@@ -43,6 +43,8 @@ const LISTING: Stdout = Stdout::Max(16 << 20);
 /// The file, the index or `HEAD` is not the one the hunks were made from.
 pub const MOVED: &str = "The file or the index changed since this was shown. Look at the change \
                          again, then choose.";
+/// Git's option to take each object as it is, whatever `refs/replace` says of it.
+const EXACT: &str = "--no-replace-objects";
 const CONFLICT: &str = "This file has conflicts: solve them, then stage the whole file.";
 const SKIPPED: &str = "Git is told to skip this file's changes: they cannot be staged one by one.";
 const KIND: &str = "Only a regular file can be staged by change. Stage the whole file instead.";
@@ -57,8 +59,11 @@ const BINARY: &str = "This file is not text, so it cannot be staged by change. S
                       file instead.";
 const RETURNS: &str = "This file has carriage returns inside its lines, so it cannot be staged by \
                        change. Stage the whole file instead.";
-const ENDINGS: &str = "This file's lines do not all end the same way, so Hive cannot tell how the \
-                       old ones ended: the change cannot be discarded on its own.";
+const ENDINGS: &str = "The lines of this file and the ones it had do not all end the same way, so \
+                       Hive cannot tell how the old ones ended: the change cannot be discarded on \
+                       its own.";
+const COARSE: &str = "Over 1000 lines changed, too many to tell the changes apart: they are staged \
+                      as one, and not discarded.";
 const WHOLE: &str = "Only a change inside a file can be discarded, not a new or a deleted file.";
 const MODE: &str = "The file's mode changed: only staging the whole file takes that.";
 
@@ -104,6 +109,11 @@ pub fn spans(old: &[u8], new: &[u8]) -> Vec<Span> {
         at = (o + 1, n + 1);
     }
     spans
+}
+
+/// Whether `span` is one that [`spans`] gave up in: any other is within the edits it looks for.
+fn coarse(span: &Span) -> bool {
+    span.old.len() + span.new.len() > anchor::MAX_EDITS
 }
 
 /// `text` with its lines `at` replaced by the lines `with` of `other`.
@@ -236,13 +246,16 @@ fn apply(dir: &Path, path: &str, ask: &HunkAsk) -> Result<(), String> {
         true => replaced(&now.index, &span.new, &now.head, &span.old),
         false => replaced(&now.index, &span.old, &now.disk, &span.new),
     };
-    put(&Repo::new(dir, path)?, &now.oid, &text)
+    put(&Repo::of(dir, path)?, &now.oid, &text)
 }
 
 /// The bytes of `path` of the worktree at `dir` without the hunk `ask`.
 fn without(dir: &Path, path: &str, ask: &HunkAsk) -> Result<Vec<u8>, String> {
     let (now, span) = asked(dir, path, ask)?;
     let span = span.ok_or(WHOLE)?;
+    if coarse(&span) {
+        return Err(COARSE.to_owned());
+    }
     undone(&now.raw, &now.disk, &now.index, &span).ok_or_else(|| ENDINGS.to_owned())
 }
 
@@ -251,7 +264,11 @@ fn without(dir: &Path, path: &str, ask: &HunkAsk) -> Result<Vec<u8>, String> {
 /// and these as they are in the index.
 fn undone(raw: &[u8], clean: &[u8], index: &[u8], span: &Span) -> Option<Vec<u8>> {
     if raw == clean {
-        return Some(replaced(raw, &span.new, index, &span.old));
+        // Git takes the file's `\r\n` as they are, when it has some; else nothing tells whether
+        // it would take the index's.
+        let has = |text: &[&[u8]]| text.iter().any(|line| line.ends_with(b"\r\n"));
+        let known = has(&lines(raw)) || !has(&lines(index)[span.old.clone()]);
+        return known.then(|| replaced(raw, &span.new, index, &span.old));
     }
     let ended = |line: &&[u8]| line.ends_with(b"\r\n") || !line.ends_with(b"\n");
     if !lines(raw).iter().all(ended) {
@@ -294,7 +311,7 @@ struct Read {
 
 /// Reads the hunks of `path` of the worktree at `dir`, or why it has none to give.
 fn read(dir: &Path, path: &str) -> Result<Read, String> {
-    let repo = Repo::new(dir, path)?;
+    let repo = Repo::of(dir, path)?;
     let disk = on_disk(dir, path)?;
     let version = disk.as_deref().map(file::version);
     let entry = repo.entry()?;
@@ -331,6 +348,10 @@ fn read(dir: &Path, path: &str) -> Result<Read, String> {
     let modes = |a: &At, b: &At| a.mode != b.mode;
     let mode = work.mode
         || matches!((&staged, &entry), (Some(Some(head)), Some(index)) if modes(head, index));
+    let hunks = hunks(head.as_deref(), index.as_deref(), clean.as_deref());
+    let one = hunks.iter().any(|(hunk, _)| hunk.coarse && !hunk.staged);
+    let notes = [mode.then_some(MODE), one.then_some(COARSE)];
+    let notes: Vec<&str> = notes.into_iter().flatten().collect();
     let stamp = [
         entry.as_ref().map(|at| format!("{} {}", at.mode, at.oid)),
         staged.map(|at| at.map_or(String::new(), |at| at.oid)),
@@ -339,8 +360,8 @@ fn read(dir: &Path, path: &str) -> Result<Read, String> {
     Ok(Read {
         version,
         stamp: stamp.map(|part| part.unwrap_or("-".to_owned())).join(":"),
-        hunks: hunks(head.as_deref(), index.as_deref(), clean.as_deref()),
-        note: mode.then(|| MODE.to_owned()),
+        hunks,
+        note: (!notes.is_empty()).then(|| notes.join(" ")),
         oid: entry.map(|at| at.oid).unwrap_or_default(),
         index: index.unwrap_or_default(),
         head: head.unwrap_or_default(),
@@ -378,6 +399,7 @@ fn hunks(
             removed: removed as u32,
             staged,
             whole: span.is_none(),
+            coarse: span.as_ref().is_some_and(coarse),
         };
         (hunk, span)
     });
@@ -448,7 +470,7 @@ struct Work {
 }
 
 /// Git on one file of a worktree, as a read Hive makes on its own: nothing fetched, nothing
-/// written. The path is taken byte for byte, as git listed it, and never as a pattern.
+/// written, and each object read as it is, not as `git replace` would have it. The path is taken byte for byte, as git listed it, and never as a pattern.
 struct Repo<'a> {
     dir: &'a Path,
     path: &'a str,
@@ -456,7 +478,7 @@ struct Repo<'a> {
 
 impl<'a> Repo<'a> {
     /// `path` checked as `open_file` checks it, and never in `.git`.
-    fn new(dir: &'a Path, path: &'a str) -> Result<Self, String> {
+    fn of(dir: &'a Path, path: &'a str) -> Result<Self, String> {
         let rel = file::relative(path).map_err(text)?;
         if file::in_git(rel) {
             return Err(file::InGit.to_string());
@@ -471,7 +493,12 @@ impl<'a> Repo<'a> {
         input: &[u8],
         keep: Stdout,
     ) -> Result<Vec<u8>, String> {
-        let exact = ["-c", "core.precomposeUnicode=false", "--literal-pathspecs"];
+        let exact = [
+            EXACT,
+            "-c",
+            "core.precomposeUnicode=false",
+            "--literal-pathspecs",
+        ];
         let args = [&exact[..], args].concat();
         git::read_off(self.dir, off, &args, input, &[0], keep).map_err(text)
     }
@@ -653,7 +680,7 @@ fn put(repo: &Repo, old: &str, text: &[u8]) -> Result<(), String> {
     let patch = format!(
         "diff --git \"a/{name}\" \"b/{name}\"\nindex {old}..{new}\nBinary files a and b differ\n"
     );
-    let args = ["apply", "--cached", "-"].map(OsStr::new);
+    let args = [EXACT, "apply", "--cached", "-"].map(OsStr::new);
     let done = commit::run(
         repo.dir,
         ("apply", &args),

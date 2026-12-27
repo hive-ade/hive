@@ -9,7 +9,7 @@
 //!   unknown one is dropped.
 //! - **Lists:** at most [`PROJECTS`] projects, [`SESSIONS`] sessions, [`COMMITS`] commits,
 //!   [`COMMENTS`] review comments, [`DIAGNOSTICS`] diagnostics of a file, [`SILENCES`] silenced
-//!   spaces, [`MOVED`] lines in all of a diff's moved blocks, and [`LIST`] items in any other list of a message.
+//!   spaces, [`HUNKS`] hunks of a file, [`MOVED`] lines in all of a diff's moved blocks, and [`LIST`] items in any other list of a message.
 //! - **Terminal output:** at most [`UNACKED`] bytes of one terminal's output the UI has not
 //!   acknowledged (9.19), the service stopping at 512 KiB and a read, and [`LINK_UNACKED`] of
 //!   all of a link's terminals.
@@ -80,6 +80,9 @@ pub(crate) const DIAGNOSTICS: usize = hive_protocol::CODE_DIAGNOSTICS;
 /// The most lines the blocks of a remote's `moved` add up to (37.16: its service looks at 50,000
 /// changed lines, each in one block at most), so marking them never stalls the window.
 pub(crate) const MOVED: u64 = 100_000;
+/// The most hunks a remote's `file_hunks` lists (37.15: its service tells at most 1000 staged
+/// and 1000 not), so drawing their buttons never stalls the window.
+pub(crate) const HUNKS: usize = 2000;
 /// The most items of any other list in a remote's message (its service lists at most 50,000
 /// files).
 pub(crate) const LIST: usize = 50_000;
@@ -140,6 +143,9 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     ("turns", "prompt"),
     ("turns", "paths"),
     ("restore_plan", "why"),
+    // Why a file has no hunks, and why nothing was done with one (37.15).
+    ("file_hunks", "note"),
+    ("file_hunks", "failed"),
     // A language server's progress line (30.2a; its service keeps 120 characters).
     ("code_status", "progress"),
     // The word references were asked for (30.3; its service takes 256 bytes).
@@ -459,6 +465,12 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
     if kind == "code_diagnostics" && items > DIAGNOSTICS {
         return Err(format!(
             "sent {items} diagnostics, over the {DIAGNOSTICS} the app takes"
+        ));
+    }
+    let hunks = message["hunks"].as_array().map_or(0, Vec::len);
+    if kind == "file_hunks" && hunks > HUNKS {
+        return Err(format!(
+            "sent {hunks} hunks, over the {HUNKS} the app takes"
         ));
     }
     let blocks = message["blocks"].as_array().map_or(&[][..], Vec::as_slice);

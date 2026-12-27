@@ -3316,6 +3316,9 @@ pub struct Hunk {
     pub staged: bool,
     /// The whole file: a new or a deleted one.
     pub whole: bool,
+    /// Too much changed to tell the changes apart: all from the first one to the last, with the
+    /// unchanged lines between. It is not discarded.
+    pub coarse: bool,
 }
 
 /// A changed file's part in the index (27.6): what the next commit takes of it.
@@ -7792,6 +7795,7 @@ mod tests {
                     removed: 2,
                     staged: true,
                     whole: false,
+                    coarse: false,
                 }],
                 note: None,
                 failed: Some("f".into()),

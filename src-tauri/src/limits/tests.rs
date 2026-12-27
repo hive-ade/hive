@@ -476,6 +476,23 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
 }
 
 #[test]
+fn a_files_hunks_are_capped_and_what_is_said_of_them_clipped() {
+    assert_eq!(HUNKS, 2000);
+    let long = "é".repeat(TEXT + 5);
+    let hunks = |kind: &str, n: usize| json!({"type": kind, "hunks": vec![json!({"id": 1}); n], "note": long, "failed": long});
+    let mut most = hunks("file_hunks", HUNKS);
+    assert_eq!(check(&mut most), Ok(()));
+    let clipped = format!("{}…", "é".repeat(TEXT));
+    assert_eq!([&most["note"], &most["failed"]], [&clipped, &clipped]);
+    let over = "sent 2001 hunks, over the 2000 the app takes".to_owned();
+    assert_eq!(check(&mut hunks("file_hunks", HUNKS + 1)), Err(over));
+    // Only in its own message.
+    let mut other = hunks("changes", HUNKS + 1);
+    assert_eq!(check(&mut other), Ok(()));
+    assert_eq!(other["note"], long);
+}
+
+#[test]
 fn moved_blocks_are_capped_by_their_lines_and_their_paths_clipped() {
     assert_eq!(MOVED, 100_000);
     let moved = |lines: &[u64]| {
