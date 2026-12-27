@@ -86,7 +86,8 @@ export function UpdateSlot() {
 
 /**
  * A click on the waiting slot: update now (ending the agents' turns), or don't update yet (the
- * button comes back). Opens on "Don't update yet", so Enter restarts nothing (32.18).
+ * button comes back). Opens on "Don't update yet", so Enter restarts nothing (32.18); "Close" leaves
+ * the update waiting.
  */
 export function UpdateWaitingDialog() {
   const update = useHive((s) => s.update);
@@ -111,6 +112,7 @@ export function UpdateWaitingDialog() {
         <button type="button" className="secondary" data-cancel="" onClick={cancelUpdate}>
           Don't update yet
         </button>
+        <Dialog.Cancel>Close</Dialog.Cancel>
         <Dialog.Submit>Update now</Dialog.Submit>
       </Dialog.Footer>
     </Dialog>

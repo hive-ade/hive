@@ -149,7 +149,7 @@ test("an update with unsaved edits waits for them to be saved, then counts down"
   const waitingDialog = page.getByRole("dialog", { name: "Update Hive?" });
   await expect(waitingDialog).toContainText("once 1 file is saved.");
   await expect(waitingDialog.getByRole("listitem")).toHaveText(["README.md"]);
-  await waitingDialog.getByRole("button", { name: "Cancel" }).click();
+  await waitingDialog.getByRole("button", { name: "Close" }).click();
   await expect(waitingDialog).toHaveCount(0);
 
   // Saved: the countdown starts, and the restart comes.

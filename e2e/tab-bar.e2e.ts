@@ -241,7 +241,7 @@ test("tab bar: \"+\" looks pressed while its menu is open, in the frame's step; 
   await expect(plus(page)).toHaveCSS("background-color", await step(8));
   const item = page.getByRole("menuitem").first();
   await item.hover();
-  await expect(item).toHaveCSS("background-color", await colourOf(page, "--hover"));
+  await expect(item).toHaveCSS("background-color", await colourOf(page, "--selected"));
   await page.keyboard.press("Escape");
   await expect(plus(page)).toHaveAttribute("aria-expanded", "false");
   await expect(plus(page)).toBeFocused();
