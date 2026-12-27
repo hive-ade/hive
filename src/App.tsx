@@ -8,6 +8,7 @@ import { FileMenu, FileNameDialog } from "./shell/FileMenu";
 import { LineMenu, LinePopover } from "./shell/LineAuthor";
 import { NewPullDialog } from "./shell/NewPullDialog";
 import { NewWorktreeDialog } from "./shell/NewWorktreeDialog";
+import { NoteDialog } from "./shell/NoteDialog";
 import { Palette } from "./shell/Palette";
 import { PluginInstallDialog } from "./shell/PluginInstallDialog";
 import { PushDialog } from "./shell/PushDialog";
@@ -72,6 +73,7 @@ export function App() {
         {modal === "worktree-picker" && !blocked && <WorktreePicker />}
         {modal === "remove-worktree" && !blocked && <RemoveWorktreeDialog />}
         {modal === "rename-worktree" && !blocked && <RenameWorktreeDialog />}
+        {modal === "note" && !blocked && <NoteDialog />}
         {modal === "review-worktree" && !blocked && <ReviewWorktreeDialog />}
         {modal === "bring-back" && !blocked && <BringBackDialog />}
         {modal === "discard-review" && !blocked && <DiscardReviewDialog />}

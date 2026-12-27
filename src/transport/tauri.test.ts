@@ -142,6 +142,10 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.createIssueWorktree("/r", 42, "main");
   await tauriTransport.removeWorktree("/r/w", true);
   await tauriTransport.renameWorktree("/r/w", "y");
+  await tauriTransport.getResumeCard("s", null);
+  await tauriTransport.getResumeCard("s", "gpu");
+  await tauriTransport.setNote({ kind: "worktree", path: "/r/w" }, "n", null);
+  await tauriTransport.setNote({ kind: "session", id: "s" }, "", "gpu");
   await tauriTransport.createReview("/r/w");
   await tauriTransport.planBringBack("/r/v");
   await tauriTransport.bringBack("/r/v", "b", "cd", "ab");
@@ -264,6 +268,10 @@ test("terminal and project actions call their commands", async () => {
     ["create_issue_worktree", { project: "/r", number: 42, base: "main" }],
     ["remove_worktree", { path: "/r/w", force: true }],
     ["rename_worktree", { path: "/r/w", name: "y" }],
+    ["get_resume_card", { id: "s", host: undefined }],
+    ["get_resume_card", { id: "s", host: "gpu" }],
+    ["set_note", { target: { kind: "worktree", path: "/r/w" }, text: "n", host: undefined }],
+    ["set_note", { target: { kind: "session", id: "s" }, text: "", host: "gpu" }],
     ["create_review", { path: "/r/w" }],
     ["plan_bring_back", { path: "/r/v" }],
     ["bring_back", { path: "/r/v", into: "b", base: "cd", tip: "ab" }],

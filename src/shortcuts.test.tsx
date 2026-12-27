@@ -16,7 +16,7 @@ import { App } from "./App";
 import type { AgentState, Project } from "./protocol";
 import { apply } from "./reduce";
 import { paletteCommands } from "./shell/Palette";
-import { COMMANDS, newTerminal, nextPending, shortcut } from "./shortcuts";
+import { COMMANDS, commandHolds, newTerminal, nextPending, shortcut } from "./shortcuts";
 import {
   type HiveState,
   initialState,
@@ -805,4 +805,28 @@ test("F7 and Shift+F7 go round the occurrences only while an editable file is sh
   next?.();
   previous?.();
   expect(document.querySelector(".cm-editor")).toBeNull();
+});
+
+test("the resume card's command is the owner's, over an agent's terminal; again it closes it (36.12)", async () => {
+  const command = COMMANDS.find((c) => c.id === "resume-card") as (typeof COMMANDS)[number];
+  const holds = () => commandHolds(command, useHive.getState());
+  const cards = () => Object.keys(useHive.getState().resumeCards);
+  app();
+  expect(holds()).toBe(false);
+  act(() => command.run());
+  expect(cards()).toEqual([]);
+  const { path } = shop.worktrees[1];
+  const id = await act(() => openTerminal(path));
+  // No agent in it yet.
+  expect(holds()).toBe(false);
+  const place = { project: shop.id, worktree: path, cwd: path };
+  act(() => apply({ type: "agent_detected", channel: id, id: "s", ...place }));
+  expect(holds()).toBe(true);
+  act(() => command.run());
+  expect(cards()).toEqual(["s"]);
+  const field = terminal(id)?.textarea as HTMLTextAreaElement;
+  expect(document.activeElement).not.toBe(field);
+  act(() => command.run());
+  expect(cards()).toEqual([]);
+  expect(document.activeElement).toBe(field);
 });

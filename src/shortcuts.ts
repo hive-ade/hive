@@ -10,6 +10,7 @@ import {
 } from "./keymap";
 import { closeViewTab, runPluginCommand } from "./pluginViews";
 import type { Agent, PluginInfo } from "./protocol";
+import { cardAgent, toggleCard } from "./resumeCard";
 import { closeFile } from "./shell/RightPanel";
 import { findInTerminal } from "./shell/TerminalSearch";
 import {
@@ -40,6 +41,7 @@ import {
 import { barItems, fileVisible, shownPane, shownTab, shownViewTab } from "./tabs";
 import {
   closeTerminal,
+  endSearch,
   interceptKeys,
   openTerminal,
   showOpenFailure,
@@ -192,11 +194,19 @@ const NEEDS: Partial<Record<string, (s: HiveState) => boolean>> = {
   "split-terminal": mayChange,
   "new-worktree": mayChange,
   "add-project": mayOwn,
+  // Only over an agent, and never a teammate's (36.12): its prompts are the owner's.
+  "resume-card": (s) => cardAgent(s) !== null,
 };
 
 /** Whether the command `c` may run now, in its context and the user's role. */
 export const commandHolds = (c: Command, s: HiveState) =>
   HOLDS[c.context](s) && (NEEDS[c.id]?.(s) ?? true);
+
+/** Shows the resume card (36.12), or hides it and gives the terminal the keyboard back. */
+function showCard(): void {
+  const shown = useHive.getState().activeTab;
+  if (toggleCard() === "closed" && shown !== null) endSearch(shown);
+}
 
 /** What each command of `COMMAND_TABLE` does, by id. */
 const RUNS: Record<string, () => void> = {
@@ -224,6 +234,7 @@ const RUNS: Record<string, () => void> = {
   comment: startComment,
   "next-pending": nextPending,
   "find-in-terminal": findInTerminal,
+  "resume-card": showCard,
   "toggle-markdown": () => setRendered(!renderedShown(useHive.getState())),
   "close-tab": closeActiveTab,
   "pin-tab": pinShownTab,

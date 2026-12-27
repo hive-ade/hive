@@ -49,6 +49,7 @@ import { createMockGit } from "./mockGit";
 import grammarsFixture from "./mockGrammars.json";
 import { MOCK_EXAMPLE, mockPlugins } from "./mockPlugins";
 import { createMockPulls } from "./mockPulls";
+import { mockResume } from "./mockResume";
 import { createMockRuns } from "./mockRuns";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 import { mockThemes } from "./mockThemes";
@@ -1495,9 +1496,22 @@ export function createMockTransport(
       .map((w) => (w.review_of === path ? { ...w, review_of: null } : w));
     const updated = { ...project, worktrees };
     projects[projects.indexOf(project)] = updated;
+    resume.moved(path, null);
     later({ type: "worktree_removed", project: updated, path });
   };
   let sessions = MOCK_SESSIONS;
+  // Notes on what the fake service follows or runs (36.12).
+  const resume = mockResume(later, (target) => {
+    if (target.kind === "worktree") {
+      return worktreeAt(target.path)
+        ? null
+        : `${target.path} is not a worktree of a followed project`;
+    }
+    const known =
+      sessions.some((x) => x.id === target.id) ||
+      [...terminals.values()].some((t) => t.agent === target.id);
+    return known ? null : `no session ${target.id} in the followed projects`;
+  });
   /** Sends the current space's sessions, as the service does when asked or when they change. */
   /** The account of the space of the project holding `cwd` (22.5); one no account has is the default one. */
   const spaceAccountOf = (cwd: string) => {
@@ -1865,6 +1879,7 @@ export function createMockTransport(
     if (!options.plugins && !options.tidy) answer(plugins.messages());
     sendSpaces();
     later({ type: "projects", projects });
+    resume.welcome();
     if (scenario === "states") {
       for (const m of mockStates()) later(m);
       later({ type: "subagent_worktrees", worktrees: [MOCK_OWN_WORKTREE] });
@@ -2514,6 +2529,7 @@ export function createMockTransport(
         worktrees: project.worktrees.map((w) => (w.path === path ? renamed : w)),
       };
       projects[projects.indexOf(project)] = updated;
+      resume.moved(path, renamed.path);
       later({ type: "worktree_renamed", project: updated, from: path, path: renamed.path });
     },
     async listChanges(path, base) {
@@ -2620,6 +2636,8 @@ export function createMockTransport(
     async listSessionFiles(id) {
       later({ type: "session_files", id, files: mockSessionFiles(id), truncated: false });
     },
+    getResumeCard: resume.transport.getResumeCard,
+    setNote: resume.transport.setNote,
     async moveSession(id, config_dir) {
       const found = sessions.find((x) => x.id === id);
       const running = [...terminals.values()].some((t) => t.agent === id);

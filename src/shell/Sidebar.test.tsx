@@ -225,6 +225,28 @@ test("with more than one Claude account, an agent's tooltip names its terminal's
   expect(tip()).toBe(`${cwd}\nClaude account: Work`);
 });
 
+test("a note is a line of its worktree's or agent's tooltip (36.12)", () => {
+  render(<App />);
+  const fixLogin = shop.worktrees[1];
+  const at = { project: shop.id, worktree: fixLogin.id, cwd: fixLogin.path };
+  act(() => {
+    apply({ type: "projects", projects: [shop] });
+    apply({ type: "agent_detected", channel: 1, id: "s1", ...at });
+    apply({
+      type: "notes",
+      items: [
+        { target: { kind: "worktree", path: fixLogin.path }, text: "for the demo" },
+        { target: { kind: "session", id: "s1" }, text: "test the login" },
+      ],
+    });
+  });
+  const tips = (kind: string) =>
+    [...tree().querySelectorAll(`.tree-row.${kind}`)].map((row) => row.getAttribute("title"));
+  expect(tips("worktree")).toContain(`${fixLogin.path}\nNote: for the demo`);
+  expect(tips("worktree")).toContain(shop.worktrees[0].path);
+  expect(tips("agent")).toEqual([`${fixLogin.path}\nNote: test the login`]);
+});
+
 test("agents and their subagents show the state the service sent, named for screen readers", () => {
   render(<App />);
   const none = { activity: null, since_ms: 0 };

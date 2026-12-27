@@ -13,6 +13,7 @@ import {
 } from "./follow";
 import { followPerson, stopOnInput } from "./following";
 import { followSessionFocus } from "./provenance";
+import { followReturns } from "./resumeCard";
 import { followUnsaved } from "./shell/CloseAppDialog";
 import { setFocused, setSystemAppearance, setVisible } from "./store";
 import { followTheme, showSavedLook } from "./theme";
@@ -31,6 +32,8 @@ watchFocus(setFocused);
 watchVisible(setVisible);
 followView(transport);
 followAlertFor(transport);
+// The resume card of an agent left for a while (36.12).
+followReturns(transport);
 // Follow a person on a shared Hive (29.15), until a click, a key or a scroll.
 followPerson();
 stopOnInput();

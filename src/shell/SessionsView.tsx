@@ -8,6 +8,7 @@ import {
   FolderSimpleIcon,
   type Icon,
   MagnifyingGlassIcon,
+  NoteIcon,
   PlayIcon,
   TerminalWindowIcon,
   TrashIcon,
@@ -16,7 +17,7 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { agentKey } from "../hosts";
-import type { Session, SessionFile, Settings } from "../protocol";
+import type { NoteTarget, Session, SessionFile, Settings } from "../protocol";
 import { editAuthor, editLine } from "../provenance";
 import {
   ago,
@@ -31,8 +32,12 @@ import {
 } from "../sessions";
 import {
   type HiveState,
+  hostKey,
   mayOwn,
+  noteKey,
+  noteOn,
   onRemote,
+  openNote,
   openSessionMenu,
   type SessionFocus,
   showFailure,
@@ -93,8 +98,18 @@ export function SessionsView({ worktree }: { worktree: string }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: `space` says when to ask again.
   useEffect(() => void transport.listSessions(), [space]);
   const q = query.trim().toLowerCase();
+  // The user's notes on the sessions and their worktree are searched too (36.12).
+  const notes = useHive((s) => s.notes[hostKey(host)]);
+  const noted = (target: NoteTarget) => notes?.[noteKey(target)];
   const matches = (x: Session) =>
-    [x.title, x.last_text, x.branch, x.id].some((v) => v?.toLowerCase().includes(q));
+    [
+      x.title,
+      x.last_text,
+      x.branch,
+      x.id,
+      noted({ kind: "session", id: x.id }),
+      noted({ kind: "worktree", path: x.worktree }),
+    ].some((v) => v?.toLowerCase().includes(q));
   const shown = (sessions ?? []).filter((x) => x.worktree === worktree && matches(x));
   // "Who wrote this line?" (27.5): the session it names, scrolled to, or shown on top when this
   // worktree does not list it.
@@ -252,6 +267,7 @@ function SessionRow({ session: x, live, worktree, index, measure, top }: RowProp
   const focus = useHive((s) => (s.sessionFocus?.edit.session === x.id ? s.sessionFocus : null));
   const open = useHive((s) => s.openSessionFiles.includes(x.id));
   const files = x.files_changed;
+  const note = useHive((s) => noteOn(s, s.host, { kind: "session", id: x.id }));
   return (
     <li
       className="session"
@@ -276,6 +292,11 @@ function SessionRow({ session: x, live, worktree, index, measure, top }: RowProp
         {x.last_text && (
           <span className="session-last">
             <b>{x.last_role === "user" ? "You" : "Agent"}:</b> {x.last_text}
+          </span>
+        )}
+        {note && (
+          <span className="session-note">
+            <b>Note:</b> {note}
           </span>
         )}
         <Meta
@@ -516,6 +537,8 @@ export function SessionMenu() {
       {!remote &&
         item(FolderSimpleIcon, "Open Working Directory", () => locate(x, "folder", "open"))}
       <hr />
+      {own &&
+        item(NoteIcon, "Note…", () => openNote({ kind: "session", id: x.id }, sessionName(x)))}
       {item(CopyIcon, "Copy Session ID", () => void copy(x.id, "session id"))}
       {item(CopyIcon, "Copy Log Path", () => void copy(x.log, "log path"))}
       {own && <hr />}
