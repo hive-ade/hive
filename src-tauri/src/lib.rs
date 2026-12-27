@@ -2593,6 +2593,17 @@ impl Host {
         self.link().send(0, &Control::GetResumeCard { id })
     }
 
+    /// The timeline of the agent `id` (37.8), its turn `turn` shown, or the newest: `timeline`
+    /// arrives now and whenever it changes, until [`Host::unwatch_timeline`] or the connection's
+    /// end.
+    pub fn watch_timeline(&self, id: String, turn: Option<u64>) -> Result<(), String> {
+        self.link().send(0, &Control::WatchTimeline { id, turn })
+    }
+
+    pub fn unwatch_timeline(&self) -> Result<(), String> {
+        self.link().send(0, &Control::UnwatchTimeline)
+    }
+
     /// The user's note on a session or a worktree (36.12). The answer arrives as `notes` or
     /// `note_failed`.
     pub fn set_note(&self, target: NoteTarget, text: String) -> Result<(), String> {
@@ -3707,6 +3718,8 @@ const REMOTE_TO_UI: &[&str] = &[
     "session_files",
     // The host's own resume cards and notes (36.12), which a teammate is never sent.
     "resume_card",
+    // What its agents did, and when (37.8), the owner's alone too.
+    "timeline",
     "notes",
     "note_failed",
     "files",
@@ -4324,6 +4337,21 @@ pub mod commands {
         id: String,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.get_resume_card(id)
+    }
+
+    #[tauri::command]
+    pub fn watch_timeline(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: String,
+        turn: Option<u64>,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.watch_timeline(id, turn)
+    }
+
+    #[tauri::command]
+    pub fn unwatch_timeline(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
+        hive.on(host.as_deref())?.unwatch_timeline()
     }
 
     #[tauri::command]

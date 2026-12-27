@@ -242,6 +242,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::ResumeSession { .. }
         // The owner's prompts and notes (36.12).
         | Control::GetResumeCard { .. }
+        // What the owner's agents did, and when (37.8).
+        | Control::WatchTimeline { .. }
+        | Control::UnwatchTimeline
         | Control::SetNote { .. }
         | Control::ListDirs { .. }
         | Control::OpenInEditor { .. }
@@ -399,6 +402,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::LineAuthor { .. }
         | Control::SessionFiles { .. }
         | Control::ResumeCard { .. }
+        | Control::Timeline { .. }
         | Control::Notes { .. }
         | Control::NoteFailed { .. }
         | Control::SearchResults { .. }
@@ -555,6 +559,8 @@ tables! {
             | ListSessionFiles
             // The owner's prompts and notes (36.12).
             | GetResumeCard | ResumeCard | SetNote | Notes | NoteFailed
+            // What the owner's agents did, and when (37.8).
+            | WatchTimeline | UnwatchTimeline | Timeline
             | SearchFiles | ListDirs | OpenFile | ReadFile | OpenTable | EditTable | SaveFile
             | CreateFile | RenameFile | MoveFile | CreateFolder | DeleteFile | OpenInEditor
             | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing

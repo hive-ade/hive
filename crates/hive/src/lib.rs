@@ -80,6 +80,7 @@ pub mod table_edit;
 pub mod terminal;
 pub mod terminal_paths;
 pub mod theme;
+pub mod timeline;
 pub mod transcript;
 pub mod uninstall;
 pub mod watch;

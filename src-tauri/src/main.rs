@@ -310,6 +310,8 @@ fn main() {
             commands::who_wrote,
             commands::list_session_files,
             commands::get_resume_card,
+            commands::watch_timeline,
+            commands::unwatch_timeline,
             commands::set_note,
             commands::move_session,
             commands::save_file,

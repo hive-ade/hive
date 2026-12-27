@@ -392,6 +392,7 @@ impl State {
         self.look_stuck(&mut agents, now);
         self.expire_background(&mut agents, now).await;
         self.remind(&mut agents, clock.1);
+        self.send_timelines(&agents, clock.1);
         self.power_changed(&agents);
     }
 

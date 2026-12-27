@@ -1,0 +1,566 @@
+use std::time::{Duration, Instant};
+
+use hive_protocol::{AgentState, Control, Frame, MAX_PAYLOAD};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::adapter::{Adapter, ClaudeCode};
+use crate::spans::{At, SPANS};
+
+/// The turn's start on the wall clock and the hooks': far apart, so that mixing them shows.
+const WALL: u64 = 1_700_000_000_000;
+const SENT: u64 = 5_000_000_000;
+
+/// A record fed by hook events, each at a millisecond of its own.
+struct Fed {
+    spans: Spans,
+    start: Instant,
+}
+
+impl Fed {
+    fn new() -> Self {
+        Self {
+            spans: Spans::default(),
+            start: Instant::now(),
+        }
+    }
+
+    /// A prompt at 0.
+    fn asked() -> Self {
+        let mut fed = Self::new();
+        fed.hook(0, "UserPromptSubmit", json!({}));
+        fed
+    }
+
+    fn now(&self, ms: u64) -> Instant {
+        self.start + Duration::from_millis(ms)
+    }
+
+    /// One hook, sent and received at `ms`.
+    fn hook(&mut self, ms: u64, name: &str, payload: Value) {
+        let event = ClaudeCode.translate(name, None, payload);
+        let at = At {
+            sent_ns: SENT + ms * 1_000_000,
+            ms: WALL + ms,
+            now: self.now(ms),
+        };
+        self.spans.follow(&event, at);
+    }
+
+    fn begin(&mut self, ms: u64, tool: &str, id: &str) {
+        self.hook(ms, "PreToolUse", call(tool, id));
+    }
+
+    fn done(&mut self, ms: u64, tool: &str, id: &str) {
+        self.hook(ms, "PostToolUse", call(tool, id));
+    }
+
+    /// The end of a call that ran `ran` ms.
+    fn ran(&mut self, ms: u64, tool: &str, id: &str, ran: u64) {
+        let mut done = call(tool, id);
+        done["duration_ms"] = json!(ran);
+        self.hook(ms, "PostToolUse", done);
+    }
+
+    fn dialogs(&mut self, ms: u64, open: &[(Option<&str>, AgentState)]) {
+        let now = self.now(ms);
+        self.spans.waits(open, WALL + ms, now);
+    }
+
+    fn at(&self, ms: u64) -> Timeline {
+        timeline(&self.spans, None, WALL + ms)
+    }
+
+    /// The newest turn's lanes at `ms`, as they read.
+    fn lanes(&self, ms: u64) -> Vec<String> {
+        self.at(ms).shown.unwrap().lanes.iter().map(read).collect()
+    }
+}
+
+/// A lane as text: `Bash 5+ of 2: 0-3 ok, 4- running`, `+` for a total that grows.
+fn read(lane: &Lane) -> String {
+    let name = lane.name.clone();
+    let name = name.unwrap_or_else(|| format!("{:?}", lane.kind).to_lowercase());
+    let grows = if lane.total.running { "+" } else { "" };
+    let bars = lane.bars.iter().map(|bar| {
+        let end = bar.end.map_or(String::new(), |end| end.to_string());
+        let how = format!("{:?}", bar.how).to_lowercase();
+        let by = bar.by.as_ref().map_or(String::new(), |by| format!(" {by}"));
+        format!("{}-{end} {how}{by}", bar.start)
+    });
+    let bars: Vec<_> = bars.collect();
+    let (ms, calls) = (lane.total.ms, lane.calls);
+    format!("{name} {ms}{grows} of {calls}: {}", bars.join(", "))
+}
+
+fn call(tool: &str, id: &str) -> Value {
+    json!({"tool_name": tool, "tool_use_id": id, "tool_input": {"command": "MARKER"}})
+}
+
+/// `payload` as a hook of the subagent `id`, an Explore.
+fn by(id: &str, mut payload: Value) -> Value {
+    payload["agent_id"] = json!(id);
+    payload["agent_type"] = json!("Explore");
+    payload
+}
+
+const PERMISSION: AgentState = AgentState::WaitingPermission;
+
+#[test]
+fn an_agent_with_no_turn_has_an_empty_timeline() {
+    let empty = Timeline {
+        at_ms: WALL,
+        turns: Vec::new(),
+        earlier: false,
+        shown: None,
+    };
+    assert_eq!(Fed::new().at(0), empty);
+}
+
+#[test]
+fn a_turn_has_a_lane_for_each_tool_in_the_order_they_came() {
+    let mut fed = Fed::asked();
+    fed.begin(10, "Bash", "a");
+    fed.done(30, "Bash", "a");
+    fed.begin(40, "Edit", "b");
+    fed.done(45, "Edit", "b");
+    fed.begin(50, "Bash", "c");
+    fed.hook(60, "PostToolUseFailure", call("Bash", "c"));
+    fed.hook(70, "PreCompact", json!({}));
+    fed.hook(90, "PostCompact", json!({}));
+    fed.begin(95, "Bash", "d");
+    let running = [
+        "Bash 35+ of 3: 10-30 ok, 50-60 failed, 95- running",
+        "Edit 5 of 1: 40-45 ok",
+        "compaction 20 of 0: 70-90 ok",
+    ];
+    assert_eq!(fed.lanes(100), running);
+    let told = fed.at(100);
+    let turn = |n, start_ms, ms, how, prompted, calls| TimelineTurn {
+        n,
+        start_ms,
+        ms,
+        how,
+        prompted,
+        calls,
+    };
+    let first = turn(1, WALL, 100, BarState::Running, true, 4);
+    assert_eq!(told.turns, [first]);
+    let shown = told.shown.unwrap();
+    assert_eq!((shown.n, shown.ms, shown.partial), (1, 100, false));
+    // It ends, and a background task begins another: the newest first, and shown.
+    fed.done(110, "Bash", "d");
+    fed.hook(120, "Stop", json!({}));
+    fed.begin(200, "Read", "e");
+    let told = fed.at(230);
+    let first = turn(1, WALL, 120, BarState::Ok, true, 4);
+    let woken = turn(7, WALL + 200, 30, BarState::Running, false, 1);
+    assert_eq!(told.turns, [woken, first]);
+    assert_eq!(fed.lanes(230), ["Read 30+ of 1: 0- running"]);
+    // The first, by its number; one never known shows nothing.
+    let of = |n| timeline(&fed.spans, Some(n), WALL + 230).shown;
+    let shown = of(1).unwrap();
+    assert_eq!((shown.n, shown.ms, shown.lanes.len()), (1, 120, 3));
+    assert_eq!(of(2), None);
+}
+
+#[test]
+fn calls_at_the_same_time_count_once() {
+    let mut fed = Fed::asked();
+    for (at, id) in [(10, "a"), (12, "b"), (20, "c")] {
+        fed.begin(at, "Read", id);
+    }
+    for (at, id) in [(18, "b"), (30, "a"), (40, "c")] {
+        fed.done(at, "Read", id);
+    }
+    fed.begin(50, "Read", "d");
+    fed.done(55, "Read", "d");
+    let read = "Read 35 of 4: 10-30 ok, 12-18 ok, 20-40 ok, 50-55 ok";
+    assert_eq!(fed.lanes(60), [read]);
+}
+
+#[test]
+fn a_call_that_waited_for_you_counts_only_while_it_ran() {
+    let mut fed = Fed::asked();
+    fed.begin(10, "Bash", "a");
+    fed.hook(11, "PermissionRequest", call("Bash", "a"));
+    fed.dialogs(11, &[(None, PERMISSION)]);
+    // Open: it has not run yet, and only the wait grows.
+    let asking = [
+        "Bash 0 of 1: 10-10 asking",
+        "permission 39+ of 0: 11- running",
+    ];
+    assert_eq!(fed.lanes(50), asking);
+    let waited = |fed: &Fed, ms| fed.at(ms).shown.unwrap().waited;
+    let total = |ms, running| Total { ms, running };
+    assert_eq!(waited(&fed, 50), total(39, true));
+    // Its end says how long it ran: before that, it waited.
+    let mut told = Fed::asked();
+    told.begin(10, "Bash", "a");
+    told.hook(11, "PermissionRequest", call("Bash", "a"));
+    told.dialogs(11, &[(None, PERMISSION)]);
+    told.dialogs(60, &[]);
+    told.ran(100, "Bash", "a", 40);
+    let ran = ["Bash 40 of 1: 60-100 ok", "permission 49 of 0: 11-60 ok"];
+    assert_eq!(told.lanes(100), ran);
+    assert_eq!(waited(&told, 100), total(49, false));
+    // Else it ran from the end of its dialog: the same time is never both.
+    fed.dialogs(60, &[]);
+    let after = ["Bash 20+ of 1: 60- running", "permission 49 of 0: 11-60 ok"];
+    assert_eq!(fed.lanes(80), after);
+    fed.done(100, "Bash", "a");
+    assert_eq!(fed.lanes(100)[0], "Bash 40 of 1: 60-100 ok");
+    // A dialog open to its very end, or past it, leaves it no time.
+    for closed in [100, 130] {
+        let mut fed = Fed::asked();
+        fed.begin(10, "Bash", "a");
+        fed.hook(11, "PermissionRequest", call("Bash", "a"));
+        fed.dialogs(11, &[(None, PERMISSION)]);
+        fed.done(100, "Bash", "a");
+        assert_eq!(fed.lanes(120)[0], "Bash 0 of 1: 100-100 ok");
+        fed.dialogs(closed, &[]);
+        assert_eq!(fed.lanes(140)[0], "Bash 0 of 1: 100-100 ok");
+    }
+}
+
+#[test]
+fn only_its_own_dialogs_while_it_was_open_hold_a_call_up() {
+    let mut fed = Fed::asked();
+    // One before it, one after it, and one of a subagent.
+    fed.dialogs(1, &[(None, PERMISSION)]);
+    fed.dialogs(10, &[]);
+    fed.begin(10, "Bash", "a");
+    fed.hook(10, "PermissionRequest", call("Bash", "a"));
+    fed.dialogs(12, &[(Some("x"), PERMISSION)]);
+    fed.done(40, "Bash", "a");
+    fed.dialogs(40, &[(None, PERMISSION)]);
+    assert_eq!(fed.lanes(50)[1], "Bash 30 of 1: 10-40 ok");
+    // Nor does any hold one that asked nothing.
+    let mut fed = Fed::asked();
+    fed.begin(10, "Read", "a");
+    fed.dialogs(12, &[(None, PERMISSION)]);
+    assert_eq!(fed.lanes(50)[0], "Read 40+ of 1: 10- running");
+}
+
+#[test]
+fn a_call_nobody_ended_is_in_no_total() {
+    let mut fed = Fed::asked();
+    // Refused: the agent went on. Then one the user's Esc cut.
+    fed.begin(10, "Bash", "a");
+    fed.begin(30, "Bash", "b");
+    fed.done(35, "Bash", "b");
+    fed.begin(50, "Bash", "c");
+    let now = fed.now(90);
+    fed.spans.cut(None, Outcome::Interrupted, WALL + 90, now);
+    // It ended by the next thing the agent did, else by the turn's end.
+    let bash = "Bash 5 of 3: 10-30 unfinished, 30-35 ok, 50-90 unfinished";
+    assert_eq!(fed.lanes(200), [bash]);
+    assert_eq!(fed.at(200).turns[0].how, BarState::Interrupted);
+    // Refused at its dialog: no time at all, and the wait is known.
+    let mut fed = Fed::asked();
+    fed.begin(10, "Bash", "a");
+    fed.hook(11, "PermissionRequest", call("Bash", "a"));
+    fed.dialogs(11, &[(None, PERMISSION)]);
+    fed.begin(40, "Read", "b");
+    fed.dialogs(40, &[]);
+    fed.hook(60, "Stop", json!({}));
+    let lanes = [
+        "Bash 0 of 1: 40-40 unfinished",
+        "permission 29 of 0: 11-40 ok",
+        "Read 0 of 1: 40-60 unfinished",
+    ];
+    assert_eq!(fed.lanes(60), lanes);
+    // A dialog cut with its turn was open until then.
+    let mut fed = Fed::asked();
+    fed.dialogs(10, &[(None, PERMISSION)]);
+    fed.hook(30, "Stop", json!({}));
+    assert_eq!(fed.lanes(60), ["permission 20 of 0: 10-30 ok"]);
+}
+
+#[test]
+fn each_dialog_has_a_lane_and_together_they_count_once() {
+    let mut fed = Fed::asked();
+    fed.hook(1, "SubagentStart", by("x", json!({})));
+    let (plan, answer) = (AgentState::WaitingPlan, AgentState::WaitingAnswer);
+    fed.dialogs(10, &[(None, plan), (Some("x"), PERMISSION)]);
+    fed.dialogs(30, &[(Some("x"), PERMISSION), (Some("unknown"), answer)]);
+    fed.dialogs(40, &[]);
+    fed.dialogs(60, &[(None, answer)]);
+    let lanes = [
+        "Explore 69+ of 0: 1- running",
+        "plan 20 of 0: 10-30 ok",
+        "permission 30 of 0: 10-40 ok Explore",
+        "answer 20+ of 0: 30-40 ok subagent, 60- running",
+    ];
+    assert_eq!(fed.lanes(70), lanes);
+    let waited = Total {
+        ms: 40,
+        running: true,
+    };
+    assert_eq!(fed.at(70).shown.unwrap().waited, waited);
+}
+
+#[test]
+fn a_subagent_has_its_own_lane_in_the_turn_it_started_in_and_may_outlive_it() {
+    let mut fed = Fed::asked();
+    fed.begin(5, "Agent", "a");
+    fed.hook(10, "SubagentStart", by("x", json!({})));
+    fed.hook(11, "SubagentStart", by("y", json!({})));
+    fed.hook(12, "PreToolUse", by("x", call("Grep", "g")));
+    fed.hook(15, "PostToolUse", by("x", call("Grep", "g")));
+    fed.hook(20, "SubagentStop", by("y", json!({})));
+    fed.done(21, "Agent", "a");
+    fed.hook(30, "Stop", json!({}));
+    let shown = fed.at(50).shown.unwrap();
+    let lanes: Vec<_> = shown.lanes.iter().map(read).collect();
+    let running = [
+        "Agent 16 of 1: 5-21 ok",
+        "Explore 40+ of 1: 10- running",
+        "Explore 9 of 0: 11-20 ok",
+    ];
+    assert_eq!(lanes, running);
+    // The turn's own time stops with it, the picture's goes on with the subagent.
+    let turn = &fed.at(50).turns[0];
+    assert_eq!((turn.ms, turn.calls, shown.ms), (30, 2, 50));
+    // What it does in the next turn is still of the turn it started in; run again, of the new.
+    fed.hook(60, "UserPromptSubmit", json!({}));
+    fed.hook(70, "PreToolUse", by("x", call("Grep", "h")));
+    fed.hook(72, "PreCompact", by("x", json!({})));
+    fed.hook(75, "PostCompact", by("x", json!({})));
+    fed.hook(80, "SubagentStop", by("x", json!({})));
+    assert_eq!(fed.lanes(80), [""; 0]);
+    let first = timeline(&fed.spans, Some(1), WALL + 90).shown.unwrap();
+    assert_eq!(read(&first.lanes[1]), "Explore 70 of 2: 10-80 ok");
+    assert_eq!(read(&first.lanes[3]), "compaction 3 of 0: 72-75 ok Explore");
+    assert_eq!(first.ms, 80);
+    fed.hook(85, "SubagentStart", by("x", json!({})));
+    assert_eq!(fed.lanes(90), ["Explore 5+ of 0: 25- running"]);
+}
+
+#[test]
+fn a_subagent_that_ran_twice_has_one_lane_and_one_that_went_silent_no_total() {
+    let mut fed = Fed::asked();
+    fed.hook(10, "SubagentStart", by("x", json!({})));
+    fed.hook(20, "SubagentStop", by("x", json!({})));
+    fed.hook(30, "SubagentStart", by("x", json!({})));
+    let now = fed.now(50);
+    fed.spans
+        .cut(Some("x"), Outcome::Unfinished, WALL + 50, now);
+    let lanes = ["Explore 10 of 0: 10-20 ok, 30-50 unfinished"];
+    assert_eq!(fed.lanes(60), lanes);
+    let shown = fed.at(60).shown.unwrap();
+    assert_eq!((shown.lanes[0].total.running, shown.ms), (false, 60));
+}
+
+#[test]
+fn what_the_agent_did_between_two_turns_is_in_none() {
+    let mut fed = Fed::asked();
+    fed.hook(10, "Stop", json!({}));
+    fed.hook(20, "PreCompact", json!({}));
+    fed.hook(30, "PostCompact", json!({}));
+    assert_eq!(fed.lanes(40), [""; 0]);
+    // One begun as it ended is in it, within its time.
+    let mut fed = Fed::asked();
+    fed.hook(10, "Stop", json!({}));
+    fed.hook(10, "PreCompact", json!({}));
+    assert_eq!(fed.lanes(40), ["compaction 0 of 0: 10-10 unfinished"]);
+}
+
+#[test]
+fn what_the_bounds_dropped_is_said() {
+    let mut fed = Fed::asked();
+    fed.begin(1, "Bash", "first");
+    fed.done(2, "Bash", "first");
+    fed.hook(3, "Stop", json!({}));
+    fed.hook(4, "UserPromptSubmit", json!({}));
+    // As many as fit with the two turns and the first's call.
+    for n in 0..SPANS as u64 - 3 {
+        fed.begin(5 + n, "Read", &n.to_string());
+        fed.done(5 + n, "Read", &n.to_string());
+    }
+    let said = |fed: &Fed| {
+        let told = fed.at(9000);
+        (told.turns.len(), told.earlier, told.shown.unwrap().partial)
+    };
+    assert_eq!(said(&fed), (2, false, false));
+    // The first turn goes, and its call, left behind, is of no turn.
+    fed.begin(8000, "Edit", "x");
+    assert_eq!(said(&fed), (1, true, false));
+    assert_eq!(fed.lanes(9000).len(), 2);
+    fed.begin(8001, "Edit", "y");
+    assert_eq!(said(&fed), (1, true, false));
+    // Then the turn's own calls.
+    fed.begin(8002, "Edit", "z");
+    assert_eq!(said(&fed), (1, true, true));
+    assert_eq!(fed.at(9000).turns[0].calls, SPANS as u32 - 1);
+    // The next turn is whole.
+    fed.hook(8003, "Stop", json!({}));
+    fed.hook(8004, "UserPromptSubmit", json!({}));
+    assert_eq!(said(&fed), (1, true, false));
+    // A first turn that lost calls has none before it.
+    let mut long = Fed::asked();
+    for n in 0..SPANS as u64 {
+        long.begin(5 + n, "Read", &n.to_string());
+        long.done(5 + n, "Read", &n.to_string());
+    }
+    assert_eq!(said(&long), (1, false, true));
+}
+
+#[test]
+fn a_subagents_run_whose_turn_is_gone_is_in_no_other() {
+    let mut fed = Fed::new();
+    fed.hook(0, "SubagentStart", by("x", json!({})));
+    fed.hook(5, "UserPromptSubmit", json!({}));
+    fed.hook(6, "PreToolUse", by("x", call("Grep", "g")));
+    // One whose start never came is of the turn it was seen in.
+    fed.dialogs(7, &[(Some("y"), PERMISSION)]);
+    assert_eq!(fed.lanes(10), ["permission 3+ of 0: 2- running subagent"]);
+    assert_eq!(fed.at(10).turns[0].calls, 0);
+}
+
+#[test]
+fn a_clock_set_back_makes_no_time_negative() {
+    let mut fed = Fed::asked();
+    fed.begin(50, "Bash", "a");
+    let event = ClaudeCode.translate("PostToolUse", None, call("Bash", "a"));
+    let at = At {
+        sent_ns: SENT + 60_000_000,
+        ms: WALL - 1000,
+        now: fed.now(60),
+    };
+    fed.spans.follow(&event, at);
+    assert_eq!(fed.lanes(100), ["Bash 0 of 1: 0-0 ok"]);
+    // As the whole of it is, seen from before it began.
+    let mut fed = Fed::asked();
+    fed.begin(50, "Bash", "a");
+    let told = timeline(&fed.spans, None, WALL - 1);
+    assert_eq!(told.turns[0].ms, 0);
+    assert_eq!(
+        read(&told.shown.unwrap().lanes[0]),
+        "Bash 0+ of 1: 0- running"
+    );
+}
+
+/// A small deterministic generator for the property tests (no `proptest` in the workspace).
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        // xorshift64*
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        (self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 32) as usize % n
+    }
+}
+
+/// Any hooks, of the agent and two subagents, in almost any order, some twice, some lost.
+fn random(rng: &mut Rng) -> Fed {
+    const NAMES: [&str; 12] = [
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PreToolUse",
+        "PreToolUse",
+        "PostToolUse",
+        "PostToolUse",
+        "PostToolUseFailure",
+        "PermissionRequest",
+        "Stop",
+        "SubagentStart",
+        "SubagentStop",
+        "PreCompact",
+    ];
+    let mut fed = Fed::new();
+    let mut ms = 20;
+    for _ in 0..rng.below(40) {
+        ms += rng.below(12) as u64;
+        let late = rng.below(20) as u64;
+        let mut payload = call(["Bash", "Read"][rng.below(2)], &rng.below(9).to_string());
+        if rng.below(2) == 0 {
+            payload["duration_ms"] = json!(rng.below(40));
+        }
+        let who = [None, None, Some("x"), Some("y")][rng.below(4)];
+        if let Some(id) = who {
+            payload = by(id, payload);
+        }
+        fed.hook(ms - late, NAMES[rng.below(NAMES.len())], payload);
+        let dialogs = [(who, PERMISSION)];
+        let open = &dialogs[..rng.below(2)];
+        fed.dialogs(ms, open);
+    }
+    fed
+}
+
+/// The milliseconds of `bars` whose length is known, each once: the slow and plain answer.
+fn counted(bars: &[&Bar], now: u64) -> u64 {
+    let known = |bar: &&&Bar| bar.how != BarState::Unfinished && bar.how != BarState::Asking;
+    let known: Vec<_> = bars.iter().filter(known).collect();
+    let within = |ms: &u64| {
+        let covers = |bar: &&&&Bar| bar.start <= *ms && *ms < bar.end.unwrap_or(now);
+        known.iter().any(|bar| covers(&bar))
+    };
+    (0..now).filter(within).count() as u64
+}
+
+#[test]
+fn any_events_make_totals_that_fit_their_turn() {
+    let mut rng = Rng(0x2545_f491);
+    let mut seen = (0, 0);
+    for _ in 0..3000 {
+        let fed = random(&mut rng);
+        let at = 700;
+        let told = fed.at(at);
+        for turn in &told.turns {
+            let shown = timeline(&fed.spans, Some(turn.n), told.at_ms)
+                .shown
+                .unwrap();
+            let now = at - (turn.start_ms - WALL);
+            assert!(turn.ms <= shown.ms && shown.ms <= now);
+            for lane in &shown.lanes {
+                let bars: Vec<&Bar> = lane.bars.iter().collect();
+                assert_eq!(lane.total.ms, counted(&bars, now), "{}", read(lane));
+                // The agent's own is never more than its turn, a subagent's than the picture.
+                let own = lane.kind == LaneKind::Tool;
+                assert!(lane.total.ms <= if own { turn.ms } else { shown.ms });
+                let grows = bars.iter().any(|bar| bar.how == BarState::Running);
+                assert_eq!(lane.total.running, grows);
+                assert!(bars.is_sorted_by_key(|bar| bar.start));
+                for bar in bars {
+                    assert_eq!(bar.end.is_none(), bar.how == BarState::Running);
+                    let end = bar.end.unwrap_or(now);
+                    assert!(bar.start <= end && end <= shown.ms, "{}", read(lane));
+                    seen.0 += 1;
+                }
+            }
+            let waits = shown.lanes.iter();
+            let waits = waits.filter(|lane| lane.kind == LaneKind::Permission);
+            let waits: Vec<&Bar> = waits.flat_map(|lane| &lane.bars).collect();
+            assert_eq!(shown.waited.ms, counted(&waits, now));
+            seen.1 += 1;
+        }
+        // Nothing is in two turns, nor a turn told twice.
+        let calls: u32 = told.turns.iter().map(|turn| turn.calls).sum();
+        assert!(calls as usize <= fed.spans.iter().filter_map(Span::call).count());
+    }
+    assert!(seen.0 > 10_000 && seen.1 > 3000, "{seen:?}");
+}
+
+#[test]
+fn the_most_it_can_hold_fits_a_frame_with_no_word_of_a_call() {
+    let mut fed = Fed::asked();
+    for n in 0..SPANS as u64 {
+        // As many lanes as calls, their names the longest and dearest to write.
+        let tool = format!("{n:04}{}", "\"".repeat(80));
+        fed.begin(n, &tool, &n.to_string());
+        fed.done(n + 1, &tool, &n.to_string());
+    }
+    let timeline = fed.at(SPANS as u64);
+    assert_eq!(timeline.shown.as_ref().unwrap().lanes.len(), SPANS - 1);
+    let message = Control::Timeline {
+        id: "s".repeat(256),
+        timeline,
+    };
+    let frame = Frame::control(0, &message);
+    assert!(frame.payload.len() < MAX_PAYLOAD / 4);
+    assert!(!String::from_utf8_lossy(&frame.payload).contains("MARKER"));
+}

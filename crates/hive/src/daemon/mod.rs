@@ -26,6 +26,7 @@ mod session;
 mod share;
 mod silencing;
 mod terminals;
+mod timeline;
 mod usage;
 
 use std::borrow::Cow;

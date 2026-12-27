@@ -1456,6 +1456,21 @@ pub enum Control {
         answer: Option<String>,
         files: Option<TurnFiles>,
     },
+    /// App → service (37.8), the owner's only: the timeline of the agent `id`, showing its turn
+    /// `turn` (`TimelineTurn.n`), or the newest one, whichever that is, when `None`. Answered by
+    /// `Timeline` now, and again when it changed, at most once a second, until
+    /// `UnwatchTimeline`, another `WatchTimeline` or the connection's end.
+    WatchTimeline {
+        id: String,
+        turn: Option<u64>,
+    },
+    /// App → service (37.8): no more `Timeline`.
+    UnwatchTimeline,
+    /// What the agent `id` did in its turns, and when (37.8). Never a teammate's.
+    Timeline {
+        id: String,
+        timeline: Timeline,
+    },
     /// App → service (36.12), the owner's only: the user's note on a session or a worktree is now
     /// `text`, one plain line cut at the service's cap; an empty one deletes it. Answered by
     /// `Notes` to every app of the owner's, or by `NoteFailed`.
@@ -4498,6 +4513,115 @@ pub enum Stuck {
     Long { tool: String, since_ms: u64 },
 }
 
+/// An agent's turns (37.8), from its hooks alone: which tools, never what they were called with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Timeline {
+    /// The service's clock as it was made (ms since the Unix epoch): what still goes on is
+    /// measured up to here, and grows with the time since.
+    pub at_ms: u64,
+    /// The newest first; empty before its first turn.
+    pub turns: Vec<TimelineTurn>,
+    /// It had turns before these, no longer kept.
+    pub earlier: bool,
+    /// The turn asked for; `None` when there is none, or it is no longer kept.
+    pub shown: Option<TurnLanes>,
+}
+
+/// One turn of an agent in `Timeline` (37.8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelineTurn {
+    /// What names it in this agent's timeline.
+    pub n: u64,
+    /// Wall clock (ms since the Unix epoch).
+    pub start_ms: u64,
+    /// How long the agent's own turn took, or has so far.
+    pub ms: u64,
+    pub how: BarState,
+    /// False when no prompt began it: a background task woke the agent.
+    pub prompted: bool,
+    /// Its tool calls, its subagents' too.
+    pub calls: u32,
+}
+
+/// What a turn was made of (37.8): a lane for each tool, subagent, kind of dialog and for the
+/// compactions, in the order they first appeared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnLanes {
+    pub n: u64,
+    /// From its start to the end of the last thing in it: past the turn's own end when a
+    /// subagent outlived it.
+    pub ms: u64,
+    /// Some of what it did is no longer kept, so its totals are of the rest.
+    pub partial: bool,
+    /// How long some dialog was open for the user.
+    pub waited: Total,
+    pub lanes: Vec<Lane>,
+}
+
+/// The time something took, overlaps counted once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Total {
+    pub ms: u64,
+    /// It still grows.
+    pub running: bool,
+}
+
+/// A lane of a turn (37.8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lane {
+    pub kind: LaneKind,
+    /// The tool's name, or the subagent's when it has one (untrusted text, cleaned and cut);
+    /// `None` for the other kinds.
+    pub name: Option<String>,
+    /// Without the bars whose end nobody told ([`BarState::Unfinished`]).
+    pub total: Total,
+    /// A tool's calls, or those the subagent made.
+    pub calls: u32,
+    /// By start.
+    pub bars: Vec<Bar>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LaneKind {
+    /// The agent's own calls of one tool.
+    Tool,
+    /// One subagent's runs.
+    Subagent,
+    Compaction,
+    /// A dialog open for the user, the agent's or a subagent's: a permission, a plan, a question.
+    Permission,
+    Plan,
+    Answer,
+}
+
+/// One thing in a lane (37.8), in ms from the turn's start. A call's is the time it ran, without
+/// its wait for a permission where that is known.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bar {
+    pub start: u64,
+    /// `None` while it runs. Of an [`BarState::Unfinished`] one, the latest it can have ended.
+    pub end: Option<u64>,
+    pub how: BarState,
+    /// The subagent whose dialog or compaction it is; left out for the agent's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BarState {
+    Running,
+    /// A call that waits for the user's permission: it has not run yet.
+    Asking,
+    Ok,
+    Failed,
+    /// The user stopped it.
+    Interrupted,
+    /// Nothing said how it ended, nor when: a refused call, or one cut by an interrupt.
+    Unfinished,
+}
+
 /// A Claude Code effort level (36.18), as its hooks' `effort.level` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -6035,6 +6159,104 @@ mod tests {
             },
         ] {
             assert_eq!(Frame::control(0, &message).to_control().unwrap(), message);
+        }
+    }
+
+    #[test]
+    fn a_timeline_round_trips() {
+        let bar = |end, how, by: Option<&str>| Bar {
+            start: 1,
+            end,
+            how,
+            by: by.map(str::to_owned),
+        };
+        let lanes = [
+            (LaneKind::Tool, "tool", Some("Bash")),
+            (LaneKind::Subagent, "subagent", None),
+            (LaneKind::Compaction, "compaction", None),
+            (LaneKind::Permission, "permission", None),
+            (LaneKind::Plan, "plan", None),
+            (LaneKind::Answer, "answer", None),
+        ];
+        let hows = [
+            (BarState::Running, "running"),
+            (BarState::Asking, "asking"),
+            (BarState::Ok, "ok"),
+            (BarState::Failed, "failed"),
+            (BarState::Interrupted, "interrupted"),
+            (BarState::Unfinished, "unfinished"),
+        ];
+        for ((kind, kind_word, name), (how, how_word)) in lanes.into_iter().zip(hows) {
+            let message = Control::Timeline {
+                id: "s".into(),
+                timeline: Timeline {
+                    at_ms: 9,
+                    turns: vec![TimelineTurn {
+                        n: 1,
+                        start_ms: 2,
+                        ms: 3,
+                        how,
+                        prompted: true,
+                        calls: 4,
+                    }],
+                    earlier: false,
+                    shown: Some(TurnLanes {
+                        n: 1,
+                        ms: 5,
+                        partial: true,
+                        waited: Total::default(),
+                        lanes: vec![Lane {
+                            kind,
+                            name: name.map(str::to_owned),
+                            total: Total {
+                                ms: 6,
+                                running: true,
+                            },
+                            calls: 7,
+                            bars: vec![bar(None, how, None), bar(Some(8), how, Some("Explore"))],
+                        }],
+                    }),
+                },
+            };
+            let name = name.map_or("null".to_owned(), |name| format!("\"{name}\""));
+            let json = format!(
+                concat!(
+                    r#"{{"type":"timeline","id":"s","timeline":{{"at_ms":9,"turns":["#,
+                    r#"{{"n":1,"start_ms":2,"ms":3,"how":"{how}","prompted":true,"calls":4}}],"#,
+                    r#""earlier":false,"shown":{{"n":1,"ms":5,"partial":true,"#,
+                    r#""waited":{{"ms":0,"running":false}},"lanes":[{{"kind":"{kind}","#,
+                    r#""name":{name},"total":{{"ms":6,"running":true}},"calls":7,"bars":["#,
+                    r#"{{"start":1,"end":null,"how":"{how}"}},"#,
+                    r#"{{"start":1,"end":8,"how":"{how}","by":"Explore"}}]}}]}}}}}}"#
+                ),
+                how = how_word,
+                kind = kind_word,
+                name = name,
+            );
+            let frame = Frame::control(0, &message);
+            assert_eq!(std::str::from_utf8(&frame.payload).unwrap(), json);
+            assert_eq!(frame.to_control().unwrap(), message);
+        }
+        for (message, json) in [
+            (
+                Control::WatchTimeline {
+                    id: "s".into(),
+                    turn: None,
+                },
+                r#"{"type":"watch_timeline","id":"s","turn":null}"#,
+            ),
+            (
+                Control::WatchTimeline {
+                    id: "s".into(),
+                    turn: Some(3),
+                },
+                r#"{"type":"watch_timeline","id":"s","turn":3}"#,
+            ),
+            (Control::UnwatchTimeline, r#"{"type":"unwatch_timeline"}"#),
+        ] {
+            let frame = Frame::control(0, &message);
+            assert_eq!(frame.payload, json.as_bytes());
+            assert_eq!(frame.to_control().unwrap(), message);
         }
     }
 

@@ -444,6 +444,12 @@ fn the_oldest_span_that_ended_goes_past_the_bound() {
         fed.done(n, &id);
     }
     assert_eq!(fed.spans.iter().count(), SPANS);
+    // What went is told: calls, no turn of the agent's own.
+    let lost = |turns, secs: u64| Lost {
+        turns,
+        sent_ns: Some(SENT + secs * 1_000_000_000),
+    };
+    assert_eq!(fed.spans.lost(), lost(false, 1));
     let kept: Vec<_> = fed.spans.iter().filter_map(Span::call).collect();
     assert_eq!(kept[0].id.as_deref(), Some("open"));
     assert_eq!(kept[1].id.as_deref(), Some("2"));
@@ -464,6 +470,16 @@ fn the_oldest_span_that_ended_goes_past_the_bound() {
     }
     assert_eq!(fed.spans.iter().next().unwrap().who.as_deref(), Some("1"));
     assert_eq!(fed.spans.iter().count(), SPANS);
+    assert_eq!(fed.spans.lost(), lost(false, 0));
+    // The agent's own, and a span's number is never given again.
+    let mut fed = Fed::new();
+    assert_eq!(fed.spans.lost(), Lost::default());
+    for n in 0..=SPANS as u64 {
+        fed.hook(n, "UserPromptSubmit", json!({}));
+    }
+    assert_eq!(fed.spans.lost(), lost(true, 0));
+    let numbers: Vec<u64> = fed.spans.iter().map(|span| span.n).collect();
+    assert!(numbers.iter().copied().eq(2..=SPANS as u64 + 1));
 }
 
 #[test]
@@ -482,6 +498,12 @@ fn the_quietest_records_past_the_bound_are_emptied() {
     let empty = |fed: &Fed| fed.spans.iter().next().is_none();
     let emptied: Vec<usize> = (0..records.len()).filter(|&n| empty(&records[n])).collect();
     assert_eq!(emptied, [2, 3, RECORDS + 2]);
+    let lost = Lost {
+        turns: true,
+        sent_ns: Some(SENT + 2_000_000_000),
+    };
+    assert_eq!(records[2].spans.lost(), lost);
+    assert_eq!(records[0].spans.lost(), Lost::default());
     trim(records.iter_mut().map(|fed| &mut fed.spans));
     assert_eq!(records.iter().filter(|fed| empty(fed)).count(), 3);
 }

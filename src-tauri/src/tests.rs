@@ -1613,6 +1613,14 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
     hive.get_resume_card("s".into()).unwrap();
     let card = Control::GetResumeCard { id: "s".into() };
     assert_eq!(service.control().await, (0, card));
+    hive.watch_timeline("s".into(), Some(3)).unwrap();
+    let watch = Control::WatchTimeline {
+        id: "s".into(),
+        turn: Some(3),
+    };
+    assert_eq!(service.control().await, (0, watch));
+    hive.unwatch_timeline().unwrap();
+    assert_eq!(service.control().await, (0, Control::UnwatchTimeline));
     let target = NoteTarget::Worktree { path: "/r".into() };
     hive.set_note(target.clone(), "n".into()).unwrap();
     let text = "n".into();
@@ -2932,6 +2940,8 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     assert_eq!(who, not_connected);
     assert_eq!(hive.list_session_files("s".into()), not_connected);
     assert_eq!(hive.get_resume_card("s".into()), not_connected);
+    assert_eq!(hive.watch_timeline("s".into(), None), not_connected);
+    assert_eq!(hive.unwatch_timeline(), not_connected);
     let target = NoteTarget::Session { id: "s".into() };
     assert_eq!(hive.set_note(target, "n".into()), not_connected);
     assert_eq!(hive.move_session("s".into(), None), not_connected);
@@ -3258,6 +3268,8 @@ fn commands_reach_the_managed_hive() {
             who_wrote,
             list_session_files,
             get_resume_card,
+            watch_timeline,
+            unwatch_timeline,
             set_note,
             move_session,
             save_file,
@@ -3531,6 +3543,8 @@ fn commands_reach_the_managed_hive() {
         ("who_wrote", &who),
         ("list_session_files", &delete),
         ("get_resume_card", &delete),
+        ("watch_timeline", &json!({"id": "s", "turn": 3})),
+        ("unwatch_timeline", &json!({})),
         ("set_note", &note),
         ("move_session", &move_session),
         ("save_file", &save),
@@ -3738,6 +3752,8 @@ fn commands_reach_the_managed_hive() {
         ("who_wrote", who),
         ("list_session_files", delete.clone()),
         ("get_resume_card", delete),
+        ("watch_timeline", json!({"id": "s"})),
+        ("unwatch_timeline", json!({})),
         ("set_note", note),
         ("move_session", move_session),
         ("save_file", save),

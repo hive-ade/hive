@@ -112,6 +112,8 @@ pub enum What {
 /// One thing the agent, or a subagent, did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Span {
+    /// Its number in the order the record knew them, from 1: never another's, so it names it.
+    pub n: u64,
     /// The subagent's id; `None`: the agent itself.
     pub who: Option<String>,
     pub what: What,
@@ -121,7 +123,7 @@ pub struct Span {
 }
 
 impl Span {
-    fn turn(&self) -> bool {
+    pub fn turn(&self) -> bool {
         matches!(self.what, What::Turn { .. })
     }
 
@@ -130,7 +132,7 @@ impl Span {
         (self.end).is_none_or(|end| end.outcome == Outcome::Unfinished)
     }
 
-    fn call(&self) -> Option<&Call> {
+    pub fn call(&self) -> Option<&Call> {
         match &self.what {
             What::Call(call) => Some(call),
             _ => None,
@@ -154,6 +156,18 @@ pub struct Spans {
     key: Key,
     /// The last event followed.
     last: Option<At>,
+    /// The number of the last span known.
+    made: u64,
+    lost: Lost,
+}
+
+/// What the bounds took from a record (37.8), so that a view of it can say so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Lost {
+    /// A turn of the agent's own.
+    pub turns: bool,
+    /// The latest start of a span gone, as [`At::sent_ns`].
+    pub sent_ns: Option<u64>,
 }
 
 impl Spans {
@@ -161,6 +175,11 @@ impl Spans {
     /// before the one ahead of it.
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Span> {
         self.spans.iter()
+    }
+
+    /// What the bounds took from it.
+    pub fn lost(&self) -> Lost {
+        self.lost
     }
 
     /// The spans of the agent itself (`None`) or of a subagent.
@@ -183,9 +202,14 @@ impl Spans {
             let ended = first(|span| span.end.is_some());
             // With none, a call: the turn under way is what tells of the others.
             let goes = ended.or_else(|| first(|span| !span.turn()));
-            self.spans.remove(goes.unwrap_or(0));
+            if let Some(gone) = self.spans.remove(goes.unwrap_or(0)) {
+                self.lost.turns |= gone.turn() && gone.who.is_none();
+                self.lost.sent_ns = self.lost.sent_ns.max(Some(gone.start.sent_ns));
+            }
         }
+        self.made += 1;
         self.spans.push_back(Span {
+            n: self.made,
             who: who.map(str::to_owned),
             what,
             start,
@@ -511,6 +535,11 @@ pub fn trim<'a>(records: impl Iterator<Item = &'a mut Spans>) {
     kept.sort_by_key(|record| std::cmp::Reverse(record.last.map(|last| last.now)));
     for record in kept.into_iter().skip(RECORDS) {
         record.spans.clear();
+        let sent_ns = record.last.map(|last| last.sent_ns);
+        record.lost = Lost {
+            turns: true,
+            sent_ns,
+        };
     }
 }
 
