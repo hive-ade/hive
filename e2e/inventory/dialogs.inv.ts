@@ -1416,7 +1416,7 @@ state(AREA, "palette: commands, places and files", "/?mock=states", async (page,
   await worktree(page, /^fix-login/).click();
   await expect(files(page).getByRole("treeitem", { name: "README.md" })).toBeVisible();
   const dialog = await openPalette(page);
-  await expect(dialog.getByRole("button", { name: /Open settings/ })).toBeVisible();
+  await expect(dialog.getByRole("option", { name: /Open settings/ })).toBeVisible();
   await shot("palette-empty", dialog, AROUND);
 
   // The arrow keys move the selection; the pointer moves it too.
@@ -1430,18 +1430,18 @@ state(AREA, "palette: commands, places and files", "/?mock=states", async (page,
   await shot("palette-scrolled-end", dialog, AROUND);
 
   await page.keyboard.type("work");
-  await expect(dialog.getByRole("region", { name: "Agents and worktrees" })).toBeVisible();
+  await expect(dialog.getByRole("group", { name: "Agents and worktrees" })).toBeVisible();
   await expect(dialog.getByText("Searching files…")).toHaveCount(0);
   await park(page);
   await shot("palette-query", dialog, AROUND);
 
   // Text in the shown worktree's files, searched by the service once typing pauses.
-  await dialog.getByRole("textbox").fill("rememberMe");
-  await expect(dialog.getByRole("region", { name: "Files" })).toBeVisible();
+  await dialog.getByRole("combobox").fill("rememberMe");
+  await expect(dialog.getByRole("group", { name: "Files" })).toBeVisible();
   await park(page);
   await shot("palette-files", dialog, AROUND);
 
-  await dialog.getByRole("textbox").fill("zzzqqqxxx");
+  await dialog.getByRole("combobox").fill("zzzqqqxxx");
   await expect(dialog.getByText("No matches")).toBeVisible();
   await shot("palette-no-matches", dialog, AROUND);
 });
@@ -1454,7 +1454,7 @@ state(AREA, "palette: searching, and the symbols of a file", "/", async (page, s
   const view = page.getByRole("region", { name: "src/server.ts" });
   await expect(view.locator(".cm-content")).toBeVisible();
   let dialog = await openPalette(page);
-  const field = dialog.getByRole("textbox");
+  const field = dialog.getByRole("combobox");
 
   // No server for the file yet: the palette says so.
   await field.fill("@");
@@ -1466,7 +1466,7 @@ state(AREA, "palette: searching, and the symbols of a file", "/", async (page, s
 
   dialog = await openPalette(page);
   await field.fill("@");
-  await expect(dialog.getByRole("region", { name: "Symbols in server.ts" })).toBeVisible();
+  await expect(dialog.getByRole("group", { name: "Symbols in server.ts" })).toBeVisible();
   await park(page);
   await shot("palette-outline", dialog, AROUND);
   await field.fill("@total");
@@ -1475,7 +1475,7 @@ state(AREA, "palette: searching, and the symbols of a file", "/", async (page, s
 
   // Still waiting for the server, and for the files' search: put as the store has them then.
   await field.fill("@");
-  await expect(dialog.getByRole("region", { name: "Symbols in server.ts" })).toBeVisible();
+  await expect(dialog.getByRole("group", { name: "Symbols in server.ts" })).toBeVisible();
   await hive(page, "store.useHive.setState({ symbols: null })");
   await expect(dialog.locator(".picker-note")).toHaveText("Asking the language server…");
   await shot("palette-outline-asking", dialog, AROUND);
@@ -1489,7 +1489,7 @@ state(AREA, "palette: searching, and the symbols of a file", "/", async (page, s
 state(AREA, "palette: no file open for the symbols", "/", async (page, shot) => {
   await expect(tree(page)).toBeVisible();
   const dialog = await openPalette(page);
-  await dialog.getByRole("textbox").fill("@");
+  await dialog.getByRole("combobox").fill("@");
   await expect(dialog.locator(".picker-note")).toHaveText(
     "Open a file in the editor to list its symbols",
   );

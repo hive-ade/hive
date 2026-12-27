@@ -63,6 +63,14 @@ function moveInMenu(event: KeyboardEvent<HTMLElement>, onClose: () => void): voi
  */
 type MenuSubject = { name: string; literal?: true; state?: AgentState; path?: string };
 
+/** Puts a menu at `at`, clear of the window's edges: its corners and last item are never cut. */
+function placeMenu(el: HTMLElement, at: { x: number; y: number }) {
+  const inside = (from: number, size: number, room: number) =>
+    `${Math.max(MENU_MARGIN, Math.min(from, room - size - MENU_MARGIN))}px`;
+  el.style.left = inside(at.x, el.offsetWidth, window.innerWidth);
+  el.style.top = inside(at.y, el.offsetHeight, window.innerHeight);
+}
+
 /**
  * A context menu at `at` (kept inside the window), focused on its first enabled item, or on itself
  * when it has none (its label and `describedBy` then say what it holds, 34.1). It closes
@@ -113,11 +121,7 @@ export function ContextMenu(props: {
   }, []);
   useLayoutEffect(() => {
     const el = ref.current as HTMLDivElement;
-    // Clear of the window's edges, so its corners and its last item are never cut (36.1).
-    const inside = (from: number, size: number, room: number) =>
-      `${Math.max(MENU_MARGIN, Math.min(from, room - size - MENU_MARGIN))}px`;
-    el.style.left = inside(at.x, el.offsetWidth, window.innerWidth);
-    el.style.top = inside(at.y, el.offsetHeight, window.innerHeight);
+    placeMenu(el, at);
     // A disabled item cannot take the focus (the terminal menu's Copy with no selection).
     (el.querySelector<HTMLElement>(ITEMS) ?? el).focus();
   }, [at]);
@@ -131,6 +135,8 @@ export function ContextMenu(props: {
     if (place < 0) return;
     last.current = { place, item: (document.activeElement as HTMLElement).dataset.item };
   };
+  // What is in it may come later (a worktree's scripts) and make it taller.
+  useLayoutEffect(() => placeMenu(ref.current as HTMLDivElement, at));
   useLayoutEffect(() => {
     if (document.activeElement !== document.body) return remember();
     const el = ref.current as HTMLDivElement;
@@ -153,7 +159,8 @@ export function ContextMenu(props: {
       onKeyDown={(e) => moveInMenu(e, onClose)}
     >
       {props.subject && (
-        <div className="menu-subject" id={subjectId}>
+        // The menu's description, read from here; a menu has only items for children.
+        <div className="menu-subject" id={subjectId} aria-hidden>
           {props.subject.state && <StateCell state={props.subject.state} />}
           <span className="menu-name" data-literal={props.subject.literal}>
             {props.subject.name}

@@ -86,7 +86,7 @@ test("settings: a new account's folder is browsed from home, hidden ones include
   await dialog.getByRole("button", { name: "Add", exact: true }).click();
   const made = "/home/mock/.hive/accounts/personal";
   await expect(dialog.getByTitle(made)).toHaveText(made);
-  await expect(dialog.getByRole("status")).toHaveText("Personal is made: log in to it.");
+  await expect(dialog.locator("p[role=status]")).toHaveText("Personal is made: log in to it.");
 });
 
 test("settings: Accounts fits the dialog narrow and wide, no button clipped (22.6)", async ({

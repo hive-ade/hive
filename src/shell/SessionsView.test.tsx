@@ -251,7 +251,7 @@ test("⋯ and a right click open a session's menu of actions", async () => {
   pick("Note…", name);
   const target = { kind: "session" as const, id: checkout.id };
   expect(useHive.getState().noteDialog).toEqual({ target, host: null, name });
-  expect(screen.getByText(`On the session ${name}`)).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: "Session note" }).textContent).toContain(name);
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
   pick("Copy resume command", name);

@@ -203,7 +203,7 @@ test("a worktree's note is written from its menu and shown in its tooltip", asyn
     .getByRole("button", { name: "fix-login", exact: true });
   await row.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Note…" }).click();
-  const field = page.getByRole("textbox", { name: "On the worktree fix-login" });
+  const field = page.getByRole("textbox", { name: "Note", exact: true });
   await expect(field).toBeFocused();
   await page.keyboard.type("for the demo");
   await page.keyboard.press("Enter");
