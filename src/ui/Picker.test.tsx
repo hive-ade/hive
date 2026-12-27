@@ -8,8 +8,8 @@ afterEach(cleanup);
 const onPick = mock((_: number) => {});
 const onClose = mock(() => {});
 
-function Fruit({ note }: { note?: string }) {
-  const [index, setIndex] = useState(0);
+function Fruit({ note, start = 0 }: { note?: string; start?: number }) {
+  const [index, setIndex] = useState(start);
   const [query, setQuery] = useState("");
   const rows = ["apple", "pear", "plum"].filter((r) => r.includes(query));
   return (
@@ -53,6 +53,8 @@ test("the field names the row picked, as the arrows and the pointer move it (36.
   expect([heard(), selected()]).toEqual(["apple", ["apple"]]);
   fireEvent.keyDown(field(), { key: "ArrowDown" });
   expect([heard(), selected()]).toEqual(["pear", ["pear"]]);
+  fireEvent.keyDown(field(), { key: "ArrowUp" });
+  expect([heard(), selected()]).toEqual(["apple", ["apple"]]);
   fireEvent.mouseMove(screen.getByRole("option", { name: "plum" }));
   expect([heard(), selected()]).toEqual(["plum", ["plum"]]);
   fireEvent.keyDown(field(), { key: "Enter" });
@@ -61,6 +63,13 @@ test("the field names the row picked, as the arrows and the pointer move it (36.
   expect(fireEvent.mouseDown(screen.getByRole("option", { name: "apple" }))).toBe(false);
   fireEvent.click(screen.getByRole("option", { name: "apple" }));
   expect(onPick).toHaveBeenLastCalledWith(0);
+});
+
+test("a list with no row picked yet names none (-1)", () => {
+  render(<Fruit start={-1} />);
+  expect(field().hasAttribute("aria-activedescendant")).toBe(false);
+  fireEvent.keyDown(field(), { key: "ArrowDown" });
+  expect(heard()).toBe("apple");
 });
 
 test("with no rows the field names none, and the note is announced", () => {

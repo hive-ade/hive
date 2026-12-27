@@ -86,8 +86,8 @@ export function UpdateSlot() {
 
 /**
  * A click on the waiting slot: update now (ending the agents' turns), or don't update yet (the
- * button comes back). Opens on "Don't update yet", so Enter restarts nothing (32.18); "Close" leaves
- * the update waiting.
+ * button comes back). Opens on "Close", which leaves the update waiting: an Enter pressed at once
+ * neither restarts Hive (32.18) nor calls the update off (36.1).
  */
 export function UpdateWaitingDialog() {
   const update = useHive((s) => s.update);
@@ -109,7 +109,7 @@ export function UpdateWaitingDialog() {
         <UnsavedFiles updating />
       </Dialog.Body>
       <Dialog.Footer>
-        <button type="button" className="secondary" data-cancel="" onClick={cancelUpdate}>
+        <button type="button" className="secondary" onClick={cancelUpdate}>
           Don't update yet
         </button>
         <Dialog.Cancel>Close</Dialog.Cancel>

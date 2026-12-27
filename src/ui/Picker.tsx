@@ -13,7 +13,8 @@ type Rows = {
   onHover: (i: number) => void;
   onPick: (i: number) => void;
 };
-const RowsContext = createContext<Rows>({ id: "", index: 0, onHover: () => {}, onPick: () => {} });
+/** Null outside a `Picker`, where no row is ever drawn. */
+const RowsContext = createContext<Rows | null>(null);
 
 /** The id of the row `i` of the list `id`, which `aria-activedescendant` names. */
 export const rowId = (id: string, i: number) => `${id}-${i}`;
@@ -54,7 +55,7 @@ export function Picker(props: {
       // A click outside the picker lands on the dialog itself (its backdrop): it closes.
       onClick={(e) => e.target === e.currentTarget && onClose()}
       onKeyDown={(e) => {
-        if (e.key === "ArrowDown") props.onMove(Math.min(count - 1, index + 1));
+        if (e.key === "ArrowDown") props.onMove(Math.max(0, Math.min(count - 1, index + 1)));
         else if (e.key === "ArrowUp") props.onMove(Math.max(0, index - 1));
         else if (e.key === "Enter" && !composing(e.nativeEvent)) props.onPick(index);
         else return;
@@ -69,7 +70,7 @@ export function Picker(props: {
           aria-expanded="true"
           aria-autocomplete="list"
           aria-controls={id}
-          aria-activedescendant={index < count ? rowId(id, index) : undefined}
+          aria-activedescendant={index >= 0 && index < count ? rowId(id, index) : undefined}
           value={props.query}
           onChange={(e) => props.onQuery(e.target.value)}
           placeholder={props.placeholder}
@@ -111,7 +112,7 @@ export function PickerRow(props: {
   children: ReactNode;
 }) {
   const { i, className } = props;
-  const { id, index, onHover, onPick } = use(RowsContext);
+  const { id, index, onHover, onPick } = use(RowsContext) as Rows;
   const picked = i === index;
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the field keeps the focus and handles the keys.

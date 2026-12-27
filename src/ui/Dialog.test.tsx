@@ -165,7 +165,7 @@ function Delete() {
       <Dialog.Header>Delete</Dialog.Header>
       <Dialog.Footer>
         <Dialog.Cancel />
-        <button type="button" className="primary danger" onClick={() => setRefusal("busy")}>
+        <button type="button" className="primary" onClick={() => setRefusal("busy")}>
           {refusal ? "Delete anyway" : "Delete"}
         </button>
       </Dialog.Footer>
@@ -311,6 +311,11 @@ test("one opened on its submit gets the focus there once it can be pressed (36.1
   button("Cancel").focus();
   rerender(<Asking ready focus={SUBMIT} />);
   expect(document.activeElement).toBe(button("Push"));
+  // Only then: moved back by the person, it stays when the request ran and was refused.
+  button("Cancel").focus();
+  rerender(<Asking ready={false} focus={SUBMIT} />);
+  rerender(<Asking ready focus={SUBMIT} />);
+  expect(document.activeElement).toBe(button("Cancel"));
   cleanup();
   // One opened elsewhere leaves the focus where the user has it.
   const other = render(<Asking ready={false} />);

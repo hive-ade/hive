@@ -200,13 +200,17 @@ function Cancel({ children = "Cancel" }: { children?: ReactNode }) {
 /**
  * The foot's button that submits, with the key that does; a dialog opened on Cancel names none,
  * since Enter there cancels. One opened on this button while it waits for the service's answer
- * (Push) gets the focus back from Cancel once it can be pressed.
+ * (Push) takes the focus from Cancel the first time it can be pressed, and never after: a request that
+ * failed, or the person, has put it where it is.
  */
 function Submit({ children, disabled }: { children: ReactNode; disabled?: boolean }) {
   const { careful, onSubmit } = use(DialogContext);
   const button = useRef<HTMLButtonElement>(null);
+  const offered = useRef(false);
   useEffect(() => {
-    if (onSubmit && !disabled && document.activeElement?.matches(CANCEL)) button.current?.focus();
+    if (!onSubmit || disabled || offered.current) return;
+    offered.current = true;
+    if (document.activeElement?.matches(CANCEL)) button.current?.focus();
   }, [onSubmit, disabled]);
   return (
     <button ref={button} type="submit" className="primary" disabled={disabled}>
