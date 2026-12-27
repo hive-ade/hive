@@ -444,6 +444,7 @@ fn pulls(error: Option<&str>) -> Control {
         review: vec![],
         fetched_ms: 1,
         error: error.map(Into::into),
+        no_remote: false,
     }
 }
 
@@ -740,6 +741,7 @@ fn the_list_is_one_graphql_request_as_the_space_account() {
             review,
             fetched_ms,
             error,
+            no_remote: false,
         },
     ] = &replies[..]
     else {
@@ -788,6 +790,7 @@ fn the_list_is_one_graphql_request_as_the_space_account() {
         Control::Pulls {
             error: Some(error),
             repo: None,
+            no_remote: false,
             ..
         },
     ] = &setup.list(true)[..]
@@ -816,7 +819,9 @@ fn a_space_account_on_another_host_needs_a_remote_there() {
     setup.projects.change_spaces(update).unwrap();
     let [
         Control::Pulls {
-            error: Some(error), ..
+            error: Some(error),
+            no_remote: true,
+            ..
         },
     ] = &setup.list(false)[..]
     else {
@@ -824,6 +829,45 @@ fn a_space_account_on_another_host_needs_a_remote_there() {
     };
     assert_eq!(error, "No remote of this repository is on ghe.example");
     assert_eq!(setup.calls().len(), 0);
+}
+
+/// 36.5: "no remote on the host" is told by a field, and only when it is so: with no remote at
+/// all, or only elsewhere; never when git cannot say.
+#[cfg(unix)]
+#[test]
+fn a_list_says_when_no_remote_is_on_github() {
+    let setup = setup("https://github.com/o/r");
+    let root = Path::new(&setup.id);
+    let list = || match &setup.list(true)[..] {
+        [
+            Control::Pulls {
+                repo,
+                error,
+                no_remote,
+                ..
+            },
+        ] => (repo.is_some(), error.clone(), *no_remote),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(list(), (true, None, false));
+    let none = "No remote of this repository is on github.com".to_owned();
+    git(root, &["remote", "remove", "origin"]);
+    assert_eq!(list(), (false, Some(none.clone()), true));
+    git(root, &["remote", "add", "lab", "https://gitlab.com/o/r"]);
+    assert_eq!(list(), (false, Some(none), true));
+    // Kept with the list: a request within the interval gets the same answer.
+    assert!(matches!(
+        setup.list(false)[..],
+        [Control::Pulls {
+            no_remote: true,
+            ..
+        }]
+    ));
+    std::fs::write(root.join(".git/config"), "[remote \"origin\"\n").unwrap();
+    let (repo, error, no_remote) = list();
+    assert_eq!((repo, no_remote), (false, false));
+    let error = error.unwrap();
+    assert!(error.contains("fatal: bad config line"), "{error}");
 }
 
 #[cfg(unix)]
@@ -836,6 +880,7 @@ fn only_followed_projects_are_asked_about() {
         Control::Pulls {
             error: Some(error),
             fetched_ms: 0,
+            no_remote: false,
             ..
         },
     ] = &setup.answer(Control::ListPulls {
