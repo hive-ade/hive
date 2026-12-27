@@ -1,16 +1,16 @@
 //! `hive statusline` (12.1): Claude Code's `statusLine` in Hive's terminals (set by the
 //! `--settings` the `claude` wrapper injects). It reports the 5-hour usage window of its input
-//! and the 7-day one (15.3), each when it shows one (28.1), to the service, then runs the
-//! user's own statusline with the same input and prints what that prints, so what the user sees
-//! does not change. The service keeps the latest windows per Claude config folder
-//! (`daemon::usage`).
+//! and the 7-day one (15.3), each when it shows one (28.1), and what it says of its own session
+//! (its prompt cache, 36.17) to the service, then runs the user's own statusline with the same
+//! input and prints what that prints, so what the user sees does not change. The service keeps
+//! the latest windows per Claude config folder (`daemon::usage`), the rest on the session's agent.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use hive_protocol::{Control, SessionWindow};
+use hive_protocol::{Control, PromptCache, SessionWindow, StatuslineSession};
 #[cfg(unix)]
 use nix::sys::signal::{Signal, killpg};
 #[cfg(unix)]
@@ -58,13 +58,16 @@ pub async fn run(
     let report = async {
         let window = |name| parsed.as_ref().and_then(|input| rate_limit(input, name));
         let (usage, week) = (window("five_hour"), window("seven_day"));
-        // Either window may come alone (28.1).
-        if let (Some(dir), true) = (&claude_dir, usage.is_some() || week.is_some()) {
+        let session = parsed.as_ref().and_then(session);
+        // Any of them may come alone (28.1, 36.17).
+        let some = usage.is_some() || week.is_some() || session.is_some();
+        if let (Some(dir), true) = (&claude_dir, some) {
             let claude_dir = dir.to_string_lossy().into_owned();
             let message = Control::StatuslineUsage {
                 claude_dir,
                 usage,
                 week,
+                session,
             };
             // Gives up after ~200 ms, like a hook: the statusline never waits for Hive.
             let _ = crate::hook::send(paths, 0, &message).await;
@@ -97,6 +100,34 @@ fn rate_limit(input: &Value, name: &str) -> Option<SessionWindow> {
     Some(SessionWindow {
         used_percentage: used.clamp(0.0, 100.0).round() as u8,
         resets_at: window.get("resets_at")?.as_u64()?,
+    })
+}
+
+/// What the input says of its own session, when it names one: what is missing or malformed is
+/// left out, never the rest with it.
+fn session(input: &Value) -> Option<StatuslineSession> {
+    Some(StatuslineSession {
+        id: input.get("session_id")?.as_str()?.to_owned(),
+        cache: prompt_cache(input),
+    })
+}
+
+/// The input's `prompt_cache` (Claude Code 2.1.251 or later): warm until its `expires_at`, or
+/// cold. `None` when it is not whole, or when the session has no cache (`caching_observed`
+/// false: caching is off, or the provider does not report it).
+fn prompt_cache(input: &Value) -> Option<PromptCache> {
+    let cache = input.get("prompt_cache")?;
+    if cache.get("caching_observed").and_then(Value::as_bool) == Some(false) {
+        return None;
+    }
+    let expires_at = match cache.get("warm")?.as_bool()? {
+        true => Some(cache.get("expires_at")?.as_u64()?),
+        false => None,
+    };
+    let tokens = cache.get("recache_tokens_if_cold");
+    Some(PromptCache {
+        expires_at,
+        recache_tokens: tokens.and_then(Value::as_u64),
     })
 }
 
@@ -259,6 +290,77 @@ mod tests {
         assert_eq!(rate_limit(&seven_day, "seven_day"), Some(window(1, 9)));
         assert_eq!(rate_limit(&json!({ "rate_limits": 1 }), "seven_day"), None);
         assert_eq!(rate_limit(&json!("text"), "five_hour"), None);
+    }
+
+    #[test]
+    fn a_warm_cache_is_read_with_its_expiry_and_a_cold_one_without() {
+        // As Claude Code's docs show it.
+        let docs = json!({
+            "warm": true, "caching_observed": true, "ttl": "1h", "expires_at": 1_738_429_200,
+            "requests": 14, "misses": 2, "expected_rebuilds": 1, "hit_ratio": 0.91,
+            "cache_write_tokens": 352_000, "miss_recache_tokens": 310_200,
+            "last_miss_at": 1_738_425_230, "recache_tokens_if_cold": 45_000,
+        });
+        let read = |cache: &Value| prompt_cache(&json!({ "prompt_cache": cache }));
+        let cache = |expires_at, recache_tokens| {
+            Some(PromptCache {
+                expires_at,
+                recache_tokens,
+            })
+        };
+        assert_eq!(read(&docs), cache(Some(1_738_429_200), Some(45_000)));
+        let with = |key: &str, value: Value| {
+            let mut cache = docs.clone();
+            cache[key] = value;
+            read(&cache)
+        };
+        // Cold, whatever its last expiry was.
+        assert_eq!(with("warm", json!(false)), cache(None, Some(45_000)));
+        let cold = json!({ "warm": false, "caching_observed": true, "expires_at": null });
+        assert_eq!(read(&cold), cache(None, None));
+        // Its tokens are not known right after a compaction, or are not a count.
+        for tokens in [json!(null), json!("45000"), json!(-1), json!(4.5)] {
+            let read = with("recache_tokens_if_cold", tokens);
+            assert_eq!(read, cache(Some(1_738_429_200), None));
+        }
+        // Caching off: nothing goes cold.
+        assert_eq!(with("caching_observed", json!(false)), None);
+        for (key, value) in [
+            ("warm", json!("true")),
+            ("warm", json!(null)),
+            ("expires_at", json!(null)),
+            ("expires_at", json!("1738429200")),
+            ("expires_at", json!(-1)),
+            ("expires_at", json!(1.5)),
+        ] {
+            assert_eq!(with(key, value.clone()), None, "{key} {value}");
+        }
+        for broken in [json!({}), json!(null), json!(1), json!({ "warm": true })] {
+            assert_eq!(read(&broken), None, "{broken}");
+        }
+        assert_eq!(prompt_cache(&json!({})), None);
+    }
+
+    #[test]
+    fn a_session_is_reported_by_its_id_with_or_without_a_cache() {
+        let input = json!({ "session_id": "s", "prompt_cache": { "warm": false } });
+        let cold = PromptCache {
+            expires_at: None,
+            recache_tokens: None,
+        };
+        let reported = |cache| {
+            Some(StatuslineSession {
+                id: "s".into(),
+                cache,
+            })
+        };
+        assert_eq!(session(&input), reported(Some(cold)));
+        // An older Claude Code, or a broken field.
+        assert_eq!(session(&json!({ "session_id": "s" })), reported(None));
+        let broken = json!({ "session_id": "s", "prompt_cache": [] });
+        assert_eq!(session(&broken), reported(None));
+        assert_eq!(session(&json!({ "session_id": 1 })), None);
+        assert_eq!(session(&json!({ "prompt_cache": { "warm": false } })), None);
     }
 
     #[test]

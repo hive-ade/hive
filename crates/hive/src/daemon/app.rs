@@ -182,7 +182,11 @@ async fn hook_connection<R, W>(
             claude_dir,
             usage,
             week,
+            session,
         }) => {
+            if let Some(session) = session {
+                state.session_reported(session).await;
+            }
             let kept = state.usage.lock().await.report(claude_dir, usage, week);
             if let Err(err) = kept {
                 eprintln!("hive: warning: cannot keep the session usage: {err}");
@@ -2408,6 +2412,15 @@ mod tests {
         };
         let read = named.usage.read("s", &[dir.path().to_owned()], &log);
         assert_eq!(read, Some(usage.clone()));
+        let cache = hive_protocol::PromptCache {
+            expires_at: Some(9),
+            recache_tokens: Some(7),
+        };
+        named.cache = Some(cache);
+        let cache = Control::AgentCache {
+            id: "s".into(),
+            cache: Some(cache),
+        };
         // A subagent working in a worktree of its own.
         let mut owning = Agent::new(5, Instant::now(), 0);
         owning.project = Some("/r".into());
@@ -2450,7 +2463,7 @@ mod tests {
         let (mine, theirs) = tokio::io::split(client);
         let mut frames = FramedRead::new(mine, FrameCodec);
         let mut to_service = FramedWrite::new(theirs, FrameCodec);
-        let got = controls(&mut frames, 14).await;
+        let got = controls(&mut frames, 15).await;
         let idle = |id: &str| Control::AgentState {
             id: id.into(),
             state: hive_protocol::AgentState::Idle,
@@ -2504,6 +2517,9 @@ mod tests {
             // Its usage too, once known.
             assert!(at(&usage) > at(&idle("s")), "{got:?}");
             assert_eq!(got[at(&usage).unwrap()].0, 4);
+            // And its prompt cache (36.17), the other agent having none.
+            assert!(at(&cache) > at(&usage), "{got:?}");
+            assert_eq!(got[at(&cache).unwrap()].0, 4);
         };
         // The settings come first.
         let settings = Control::Settings {
@@ -2533,7 +2549,7 @@ mod tests {
         // A reloaded UI (18.21) gets all of it again, without the settings.
         let resync = Frame::control(0, &Control::Resync);
         to_service.send(resync).await.unwrap();
-        check(&controls(&mut frames, 7).await);
+        check(&controls(&mut frames, 8).await);
         // It asks for the settings again (`replay`): the themes and plugins come with them.
         let get = Frame::control(0, &Control::GetSettings);
         to_service.send(get).await.unwrap();
