@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, jest, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { asMac } from "../test/mac";
+import { stubStorage } from "../test/storage";
 import { detachAfterAll } from "../test/transport";
 import { App } from "./App";
 import {
@@ -274,11 +275,9 @@ test("places and visits outlive a restart, by session id only; what cannot be re
     agentVisits: ["a"],
   });
   expect(savedAgentPlaces(null)).toEqual(none);
-  const setItem = spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-    throw new Error("full");
-  });
+  const setItem = stubStorage(true);
   expect(() => saveAgentPlaces(s(), initialState)).not.toThrow();
-  setItem.mockRestore();
+  expect(setItem).toHaveBeenCalledTimes(1);
 });
 
 test("an agent of another space is gone to in its space, and the way back is kept", () => {
