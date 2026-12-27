@@ -5918,11 +5918,20 @@ input[type="checkbox"]:focus-visible {
   overflow-y: auto;
 }
 
-.dialog.resources[open] > .dialog-body > * {
+/* Only there to see what has the focus: its children are the body's. */
+.resources-body {
+  display: contents;
+}
+
+.resources-body > * {
   flex-shrink: 0;
 }
 
-.dialog.resources[open] > .dialog-body > h3 {
+.dialog .resources-body > * + * {
+  margin-top: var(--space-4);
+}
+
+.dialog .resources-body > h3 {
   margin: var(--space-8) 0 0;
   font-size: var(--fs-body);
   font-weight: 600;

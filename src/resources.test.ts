@@ -11,7 +11,13 @@ const sent = (...pids: number[]): Resources => ({
   available: true,
   memory: "resident",
   terminals: [],
-  left: pids.map((pid) => ({ ...process(pid), cwd: null, worktree: null })),
+  left: pids.map((pid) => ({
+    ...process(pid),
+    cwd: null,
+    worktree: null,
+    below: [],
+    below_more: 0,
+  })),
   left_more: 0,
 });
 const view = () => useHive.getState().resources;

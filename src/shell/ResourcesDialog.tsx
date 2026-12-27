@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { agentKey } from "../hosts";
-import type { ProcessUse, Resources, TerminalUse } from "../protocol";
+import type { LeftProcess, ProcessUse, Resources, TerminalUse } from "../protocol";
 import { cpuText, memoryText, processKey } from "../resources";
 import { ask, everyHost, findWorktree, hostView, owner, useHive } from "../store";
 import { transport } from "../transport";
@@ -88,8 +88,19 @@ function Terminal(props: { host: string | null; of: TerminalUse; unfolded: boole
   );
 }
 
+/** What ending `of` does, where it runs being `place`. */
+function endText(of: LeftProcess, place: string): string {
+  const below = of.below_more > 0 ? [...of.below, `${of.below_more} more`] : of.below;
+  const names = new Intl.ListFormat("en").format(below);
+  return [
+    `${of.name} (process ${of.pid}) was left running by a closed terminal${place && ` in ${place}`}. It may have been started on purpose.`,
+    "It is asked to quit, and stopped if it has not after two seconds. What it has not saved is lost.",
+    ...(names ? [`What it started may stop with it: ${names}.`] : []),
+  ].join(" ");
+}
+
 /** A process a closed terminal left behind, which the user may end. */
-function Left(props: { host: string | null; of: Resources["left"][number] }) {
+function Left(props: { host: string | null; of: LeftProcess }) {
   const { host, of } = props;
   const key = processKey(of);
   const place = usePlace(host, of.worktree, of.cwd);
@@ -126,7 +137,7 @@ function Left(props: { host: string | null; of: Resources["left"][number] }) {
               onClick={() =>
                 ask({
                   title: `End ${of.name}?`,
-                  text: `${of.name} (process ${of.pid}) was left running by a closed terminal${place && ` in ${place}`}. It is asked to quit, and stopped if it has not after two seconds. What it has not saved is lost.`,
+                  text: endText(of, place),
                   action: "End",
                   back: "resources",
                   run: end,
@@ -230,29 +241,42 @@ export function ResourcesDialog() {
     transport.watchResources(host).catch((why) => setFailed(String(why)));
     return () => void transport.unwatchResources(host).catch(() => {});
   }, [host, linked]);
-  // An ended process takes its button with it: the keyboard stays in the dialog.
+  // An ended process, or a terminal that closed, takes its button with it: the keyboard stays in
+  // the dialog. Only then: a button clicked in WebKit has no focus, and nor has the dialog.
+  const focused = useRef<HTMLElement | null>(null);
   const asked = useHive((s) => s.modal === "confirm");
   const { sent, ending } = view ?? {};
   // biome-ignore lint/correctness/useExhaustiveDependencies: checked each time a row may have gone.
   useEffect(() => {
-    if (!asked && document.activeElement === document.body) {
-      document.querySelector<HTMLElement>(`.resources ${CANCEL}`)?.focus();
-    }
+    if (asked || !focused.current || focused.current.isConnected) return;
+    focused.current = null;
+    document.querySelector<HTMLElement>(`.resources ${CANCEL}`)?.focus();
   }, [asked, sent, ending]);
   if (!view) return null;
   return (
     <Dialog className="resources">
       <Dialog.Header subject={host}>CPU and memory</Dialog.Header>
       <Dialog.Body>
-        {!linked ? (
-          <p role="status">Not connected to {host}. This shows again once it is.</p>
-        ) : failed !== null ? (
-          <p role="alert">Cannot read what the terminals use: {failed}</p>
-        ) : view.sent ? (
-          <Measured host={host} agent={view.agent} sent={view.sent} />
-        ) : (
-          <p role="status">Reading the processes…</p>
-        )}
+        <div
+          className="resources-body"
+          onFocus={(e) => {
+            focused.current = e.target;
+          }}
+          // Moved on, it is no more there: but asked about it is, and with the whole window left.
+          onBlur={(e) => {
+            if (!asked && document.activeElement !== e.target) focused.current = null;
+          }}
+        >
+          {!linked ? (
+            <p role="status">Not connected to {host}. This shows again once it is.</p>
+          ) : failed !== null ? (
+            <p role="alert">Cannot read what the terminals use: {failed}</p>
+          ) : view.sent ? (
+            <Measured host={host} agent={view.agent} sent={view.sent} />
+          ) : (
+            <p role="status">Reading the processes…</p>
+          )}
+        </div>
       </Dialog.Body>
       <Dialog.Footer>
         <Dialog.Cancel>Close</Dialog.Cancel>

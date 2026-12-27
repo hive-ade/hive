@@ -1019,6 +1019,13 @@ export type TerminalUse = {
   processes: ProcessUse[];
   more: number;
 };
+/** A process a closed terminal left behind (37.7), and the first ones it started, by name. */
+export type LeftProcess = ProcessUse & {
+  cwd: string | null;
+  worktree: string | null;
+  below: string[];
+  below_more: number;
+};
 /** What each terminal's processes use, and those closed terminals left behind (37.7). */
 export type Resources = {
   /** False on native Windows, which reads none. */
@@ -1026,7 +1033,7 @@ export type Resources = {
   /** macOS's physical footprint, or Linux's resident memory. */
   memory: "footprint" | "resident";
   terminals: TerminalUse[];
-  left: (ProcessUse & { cwd: string | null; worktree: string | null })[];
+  left: LeftProcess[];
   left_more: number;
 };
 

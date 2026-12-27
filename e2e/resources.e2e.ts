@@ -71,6 +71,8 @@ test("a process left behind is ended after a confirmation that opens on Cancel",
   await end("End node vite (process 4201)").focus();
   await page.keyboard.press("Enter");
   await expect(question).toContainText("node vite (process 4201)");
+  await expect(question).toContainText("It may have been started on purpose.");
+  await expect(question).toContainText("What it started may stop with it: esbuild.");
   await expect(question.getByRole("button", { name: "Cancel" })).toBeFocused();
   // Enter cancels.
   await page.keyboard.press("Enter");
@@ -88,6 +90,43 @@ test("a process left behind is ended after a confirmation that opens on Cancel",
     .click();
   await expect(left.getByRole("alert")).toContainText("Not ended: The system refused");
   await expectNoAxeViolations(page, [".resources"]);
+});
+
+test("a focused row that moves keeps the focus; a clicked one leaves none to Close", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(tree(page).getByRole("button", { name: "fix-login", exact: true })).toBeVisible();
+  await fromPalette(page);
+  const left = dialog(page).getByRole("table", { name: "Left behind by closed terminals" });
+  const close = dialog(page).getByRole("button", { name: "Close" });
+  const end = left.getByRole("button", { name: "End postgres (process 4207)" });
+  /** The rows the other way round, as when one uses more. */
+  const turn = () =>
+    page.evaluate(async () => {
+      const url = "/src/store.ts";
+      const { useHive } = await import(/* @vite-ignore */ url);
+      useHive.setState((s: { resources: { sent: { left: object[] } } }) => {
+        const sent = { ...s.resources.sent, left: s.resources.sent.left.toReversed() };
+        return { resources: { ...s.resources, sent } };
+      });
+    });
+  await expect(left.getByRole("row").nth(1)).toContainText("node vite");
+  await end.focus();
+  await turn();
+  await expect(left.getByRole("row").nth(1)).toContainText("postgres");
+  await expect(end).toBeFocused();
+  // The next sample turns them back.
+  await expect(left.getByRole("row").nth(1)).toContainText("node vite");
+  await expect(end).toBeFocused();
+  // Clicked and cancelled: WebKit gives a clicked button no focus, and Close takes none either.
+  await end.click();
+  const question = page.getByRole("dialog", { name: "End postgres?" });
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await expect(question).toHaveCount(0);
+  await turn();
+  await expect(left.getByRole("row").nth(1)).toContainText("node vite");
+  await expect(close).not.toBeFocused();
 });
 
 test("an agent's menu opens it on its terminal; long names and a small window cut nothing off", async ({
@@ -115,7 +154,7 @@ test("an agent's menu opens it on its terminal; long names and a small window cu
       processes: [process],
       more: 4,
     }));
-    const left = [{ ...process, cwd: `/${long}`, worktree: null }];
+    const left = [{ ...process, cwd: `/${long}`, worktree: null, below: [], below_more: 0 }];
     const sent = { available: true, memory: "resident", terminals, left, left_more: 3 };
     useHive.setState((s: { resources: object }) => ({
       resources: { ...s.resources, sent, ending: { "99999 1": long } },

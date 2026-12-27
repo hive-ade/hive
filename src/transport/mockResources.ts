@@ -34,8 +34,8 @@ const running = (id: number, agent: boolean) => [
 
 /** What the fake closed terminals left: one that ends, and one the system does not let end. */
 export const MOCK_LEFT = [
-  { ...process(4201, "node vite", 35, 268), at: "/home/user/projects/shop" },
-  { ...process(4207, "postgres", 4, 41), at: null },
+  { ...process(4201, "node vite", 35, 268), at: "/home/user/projects/shop", below: ["esbuild"] },
+  { ...process(4207, "postgres", 4, 41), at: null, below: [] },
 ];
 export const MOCK_REFUSED = "The system refused: Operation not permitted (os error 1)";
 
@@ -58,7 +58,13 @@ export function mockResources(later: (message: ServiceMessage) => void, terminal
       available: true,
       memory: "footprint",
       terminals: used.sort((a, b) => b.memory - a.memory),
-      left: left.map(({ at, ...p }) => ({ ...seen(p), cwd: at ?? "/", worktree: at })),
+      left: left.map(({ at, below, ...p }) => ({
+        ...seen(p),
+        cwd: at ?? "/",
+        worktree: at,
+        below,
+        below_more: 0,
+      })),
       left_more: 0,
     };
     later({ type: "resources", ...resources });

@@ -50,6 +50,10 @@ test("it measures only while it is watched, CPU from the second sample on", asyn
     [35, MOCK_LEFT[0]?.at ?? "", MOCK_LEFT[0]?.at ?? ""],
     [4, "/", null],
   ]);
+  expect(second.left.map((p) => [p.below, p.below_more])).toEqual([
+    [["esbuild"], 0],
+    [[], 0],
+  ]);
   jest.advanceTimersByTime(4000);
   expect(told()).toHaveLength(2);
   // Asked again, one timer only.
