@@ -2526,44 +2526,40 @@ export function SettingsDialog() {
   const searched = query.trim();
   return (
     <Dialog className="settings" focus="input">
-      {/* A view of the window (36.1): the title bar over it still moves the window. */}
-      <div className="settings-drag" data-tauri-drag-region />
       <Dialog.Header>Settings</Dialog.Header>
-      <div className="settings-main">
-        <nav className="settings-nav" aria-label="Settings sections">
-          <SearchField
-            aria-label="Search settings"
-            placeholder="Search settings"
-            value={query}
-            onChange={setQuery}
-          />
-          {sections.map((name) => (
-            <button
-              type="button"
-              className="settings-section"
-              key={name}
-              aria-current={!query && name === section ? "page" : undefined}
-              onClick={() => {
-                setSection(name);
-                keepSection(name);
-                setQuery("");
-              }}
-            >
-              {name}
-            </button>
-          ))}
-        </nav>
-        {/* Each section from its top. */}
-        <Dialog.Body className="settings-body" key={searched ? "search" : section}>
-          <h3 className="settings-title">{searched ? "Search results" : section}</h3>
-          {error && (
-            <span className="field-error" role="alert">
-              {error}
-            </span>
-          )}
-          <Content section={section} query={searched} />
-        </Dialog.Body>
-      </div>
+      <nav className="settings-nav" aria-label="Settings sections">
+        <SearchField
+          aria-label="Search settings"
+          placeholder="Search settings"
+          value={query}
+          onChange={setQuery}
+        />
+        {sections.map((name) => (
+          <button
+            type="button"
+            className="settings-section"
+            key={name}
+            aria-current={!query && name === section ? "page" : undefined}
+            onClick={() => {
+              setSection(name);
+              keepSection(name);
+              setQuery("");
+            }}
+          >
+            {name}
+          </button>
+        ))}
+      </nav>
+      {/* Each section from its top. */}
+      <Dialog.Body className="settings-body" key={searched ? "search" : section}>
+        <h3 className="settings-title">{searched ? "Search results" : section}</h3>
+        {error && (
+          <span className="field-error" role="alert">
+            {error}
+          </span>
+        )}
+        <Content section={section} query={searched} />
+      </Dialog.Body>
       <Dialog.Footer line={file && <Fact name="file">{file}</Fact>}>
         {/* Off in a remote space, as every open of a path (26.18). */}
         {!remote && (
@@ -2573,7 +2569,7 @@ export function SettingsDialog() {
         )}
         <Dialog.Cancel>Close</Dialog.Cancel>
       </Dialog.Footer>
-      {/* This view covers the window's own: here they show, and their buttons work. */}
+      {/* The window's own are inert behind it: here their buttons work. */}
       <Toasts />
     </Dialog>
   );

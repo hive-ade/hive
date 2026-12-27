@@ -120,7 +120,7 @@ Each key sets one CSS variable of the app (`colors.bg` sets `--bg`), or a field 
 | `colors.match` | `--match` | Search matches highlighted in lists |
 | `colors.active-line` | `--active-line` | The editor's cursor line (keep it translucent, so a selection under it shows) |
 | `colors.editor-selection` | `--editor-selection` | Selected text in the editor and the viewers |
-| `colors.backdrop` | `--backdrop` | Behind a modal dialog, drawn at 78 % of its own opacity. Unset in the whole chain: `colors.panel`, as `colors.window` |
+| `colors.backdrop` | `--backdrop` | Behind a modal dialog, drawn at 78 % of its own opacity (30 % behind Settings, where a change shows as it is made). Unset in the whole chain: `colors.panel`, as `colors.window` |
 | `colors.shadow` | `--shadow` | The shadow of dialogs, popovers and toasts |
 | `colors.shadow-picker` | `--shadow-picker` | The worktree picker's shadow |
 | `colors.shadow-toast` | `--shadow-toast` | The terminal search bar's shadow |
