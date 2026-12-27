@@ -31,6 +31,7 @@ test("shop lists its runs, on one branch or all; api has no GitHub remote", asyn
     type: "runs",
     runs: [],
     error: "No remote of this repository is on github.com",
+    no_remote: true,
   });
 });
 

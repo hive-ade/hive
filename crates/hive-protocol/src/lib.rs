@@ -668,6 +668,10 @@ pub enum Control {
         /// When GitHub was asked (ms since the epoch); 0 when it was not.
         fetched_ms: u64,
         error: Option<String>,
+        /// Nothing failed: no remote of the repository is on the space's GitHub host, a lasting
+        /// fact the app shows quietly (36.5). `error` says it in words.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_remote: bool,
     },
     /// App → service: one pull request's details, answered by `Pull`.
     OpenPull {
@@ -741,6 +745,10 @@ pub enum Control {
         /// When GitHub was asked (ms since the epoch); 0 when it was not.
         fetched_ms: u64,
         error: Option<String>,
+        /// Nothing failed: no remote of the repository is on the space's GitHub host, a lasting
+        /// fact the app shows quietly (36.5). `error` says it in words.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_remote: bool,
     },
     /// App → service: one run's jobs and steps, answered by `Run`.
     OpenRun {
@@ -6501,6 +6509,41 @@ mod tests {
     }
 
     #[test]
+    fn a_list_says_when_the_repository_has_no_remote_on_the_host() {
+        // 36.5: a field of its own, sent only when true; an older service's list has none.
+        let error = Some("No remote of this repository is on github.com".to_owned());
+        let lists = |no_remote: bool| {
+            [
+                Control::Pulls {
+                    project: "/r".into(),
+                    repo: None,
+                    mine: vec![],
+                    review: vec![],
+                    fetched_ms: 1,
+                    error: error.clone(),
+                    no_remote,
+                },
+                Control::Runs {
+                    project: "/r".into(),
+                    branch: None,
+                    runs: vec![],
+                    fetched_ms: 1,
+                    error: error.clone(),
+                    no_remote,
+                },
+            ]
+        };
+        for no_remote in [true, false] {
+            for list in lists(no_remote) {
+                let json = serde_json::to_value(&list).unwrap();
+                let sent = no_remote.then_some(serde_json::Value::Bool(true));
+                assert_eq!(json.get("no_remote"), sent.as_ref());
+                assert_eq!(serde_json::from_value::<Control>(json).unwrap(), list);
+            }
+        }
+    }
+
+    #[test]
     fn pull_request_messages_have_their_wire_shape() {
         let summary = PullSummary {
             number: 7,
@@ -6527,6 +6570,7 @@ mod tests {
             review: vec![],
             fetched_ms: 1,
             error: None,
+            no_remote: false,
         };
         assert_eq!(
             serde_json::to_string(&pulls).unwrap(),
@@ -6667,6 +6711,7 @@ mod tests {
             runs: vec![summary.clone()],
             fetched_ms: 1,
             error: None,
+            no_remote: false,
         };
         assert_eq!(
             serde_json::to_string(&runs).unwrap(),
