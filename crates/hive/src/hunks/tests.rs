@@ -935,6 +935,10 @@ fn a_discard_that_stopped_with_the_file_changed_tells_its_save_too() {
     let (why, note) = (|| Some("why".to_owned()), || Some("n".to_owned()));
     assert_eq!(saved(Ok(Some(7))), (Some(7), None, note()));
     assert_eq!(saved(Err(("why".into(), None))), (None, why(), note()));
-    let left = Err(("why".into(), Some(7)));
-    assert_eq!(saved(left), (Some(7), why(), note()));
+    let left = Failed {
+        message: "why".into(),
+        files: 1,
+        save: Some(7),
+    };
+    assert_eq!(saved(Err(stopped(left))), (Some(7), why(), note()));
 }

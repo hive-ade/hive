@@ -31,7 +31,7 @@ use crate::file::{self, Side, TEXT_LIMIT};
 use crate::git::{self, FiltersOff, Stdout};
 use crate::projects::Projects;
 use crate::snapshot::Snapshots;
-use crate::snapshot::restore::Place;
+use crate::snapshot::restore::{Failed, Place};
 use crate::{anchor, commit};
 
 /// Most bytes read of what git prints about one file: its header, two paths of at most 4096
@@ -173,11 +173,15 @@ pub fn discard(
         let at = Place { dir, id: &worktree };
         let without = || without(dir, &path, ask).map_err(io::Error::other);
         let done = snapshots.rewrite(at, &path, without, now_ms, may);
-        done.map(|done| Some(done.save))
-            .map_err(|err| (err.message, err.save))
+        done.map(|done| Some(done.save)).map_err(stopped)
     };
     let (done, read) = with(projects, &worktree, &path, &mut done);
     told((worktree, path), done, read)
+}
+
+/// Why a discard did not end, with its save when the file changed all the same.
+fn stopped(err: Failed) -> (String, Option<u64>) {
+    (err.message, err.save)
 }
 
 /// What `work` did in the folder of `worktree`, then the hunks of `path` there.
