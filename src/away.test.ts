@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { AWAY_LIMIT, awayLines, awayText, followAway, LATE_MS } from "./away";
-import { keyed } from "./hosts";
+import { agentKey, keyed } from "./hosts";
 import { forgetMentions, notify, SUMMARY_MS, summarize } from "./notify";
 import type { AgentState, AgentStatus, Alert, HostMessage, Stop } from "./protocol";
 import { apply } from "./reduce";
@@ -227,19 +227,22 @@ test("one that waits is read live: answered before or after the return, it says 
 });
 
 test("one told idle after it failed still failed; one that waits otherwise waits", () => {
-  for (const id of ["a", "b", "c"]) agent(id);
+  for (const id of ["a", "b", "c", "d"]) agent(id);
   says("b", "error");
   away(20 * MINUTE, () => {
     says("a", "error", { stop: LIMIT });
-    says("a", "waiting_you", { stop: LIMIT });
+    says("a", "waiting_you", { stop: LIMIT, failed: true });
     // It failed before the absence.
-    says("b", "waiting_you");
+    says("b", "waiting_you", { failed: true });
     // It worked in between.
     says("c", "error");
     says("c", "working");
     says("c", "waiting_you");
+    // It ended a turn since, whose prompt was not heard: the service's mark is gone.
+    says("d", "error");
+    says("d", "waiting_you");
   });
-  expect(shown()).toEqual({ ...nothing, waiting: ["c", "b"], failed: ["a failed"] });
+  expect(shown()).toEqual({ ...nothing, waiting: ["d", "c", "b"], failed: ["a failed"] });
 });
 
 test("an agent that is gone keeps how it ended, not that it waited", () => {
@@ -276,20 +279,6 @@ test("a silenced or grouped alert is in it, and the inbox's cap drops none of it
   expect(useHive.getState().inbox.some((x) => "agent" in x)).toBe(false);
   expect(shown()).toEqual({ ...nothing, failed: ["b failed"], finished: ["a finished"] });
   expect(useHive.getState().away?.agents[0]?.ended?.stop).toEqual(LIMIT);
-});
-
-test("it is bounded: the newest are kept", () => {
-  away(20 * MINUTE, () => {
-    for (let i = 0; i <= AWAY_LIMIT; i++) {
-      ended(i);
-      finishes(`a${i}`);
-    }
-  });
-  const kept = useHive.getState().away;
-  expect(kept?.agents).toHaveLength(AWAY_LIMIT);
-  expect(kept?.agents.at(-1)?.agent).toBe("a1");
-  expect(kept?.pulls).toHaveLength(AWAY_LIMIT);
-  expect(kept?.pulls[0]?.offer.number).toBe(AWAY_LIMIT);
 });
 
 test("a pull request's end learned within 30 s of the return joins the summary", () => {
@@ -354,24 +343,138 @@ test("the agents and pull requests of every host count, each its own", () => {
   expect(useHive.getState().away?.pulls.map((p) => p.host)).toEqual([host, undefined]);
 });
 
-test("what a host's agents came to while its link was down is in it", () => {
-  const host = "gpu-box";
+/** A link of `host`'s, up once; then what its agents say as it drops and comes back. */
+function linkOf(host: string) {
   const link = (state: "connected" | "reconnecting") =>
     on({ type: "host_link", host, state, reason: "gone", retry_secs: 1 } as HostMessage);
   link("connected");
-  for (const id of ["a", "b", "c"]) agent(id, host);
-  says("c", "waiting_permission", { host });
-  away(20 * MINUTE, () => {
+  return (what: () => void) => {
     link("reconnecting");
     link("connected");
-    // The snapshot alerts for nothing, but one finishes just then.
-    says("a", "error", { host, alert: null });
-    says("c", "waiting_permission", { host, alert: null });
-    finishes("b", { host });
+    what();
     pass(SUMMARY_MS);
     summarize(host, now);
-  });
+  };
+}
+
+test("what a host's agents came to while its link was down is in it", () => {
+  const host = "gpu-box";
+  const relinked = linkOf(host);
+  for (const id of ["a", "b", "c"]) agent(id, host);
+  says("c", "waiting_permission", { host });
+  away(20 * MINUTE, () =>
+    relinked(() => {
+      // The snapshot alerts for nothing, but one finishes just then.
+      says("a", "error", { host, alert: null });
+      says("c", "waiting_permission", { host, alert: null });
+      finishes("b", { host });
+    }),
+  );
   expect(shown()).toEqual({ ...nothing, failed: ["a failed"], finished: ["b finished"] });
+});
+
+test("a teammate's agent told not pending until this app says whom it is alerted for still waits", () => {
+  const host = "shared";
+  const relinked = linkOf(host);
+  for (const id of ["a", "b"]) agent(id, host);
+  const [a] = [agentKey(host, "a")];
+  // The snapshot after the welcome comes before `alert_for`'s answer (29.16).
+  const again = () =>
+    relinked(() => {
+      for (const id of ["a", "b"]) {
+        says(id, "waiting_permission", { host, pending: false, alert: null });
+      }
+      // B was answered while the link was down.
+      says("b", "working", { host });
+      says("a", "waiting_permission", { host, alert: null });
+    });
+  away(20 * MINUTE, () => {
+    says("a", "waiting_permission", { host });
+    says("b", "waiting_permission", { host });
+    again();
+  });
+  expect(shown()).toEqual({ ...nothing, waiting: [a] });
+  // The same with the summary shown.
+  again();
+  expect(shown()).toEqual({ ...nothing, waiting: [a] });
+  // The link gone again before its summary: nothing is known to be answered.
+  on({ type: "host_link", host, state: "reconnecting", reason: "gone", retry_secs: 1 });
+  on({ type: "host_link", host, state: "connected" });
+  says("a", "waiting_permission", { host, pending: false, alert: null });
+  on({ type: "host_link", host, state: "reconnecting", reason: "gone", retry_secs: 1 });
+  summarize(host, now);
+  says("a", "waiting_permission", { host, alert: null });
+  expect(shown()).toEqual({ ...nothing, waiting: [a] });
+});
+
+test("a host whose link comes back within 30 s of the return joins the summary", () => {
+  const host = "late";
+  const relinked = linkOf(host);
+  for (const id of ["a", "b"]) agent(id, host);
+  agent("c");
+  away(20 * MINUTE, () => finishes("c"));
+  const { at } = useHive.getState().away as { at: number };
+  pass(LATE_MS);
+  relinked(() => says("a", "waiting_permission", { host, alert: null }));
+  const joined = { ...nothing, waiting: [agentKey(host, "a")], finished: ["c finished"] };
+  expect(shown()).toEqual(joined);
+  expect(useHive.getState().away?.at).toBe(at);
+  // Later, the host's own summary says it.
+  relinked(() => says("b", "error", { host, alert: null }));
+  expect(shown()).toEqual(joined);
+  // One back just before the return, whose summary comes just after it.
+  setFocused(false);
+  pass(20 * MINUTE);
+  relinked(() => {
+    says("b", "waiting_plan", { host, alert: null });
+    setFocused(true);
+  });
+  expect(shown()).toEqual({ ...nothing, waiting: [agentKey(host, "b")] });
+});
+
+test("a reminder of one that had failed is no new failure", () => {
+  for (const id of ["a", "b", "c"]) agent(id);
+  says("a", "error");
+  away(20 * MINUTE, () => {
+    says("a", "error");
+    // It failed in the absence, and was put off from another app: it still failed then.
+    says("b", "error");
+    pass(MINUTE);
+    says("b", "error", { pending: false, alert: null });
+    says("b", "error");
+    // It failed, worked and failed.
+    says("c", "error");
+    says("c", "working");
+    says("c", "error");
+  });
+  expect(shown()).toEqual({ ...nothing, waiting: ["a"], failed: ["c failed", "b failed"] });
+  const at = (id: string) => useHive.getState().away?.agents.find((x) => x.agent === id)?.ended?.at;
+  expect([at("b"), at("c")]).toEqual([START, START + MINUTE]);
+});
+
+test("each host has its own cap: one that floods it takes nobody else's lines", () => {
+  const host = "flood";
+  agent("mine");
+  // One the app was never told of is no agent of anyone's.
+  const flood = Array.from({ length: AWAY_LIMIT + 1 }, (_, i) => `a${i}`);
+  for (const id of flood) agent(id, host);
+  away(20 * MINUTE, () => {
+    says("mine", "error");
+    ended(1);
+    for (const [i, id] of flood.entries()) {
+      finishes(id, { host });
+      ended(i + 10, host);
+    }
+    finishes("unknown", { host });
+  });
+  const lines = shown();
+  expect(lines?.failed).toEqual(["mine failed"]);
+  expect(lines?.finished).toHaveLength(AWAY_LIMIT);
+  expect(lines?.finished.slice(0, 1)).toEqual([`a${AWAY_LIMIT} finished`]);
+  expect(lines?.finished).not.toContain("a0 finished");
+  expect(lines?.pulls).toHaveLength(AWAY_LIMIT + 1);
+  expect(lines?.pulls.at(-1)).toBe(1);
+  expect(lines?.pulls).not.toContain(10);
 });
 
 test("the summary counts each kind", () => {

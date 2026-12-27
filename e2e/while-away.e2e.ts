@@ -99,9 +99,9 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await expect(row).toHaveAttribute("aria-expanded", "false");
     await expectNoAxeViolations(page, [".inbox"]);
     await page.screenshot({ path: `target/e2e/away-${theme}.png` });
-    while (!(await row.evaluate((el) => el === document.activeElement))) {
-      await page.keyboard.press("ArrowDown");
-    }
+    // Three rows of pending ones are above it.
+    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown");
+    await expect(row).toBeFocused();
     await page.keyboard.press("ArrowRight");
     await expect(lines(page).getByRole("menuitem")).toHaveText([
       /^checkout\s*waiting for permission25mbun run migrate --all$/,
