@@ -6,6 +6,8 @@
 #     (a fake `ps`)
 #   - ci.sh with a fake `gh`: watch waits for ci and macos (--all adds windows), green asks for
 #     both (D18.1)
+#   - weekly_mutants.py, with tests of its own: each week's files as the code grows, what a run that
+#     did not end reports, and when the issue closes (TODO 36.21)
 #   - memwatch.sh reads the available memory, stops a process (by pid, with its group when it
 #     leads one) below its threshold, leaves it alone above, and never touches another run
 #   - energy.sh: its argument checks, and finding Hive's processes in and parsing canned `ps` and
@@ -321,6 +323,9 @@ check "ci.sh watch: an unknown option fails" 'has "$o" "usage: scripts/ci.sh wat
 o=$(ci "" "" dispatch release.yml)
 check "ci.sh dispatch: on this task branch" \
   'has "$o" "exit=0" && grep -qx "workflow run release.yml --ref task/1.0-test" "$tmp/gh.log"'
+o=$(ci "" "" dispatch mutants-full.yml slice=7/100 "x=a b")
+check "ci.sh dispatch: with inputs" \
+  'has "$o" "exit=0" && grep -qx "workflow run mutants-full.yml --ref task/1.0-test -f slice=7/100 -f x=a b" "$tmp/gh.log"'
 git -C "$tmp/ci" switch -q -c other
 o=$(ci "" "" dispatch release.yml)
 check "ci.sh dispatch: only task branches" 'has "$o" "ci.sh: only task/\* branches, or push on main (on other)" "exit=2"'
@@ -334,6 +339,11 @@ o=$(ci "$three" "2" green)
 check "ci.sh green: a red macos fails" 'has "$o" "green u/1" "no green macos run for HEAD" "exit=1"'
 o=$(ci "macos 2 u/2" "" green task/1.0-test)
 check "ci.sh green: no ci run fails" 'has "$o" "no green ci run for task/1.0-test" "exit=1"'
+
+# --- weekly_mutants.py --------------------------------------------------------------------------
+o=$(python3 scripts/test_weekly_mutants.py 2>&1)
+check "weekly mutants: scripts/test_weekly_mutants.py" 'has "$o" "OK"'
+has "$o" OK || echo "$o"
 
 # --- energy.sh ----------------------------------------------------------------------------------
 for bad_args in "" "0" "abc" "5 6" "-1" "100000"; do
@@ -708,6 +718,15 @@ EOF
   scripts/macos-bundle.sh sign-hive "$app/Contents/Resources/hive" 2>/dev/null
   seal --entitlements src-tauri/Entitlements.plist
   check "bundle: a signed bundle passes" 'bundle_check'
+  # An icon named at the start of a listing still being written: a reader that stopped there would
+  # end `assetutil` with SIGPIPE, which pipefail takes for a missing icon.
+  mkdir -p "$tmp/assets"
+  cat >"$tmp/assets/assetutil" <<'EOF'
+#!/bin/sh
+/usr/bin/assetutil "$@" && sleep 0.2 && exec seq 100000
+EOF
+  chmod +x "$tmp/assets/assetutil"
+  check "bundle: an icon found early in a long listing passes" 'PATH=$tmp/assets:$PATH bundle_check'
   for slice in x86_64 arm64; do
     check "bundle: the nested hive is signed in $slice" \
       'has "$(codesign --arch "$slice" -dv "$app/Contents/Resources/hive" 2>&1)" "Signature=adhoc" "Identifier=com.lucas.hive.service"'

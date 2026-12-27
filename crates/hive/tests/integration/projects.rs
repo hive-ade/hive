@@ -801,28 +801,17 @@ async fn the_health_check_runs_no_git_while_the_window_is_hidden() {
     wait_until(|| ticks() > start);
 
     // Hidden, no git runs at all. Hidden while a tick runs, held in git: that tick goes on.
-    // A tick, in a clean worktree, reads the branches (R32.2.1), the filter drivers its status
-    // turns off (R32.5.8: `config --list`, `ls-files --stage`) and then the status; any of its
-    // calls held, it has started and the rest wait.
-    let status = |call: &String| call.split(' ').any(|arg| arg == "status");
-    let of_tick = |c: &String| {
-        [" for-each-ref ", " config --list ", " ls-files --stage "]
-            .iter()
-            .any(|call| c.contains(call))
-            || status(c)
-    };
-    let of_ticks = || -> Vec<String> { git.calls().into_iter().filter(of_tick).collect() };
-    git.hold();
-    let before = of_ticks().len();
-    // Counted after the hold, so it waits: the tick it is of runs now, the next not yet.
-    wait_until(|| of_ticks().len() > before);
+    // A tick's last call in a clean worktree is the status (R32.2.1, R32.5.8). Only that one is
+    // held: a tick first waits for a listing going on (FSEvents may wake the registry), so a
+    // held `worktree list` would keep it from starting. The held call itself says a tick runs:
+    // counting calls would miss one counted before the hold and held by it, with no other after.
+    git.hold("status");
+    wait_until(|| git.held() > 0);
     conn.send(0, view(false)).await;
     // Answered once the view is taken: no tick starts from now on.
     conn.send(0, Control::GetSettings).await;
     while !matches!(conn.control().await.1, Control::Settings { .. }) {}
     git.release();
-    // That tick's last call.
-    wait_until(|| of_ticks().last().is_some_and(status));
     // What a watch makes of what that status wrote in the git dir, if anything (FSEvents may
     // wake the registry, which lists the worktrees again).
     tokio::time::sleep(every).await;

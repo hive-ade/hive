@@ -1564,7 +1564,9 @@ async fn an_agents_tokens_are_read_from_its_transcript_after_its_events() {
     let mut app = repo.env.connect(Role::App).await;
     app.open_terminal(1, &repo.root).await;
     let start = json!({"session_id": "s", "cwd": root, "transcript_path": log});
-    hook(&repo, &mut app, "1", "SessionStart", start).await;
+    // The start has the transcript read at the next tick, and so has the tool's end: on a slow
+    // machine the first tick falls before the second event, and nothing new is sent after it.
+    let mut seen = hook(&repo, &mut app, "1", "SessionStart", start).await;
     let usage = |context_tokens, context_limit, output_tokens| Control::AgentUsage {
         id: "s".into(),
         context_tokens,
@@ -1572,7 +1574,7 @@ async fn an_agents_tokens_are_read_from_its_transcript_after_its_events() {
         output_tokens,
     };
     let tool = json!({"session_id": "s", "cwd": root, "tool_name": "Bash"});
-    let seen = hook(&repo, &mut app, "1", "PostToolUse", tool).await;
+    seen.extend(hook(&repo, &mut app, "1", "PostToolUse", tool).await);
     assert_eq!(next_usage(&mut app, seen).await, usage(100, 200_000, 10));
     // Another event with nothing new in the transcript sends nothing (the next usage below
     // is the appended one's).
