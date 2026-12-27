@@ -151,7 +151,11 @@ impl Turn<'_> {
 
         let mut lanes: Vec<Lane> = Vec::new();
         let mut places: HashMap<Key, usize> = HashMap::new();
+        let known = self.known(clock);
         for (span, next) in self.spans.iter().zip(self.nexts(clock)) {
+            if self.again(span, &known, clock) {
+                continue;
+            }
             let who = span.who.as_deref();
             let (key, kind, name) = match (&span.what, who) {
                 (What::Call(_), Some(id)) => {
@@ -252,6 +256,44 @@ impl Turn<'_> {
         nexts
     }
 
+    /// The calls that asked for a permission in the dialog `wait`.
+    fn asked<'b>(&'b self, wait: &'b Span) -> impl Iterator<Item = &'b Span> {
+        let spans = self.spans.iter().copied();
+        spans.filter(|call| call.asked_in(wait))
+    }
+
+    /// When the dialog `wait` was answered: once the last of the calls that asked in it ran, if each
+    /// said how long it did.
+    fn given(&self, wait: &Span, clock: Clock) -> Option<u64> {
+        let ran = self.asked(wait).map(Span::ran);
+        let ran = ran.collect::<Option<Vec<_>>>()?;
+        ran.into_iter().map(|ran| clock.since(ran.ms)).max()
+    }
+
+    /// The dialogs known to have been answered, each with whose it is, its start and that moment.
+    fn known(&self, clock: Clock) -> Vec<(Option<&str>, u64, u64)> {
+        let waits = self.spans.iter();
+        let waits = waits.filter(|span| matches!(span.what, What::Waiting(_)));
+        let known = waits.filter_map(|wait| {
+            let start = clock.since(wait.start.ms);
+            Some((wait.who.as_deref(), start, self.given(wait, clock)?))
+        });
+        known.collect()
+    }
+
+    /// Whether `span` is one of the `known` dialogs seen again: Claude Code's late reminder of a
+    /// permission opens a second wait when another call's event had closed the first, and no call
+    /// asks in that one.
+    fn again(&self, span: &Span, known: &[(Option<&str>, u64, u64)], clock: Clock) -> bool {
+        let start = clock.since(span.start.ms);
+        let within = |&(who, from, given): &(Option<&str>, u64, u64)| {
+            who == span.who.as_deref() && from <= start && start <= given
+        };
+        span.what == What::Waiting(AgentState::WaitingPermission)
+            && self.asked(span).next().is_none()
+            && known.iter().any(within)
+    }
+
     /// The dialog `span` as a bar.
     fn dialog(&self, span: &Span, clock: Clock) -> Bar {
         let (limit, _) = clock.limit(span);
@@ -264,13 +306,13 @@ impl Turn<'_> {
             by: None,
             unsure,
         };
-        let asked = self.spans.iter().filter(|call| call.asked_in(span));
-        let (known, unknown): (Vec<&Span>, Vec<&Span>) = asked.partition(|c| c.ran().is_some());
-        let ran = known.iter().filter_map(|call| call.ran());
-        let given = ran.map(|ran| clock.since(ran.ms)).max();
-        if given.is_some() && unknown.is_empty() {
+        if let given @ Some(_) = self.given(span, clock) {
             return bar(given, BarState::Ok, false);
         }
+        let ran = self.asked(span).filter_map(Span::ran);
+        let given = ran.map(|ran| clock.since(ran.ms)).max();
+        let unknown = self.asked(span).filter(|call| call.ran().is_none());
+        let unknown: Vec<&Span> = unknown.collect();
         let unsure =
             !unknown.is_empty() || span.what == What::Waiting(AgentState::WaitingPermission);
         let Some(End { at, outcome }) = span.end else {

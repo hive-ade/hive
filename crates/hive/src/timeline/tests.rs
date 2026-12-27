@@ -321,6 +321,83 @@ fn another_call_beside_a_dialog_does_not_end_the_wait() {
 }
 
 #[test]
+fn the_late_reminder_of_a_permission_is_no_wait_of_its_own() {
+    // As the agent follows them: the reminder is a dialog again once "b" had closed the first.
+    let start = Instant::now();
+    let mut agent = crate::states::Agent::new(1, start, 0);
+    let mut hook = |ms: u64, name: &str, payload: Value| {
+        let now = start + Duration::from_millis(ms);
+        let event = ClaudeCode.translate(name, None, payload);
+        agent.clock(now, WALL + ms);
+        agent.apply("s", &event, SENT + ms * 1_000_000, now, &|_| None);
+    };
+    hook(0, "UserPromptSubmit", json!({}));
+    hook(10, "PreToolUse", call("Bash", "a"));
+    hook(11, "PermissionRequest", call("Bash", "a"));
+    hook(12, "PreToolUse", call("Read", "b"));
+    hook(
+        600,
+        "Notification",
+        json!({"notification_type": "permission_prompt"}),
+    );
+    let mut ran = call("Bash", "a");
+    ran["duration_ms"] = json!(40);
+    hook(700, "PostToolUse", ran);
+    let waits = |of: &Spans| {
+        of.iter()
+            .filter(|span| matches!(span.what, What::Waiting(_)))
+            .count()
+    };
+    assert_eq!(waits(agent.spans()), 2);
+    let shown = timeline(agent.spans(), None, WALL + 800).shown.unwrap();
+    let lanes: Vec<_> = shown.lanes.iter().map(read).collect();
+    assert_eq!(lanes[1], "permission 649 of 0: 11-660 ok");
+    assert_eq!(shown.waited.ms, 649);
+}
+
+#[test]
+fn a_dialog_nobody_asked_in_stays_when_it_is_in_no_known_one() {
+    // From the very moment the known one began, or was given, it is that one again.
+    for (at, again) in [(10, false), (11, true), (660, true), (661, false)] {
+        let mut fed = Fed::asked();
+        fed.begin(9, "Bash", "a");
+        fed.begin(9, "Read", "b");
+        let nobodys = |fed: &mut Fed, now: bool| {
+            if now {
+                fed.dialogs(at, &[(None, PERMISSION)]);
+                fed.hook(at, "PostToolUse", call("Read", "b"));
+                fed.dialogs(at, &[]);
+            }
+        };
+        nobodys(&mut fed, at <= 11);
+        fed.hook(11, "PermissionRequest", call("Bash", "a"));
+        fed.dialogs(11, &[(None, PERMISSION)]);
+        fed.hook(12, "PostToolUse", call("Read", "b"));
+        fed.dialogs(12, &[]);
+        nobodys(&mut fed, at > 11);
+        fed.ran(700, "Bash", "a", 40);
+        let lane = waits(&fed, 800).0;
+        assert_eq!(
+            lane.matches(',').count(),
+            usize::from(!again),
+            "{at}: {lane}"
+        );
+    }
+    // Nor is another's, nor a question.
+    for other in [(Some("x"), PERMISSION), (None, AgentState::WaitingAnswer)] {
+        let mut fed = beside();
+        fed.dialogs(600, &[other]);
+        fed.ran(700, "Bash", "a", 40);
+        let shown = fed.at(800).shown.unwrap();
+        let waits = shown
+            .lanes
+            .iter()
+            .filter(|lane| lane.kind != LaneKind::Tool);
+        assert_eq!(waits.map(|lane| lane.bars.len()).sum::<usize>(), 2);
+    }
+}
+
+#[test]
 fn an_end_that_says_no_length_leaves_a_wait_with_none() {
     let mut fed = beside();
     fed.done(700, "Bash", "a");
