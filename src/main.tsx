@@ -7,6 +7,7 @@ import { followDock } from "./dock";
 import {
   followAlertFor,
   followHunks,
+  followMoved,
   followOpenFile,
   followOpenTable,
   followPanel,
@@ -28,6 +29,7 @@ import { isMac, watchColorScheme, watchFocus, watchVisible } from "./window";
 void connect().then(() => void transport.checkUpdate());
 followOpenFile(transport);
 followHunks(transport);
+followMoved(transport);
 followOpenTable(transport);
 followTableEdits(transport);
 followPanel(transport);

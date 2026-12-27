@@ -107,6 +107,7 @@ sort! {
         | MoveSession
         | ResumeSession
         | WhoWrote
+        | GetMoved
         | ListSessionFiles
         | GetResumeCard
         | ListTurns
@@ -263,6 +264,7 @@ sort! {
         | MoveSessionFailed
         | ResumeSessionFailed
         | LineAuthor
+        | Moved
         | SessionFiles
         | ResumeCard
         | Turns
@@ -1006,6 +1008,25 @@ fn samples() -> Vec<Control> {
                 }),
             },
         },
+        Moved {
+            worktree: s("/r"),
+            path: s("a.rs"),
+            version: Some(s("v")),
+            base_version: Some(s("b")),
+            blocks: vec![MovedBlock {
+                side: LineSide::Worktree,
+                line: 3,
+                lines: 14,
+                other: MovedEnd {
+                    path: s("src/new.rs"),
+                    old_path: Some(s("src/old.rs")),
+                    line: 120,
+                },
+                changed: true,
+            }],
+            too_large: 1,
+            error: None,
+        },
         SessionFiles {
             id: s("s"),
             files: vec![SessionFile {
@@ -1116,6 +1137,7 @@ fn samples() -> Vec<Control> {
                 version: s("4-1"),
             }),
             external: false,
+            base_version: Some(s("b")),
             since_seen: Some(true),
         },
         FileRange {

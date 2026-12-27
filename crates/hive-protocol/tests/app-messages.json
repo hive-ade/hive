@@ -1016,6 +1016,28 @@
     }
   },
   {
+    "type": "moved",
+    "worktree": "/r",
+    "path": "a.rs",
+    "version": "v",
+    "base_version": "b",
+    "blocks": [
+      {
+        "side": "worktree",
+        "line": 3,
+        "lines": 14,
+        "other": {
+          "path": "src/new.rs",
+          "old_path": "src/old.rs",
+          "line": 120
+        },
+        "changed": true
+      }
+    ],
+    "too_large": 1,
+    "error": null
+  },
+  {
     "type": "session_files",
     "id": "s",
     "files": [
@@ -1160,7 +1182,8 @@
       "version": "4-1"
     },
     "external": false,
-    "since_seen": true
+    "since_seen": true,
+    "base_version": "b"
   },
   {
     "type": "file_range",

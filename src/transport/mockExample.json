@@ -510,6 +510,8 @@
         "--diff-hunk": "#74ade814",
         "--diff-hunk-text": "#74ade8",
         "--diff-modified": "#dec184",
+        "--diff-moved": "#b4bac6",
+        "--diff-moved-line": "#b4bac628",
         "--diff-removed": "#f5a3a7",
         "--diff-removed-line": "#d072771f",
         "--diff-removed-text": "#d0727740",

@@ -1654,6 +1654,30 @@ pub enum Control {
         /// base. Left out when it was not asked.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         since_seen: Option<bool>,
+        /// As `version`, for the bytes at the base: what a `Moved` answer is about. Left out when
+        /// there are none, or too many.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_version: Option<String>,
+    },
+    /// App → service (37.16), the owner's only: which lines of the diff of `path` against `base`
+    /// left one place of the worktree's changes and arrived at another. Answered by `Moved`.
+    GetMoved {
+        worktree: String,
+        path: String,
+        base: DiffBase,
+    },
+    /// The blocks that moved from or to `path`, by their line. `version` and `base_version` are
+    /// the texts they are in, as `File`'s: an answer about others is not shown. `error` says why
+    /// none was looked for (too much changed, or git failed); `too_large`, how many changed files
+    /// were left out for their size, over what the diff shows.
+    Moved {
+        worktree: String,
+        path: String,
+        version: Option<String>,
+        base_version: Option<String>,
+        blocks: Vec<MovedBlock>,
+        too_large: u32,
+        error: Option<String>,
     },
     /// App → service: `len` bytes (at most [`READ_LIMIT`]) from `offset` of the file `path`
     /// of the worktree `token` names ([`Media::token`]), for the app's `hive-file:` scheme
@@ -3700,6 +3724,31 @@ pub enum LineSide {
     Worktree,
     /// The diff's old side, the file at the diff's base.
     Base,
+}
+
+/// Lines of a file's diff that moved (37.16): on its old side (`base`) they went to another
+/// place, on its new side they came from it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MovedBlock {
+    pub side: LineSide,
+    /// The first of them (1-based), and how many.
+    pub line: u32,
+    pub lines: u32,
+    pub other: MovedEnd,
+    /// Their indentation is not the same at both ends.
+    pub changed: bool,
+}
+
+/// The other end of a [`MovedBlock`], on the other side of the diff of `path`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MovedEnd {
+    /// The changed file, by its path now.
+    pub path: String,
+    /// Its path at the base, when the lines were there and it was renamed since. Left out when not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+    /// The first line there (1-based).
+    pub line: u32,
 }
 
 /// Who wrote a line, as far as Hive recorded (27.5).
@@ -6436,6 +6485,57 @@ mod tests {
     }
 
     #[test]
+    fn moved_code_round_trips() {
+        let block = |old_path: Option<&str>| MovedBlock {
+            side: LineSide::Base,
+            line: 3,
+            lines: 14,
+            other: MovedEnd {
+                path: "b.rs".into(),
+                old_path: old_path.map(Into::into),
+                line: 120,
+            },
+            changed: true,
+        };
+        for (message, json) in [
+            (
+                Control::GetMoved {
+                    worktree: "/r".into(),
+                    path: "a.rs".into(),
+                    base: DiffBase::Head,
+                },
+                r#"{"type":"get_moved","worktree":"/r","path":"a.rs","base":"head"}"#,
+            ),
+            (
+                Control::Moved {
+                    worktree: "/r".into(),
+                    path: "a.rs".into(),
+                    version: Some("v".into()),
+                    base_version: None,
+                    blocks: vec![block(None), block(Some("o.rs"))],
+                    too_large: 2,
+                    error: None,
+                },
+                r#"{"type":"moved","worktree":"/r","path":"a.rs","version":"v","base_version":null,"blocks":[{"side":"base","line":3,"lines":14,"other":{"path":"b.rs","line":120},"changed":true},{"side":"base","line":3,"lines":14,"other":{"path":"b.rs","old_path":"o.rs","line":120},"changed":true}],"too_large":2,"error":null}"#,
+            ),
+        ] {
+            assert_eq!(serde_json::to_string(&message).unwrap(), json);
+            assert_eq!(serde_json::from_str::<Control>(json).unwrap(), message);
+        }
+        // A service before 37.16 gives no version of the base.
+        let file = r#"{"type":"file","worktree":"/r","path":"a","content":null,"base":null,"version":null,"binary":false,"too_large":false,"error":null}"#;
+        let read = serde_json::from_str(file).unwrap();
+        let none = matches!(
+            read,
+            Control::File {
+                base_version: None,
+                ..
+            }
+        );
+        assert!(none, "{read:?}");
+    }
+
+    #[test]
     fn the_resume_card_and_notes_round_trip() {
         let session = NoteTarget::Session { id: "s".into() };
         let worktree = NoteTarget::Worktree { path: "/r".into() };
@@ -6691,6 +6791,7 @@ mod tests {
             error: None,
             media: None,
             external: false,
+            base_version: None,
             since_seen,
         };
         let file = answer(None);

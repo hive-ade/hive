@@ -1535,6 +1535,10 @@ fn answer(
         Side::Bytes(bytes) => Some(version(bytes)),
         _ => None,
     };
+    let base_version = match &head {
+        Side::Bytes(bytes) => Some(self::version(bytes)),
+        _ => None,
+    };
     let mut too_large = disk == Side::TooLarge || head == Side::TooLarge;
     let (content, base) = (text(&disk), text(&head));
     let binary = content.is_err() || base.is_err();
@@ -1553,6 +1557,7 @@ fn answer(
         error: error.clone(),
         media: media.clone(),
         external,
+        base_version: base_version.clone(),
         since_seen,
     };
     let reply = file(texts(!too_large), too_large);
@@ -1621,6 +1626,7 @@ mod tests {
             error: None,
             media: None,
             external: false,
+            base_version: base.map(|base| version(base.as_bytes())),
             since_seen: None,
         }
     }

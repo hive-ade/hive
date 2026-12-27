@@ -180,6 +180,7 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.locateSession("s", "log");
   await tauriTransport.deleteSession("s");
   await tauriTransport.whoWrote("/r", "a.ts", 3, "base", "branch");
+  await tauriTransport.getMoved("/r", "a.ts", "branch");
   await tauriTransport.listSessionFiles("s");
   await tauriTransport.searchFiles("/r", "q");
   await tauriTransport.openFile("/r", "a.ts", "head");
@@ -312,6 +313,7 @@ test("terminal and project actions call their commands", async () => {
     ["locate_session", { id: "s", target: "log" }],
     ["delete_session", { id: "s" }],
     ["who_wrote", { worktree: "/r", path: "a.ts", line: 3, side: "base", base: "branch" }],
+    ["get_moved", { worktree: "/r", path: "a.ts", base: "branch" }],
     ["list_session_files", { id: "s" }],
     ["search_files", { worktree: "/r", query: "q" }],
     ["open_file", { worktree: "/r", path: "a.ts", base: "head", sinceSeen: false }],

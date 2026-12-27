@@ -1644,6 +1644,14 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         base: DiffBase::Branch,
     };
     assert_eq!(service.control().await, (0, who));
+    hive.get_moved("/r".into(), "a.rs".into(), DiffBase::Branch)
+        .unwrap();
+    let moved = Control::GetMoved {
+        worktree: "/r".into(),
+        path: "a.rs".into(),
+        base: DiffBase::Branch,
+    };
+    assert_eq!(service.control().await, (0, moved));
     hive.list_session_files("s".into()).unwrap();
     let files = Control::ListSessionFiles { id: "s".into() };
     assert_eq!(service.control().await, (0, files));
@@ -2997,6 +3005,8 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
         DiffBase::Head,
     );
     assert_eq!(who, not_connected);
+    let moved = hive.get_moved("/r".into(), "a".into(), DiffBase::Head);
+    assert_eq!(moved, not_connected);
     assert_eq!(hive.list_session_files("s".into()), not_connected);
     assert_eq!(hive.get_resume_card("s".into()), not_connected);
     let target = NoteTarget::Session { id: "s".into() };
@@ -3327,6 +3337,7 @@ fn commands_reach_the_managed_hive() {
             locate_session,
             delete_session,
             who_wrote,
+            get_moved,
             list_session_files,
             get_resume_card,
             set_note,
@@ -3608,6 +3619,7 @@ fn commands_reach_the_managed_hive() {
         ("locate_session", &locate),
         ("delete_session", &delete),
         ("who_wrote", &who),
+        ("get_moved", &file),
         ("list_session_files", &delete),
         ("get_resume_card", &delete),
         ("set_note", &note),
@@ -3815,6 +3827,7 @@ fn commands_reach_the_managed_hive() {
         ("locate_session", locate),
         ("delete_session", delete.clone()),
         ("who_wrote", who),
+        ("get_moved", file.clone()),
         ("list_session_files", delete.clone()),
         ("get_resume_card", delete),
         ("set_note", note),
@@ -6861,6 +6874,7 @@ async fn a_file_url_is_read_from_the_service_in_ranges() {
             version: "4-1".into(),
         }),
         external: false,
+        base_version: None,
         since_seen: None,
     };
     service.send(0, file).await;

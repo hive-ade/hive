@@ -1,6 +1,7 @@
 // Keep the service following what the files panel shows: the worktree it lists and the open file.
 
 import { hunksOff } from "./hunks";
+import { movedShown } from "./moved";
 import { NOWHERE, viewAt } from "./presence";
 import type { ViewAt } from "./protocol";
 import {
@@ -185,6 +186,45 @@ export function followHunks(transport: Transport): () => void {
     asked = ask(s, asked);
     const aside = asideFile(s);
     askedAside = ask(aside && paneState(s, aside), askedAside);
+  };
+  sync(useHive.getState());
+  return useHive.subscribe(sync);
+}
+
+/**
+ * Asks which lines moved (37.16) in the diffs shown, the open file's and a pair's other one: once
+ * a diff's texts are there, so it never waits for this, and again when they, the worktree's
+ * changes, its base or the connection change. One at a time a host, so a worktree being written
+ * never piles them up. Returns the unsubscribe.
+ */
+export function followMoved(transport: Transport): () => void {
+  let asked = new Map<string, unknown[]>();
+  /** What the last one was asked on; an answer changes `moved`. */
+  let waiting: unknown[] = [];
+  const sync = (s: HiveState) => {
+    const flight = [s.connection, s.host, s.moved];
+    if (flight.every((v, i) => v === waiting[i])) return;
+    const aside = asideFile(s);
+    const panes = s.connection.status === "connected" ? [s, aside && paneState(s, aside)] : [];
+    const texts = panes.flatMap((pane) => (pane && movedShown(pane)) ?? []);
+    const wants = new Map(
+      texts.map((text) => {
+        const { worktree, version, base_version } = text;
+        const base = baseKey(diffBase(s, worktree));
+        const reasons = [version, base_version, s.changesSeen[worktree], base, s.connection];
+        return [fileKey(text), reasons];
+      }),
+    );
+    const next = texts.find((text) => {
+      const [now, before] = [wants.get(fileKey(text)), asked.get(fileKey(text))];
+      return !now?.every((reason, i) => reason === before?.[i]);
+    });
+    asked = new Map([...asked].filter(([key]) => wants.has(key)));
+    if (!next) return;
+    const key = fileKey(next);
+    asked.set(key, wants.get(key) as unknown[]);
+    waiting = flight;
+    void transport.getMoved(next.worktree, next.path, diffBase(s, next.worktree));
   };
   sync(useHive.getState());
   return useHive.subscribe(sync);

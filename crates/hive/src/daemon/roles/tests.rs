@@ -461,6 +461,14 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             },
             Viewer,
         ),
+        (
+            Control::GetMoved {
+                worktree: w(),
+                path: p(),
+                base: DiffBase::Head,
+            },
+            Owner,
+        ),
         (Control::ListSessionFiles { id: "s".into() }, Viewer),
         (Control::GetResumeCard { id: "s".into() }, Owner),
         // The turns' prompts, and restores (37.13): nobody else's.
@@ -934,6 +942,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "Turns",
     "RestorePlan",
     "Restored",
+    "Moved",
     "Notes",
     "NoteFailed",
     "SearchResults",

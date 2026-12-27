@@ -736,6 +736,8 @@ struct State {
     ending: tokio::sync::Notify,
     /// The worktrees' snapshots at each agent turn (27.2).
     snapshots: Arc<crate::snapshot::Snapshots>,
+    /// Held while a `get_moved` is worked out (37.16): one at a time.
+    moved_busy: Mutex<()>,
     /// Sharing with teammates (29.12): its settings, the shared socket and who is connected.
     #[cfg(unix)]
     share: share::Share,
@@ -888,6 +890,7 @@ impl State {
             uninstalling: Default::default(),
             ending: Default::default(),
             snapshots: Arc::new(crate::snapshot::Snapshots::new(bin_dir_snapshots)),
+            moved_busy: Mutex::new(()),
             // Never shared but by `run` (a remote Linux service); in tests, Hive's folder is
             // the test's.
             #[cfg(unix)]
@@ -1737,13 +1740,32 @@ impl State {
         work.spawn(async move { state.answer(&session, request).await });
     }
 
+    /// Answers `get_moved` off the frame loop (37.16), one at a time whoever asks: what each holds
+    /// in memory never adds up, and those that wait hold no thread. A session's newest replaces
+    /// the ones it asked before, and none is left once it ended.
+    fn moved(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        request: impl FnOnce(&Projects, &crate::snapshot::Snapshots) -> Control + Send + 'static,
+    ) {
+        let turn = session.moves.next();
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let latest = || session.moves.latest(turn);
+            let read = || request(&state.projects, &state.snapshots);
+            if let Some(reply) = in_turn(&state.moved_busy, latest, read).await {
+                state.reply(&session, 0, &reply);
+            }
+        });
+    }
+
     /// Answers `search_files` off the frame loop. One search a session (R32.2.7): a newer one
     /// stops this one's git, and this one is not answered (the app shows the newer one's).
     fn search(self: &Arc<Self>, session: &Arc<Session>, worktree: String, query: String) {
-        let turn = session.new_search();
+        let turn = session.searches.next();
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
-            let stop = || !session.latest_search(turn);
+            let stop = || !session.searches.latest(turn);
             let reply = tokio::task::block_in_place(|| {
                 crate::file::answer::search(&state.projects, worktree, query, &stop)
             });
@@ -2829,6 +2851,21 @@ impl Drop for MoveTurn {
     }
 }
 
+/// What `work` answers, once nothing else holds `busy`: none, and no work done, when it is no
+/// longer the `latest` by then; none either when it stopped being so meanwhile.
+async fn in_turn<T>(
+    busy: &Mutex<()>,
+    latest: impl Fn() -> bool,
+    work: impl FnOnce() -> T,
+) -> Option<T> {
+    let _one = busy.lock().await;
+    if !latest() {
+        return None;
+    }
+    let done = tokio::task::block_in_place(work);
+    latest().then_some(done)
+}
+
 /// Runs `job`, moving session `id`'s log (32.8q), on a blocking thread, one move of a session
 /// at a time (`moving`: until that thread ends, R32.5's Low), and waits for it at most `wait`:
 /// past that the resume fails, and the move may still end, unwaited (as the app's wait did,
@@ -3105,6 +3142,27 @@ fn test_app(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `get_moved` (37.16): one at a time, and none for one that a newer one, or the end of its
+    /// session, replaced: before its turn no work is done, during it the answer is dropped.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_the_newest_is_worked_out_and_answered_once_its_turn_comes() {
+        let busy = Arc::new(Mutex::new(()));
+        assert_eq!(in_turn(&busy, || true, || 1).await, Some(1));
+        let worked = std::cell::Cell::new(false);
+        let done = in_turn(&busy, || false, || worked.set(true)).await;
+        assert_eq!((done, worked.get()), (None, false));
+        let latest = std::cell::Cell::new(true);
+        let done = in_turn(&busy, || latest.get(), || latest.set(false)).await;
+        assert_eq!((done, latest.get()), (None, false));
+        // Another is being worked out: it waits.
+        let held = busy.clone().lock_owned().await;
+        let waits = Duration::from_millis(50);
+        let waiting = tokio::time::timeout(waits, in_turn(&busy, || true, || 2)).await;
+        assert!(waiting.is_err());
+        drop(held);
+        assert_eq!(in_turn(&busy, || true, || 2).await, Some(2));
+    }
 
     /// The plugins' first read (31.2c): waited for at most [`PLUGINS_WAIT`] and only once (a
     /// read that hangs never holds every later connect), not at all once done, nor on a remote

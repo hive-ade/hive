@@ -52,6 +52,7 @@ import { createMockCode, MOCK_LIBRARY, MOCK_LIBRARY_TEXT, wholeWords } from "./m
 import { createMockGit } from "./mockGit";
 import grammarsFixture from "./mockGrammars.json";
 import { createMockHunks } from "./mockHunks";
+import { MOCK_MOVED, movedBlocks, movedTexts } from "./mockMoved";
 import { MOCK_EXAMPLE, mockPlugins } from "./mockPlugins";
 import { createMockPulls } from "./mockPulls";
 import { mockResume } from "./mockResume";
@@ -1557,6 +1558,7 @@ export function createMockTransport(
     changed["/home/user/projects/shop/.claude/worktrees/feat-checkout"] =
       structuredClone(MOCK_NOISE);
   }
+  if (scenario === "moved") Object.assign(changed, structuredClone(MOCK_MOVED));
   const bases = new Map<string, DiffBase>();
   const resend = (path: string) => later(markedChanges(path, bases.get(path) ?? "head"));
   const git = createMockGit(later, holder, changed, resend, runs);
@@ -1934,13 +1936,24 @@ export function createMockTransport(
   };
   // Texts saved, or written by `write`, by `<worktree>/<path>`.
   const written = new Map<string, string>();
-  const fileAt = (worktree: string, path: string) =>
-    file(
+  /** The texts of `?mock=moved`'s changes (37.16), theirs alone. */
+  const movedAt = (worktree: string, path: string) =>
+    scenario === "moved" && worktree in MOCK_MOVED ? movedTexts(path) : null;
+  const fileAt = (worktree: string, path: string): FileText => {
+    const read = file(
       projects.flatMap((p) => p.worktrees.map((w) => w.path)),
       worktree,
       path,
       written,
     );
+    const moved = movedAt(worktree, path);
+    if (!moved) return read;
+    const content = written.get(`${worktree}/${path}`) ?? moved.content;
+    return { ...read, base: moved.base, content, version: content && mockVersion(content) };
+  };
+  /** `answer` with its base's version, as the service names it (37.16). */
+  const withBaseVersion = (answer: FileText): FileText =>
+    answer.base === null ? answer : { ...answer, base_version: mockVersion(answer.base) };
   /** `symbol`'s whole words in the worktree's fake files (30.3), or why it has none. */
   const referencesIn = (worktree: string, symbol: string) => {
     const shown = worktreeAt(worktree);
@@ -2845,6 +2858,20 @@ export function createMockTransport(
       const origin = mockAuthor(sessions, worktree, path, line, side);
       later({ type: "line_author", worktree, path, line, side, origin });
     },
+    async getMoved(worktree, path) {
+      const { version, base_version = null } = withBaseVersion(fileAt(worktree, path));
+      const blocks = movedAt(worktree, path) ? movedBlocks(path) : [];
+      later({
+        type: "moved",
+        worktree,
+        path,
+        version,
+        base_version,
+        blocks,
+        too_large: 0,
+        error: null,
+      });
+    },
     async listSessionFiles(id) {
       later({ type: "session_files", id, files: mockSessionFiles(id), truncated: false });
     },
@@ -2898,7 +2925,8 @@ export function createMockTransport(
       // Its text when it was marked seen (37.12), while it is kept.
       const marked = seenTexts.get(`${worktree}\n${base}\n${path}`);
       const since = marked == null ? { since_seen: false } : { base: marked, since_seen: true };
-      later({ type: "file", ...read, ...at, ...(sinceSeen && since) });
+      const answer = withBaseVersion({ ...read, ...at, ...(sinceSeen && since) });
+      later({ type: "file", ...answer });
     },
     async openTable(worktree, path) {
       later({ type: "table", ...table(fileAt(worktree, path)) });

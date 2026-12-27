@@ -397,18 +397,10 @@ fn log(dir: &Path, branch: Option<String>, most: usize) -> io::Result<(Vec<Commi
 pub fn list(dir: &Path, commit: Option<&str>, off: &git::FiltersOff) -> io::Result<Changes> {
     let read = |args: &[&str]| git::output_off(dir, off, args, &[0]);
     let out = read(&STATUS)?;
-    let status = parse_status(&out);
     let staged = parse_staged(&out);
+    let status = parse_status(&out);
     let changed = status.len() as u64;
-    let (base, entries, was) = match commit {
-        Some(commit) => {
-            let raw = raw(dir, commit, off)?;
-            let mut entries = parse_raw(&raw);
-            entries.extend(status.into_iter().filter(|e| e.1 == FileStatus::Untracked));
-            (commit.to_owned(), entries, parse_was(&raw))
-        }
-        None => (head(dir)?, status, parse_was(&out)),
-    };
+    let (base, entries, was) = against_base(dir, commit, off, (&out, status))?;
     let counts = parse_numstat(&read(&numstat(&base))?);
     let base = class::Base {
         dir,
@@ -419,6 +411,55 @@ pub fn list(dir: &Path, commit: Option<&str>, off: &git::FiltersOff) -> io::Resu
         changed,
         ..collect(&base, (entries, &was), (&counts, &staged), UNTRACKED_BUDGET)
     })
+}
+
+/// The commit or tree compared with, the files that differ from it, and what each was there.
+type Compared = (String, Vec<Entry>, HashMap<Vec<u8>, Was>);
+
+/// What differs from `commit`, else `HEAD`, in the worktree at `dir`, whose `git status` printed
+/// `out`, its `status`.
+fn against_base(
+    dir: &Path,
+    commit: Option<&str>,
+    off: &git::FiltersOff,
+    (out, status): (&[u8], Vec<Entry>),
+) -> io::Result<Compared> {
+    let Some(commit) = commit else {
+        return Ok((head(dir)?, status, parse_was(out)));
+    };
+    let raw = raw(dir, commit, off)?;
+    let mut entries = parse_raw(&raw);
+    entries.extend(status.into_iter().filter(|e| e.1 == FileStatus::Untracked));
+    Ok((commit.to_owned(), entries, parse_was(&raw)))
+}
+
+/// What `read` makes of the side `against` compares with, its files that differ and what each was
+/// there: those [`answer`] lists, without their lines or their marks (37.16). As there, a turn's
+/// snapshot that cannot be listed falls back to `HEAD`.
+pub fn with_base<T>(
+    against: &Against,
+    read: impl FnOnce(&class::Base, Vec<Entry>, &HashMap<Vec<u8>, Was>) -> io::Result<T>,
+) -> io::Result<T> {
+    let dir = &against.dir;
+    let turn = against.since.as_ref();
+    if let Some((since, Ok(raw))) = turn.map(|since| (since, since.raw())) {
+        let base = class::Base {
+            dir,
+            tree: &since.turn.tree,
+            git: &|| since.git(),
+        };
+        return read(&base, parse_raw(&raw), &parse_was(&raw));
+    }
+    let off = git::FiltersOff::of(dir)?;
+    let out = git::output_off(dir, &off, &STATUS, &[0])?;
+    let status = (&out[..], parse_status(&out));
+    let (tree, entries, was) = against_base(dir, against.commit.as_deref(), &off, status)?;
+    let base = class::Base {
+        dir,
+        tree: &tree,
+        git: &|| git::background(dir),
+    };
+    read(&base, entries, &was)
 }
 
 /// The `git diff` whose output [`parse_numstat`] reads: from `base` to the worktree.

@@ -181,8 +181,10 @@ pub(super) struct Session {
     pub(super) watching: tokio::sync::Mutex<Option<Watching>>,
     /// The terminal (by the service's id) in view in its focused window; 0 when none.
     watched: AtomicU32,
-    /// Its latest search's turn ([`Session::new_search`]): one search at a time (R32.2.7).
-    searches: AtomicU64,
+    /// Its searches: one at a time (R32.2.7).
+    pub(super) searches: Turns,
+    /// Its `get_moved`s (37.16): the newest is answered, none once it ended.
+    pub(super) moves: Turns,
     /// Whether its window is visible (`view`).
     pub(super) visible: AtomicBool,
     /// Its "Alert me for: every shared agent" (`alert_for`, 29.16); false at first.
@@ -398,6 +400,22 @@ impl Watched {
 #[cfg(unix)]
 pub const IN_FLIGHT: usize = 16;
 
+/// The requests of one kind of which only the newest is worth its answer.
+#[derive(Default)]
+pub(super) struct Turns(AtomicU64);
+
+impl Turns {
+    /// The turn of one asked now, which replaces the one before.
+    pub(super) fn next(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Whether the one of `turn` ([`Turns::next`]) is still the newest.
+    pub(super) fn latest(&self, turn: u64) -> bool {
+        self.0.load(Ordering::SeqCst) == turn
+    }
+}
+
 /// A teammate's requests at work: the permits they hold and the tasks they run (aborted when the
 /// session ends).
 #[derive(Default)]
@@ -429,7 +447,8 @@ impl Session {
             channels: Mutex::default(),
             watching: tokio::sync::Mutex::new(None),
             watched: AtomicU32::new(0),
-            searches: AtomicU64::new(0),
+            searches: Turns::default(),
+            moves: Turns::default(),
             visible: AtomicBool::new(true),
             every: AtomicBool::new(false),
             listed: Mutex::default(),
@@ -489,16 +508,6 @@ impl Session {
         lock(&self.work.held).clear();
     }
 
-    /// The turn of a search it asks for now, which replaces the one it asked for before.
-    pub(super) fn new_search(&self) -> u64 {
-        self.searches.fetch_add(1, Ordering::SeqCst) + 1
-    }
-
-    /// Whether the search of `turn` ([`Session::new_search`]) is still its latest.
-    pub(super) fn latest_search(&self, turn: u64) -> bool {
-        self.searches.load(Ordering::SeqCst) == turn
-    }
-
     /// Runs `work`, a request's, as a task: holding the request's place; a bounded session's
     /// is aborted when the session ends ([`Session::stop_work`]).
     pub(super) fn spawn<F>(&self, work: F) -> tokio::task::JoinHandle<()>
@@ -518,8 +527,9 @@ impl Session {
         task
     }
 
-    /// Ends the work its requests left running (its session ended).
+    /// Ends the work its requests left running or waiting (its session ended).
     pub(super) fn stop_work(&self) {
+        self.moves.next();
         for task in lock(&self.work.tasks).drain(..) {
             task.abort();
         }

@@ -60,6 +60,7 @@ export const REMOTE_TYPES = [
   "session_deleted",
   "delete_session_failed",
   "line_author",
+  "moved",
   "session_files",
   // Its own resume cards and notes (36.12), which a teammate is never sent.
   "resume_card",

@@ -312,6 +312,7 @@ fn main() {
             commands::locate_session,
             commands::delete_session,
             commands::who_wrote,
+            commands::get_moved,
             commands::list_session_files,
             commands::get_resume_card,
             commands::set_note,

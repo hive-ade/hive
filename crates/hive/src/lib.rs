@@ -42,6 +42,7 @@ pub mod logins;
 pub mod macos;
 pub mod mentions;
 pub mod mode;
+pub mod moved;
 pub mod notes;
 pub mod offers;
 pub mod osc;
