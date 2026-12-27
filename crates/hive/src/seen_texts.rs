@@ -121,10 +121,10 @@ impl Held<'_> {
         let mut copies: Vec<(usize, Option<String>)> =
             (0..paths.len()).map(|n| (n, None)).collect();
         share(&mut copies, |copies| {
-            if let Ok(mut files) = PlainFiles::new(&root) {
-                for (n, copy) in copies {
-                    *copy = texts.copy(&mut files, (*n, paths[*n]), &left);
-                }
+            let mut files = PlainFiles::new(&root).ok();
+            for (n, copy) in copies {
+                *copy =
+                    (files.as_mut()).and_then(|files| texts.copy(files, (*n, paths[*n]), &left));
             }
         });
         let read: Vec<&str> = (copies.iter())

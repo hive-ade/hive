@@ -5810,7 +5810,7 @@ mod tests {
 
     #[test]
     fn changes_are_tagged_json() {
-        let changes_by = |seen_by| Control::Changes {
+        let changes_by = |seen_by, not_marked: Option<String>| Control::Changes {
             path: "/r".into(),
             base: DiffBase::Head,
             branch: Some("main".into()),
@@ -5836,9 +5836,9 @@ mod tests {
                 late: true,
             }],
             seen_by,
-            not_marked: None,
+            not_marked,
         };
-        let changes = changes_by(Vec::new());
+        let changes = changes_by(Vec::new(), None);
         assert_eq!(
             &Frame::control(0, &changes).payload[..],
             br#"{"type":"changes","path":"/r","base":"head","branch":"main","base_error":"e","files":[{"path":"b","status":"renamed","old_path":"a","added":1,"removed":null,"staged":"partly"}],"added":1,"removed":0,"error":null,"turns":[{"session":"s","title":"t","started_ms":5,"late":true}]}"#
@@ -5848,11 +5848,14 @@ mod tests {
         let old = serde_json::from_slice::<Control>(old).unwrap();
         assert!(matches!(old, Control::Changes { turns, .. } if turns.is_empty()));
         // Other people's counts (29.17) go along when there are some.
-        let seen = changes_by(vec![multiplayer::SeenBy {
-            name: "bob".into(),
-            count: 1,
-            noise: 0,
-        }]);
+        let seen = changes_by(
+            vec![multiplayer::SeenBy {
+                name: "bob".into(),
+                count: 1,
+                noise: 0,
+            }],
+            None,
+        );
         let json = serde_json::to_string(&seen).unwrap();
         assert!(
             json.ends_with(r#""seen_by":[{"name":"bob","count":1}]}"#),
@@ -5860,10 +5863,7 @@ mod tests {
         );
         assert_eq!(serde_json::from_str::<Control>(&json).unwrap(), seen);
         // So does the file not marked, as it changed since it was shown (37.12).
-        let mut refused = changes_by(Vec::new());
-        if let Control::Changes { not_marked, .. } = &mut refused {
-            *not_marked = Some("b".into());
-        }
+        let refused = changes_by(Vec::new(), Some("b".into()));
         let json = serde_json::to_string(&refused).unwrap();
         assert!(json.ends_with(r#","not_marked":"b"}"#), "{json}");
         assert_eq!(serde_json::from_str::<Control>(&json).unwrap(), refused);
@@ -6376,7 +6376,7 @@ mod tests {
 
     #[test]
     fn open_file_messages_are_tagged_json() {
-        let file = Control::File {
+        let answer = |since_seen| Control::File {
             worktree: "/r".into(),
             path: "a".into(),
             content: Some("x".into()),
@@ -6387,8 +6387,9 @@ mod tests {
             error: None,
             media: None,
             external: false,
-            since_seen: None,
+            since_seen,
         };
+        let file = answer(None);
         assert_eq!(
             &Frame::control(0, &file).payload[..],
             br#"{"type":"file","worktree":"/r","path":"a","content":"x","base":null,"version":"v","binary":false,"too_large":false,"error":null,"media":null,"external":false}"#
@@ -6427,11 +6428,7 @@ mod tests {
         );
         assert_eq!(frame.to_control().unwrap(), since);
         for kept in [true, false] {
-            let mut answer = file.clone();
-            let Control::File { since_seen, .. } = &mut answer else {
-                panic!("{answer:?}")
-            };
-            *since_seen = Some(kept);
+            let answer = answer(Some(kept));
             let frame = Frame::control(0, &answer);
             let end = format!(r#","external":false,"since_seen":{kept}}}"#);
             assert!(frame.payload.ends_with(end.as_bytes()));
