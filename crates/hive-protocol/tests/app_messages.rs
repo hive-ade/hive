@@ -107,6 +107,10 @@ sort! {
         | WhoWrote
         | ListSessionFiles
         | GetResumeCard
+        | ListTurns
+        | PlanRestore
+        | Restore
+        | UndoRestore
         | SetNote
         | SearchFiles
         | ListDirs
@@ -258,6 +262,9 @@ sort! {
         | LineAuthor
         | SessionFiles
         | ResumeCard
+        | Turns
+        | RestorePlan
+        | Restored
         | Notes
         | NoteFailed
         | SearchResults
@@ -1003,6 +1010,55 @@ fn samples() -> Vec<Control> {
             }],
         },
         NoteFailed { message: s("m") },
+        Turns {
+            path: s("/r"),
+            turns: vec![PastTurn {
+                session: s("s"),
+                n: 2,
+                title: s("t"),
+                prompt: Some(s("p")),
+                started_ms: 1,
+                late: true,
+                files: Some(TurnFiles {
+                    paths: vec![s("a.rs")],
+                    total: 1,
+                }),
+            }],
+            saves: vec![SavedFiles {
+                id: 7,
+                made_ms: 7,
+                files: TurnFiles {
+                    paths: vec![s("a.rs")],
+                    total: 1,
+                },
+            }],
+            error: Some(s("e")),
+        },
+        RestorePlan {
+            path: s("/r"),
+            from: RestoreFrom::Turn {
+                session: s("s"),
+                n: Some(2),
+            },
+            file: Some(s("a.rs")),
+            files: vec![RestoreFile {
+                path: s("a.rs"),
+                change: RestoreChange::BringBack,
+            }],
+            kept: vec![KeptFile {
+                path: s("b.rs"),
+                why: s("w"),
+            }],
+            token: s("0"),
+            error: Some(s("e")),
+        },
+        Restored {
+            path: s("/r"),
+            files: 1,
+            save: Some(7),
+            undone: false,
+            error: Some(s("e")),
+        },
         SearchResults {
             worktree: s("/r"),
             query: s("q"),

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::time::SystemTime;
 
 /// A repository with one commit, an ignored folder and Hive's folder apart.
-fn repo() -> (tempfile::TempDir, PathBuf, Snapshots) {
+pub(super) fn repo() -> (tempfile::TempDir, PathBuf, Snapshots) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("repo");
     std::fs::create_dir(&root).unwrap();
@@ -16,11 +16,11 @@ fn repo() -> (tempfile::TempDir, PathBuf, Snapshots) {
     (tmp, root, snapshots)
 }
 
-fn id(dir: &Path) -> String {
+pub(super) fn id(dir: &Path) -> String {
     dir.display().to_string()
 }
 
-fn take(snapshots: &Snapshots, dir: &Path, session: &str, now: u64) -> Turn {
+pub(super) fn take(snapshots: &Snapshots, dir: &Path, session: &str, now: u64) -> Turn {
     snapshots.take(dir, &id(dir), session, now).unwrap()
 }
 
@@ -47,7 +47,7 @@ fn content(since: &Since, path: &str) -> Option<String> {
 
 /// Every file under `dir` with its bytes and modification time; with `objects`, the objects'
 /// times are left out (git refreshes those, which the human accepted).
-fn files(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, Option<SystemTime>)> {
+pub(super) fn files(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, Option<SystemTime>)> {
     let mut found = BTreeMap::new();
     let mut folders = vec![dir.to_owned()];
     while let Some(folder) = folders.pop() {
@@ -376,16 +376,37 @@ fn a_store_is_pruned_at_most_once_in_a_while() {
 }
 
 #[test]
-fn a_restarted_service_finds_the_turns_and_a_session_end_drops_them() {
+fn a_restarted_service_finds_the_turns_and_an_ended_session_leaves_them_to_the_history() {
     let (_tmp, root, snapshots) = repo();
     let a = take(&snapshots, &root, "a", 1);
     let b = take(&snapshots, &root, "b", 2);
+    // Its turn is over, with no file changed.
+    let a = Turn {
+        files: Some(turn_files(&[])),
+        ..a
+    };
     let again = Snapshots::new(snapshots.root.clone());
     assert_eq!(again.turns(&root, &id(&root)), [b.clone(), a]);
     again.end("a");
     assert_eq!(again.turns(&root, &id(&root)), [b]);
-    // The last session gone, so is the store.
     again.end("b");
+    assert_eq!(again.turns(&root, &id(&root)), []);
+    let sessions = |snapshots: &Snapshots| {
+        let turns = snapshots.history(&root, &id(&root)).unwrap();
+        let named = turns.into_iter().map(|t| (t.session, t.ended));
+        named.collect::<Vec<_>>()
+    };
+    assert_eq!(sessions(&again), [("b".into(), true), ("a".into(), true)]);
+    // Resumed, it is offered again at its next turn.
+    take(&again, &root, "a", 3);
+    let named = |turns: Vec<Turn>| turns.iter().map(|t| t.n).collect::<Vec<_>>();
+    assert_eq!(named(again.turns(&root, &id(&root))), [2]);
+    let expected = [("a", false), ("b", true), ("a", false)];
+    assert_eq!(sessions(&again), expected.map(|(s, e)| (s.to_owned(), e)));
+    // The worktree removed, so is the store.
+    again.forget(&["/other".into()]);
+    assert_eq!(sessions(&again).len(), 3);
+    again.forget(&[id(&root)]);
     assert_eq!(std::fs::read_dir(&snapshots.root).unwrap().count(), 0);
     // Nothing to end without the folder.
     let none = Snapshots::new(snapshots.root.join("none"));
@@ -478,6 +499,10 @@ fn a_record_hive_could_not_have_written_is_not_trusted() {
     let (store, _) = snapshots.store(&Repo::of(&root).unwrap());
     // Turns edited by hand: a session that fits no ref, a tree that is no id.
     let mut record = store.read();
+    record.turns.push(Turn {
+        converted: Some("--output=x".into()),
+        ..first.clone()
+    });
     let odd = |session: &str, tree: &str| Turn {
         session: session.into(),
         tree: tree.into(),
@@ -540,6 +565,10 @@ fn turns_are_kept_per_session_and_by_age() {
         worktree: worktree.into(),
         started_ms,
         late: false,
+        prompt: None,
+        files: None,
+        ended: false,
+        converted: None,
     };
     let mut turns: Vec<Turn> = (1..=12).map(|n| turn("a", n, n, "/w")).collect();
     turns.push(turn("b", 1, 5, "/w"));
@@ -561,6 +590,77 @@ fn turns_are_kept_per_session_and_by_age() {
         n(&dropped),
         [("c".into(), 1), ("a".into(), 2), ("a".into(), 1)]
     );
+    // Whatever their sessions, a worktree keeps so many, and the store too (37.13).
+    let many = |worktrees: u64, each: u64| -> Vec<Turn> {
+        let of = |w: u64| (1..=each).map(move |n| (w, n));
+        let all = (0..worktrees).flat_map(of);
+        all.map(|(w, n)| turn(&format!("{w}-{n}"), n, n, &format!("/w{w}")))
+            .collect()
+    };
+    let mut turns = many(2, 51);
+    let dropped = trim(&mut turns, 60, |_| true);
+    let first = |turns: &[Turn]| turns.iter().all(|t| t.n == 1);
+    assert_eq!(
+        (turns.len(), dropped.len(), first(&dropped)),
+        (100, 2, true)
+    );
+    let mut turns = many(21, 50);
+    let dropped = trim(&mut turns, 60, |_| true);
+    assert_eq!((turns.len(), dropped.len()), (1000, 50));
+}
+
+#[test]
+fn a_turn_keeps_its_prompt_and_the_files_changed_until_the_next() {
+    let (_tmp, root, snapshots) = repo();
+    let prompt = Some("Fix the bug".to_owned());
+    let path = id(&root);
+    std::fs::write(root.join("before"), "b").unwrap();
+    let first = (snapshots.take_prompted(&root, &path, "s", 1, prompt.clone())).unwrap();
+    assert_eq!((first.prompt.clone(), first.files), (prompt.clone(), None));
+    for n in 0..7 {
+        std::fs::write(root.join(format!("f{n}")), "f").unwrap();
+    }
+    std::fs::remove_file(root.join("before")).unwrap();
+    // Told live for the latest, and kept once another session's turn starts.
+    let files = |i: usize| {
+        let turns = snapshots.history(&root, &path).unwrap();
+        turns[i].files.clone().unwrap()
+    };
+    let changed = TurnFiles {
+        total: 8,
+        paths: ["before", "f0", "f1", "f2", "f3"].map(str::to_owned).into(),
+    };
+    assert_eq!(files(0), changed);
+    take(&snapshots, &root, "t", 2);
+    assert_eq!((files(0).total, files(0).paths.len()), (0, 0));
+    std::fs::write(root.join("f0"), "again").unwrap();
+    assert_eq!((files(0).total, files(1)), (1, changed));
+    let turns = snapshots.history(&root, &path).unwrap();
+    assert_eq!(
+        (turns[0].prompt.clone(), turns[1].prompt.clone()),
+        (None, prompt)
+    );
+    // A turn by its number, or its session's last; none of another worktree.
+    let past = |path: &str, session: &str, n| snapshots.past(&root, path, session, n);
+    take(&snapshots, &root, "s", 3);
+    assert_eq!(past(&path, "s", Some(1)).unwrap().turn.tree, first.tree);
+    assert_eq!(past(&path, "s", None).unwrap().turn.n, 2);
+    for (path, session, n) in [
+        (&path[..], "s", Some(3)),
+        (&path, "u", None),
+        ("/w", "s", None),
+    ] {
+        let gone = past(path, session, n).err().unwrap();
+        assert_eq!(gone.to_string(), NOT_KEPT);
+    }
+}
+
+#[test]
+fn a_turn_of_an_older_hive_reads_as_one_that_tells_less() {
+    let old = r#"{"session":"s","n":1,"tree":"t","worktree":"/w","started_ms":1,"late":false}"#;
+    let turn: Turn = serde_json::from_str(old).unwrap();
+    let told = (turn.prompt, turn.files, turn.ended, turn.converted);
+    assert_eq!(told, (None, None, false, None));
 }
 
 #[test]

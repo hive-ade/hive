@@ -7,7 +7,9 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use hive_protocol::{ChangedFile, Control, DiffBase, FileStatus, Role, Staged};
+use hive_protocol::{
+    ChangedFile, Control, DiffBase, FileStatus, PastTurn, RestoreChange, RestoreFrom, Role, Staged,
+};
 use serde_json::json;
 
 use crate::common::Conn;
@@ -203,7 +205,8 @@ async fn the_diff_since_an_agents_last_turn_shows_only_what_changed_since() {
     let names: Vec<&str> = listed.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(names, ["a.txt", "b.txt", "notes.txt"]);
 
-    // The session ends: its snapshots go, and the turn base falls back to HEAD.
+    // The session ends: its last turn is no base any more, and falls back to HEAD (the history
+    // still has it).
     fire(
         &repo,
         "SessionEnd",
@@ -276,4 +279,235 @@ async fn a_snapshot_taken_sends_the_watched_worktrees_changes_again() {
     }
     drop(app);
     assert!(daemon.wait_exit().success());
+}
+
+/// Asks `request` of the owner's app and answers the first message `is` takes.
+async fn ask<T>(app: &mut Conn, request: Control, is: impl Fn(Control) -> Option<T>) -> T {
+    app.send(0, request).await;
+    loop {
+        if let Some(answer) = is(app.control().await.1) {
+            return answer;
+        }
+    }
+}
+
+fn restored(message: Control) -> Option<(u64, Option<u64>, bool, Option<String>)> {
+    match message {
+        Control::Restored {
+            files,
+            save,
+            undone,
+            error,
+            ..
+        } => Some((files, save, undone, error)),
+        _ => None,
+    }
+}
+
+/// The turns kept of `path`, once there are `n`, asked at most 200 times.
+async fn history(app: &mut Conn, path: &str, n: usize) -> Vec<PastTurn> {
+    let list = Control::ListTurns { path: path.into() };
+    for _ in 0..200 {
+        let turns = ask(app, list.clone(), |m| match m {
+            Control::Turns { turns, .. } => Some(turns),
+            _ => None,
+        });
+        let turns = turns.await;
+        if turns.len() == n {
+            return turns;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the turns never came");
+}
+
+// 37.13: from the prompts to the history, the diff of an earlier turn, a restore refused while
+// the agent works, the restore, its undo, and what is left once the session ended.
+#[tokio::test]
+async fn an_earlier_turn_is_listed_compared_with_restored_and_undone() {
+    let repo = Repo::new();
+    let root = repo.root.display().to_string();
+    repo.commit("a.txt", "a\n");
+    let fake = repo.env.fake_claude("home/claude");
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    follow(&mut app, root.clone()).await;
+    app.open_terminal(1, &repo.root).await;
+    app.input(1, &format!("'{}'\r", fake.display())).await;
+    let hook = |event: &str, extra: serde_json::Value| {
+        let mut payload = json!({"session_id": "s1", "cwd": root});
+        for (key, value) in extra.as_object().unwrap() {
+            payload[key] = value.clone();
+        }
+        fire(&repo, event, payload);
+    };
+    hook("SessionStart", json!({}));
+    hook("UserPromptSubmit", json!({"prompt": "First\nmore"}));
+    history(&mut app, &root, 1).await;
+    repo.write("a.txt", "agent\n");
+    repo.write("new.txt", "n\n");
+    hook("UserPromptSubmit", json!({"prompt": "Second"}));
+    let turns = history(&mut app, &root, 2).await;
+    let shown = |t: &PastTurn| (t.n, t.prompt.clone(), t.files.clone().unwrap().paths);
+    assert_eq!(
+        turns.iter().map(shown).collect::<Vec<_>>(),
+        [
+            (2, Some("Second".into()), vec![]),
+            (
+                1,
+                Some("First…".into()),
+                vec!["a.txt".to_owned(), "new.txt".to_owned()]
+            ),
+        ]
+    );
+    let past = DiffBase::PastTurn {
+        session: "s1".into(),
+        n: 1,
+    };
+    let Control::Changes {
+        base, files: diff, ..
+    } = changes(&mut app, &root, &past).await
+    else {
+        unreachable!()
+    };
+    let names: Vec<&str> = diff.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!((base, names), (past, vec!["a.txt", "new.txt"]));
+
+    let from = RestoreFrom::Turn {
+        session: "s1".into(),
+        n: Some(1),
+    };
+    let plan = || Control::PlanRestore {
+        path: root.clone(),
+        from: from.clone(),
+        file: None,
+    };
+    let planned = |message| match message {
+        Control::RestorePlan {
+            files,
+            token,
+            error,
+            ..
+        } => Some((files, token, error)),
+        _ => None,
+    };
+    // The agent works.
+    let (files_of, _, error) = ask(&mut app, plan(), planned).await;
+    assert!(files_of.is_empty());
+    assert!(
+        error
+            .unwrap()
+            .starts_with("An agent works in this worktree")
+    );
+    hook("Stop", json!({}));
+    let git_before = files(&repo.root.join(".git"));
+    let mut answer = ask(&mut app, plan(), planned).await;
+    for _ in 0..200 {
+        if answer.2.is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        answer = ask(&mut app, plan(), planned).await;
+    }
+    let (files_of, token, error) = answer;
+    let changed: Vec<_> = files_of
+        .iter()
+        .map(|f| (f.path.as_str(), f.change))
+        .collect();
+    let expected = [
+        ("new.txt", RestoreChange::Delete),
+        ("a.txt", RestoreChange::Write),
+    ];
+    let mut sorted = changed.clone();
+    sorted.sort_by_key(|(path, _)| std::cmp::Reverse(*path));
+    assert_eq!((sorted, error), (expected.to_vec(), None));
+    let restore = Control::Restore {
+        path: root.clone(),
+        from: from.clone(),
+        file: None,
+        token: token.clone(),
+    };
+    let (files_changed, save, undone, error) = ask(&mut app, restore.clone(), restored).await;
+    assert_eq!((files_changed, undone, error), (2, false, None));
+    let read = |name: &str| std::fs::read_to_string(repo.root.join(name)).ok();
+    assert_eq!((read("a.txt"), read("new.txt")), (Some("a\n".into()), None));
+    // The list it was agreed to is spent.
+    let (_, none, _, error) = ask(&mut app, restore, restored).await;
+    assert_eq!(none, None);
+    assert!(error.unwrap().contains("changed since the list"));
+    let undo = Control::UndoRestore {
+        path: root.clone(),
+        save: save.unwrap(),
+    };
+    let (files_changed, _, undone, error) = ask(&mut app, undo, restored).await;
+    assert_eq!((files_changed, undone, error), (2, true, None));
+    let both = (Some("agent\n".into()), Some("n\n".into()));
+    assert_eq!((read("a.txt"), read("new.txt")), both);
+    assert_eq!(files(&repo.root.join(".git")), git_before);
+
+    // The session ends: its turns stay in the history.
+    hook("SessionEnd", json!({}));
+    let turn = DiffBase::Turn {
+        session: "s1".into(),
+    };
+    changes_once(&mut app, &root, &turn, turns_none).await;
+    assert_eq!(history(&mut app, &root, 2).await[1].n, 1);
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+// 37.13: the turns follow a worktree renamed in Hive, and go with it when it is removed.
+#[tokio::test]
+async fn turns_follow_a_renamed_worktree_and_go_with_a_removed_one() {
+    let repo = Repo::new();
+    assert!(repo.hive(&["create", "a"]).status.success());
+    let of = |name: &str| format!("{}/.claude/worktrees/{name}", repo.root.display());
+    let fake = repo.env.fake_claude("home/claude");
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    follow(&mut app, repo.root.display().to_string()).await;
+    app.open_terminal(1, Path::new(&of("a"))).await;
+    app.input(1, &format!("'{}'\r", fake.display())).await;
+    let payload = json!({"session_id": "s1", "cwd": of("a"), "prompt": "Go"});
+    for event in ["SessionStart", "UserPromptSubmit"] {
+        fire(&repo, event, payload.clone());
+    }
+    history(&mut app, &of("a"), 1).await;
+    app.send(1, Control::CloseTerminal).await;
+    while !matches!(app.control().await, (1, Control::TerminalExited { .. })) {}
+    let rename = Control::RenameWorktree {
+        path: of("a"),
+        name: "b".into(),
+    };
+    ask(&mut app, rename, |m| match m {
+        Control::WorktreeRenamed { .. } => Some(()),
+        Control::RenameWorktreeFailed { message, .. } => panic!("{message}"),
+        _ => None,
+    })
+    .await;
+    let kept = history(&mut app, &of("b"), 1).await;
+    assert_eq!(kept[0].prompt.as_deref(), Some("Go"));
+    let stores = || {
+        let folder = std::fs::read_dir(repo.env.path("data/hive/snapshots"));
+        let of_repo = folder.unwrap().map(|e| e.unwrap().path().join("store.git"));
+        of_repo.filter(|store| store.exists()).count()
+    };
+    assert_eq!(stores(), 1);
+    let remove = Control::RemoveWorktree {
+        path: of("b"),
+        force: true,
+    };
+    ask(&mut app, remove, |m| match m {
+        Control::WorktreeRemoved { .. } => Some(()),
+        Control::RemoveWorktreeFailed { message, .. } => panic!("{message}"),
+        _ => None,
+    })
+    .await;
+    assert_eq!(stores(), 0);
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+fn turns_none(changes: &Control) -> bool {
+    turns(changes).is_empty()
 }

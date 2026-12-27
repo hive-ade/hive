@@ -403,6 +403,23 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
         "text": long}]});
     check(&mut notes).unwrap();
     assert_eq!(notes["items"][0]["text"], clipped);
+    // The turn history and what a restore leaves (37.13).
+    let files = json!({"paths": [long], "total": 1});
+    let mut turns = json!({"type": "turns", "turns": [{"title": long, "prompt": long,
+        "files": files}], "saves": [{"files": files}], "error": long});
+    check(&mut turns).unwrap();
+    for value in [
+        &turns["error"],
+        &turns["turns"][0]["title"],
+        &turns["turns"][0]["prompt"],
+        &turns["turns"][0]["files"]["paths"][0],
+        &turns["saves"][0]["files"]["paths"][0],
+    ] {
+        assert_eq!(value, &json!(clipped));
+    }
+    let mut plan = json!({"type": "restore_plan", "kept": [{"path": "a", "why": long}]});
+    check(&mut plan).unwrap();
+    assert_eq!(plan["kept"][0]["why"], clipped);
     // A person in presence (29.15): their display name, app and place.
     let mut presence = json!({"type": "presence", "people": [{
         "name": long, "display": long, "app": long, "worktree": long,

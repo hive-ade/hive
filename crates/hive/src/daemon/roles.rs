@@ -243,6 +243,11 @@ pub(super) fn rule(request: &Control) -> Rule {
         // The owner's prompts and notes (36.12).
         | Control::GetResumeCard { .. }
         | Control::SetNote { .. }
+        // The turns' prompts, and what puts the owner's files back (37.13).
+        | Control::ListTurns { .. }
+        | Control::PlanRestore { .. }
+        | Control::Restore { .. }
+        | Control::UndoRestore { .. }
         | Control::ListDirs { .. }
         | Control::OpenInEditor { .. }
         | Control::GetSettings
@@ -399,6 +404,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::LineAuthor { .. }
         | Control::SessionFiles { .. }
         | Control::ResumeCard { .. }
+        | Control::Turns { .. }
+        | Control::RestorePlan { .. }
+        | Control::Restored { .. }
         | Control::Notes { .. }
         | Control::NoteFailed { .. }
         | Control::SearchResults { .. }
@@ -555,6 +563,7 @@ tables! {
             | ListSessionFiles
             // The owner's prompts and notes (36.12).
             | GetResumeCard | ResumeCard | SetNote | Notes | NoteFailed
+            | ListTurns | Turns | PlanRestore | RestorePlan | Restore | UndoRestore | Restored
             | SearchFiles | ListDirs | OpenFile | ReadFile | OpenTable | EditTable | SaveFile
             | CreateFile | RenameFile | MoveFile | CreateFolder | DeleteFile | OpenInEditor
             | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing

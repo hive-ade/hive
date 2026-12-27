@@ -10,6 +10,12 @@
 //! (`refs/turns/<session>/<n>`) keep the kept snapshots alive across its prune, and
 //! `turns.json` next to it lists them across a restart.
 //!
+//! The turns kept are a worktree's history (37.13, [`Snapshots::history`]), and its files can be
+//! put back to one of them (`restore`). A tree holds each file as git stores it: where git
+//! converts a file on its way in (line endings, an encoding, a Git LFS pointer), its blob is not
+//! the bytes that were in the folder. Each turn says which files those are ([`Turn::converted`]),
+//! so a restore never writes them back changed.
+//!
 //! Every git call of a snapshot runs with the repository's hooks (`core.hooksPath` = an empty
 //! folder of Hive's), its clean filters and the split index turned off, as well as fsmonitor
 //! ([`git::command`]): no program of the repository runs, nothing goes into `.git`.
@@ -23,12 +29,24 @@ use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use hive_protocol::TurnFiles;
 use serde::{Deserialize, Serialize};
 
 use crate::git::{self, Stdout, read_limited};
 
+#[cfg(unix)]
+mod disk;
+#[cfg_attr(windows, path = "snapshot/restore_windows.rs")]
+pub mod restore;
+#[cfg(unix)]
+mod saves;
+
 /// The turns kept per session (the human, 2026-11-26).
 pub const KEEP: usize = 10;
+/// The turns kept per worktree, whatever their sessions (37.13): those of ended sessions stay.
+pub const WORKTREE_KEEP: usize = 50;
+/// The turns kept per repository: what keeps its `turns.json` well under [`RECORD_LIMIT`].
+const STORE_KEEP: usize = 1000;
 /// The longest a turn is kept (the human, 2026-11-26): 7 days.
 pub const AGE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// The most bytes of one repository's store (the human, 2026-11-26): past it, its oldest
@@ -39,14 +57,24 @@ pub const SIZE_CAP: u64 = 1 << 30;
 const TIME_LIMIT: Duration = Duration::from_secs(60);
 /// Most bytes of a git call's output.
 const OUTPUT_LIMIT: u64 = 16 << 20;
+/// Most bytes of the listing of every file of a tree.
+const TREE_LIMIT: u64 = 64 << 20;
 /// Most bytes of a store's `turns.json`.
-const RECORD_LIMIT: u64 = 1 << 20;
+const RECORD_LIMIT: u64 = 16 << 20;
+/// The files of a turn named with it, and the most characters of each name; all are counted.
+const TURN_FILES: usize = 5;
+const NAME_CHARS: usize = 200;
 /// A store is pruned at most this often, unless snapshots were dropped.
 const PRUNE_EVERY: Duration = Duration::from_secs(60);
 /// The tools whose `PostToolUse` is an edit: one before the snapshot is done makes it late.
 pub const EDITS: [&str; 4] = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
 /// Why "since this turn" falls back to `HEAD` when the agent's turn has no snapshot kept.
 pub const NO_SNAPSHOT: &str = "No snapshot of this agent's last turn in this worktree";
+/// Why a turn kept without what a restore needs (by an older Hive) is not restored.
+const LISTED: &str =
+    "Hive did not note which files of this turn it kept exactly: it cannot restore it";
+/// Why a turn of the history falls back to `HEAD`, or cannot be restored, once dropped.
+pub const NOT_KEPT: &str = "This turn's snapshot is no longer kept";
 
 /// One kept snapshot: the worktree `worktree` at the start of turn `n` of `session`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,10 +88,34 @@ pub struct Turn {
     pub started_ms: u64,
     /// It finished after the agent's first edit of the turn: that edit may be in it.
     pub late: bool,
+    /// The first line of its prompt (untrusted: cleaned and cut by `adapter::first_line`, never
+    /// logged).
+    #[serde(default)]
+    pub prompt: Option<String>,
+    /// The files changed in the worktree from this turn's start to the next one's; `None` until
+    /// there is a next one.
+    #[serde(default)]
+    pub files: Option<TurnFiles>,
+    /// Its session ended (37.13): the turn stays in the history, no longer offered as an agent's
+    /// last one.
+    #[serde(default)]
+    pub ended: bool,
+    /// The files whose blob in `tree` is not the bytes that were in the folder: the blob naming
+    /// them, each ended by NUL, or empty for none. `None`: not known (an older Hive's turn, or
+    /// one whose files could not be listed), so none of it is restored.
+    #[serde(default)]
+    pub converted: Option<String>,
+}
+
+impl Turn {
+    /// Whether `other` is this turn, whatever was learned of it since.
+    fn is(&self, other: &Self) -> bool {
+        (&self.session, self.n, &self.tree) == (&other.session, other.n, &other.tree)
+    }
 }
 
 /// A store's `turns.json`.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Record {
     /// The repository's common folder, whose objects are the store's alternate.
     repo: PathBuf,
@@ -162,13 +214,32 @@ impl Snapshots {
     /// started at `now_ms`, keeps it, and drops what the caps leave out. Runs git: call it off
     /// the hook's path, on a blocking thread.
     pub fn take(&self, worktree: &Path, id: &str, session: &str, now_ms: u64) -> io::Result<Turn> {
-        let taken = self.taken(worktree, id, session, now_ms);
+        self.take_prompted(worktree, id, session, now_ms, None)
+    }
+
+    /// [`Snapshots::take`] of a turn whose prompt's first line is `prompt` (37.13).
+    pub fn take_prompted(
+        &self,
+        worktree: &Path,
+        id: &str,
+        session: &str,
+        now_ms: u64,
+        prompt: Option<String>,
+    ) -> io::Result<Turn> {
+        let taken = self.taken(worktree, id, session, now_ms, prompt);
         // Never left pending, whatever happened.
         self.finished(session);
         taken
     }
 
-    fn taken(&self, worktree: &Path, id: &str, session: &str, now_ms: u64) -> io::Result<Turn> {
+    fn taken(
+        &self,
+        worktree: &Path,
+        id: &str,
+        session: &str,
+        now_ms: u64,
+        prompt: Option<String>,
+    ) -> io::Result<Turn> {
         valid(session)?;
         let repo = Repo::of(worktree)?;
         let (store, held) = self.store(&repo);
@@ -176,14 +247,27 @@ impl Snapshots {
         // A record that cannot be read would leave refs no turn names, keeping their objects
         // forever: the store starts again.
         if store.read_whole().is_none() {
-            std::fs::remove_dir_all(&store.dir)?;
+            store.reset()?;
         }
         store.create(&repo)?;
-        let tree = store.snapshot(worktree, &repo, &store.index(id))?;
+        let index = store.index(id);
+        let tree = store.snapshot(worktree, &repo, &index)?;
         // An edit after this point is not in the tree.
         let late = self.finished(session);
+        // Not known is no failure: the turn is a diff's base all the same.
+        let converted = store.converted(worktree, &index, &tree);
+        let converted = converted.and_then(|names| store.keep_names(&names)).ok();
         let mut record = store.read();
         record.repo.clone_from(&repo.common);
+        for t in record.turns.iter_mut().filter(|t| t.session == session) {
+            t.ended = false;
+        }
+        // The worktree's turn before this one is over: what changed during it.
+        let before = record.turns.iter_mut().filter(|t| t.worktree == id);
+        if let Some(before) = before.max_by_key(|t| (t.started_ms, t.n)) {
+            let raw = store.diff(worktree, &index, (&before.tree, &tree), "--find-renames");
+            before.files = raw.ok().map(|raw| turn_files(&raw));
+        }
         let n = record
             .turns
             .iter()
@@ -199,6 +283,10 @@ impl Snapshots {
             worktree: id.to_owned(),
             started_ms: now_ms,
             late,
+            prompt,
+            files: None,
+            ended: false,
+            converted,
         };
         store.set_ref(&turn)?;
         record.turns.push(turn.clone());
@@ -244,7 +332,7 @@ impl Snapshots {
             .clone()
     }
 
-    /// The last kept turn of each session whose last snapshot is of the worktree at
+    /// The last kept turn of each session not ended whose last snapshot is of the worktree at
     /// `worktree` (id `id`), the latest first; none when git cannot name its repository.
     pub fn turns(&self, worktree: &Path, id: &str) -> Vec<Turn> {
         let Ok(repo) = Repo::of(worktree) else {
@@ -258,9 +346,40 @@ impl Snapshots {
         for turn in all {
             last.entry(turn.session.clone()).or_insert(turn);
         }
-        let mut turns: Vec<Turn> = last.into_values().filter(|t| t.worktree == id).collect();
+        let here = |t: &Turn| t.worktree == id && !t.ended;
+        let mut turns: Vec<Turn> = last.into_values().filter(here).collect();
         turns.sort_by_key(|t| Reverse((t.started_ms, t.session.clone())));
         turns
+    }
+
+    /// Every kept turn of the worktree at `worktree` (id `id`), ended sessions' included, the
+    /// latest first (37.13); the latest one's files are those changed until now.
+    pub fn history(&self, worktree: &Path, id: &str) -> io::Result<Vec<Turn>> {
+        let (store, _) = self.store(&Repo::of(worktree)?);
+        let mut turns = store.read().turns;
+        turns.retain(|t| t.worktree == id);
+        turns.sort_by_key(|t| Reverse((t.started_ms, t.n)));
+        if let Some(latest) = turns.first_mut() {
+            let since = self.of_turn(worktree, latest.clone())?;
+            latest.files = since.raw().ok().map(|raw| turn_files(&raw));
+        }
+        Ok(turns)
+    }
+
+    /// Turn `n` of `session` (its last one without `n`), kept of the worktree at `worktree` (id
+    /// `id`), whether its session ended or not (37.13).
+    pub fn past(
+        &self,
+        worktree: &Path,
+        id: &str,
+        session: &str,
+        n: Option<u64>,
+    ) -> io::Result<Since> {
+        let (store, _) = self.store(&Repo::of(worktree)?);
+        let mut turns = store.read().turns;
+        turns.retain(|t| t.worktree == id && t.session == session && n.is_none_or(|n| t.n == n));
+        let turn = turns.into_iter().max_by_key(|t| t.n);
+        self.of_turn(worktree, turn.ok_or_else(|| io::Error::other(NOT_KEPT))?)
     }
 
     /// The last kept turn of `session`, when it is of the worktree at `worktree` (id `id`).
@@ -274,7 +393,10 @@ impl Snapshots {
     pub fn since_in(&self, worktree: &Path, turns: &[Turn], session: &str) -> io::Result<Since> {
         valid(session)?;
         let turn = turns.iter().find(|t| t.session == session).cloned();
-        let turn = turn.ok_or_else(|| io::Error::other(NO_SNAPSHOT))?;
+        self.of_turn(worktree, turn.ok_or_else(|| io::Error::other(NO_SNAPSHOT))?)
+    }
+
+    fn of_turn(&self, worktree: &Path, turn: Turn) -> io::Result<Since> {
         let repo = Repo::of(worktree)?;
         let (store, lock) = self.store(&repo);
         Ok(Since {
@@ -287,24 +409,64 @@ impl Snapshots {
         })
     }
 
-    /// Drops every snapshot of `session` (its `SessionEnd`); a store left with none goes.
+    /// `session` ended (its `SessionEnd`): its turns stay in their worktrees' history until the
+    /// caps drop them (37.13).
     pub fn end(&self, session: &str) {
-        self.each(|turns| {
-            let (gone, kept) = turns.drain(..).partition(|t| t.session == session);
-            *turns = kept;
-            gone
+        self.each(|record| {
+            for turn in record.turns.iter_mut().filter(|t| t.session == session) {
+                turn.ended = true;
+            }
+            Vec::new()
+        });
+    }
+
+    /// Drops the turns of `worktrees`, removed, and what restores there replaced (37.13).
+    pub fn forget(&self, worktrees: &[String]) {
+        self.each_store(|store| {
+            for id in worktrees {
+                let _ = std::fs::remove_dir_all(store.saves(id));
+            }
+            store.change(|record| {
+                let of = |t: &Turn| worktrees.contains(&t.worktree);
+                let (gone, kept) = record.turns.drain(..).partition(of);
+                record.turns = kept;
+                gone
+            })
+        });
+    }
+
+    /// The worktree `from` is now `to` (4.5): its turns and what its restores replaced follow it.
+    pub fn rename(&self, from: &str, to: &str) {
+        self.each_store(|store| {
+            #[cfg(unix)]
+            saves::rename(&store.saves(from), &store.saves(to), to)?;
+            store.change(|record| {
+                for turn in record.turns.iter_mut().filter(|t| t.worktree == from) {
+                    to.clone_into(&mut turn.worktree);
+                }
+                Vec::new()
+            })
         });
     }
 
     /// Drops what is older than the age cap at `now_ms` or of a worktree that is gone, and
-    /// every store whose repository is gone or that holds no snapshot (at start).
+    /// every store whose repository is gone or that holds nothing (at start).
     pub fn sweep(&self, now_ms: u64) {
-        self.each(|turns| trim(turns, now_ms, |w| Path::new(w).exists()));
+        self.each_store(|store| {
+            #[cfg(unix)]
+            saves::sweep(&store.dir.join("saves"), now_ms);
+            store.change(|record| trim(&mut record.turns, now_ms, |w| Path::new(w).exists()))
+        });
     }
 
-    /// Runs `drop` on the turns of every store, which returns the turns it removed; those are
-    /// dropped, and a store left with none, or whose repository is gone, is deleted.
-    fn each(&self, mut drop: impl FnMut(&mut Vec<Turn>) -> Vec<Turn>) {
+    /// Runs `change` on every store's record, as [`Store::change`].
+    fn each(&self, mut change: impl FnMut(&mut Record) -> Vec<Turn>) {
+        self.each_store(|store| store.change(&mut change));
+    }
+
+    /// Runs `work` on every store, held; a store left with nothing, or whose repository is gone,
+    /// is deleted.
+    fn each_store(&self, mut work: impl FnMut(&Store) -> io::Result<()>) {
         let Ok(dirs) = std::fs::read_dir(&self.root) else {
             return;
         };
@@ -312,17 +474,15 @@ impl Snapshots {
             let store = Store { dir: dir.path() };
             let held = self.held(&store);
             let _held = lock(&held);
-            let mut record = store.read();
-            let dropped = drop(&mut record.turns);
-            let done = match () {
-                () if record.turns.is_empty() || !record.repo.exists() => {
-                    std::fs::remove_dir_all(&store.dir)
-                }
-                () if dropped.is_empty() => Ok(()),
-                () => store
-                    .drop_refs(&dropped)
-                    .and_then(|()| store.write(&record))
-                    .and_then(|()| store.prune()),
+            let gone = || std::fs::remove_dir_all(&store.dir);
+            let empty = || store.read().turns.is_empty() && !store.saved();
+            let repo = store.read().repo;
+            // No record that can be read says it is gone: what restores replaced stays.
+            let kept = repo.as_os_str().is_empty() && store.saved();
+            let done = if repo.exists() || kept {
+                work(&store).and_then(|()| if empty() { gone() } else { Ok(()) })
+            } else {
+                gone()
             };
             if let Err(err) = done {
                 eprintln!("hive: warning: cannot drop snapshots: {err}");
@@ -331,7 +491,7 @@ impl Snapshots {
     }
 }
 
-/// A turn dropped (its `SessionEnd`, the caps, the sweep) after it was read, before its listing
+/// A turn dropped (the caps, its worktree's removal, the sweep) after it was read, before its listing
 /// held the store: [`Since::list`]'s error then.
 #[derive(Debug)]
 pub struct Dropped;
@@ -366,7 +526,7 @@ impl Since {
     fn diff(&self, numstat: bool) -> io::Result<(Vec<u8>, Vec<u8>)> {
         let _held = lock(&self.lock);
         // Still kept, now that nothing can drop it: else its store may be gone.
-        if !self.store.read().turns.contains(&self.turn) {
+        if !self.store.read().turns.iter().any(|t| t.is(&self.turn)) {
             return Err(io::Error::other(Dropped));
         }
         let index = self.store.index(&self.turn.worktree);
@@ -467,6 +627,50 @@ impl Store {
         self.dir.join("turns.json")
     }
 
+    /// Where what the restores in the worktree `id` replaced is kept (37.13).
+    fn saves(&self, id: &str) -> PathBuf {
+        let name = format!("{:016x}", fnv(id.as_bytes()));
+        self.dir.join("saves").join(name)
+    }
+
+    /// Whether what some restore replaced is kept.
+    fn saved(&self) -> bool {
+        let saves = std::fs::read_dir(self.dir.join("saves"));
+        saves.is_ok_and(|mut saves| saves.next().is_some())
+    }
+
+    /// Runs `change` on the record; the turns it returns, removed from it, lose their snapshots.
+    fn change(&self, change: impl FnOnce(&mut Record) -> Vec<Turn>) -> io::Result<()> {
+        let mut record = self.read();
+        let was = record.clone();
+        let dropped = change(&mut record);
+        if record == was {
+            return Ok(());
+        }
+        self.drop_refs(&dropped)?;
+        self.write(&record)?;
+        if dropped.is_empty() {
+            return Ok(());
+        }
+        self.prune()
+    }
+
+    /// Drops every turn, whatever its record says; what restores replaced stays.
+    fn reset(&self) -> io::Result<()> {
+        for entry in std::fs::read_dir(&self.dir)? {
+            let entry = entry?;
+            if entry.file_name() == "saves" {
+                continue;
+            }
+            if entry.file_type()?.is_dir() {
+                std::fs::remove_dir_all(entry.path())?;
+            } else {
+                std::fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
     /// Creates the store of `repo` (once) and names the repository's objects as its alternate.
     fn create(&self, repo: &Repo) -> io::Result<()> {
         for dir in [&self.dir, &self.hooks()] {
@@ -508,10 +712,28 @@ impl Store {
     }
 
     /// Runs `command` with `args` and `input`, within [`TIME_LIMIT`].
-    fn run(&self, mut command: Command, args: &[&OsStr], input: &[u8]) -> io::Result<Vec<u8>> {
+    fn run(&self, command: Command, args: &[&OsStr], input: &[u8]) -> io::Result<Vec<u8>> {
+        self.run_as(command, args, input, (&[0], OUTPUT_LIMIT))
+    }
+
+    /// [`Store::run`] with the exit codes that are no failure, and the most bytes of its output.
+    fn run_as(
+        &self,
+        mut command: Command,
+        args: &[&OsStr],
+        input: &[u8],
+        (ok, most): (&[i32], u64),
+    ) -> io::Result<Vec<u8>> {
         command.args(args);
-        let keep = Stdout::Max(OUTPUT_LIMIT);
-        git::limited(command, "git", args, input, &[0], keep, TIME_LIMIT)
+        git::limited(
+            command,
+            "git",
+            args,
+            input,
+            ok,
+            Stdout::Max(most),
+            TIME_LIMIT,
+        )
     }
 
     /// `git <args>` in the store.
@@ -535,12 +757,62 @@ impl Store {
         filters: &[OsString],
         args: &[&OsStr],
     ) -> io::Result<Vec<u8>> {
+        self.run(self.working(worktree, index, filters)?, args, &[])
+    }
+
+    /// Git in the worktree at `worktree`, as [`Store::work_with`] runs it.
+    fn working(&self, worktree: &Path, index: &Path, filters: &[OsString]) -> io::Result<Command> {
         let mut command = self.command(worktree)?;
         command.args(filters);
         command
             .env("GIT_INDEX_FILE", index)
             .env("GIT_OBJECT_DIRECTORY", self.objects());
-        self.run(command, args, &[])
+        Ok(command)
+    }
+
+    /// What differs between two trees, `git diff-tree -r --raw -z` with `renames` (an option).
+    fn diff(
+        &self,
+        worktree: &Path,
+        index: &Path,
+        (from, to): (&str, &str),
+        renames: &str,
+    ) -> io::Result<Vec<u8>> {
+        let diff = ["diff-tree", "-r", "--raw", "-z", "--no-abbrev", renames];
+        let diff = [&diff[..], &["--end-of-options", from, to]].concat();
+        self.work(worktree, index, &args(&diff))
+    }
+
+    /// The files of `tree`, just written from the worktree at `worktree`, whose blob is not the
+    /// file's own bytes, each name ended by NUL: git converted it (its line endings, `$Id$`, an
+    /// encoding), or it is a Git LFS pointer, or git does not look at the file (a sparse
+    /// checkout). Told by the size: every such conversion changes it, but for an encoding that
+    /// happens to keep it, which a restore asks git about (`restore`).
+    fn converted(&self, worktree: &Path, index: &Path, tree: &str) -> io::Result<Vec<u8>> {
+        let ls = args(&["ls-tree", "-r", "-l", "-z", "--end-of-options", tree]);
+        let git = self.working(worktree, index, &[])?;
+        let out = self.run_as(git, &ls, &[], (&[0], TREE_LIMIT))?;
+        let mut names = Vec::new();
+        for entry in out.split(|&b| b == 0) {
+            let Some((name, size)) = sized(entry) else {
+                continue;
+            };
+            let there = worktree.join(git::os_string(name)).symlink_metadata();
+            if there.ok().map(|meta| meta.len()) != Some(size) {
+                names.extend_from_slice(name);
+                names.push(0);
+            }
+        }
+        Ok(names)
+    }
+
+    /// Keeps `names` ([`Store::converted`]'s) as a blob: its id, or empty when there are none.
+    fn keep_names(&self, names: &[u8]) -> io::Result<String> {
+        if names.is_empty() {
+            return Ok(String::new());
+        }
+        let out = self.git(&args(&["hash-object", "-w", "--stdin"]), names)?;
+        Ok(String::from_utf8_lossy(out.trim_ascii()).into_owned())
     }
 
     /// The `-c` options turning off the filter drivers of the worktree at `worktree` and of
@@ -589,11 +861,12 @@ impl Store {
         written.ok_or("git wrote no tree").map_err(io::Error::other)
     }
 
-    /// The ref keeping `turn`'s tree.
+    /// The refs keeping `turn`'s tree and the names of its converted files.
     fn set_ref(&self, turn: &Turn) -> io::Result<()> {
-        let name = refname(turn);
-        self.git(&args(&["update-ref", &name, &turn.tree]), &[])
-            .map(drop)
+        for (name, id) in refs(turn) {
+            self.git(&args(&["update-ref", &name, id]), &[])?;
+        }
+        Ok(())
     }
 
     /// Deletes the refs of `turns`.
@@ -603,7 +876,8 @@ impl Store {
         }
         let input: String = turns
             .iter()
-            .map(|t| format!("delete {}\n", refname(t)))
+            .flat_map(refs)
+            .map(|(name, _)| format!("delete {name}\n"))
             .collect();
         self.git(&args(&["update-ref", "--stdin"]), input.as_bytes())
             .map(drop)
@@ -643,9 +917,12 @@ impl Store {
     /// could not have been written by Hive (the file edited by hand) is left out.
     fn read(&self) -> Record {
         let mut record = self.read_whole().unwrap_or_default();
+        let names = |t: &Turn| {
+            (t.converted.as_deref()).is_none_or(|names| names.is_empty() || object_id(names))
+        };
         record
             .turns
-            .retain(|t| valid(&t.session).is_ok() && object_id(&t.tree));
+            .retain(|t| valid(&t.session).is_ok() && object_id(&t.tree) && names(t));
         record
     }
 
@@ -666,16 +943,23 @@ impl Store {
     }
 }
 
-/// Keeps the last [`KEEP`] turns of each session that are at most [`AGE_MS`] old at `now_ms`
-/// and of a worktree that `exists`, the latest first; returns the others.
+/// Keeps the last [`KEEP`] turns of each session and [`WORKTREE_KEEP`] of each worktree
+/// ([`STORE_KEEP`] in all) that are at most [`AGE_MS`] old at `now_ms` and of a worktree that
+/// `exists`, the latest first; returns the others.
 fn trim(turns: &mut Vec<Turn>, now_ms: u64, exists: impl Fn(&str) -> bool) -> Vec<Turn> {
     turns.sort_by_key(|t| Reverse((t.started_ms, t.n)));
-    let mut counts: HashMap<String, usize> = HashMap::new();
+    let (mut sessions, mut worktrees, mut all) = (HashMap::new(), HashMap::new(), 0);
+    let count = |counts: &mut HashMap<String, usize>, of: &str| {
+        let count = counts.entry(of.to_owned()).or_default();
+        *count += 1;
+        *count
+    };
     let mut dropped = Vec::new();
     turns.retain(|turn| {
-        let count = counts.entry(turn.session.clone()).or_default();
-        *count += 1;
-        let keep = *count <= KEEP
+        all += 1;
+        let keep = count(&mut sessions, &turn.session) <= KEEP
+            && count(&mut worktrees, &turn.worktree) <= WORKTREE_KEEP
+            && all <= STORE_KEEP
             && now_ms.saturating_sub(turn.started_ms) <= AGE_MS
             && exists(&turn.worktree);
         if !keep {
@@ -707,8 +991,34 @@ fn valid(session: &str) -> io::Result<()> {
     }
 }
 
-fn refname(turn: &Turn) -> String {
-    format!("refs/turns/{}/{}", turn.session, turn.n)
+/// The refs of `turn`, each with what it keeps: its tree, and the names of its converted files.
+fn refs(turn: &Turn) -> Vec<(String, &str)> {
+    let name = |kind| format!("refs/{kind}/{}/{}", turn.session, turn.n);
+    let names = turn.converted.as_deref().filter(|id| !id.is_empty());
+    std::iter::once((name("turns"), turn.tree.as_str()))
+        .chain(names.map(|id| (name("converted"), id)))
+        .collect()
+}
+
+/// A blob of `git ls-tree -l`'s output: its name and size. A nested repository has none.
+fn sized(entry: &[u8]) -> Option<(&[u8], u64)> {
+    let (meta, name) = entry.split_at(entry.iter().position(|&b| b == b'\t')?);
+    let size = meta.rsplit(|&b| b == b' ').next()?;
+    let size = std::str::from_utf8(size).ok()?.parse().ok()?;
+    Some((&name[1..], size))
+}
+
+/// The files of `raw`, a diff's `--raw -z` output: how many, and the first [`TURN_FILES`] by
+/// name, cleaned and cut.
+fn turn_files(raw: &[u8]) -> TurnFiles {
+    let entries = crate::changes::parse_raw(raw);
+    let name = |path: &[u8]| crate::adapter::clip(&String::from_utf8_lossy(path), NAME_CHARS);
+    TurnFiles {
+        total: entries.len() as u64,
+        paths: (entries.iter().take(TURN_FILES))
+            .map(|(path, ..)| name(path))
+            .collect(),
+    }
 }
 
 fn args<'a>(args: &[&'a str]) -> Vec<&'a OsStr> {

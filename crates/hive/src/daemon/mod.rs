@@ -20,6 +20,7 @@ mod paths;
 mod plugins;
 mod presence;
 mod reminding;
+mod restoring;
 mod roles;
 mod session;
 #[cfg(unix)]
@@ -2466,6 +2467,7 @@ impl State {
         tokio::task::block_in_place(|| self.forget_seen(&worktrees));
         tokio::task::block_in_place(|| self.forget_comments(&worktrees));
         tokio::task::block_in_place(|| self.forget_notes(&worktrees));
+        tokio::task::block_in_place(|| self.snapshots.forget(&worktrees));
         for id in inside.into_iter().chain([id]) {
             let reply = match tokio::task::block_in_place(|| self.settings.forget(&id)) {
                 Ok(settings) => settings.map(|settings| self.settings.message(settings)),

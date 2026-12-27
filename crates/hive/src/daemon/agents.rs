@@ -9,8 +9,10 @@ use std::time::Instant;
 use hive_protocol::{AgentEvent, Control, EventKind, OpenSession, StatuslineSession};
 
 use super::State;
+use crate::adapter::first_line;
 use crate::power;
 use crate::projects;
+use crate::resume_card::own_tag;
 use crate::sessions;
 use crate::snapshot;
 use crate::states::{self, Agent};
@@ -114,7 +116,8 @@ impl State {
             self.agent_out(agent, &finished, None);
         }
         if event.subagent.is_none() {
-            self.turn_snapshot(id, agent.worktree.as_deref(), &event.kind);
+            let place = agent.worktree.as_deref();
+            self.prompted_snapshot(id, place, &event.kind, prompt_line(event));
         }
         // The transcript got a message: its usage is read on the next tick (at most once a
         // second).
@@ -140,16 +143,18 @@ impl State {
         self.owned_changed(&agents).await;
     }
 
-    /// The agent `id`'s own `kind` of event for its turn snapshots (27.2): a prompt takes one of
-    /// `worktree` (a repository's, not a folder project's), an edit before it is done makes it
-    /// late, its end drops its snapshots. Git runs on a blocking thread, never on the hook's path;
+    /// The agent `id`'s own `kind` of event for its turn snapshots (27.2): a prompt, whose first
+    /// line is `prompt`, takes one of `worktree` (a repository's, not a folder project's), an edit
+    /// before it is done makes it late, its end leaves its turns to the history (37.13). Git runs on a blocking thread, never on the
+    /// hook's path;
     /// the watched worktree's changes are sent again once it is done. Returns the task doing it,
     /// when there is one.
-    fn turn_snapshot(
+    fn prompted_snapshot(
         self: &Arc<Self>,
         id: &str,
         worktree: Option<&str>,
         kind: &EventKind,
+        prompt: Option<String>,
     ) -> Option<tokio::task::JoinHandle<()>> {
         let (state, snapshots, id) = (self.clone(), self.snapshots.clone(), id.to_owned());
         match (kind, worktree) {
@@ -162,7 +167,7 @@ impl State {
                         // A folder project's folder (23.1) is in no repository: git refuses it.
                         let dir = blocking.projects.worktree(&worktree)?;
                         snapshots
-                            .take(&dir, &worktree, &id, started)
+                            .take_prompted(&dir, &worktree, &id, started, prompt)
                             .map(|_| worktree)
                     });
                     let taken = taken.await.map_err(io::Error::other);
@@ -184,6 +189,17 @@ impl State {
             })),
             _ => None,
         }
+    }
+
+    /// [`State::prompted_snapshot`] without a prompt's text.
+    #[cfg(test)]
+    fn turn_snapshot(
+        self: &Arc<Self>,
+        id: &str,
+        worktree: Option<&str>,
+        kind: &EventKind,
+    ) -> Option<tokio::task::JoinHandle<()>> {
+        self.prompted_snapshot(id, worktree, kind, None)
     }
 
     /// Places and announces the agent while holding the agents lock, so a `SessionEnd` or the
@@ -413,6 +429,16 @@ fn agent_id(event: &AgentEvent) -> Option<String> {
     }
 }
 
+/// The first line of the prompt `event` submits, as the turn history shows it (37.13): cleaned
+/// and cut; `None` for what Claude Code writes itself (a finished background task).
+fn prompt_line(event: &AgentEvent) -> Option<String> {
+    if !matches!(event.kind, EventKind::PromptSubmitted) {
+        return None;
+    }
+    let prompt = event.raw.get("prompt")?.as_str()?;
+    (!own_tag(prompt)).then(|| first_line(prompt))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -518,6 +544,24 @@ mod tests {
         let agents = state.agents.lock().await;
         assert_eq!(agents["s"].background_count(), 0);
         assert!(!agents["w"].works());
+    }
+
+    #[test]
+    fn a_turn_keeps_the_first_line_of_the_users_prompt_alone() {
+        use crate::adapter::{Adapter, ClaudeCode};
+        let line = |event: &str, payload: serde_json::Value| {
+            prompt_line(&ClaudeCode.translate(event, Some("1".into()), payload))
+        };
+        let prompt = |text: &str| line("UserPromptSubmit", serde_json::json!({"prompt": text}));
+        assert_eq!(prompt("Fix\u{202e} it\u{7}").as_deref(), Some("Fix it"));
+        assert_eq!(prompt("\nFix\nmore").as_deref(), Some("Fix…"));
+        assert_eq!(prompt(" \n "), None);
+        assert_eq!(prompt("<task-notification>done</task-notification>"), None);
+        assert_eq!(
+            line("UserPromptSubmit", serde_json::json!({"prompt": 1})),
+            None
+        );
+        assert_eq!(line("Stop", serde_json::json!({"prompt": "x"})), None);
     }
 
     #[tokio::test(flavor = "multi_thread")]

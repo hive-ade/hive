@@ -1111,6 +1111,7 @@ pub(super) async fn app_frame(
                         archiving.forget_seen(std::slice::from_ref(&path));
                         archiving.forget_comments(std::slice::from_ref(&path));
                         archiving.forget_notes(std::slice::from_ref(&path));
+                        archiving.snapshots.forget(std::slice::from_ref(&path));
                         Control::WorktreeRemoved { project, path }
                     }
                     Err(err) => Control::RemoveWorktreeFailed {
@@ -1128,6 +1129,7 @@ pub(super) async fn app_frame(
                 match projects.rename_worktree(&path, &name, procs::Source::System) {
                     Ok((project, to)) => {
                         noted.move_notes(&path, &to);
+                        noted.snapshots.rename(&path, &to);
                         Control::WorktreeRenamed {
                             project,
                             from: path,
@@ -1205,7 +1207,10 @@ pub(super) async fn app_frame(
             state.change_worktrees_going(session, going, move |projects| {
                 let archive = |root: &str| archiving.archive(root, &path);
                 match review::discard(projects, &path, force, procs::Source::System, archive) {
-                    Ok(project) => Control::WorktreeRemoved { project, path },
+                    Ok(project) => {
+                        archiving.snapshots.forget(std::slice::from_ref(&path));
+                        Control::WorktreeRemoved { project, path }
+                    }
                     Err(err) => Control::RemoveWorktreeFailed {
                         path,
                         message: err.to_string(),
@@ -1217,6 +1222,17 @@ pub(super) async fn app_frame(
         Ok(Control::ListCommits { path }) => state.projects(session, move |projects| {
             changes::commits(&projects.list(), path)
         }),
+        Ok(Control::ListTurns { path }) => state.list_turns(session, path),
+        Ok(Control::PlanRestore { path, from, file }) => {
+            state.plan_restore(session, path, (from, file));
+        }
+        Ok(Control::Restore {
+            path,
+            from,
+            file,
+            token,
+        }) => state.restore(session, path, (from, file), token),
+        Ok(Control::UndoRestore { path, save }) => state.undo_restore(session, path, save),
         Ok(Control::MarkSeen {
             path,
             base,

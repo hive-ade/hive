@@ -882,6 +882,13 @@ impl Agent {
         self.subagents.iter().filter_map(|s| s.worktree.as_ref())
     }
 
+    /// It, or one of its subagents, may be writing files in the worktree `worktree` (37.13): it
+    /// is in a turn, and one of them works there.
+    pub(crate) fn works_in(&self, worktree: &str) -> bool {
+        let mut own = self.own_worktrees().chain(&self.worktree);
+        self.displayed().writes() && own.any(|w| w == worktree)
+    }
+
     /// A subagent is still in its turn (13.3), so a turn of the agent that ends now has not
     /// finished: Claude Code wakes it when they end. One that only waits on its own background
     /// launch does not count, as a background shell task of the agent's does not, nor does an
@@ -1978,6 +1985,21 @@ mod tests {
             subagent_worktrees(agents.iter(), terminals.iter()),
             ["/r/b"]
         );
+    }
+
+    #[test]
+    fn an_agent_works_where_it_or_a_subagent_is_only_while_in_a_turn() {
+        let now = Instant::now();
+        let mut agent = Agent::working(1, now);
+        assert!(!agent.works_in("/r"));
+        agent.worktree = Some("/r".into());
+        let start = hook("SubagentStart", Some("a"), json!({"cwd": "/r/a"}));
+        agent.apply("s", &start, 0, now, &|cwd| Some(cwd.to_owned()));
+        let works = |agent: &Agent| ["/r", "/r/a", "/x"].map(|w| agent.works_in(w));
+        assert_eq!(works(&agent), [true, true, false]);
+        agent.feed("s", &hook("SubagentStop", Some("a"), json!({})), now);
+        agent.feed("s", &hook("Stop", None, json!({})), now);
+        assert_eq!(works(&agent), [false, false, false]);
     }
 
     fn tool(name: &str, agent: Option<&str>, description: &str) -> AgentEvent {
