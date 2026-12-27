@@ -126,6 +126,8 @@
       }
     ],
     "activity": "Reading a.rs",
+    "asks": "make deploy",
+    "asks_since_ms": 2,
     "since_ms": 1,
     "background": [
       {
@@ -150,7 +152,9 @@
           "alert": "quiet"
         }
       }
-    ]
+    ],
+    "kept": true,
+    "remind_at": 3
   },
   {
     "type": "background_finished",

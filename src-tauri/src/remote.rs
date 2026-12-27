@@ -306,7 +306,7 @@ impl Failure {
 
 /// Text a remote host sent, as shown (R32.5.23): each control character a space, the other
 /// invisible ones ([`invisible`]: zero-width, bidi, ...) left out, at most `limit` characters.
-fn shown_text(text: &str, limit: usize) -> String {
+pub(crate) fn shown_text(text: &str, limit: usize) -> String {
     let printable = |c: char| match c {
         c if c.is_control() => Some(' '),
         c if invisible(c) => None,

@@ -360,8 +360,13 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const call = status.alert
         ? { callSeq: s.callSeq + 1, agentCalls: { ...s.agentCalls, [id]: s.callSeq + 1 } }
         : {};
-      if (status.pending && s.pendingSeen[id] === status.state) return { agentStates, ...call };
+      // No longer kept pending (36.9), and nothing new: the user saw it, so it stops counting.
+      const was = s.agentStates[id];
+      const letGo = was?.kept && !status.kept && was.state === status.state && !status.alert;
+      const seen = letGo || s.pendingSeen[id] === status.state;
       const { [id]: __, ...pendingSeen } = s.pendingSeen;
+      // One kept counts until its state changes, so it is never among the seen (8.5).
+      if (status.pending && !status.kept && seen) pendingSeen[id] = status.state;
       return { agentStates, pendingSeen, ...call };
     }
     case "projects": {
@@ -421,10 +426,14 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "remove_project_failed":
       return withNotice(s, "error", m.message);
     case "spaces": {
+      // The selection moved with the request (36.14): its answer keeps it, and so does one to an
+      // earlier request, as the last one's is still coming.
+      const moved = s.spaceAsked?.moved ?? false;
       // The answer to the space dialog's request: it has done its job.
       const spaces = {
         spaces: m.spaces,
         currentSpace: m.current,
+        spaceAsked: m.current === s.spaceAsked?.id ? null : s.spaceAsked,
         spaceError: null,
         modal: s.modal === "new-space" || s.modal === "edit-space" ? null : s.modal,
       };
@@ -432,12 +441,12 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       // already in it: going to an agent there switched the space, and its agent stays.
       const next = { ...s, ...spaces };
       const switched = s.currentSpace !== null && m.current !== s.currentSpace;
-      if (!switched || inCurrentSpace(next, s.selection)) return spaces;
+      if (moved || !switched || inCurrentSpace(next, s.selection)) return spaces;
       const left = { ...next, ...leaveSpace(s) };
       return { ...spaces, spacePlaces: left.spacePlaces, ...selected(left, spacePlace(left)) };
     }
     case "space_failed":
-      return { spaceError: m.message };
+      return { spaceError: m.message, spaceAsked: null };
     case "notice":
       // A warning (a terminal opened without its space's GitHub account): it stays.
       return withNotice(s, "error", m.message);
@@ -831,6 +840,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         agentStates: {},
         subagentWorktrees: [],
         worktreeFiles: null,
+        spaceAsked: null,
       };
     // An error about a terminal (Q17: its input refused, its program not reading the 4 MiB
     // already waiting) is never silent: a toast says it, once while it shows.
@@ -1197,10 +1207,10 @@ function hostLinked(
   return { links, ...gone, ...withNotice(s, "error", `${host}: ${link.reason} Reconnecting…`) };
 }
 
-/** `host`'s presence forgotten, and a follow there ended (29.15). */
+/** `host`'s presence and the space asked of it forgotten, and a follow there ended (29.15). */
 function forgotPresence(s: HiveState, host: string): Partial<HiveState> {
   const following = s.following?.host === host ? null : s.following;
-  return { ...onHost(s, host, () => ({ presence: [] })), following };
+  return { ...onHost(s, host, () => ({ presence: [], spaceAsked: null })), following };
 }
 
 /** `mentions` without `host`'s (29.17). */

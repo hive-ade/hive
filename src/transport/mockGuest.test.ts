@@ -299,6 +299,17 @@ test("alice's comment names this user: their mention comes at each join and is r
   expect(got.filter((m) => m.type === "mentions")).toEqual([]);
 });
 
+test("an agent is kept pending on the host it runs on (36.9)", async () => {
+  const { transport, got } = await joined("viewer");
+  got.length = 0;
+  for (const host of [ALICE, MOCK_HOST, null]) {
+    await transport.markAgent("gone", { kind: "keep" }, host);
+  }
+  await settle();
+  const errors = got.filter((m) => m.type === "error");
+  expect(errors.map((m) => m.host ?? null).sort()).toEqual([ALICE, MOCK_HOST, null].sort());
+});
+
 test("what this app is alerted for reaches alice's Hive, or the remote's, for every role (29.16)", async () => {
   const { transport, got } = await joined("viewer");
   await transport.alertFor(true, ALICE);

@@ -705,6 +705,7 @@ async fn pump(
             .remove(&channel);
         let mut agents = state.agents.lock().await;
         for (id, _) in agents.extract_if(|_, a| a.channel == channel) {
+            state.forget_marks(&id);
             state.to_app(channel, &Control::AgentRemoved { id }).await;
         }
         state.owned_changed(&agents).await;

@@ -23,6 +23,7 @@ import type {
   Worktree,
   WorktreeStatus,
 } from "../protocol";
+import { reminderLine, reminderNote } from "../remind";
 import { useReorder } from "../reorder";
 import {
   accountLine,
@@ -35,6 +36,7 @@ import {
   mostUrgent,
   moveAgent,
   muted,
+  openAgentMenu,
   openMenu,
   openModal,
   openProjectMenu,
@@ -124,6 +126,7 @@ function Rollup({ agents }: { agents: (a: Agent) => boolean }) {
         key={calls}
         state={top.status.state}
         muted={muted(top.status)}
+        note={reminderNote(top.status)}
         arrive={calls > 0}
       />
     )
@@ -324,7 +327,7 @@ function AgentRows({ place }: { place: string }) {
 }
 
 /** Where a row's context menu opens: at the pointer, or under the row for the menu key. */
-function menuAt(e: MouseEvent<HTMLElement>): { x: number; y: number } {
+export function menuAt(e: MouseEvent<HTMLElement>): { x: number; y: number } {
   e.preventDefault();
   // The keyboard's menu key gives no pointer position.
   const row = e.currentTarget.getBoundingClientRect();
@@ -572,6 +575,7 @@ function StateLines({
   cache,
   title,
   quiet,
+  note,
   calls,
 }: {
   state: AgentState;
@@ -580,12 +584,13 @@ function StateLines({
   cache?: string;
   title: ReactNode;
   quiet?: boolean;
+  note?: string;
   calls: number;
 }) {
   const activity = doing?.activity && <span className="state-activity">{doing.activity}</span>;
   return (
     <>
-      <StateCell key={calls} state={state} muted={quiet} arrive={calls > 0} />
+      <StateCell key={calls} state={state} muted={quiet} note={note} arrive={calls > 0} />
       <span className="agent-lines">
         <span className="label" data-muted={quiet || undefined}>
           {title}
@@ -649,6 +654,7 @@ function AgentRow({
   const shared = useHive((s) => s.terminals[agent.terminal]?.shared);
   const account = useHive((s) => accountLine(s, agent.terminal));
   const show = () => tab && activateTab(tab);
+  const note = reminderNote(status);
   const row = useRef<HTMLDivElement>(null);
   // F8 picks an agent that may be out of view.
   useEffect(() => {
@@ -659,7 +665,11 @@ function AgentRow({
       <div
         ref={row}
         className="tree-row agent"
-        title={[agent.cwd, account, cache?.title].filter(Boolean).join("\n") || undefined}
+        title={
+          [agent.cwd, account, reminderLine(status), cache?.title].filter(Boolean).join("
+") ||
+          undefined
+        }
         data-selected={shown}
         {...drag}
       >
@@ -667,7 +677,9 @@ function AgentRow({
           type="button"
           className="row-main"
           aria-current={shown}
+          aria-haspopup="menu"
           onClick={show}
+          onContextMenu={(e) => openAgentMenu({ agent: agent.id, ...menuAt(e) })}
           onKeyDown={(e) => {
             // Alt+↑/↓ moves the agent among its worktree's, as dragging does (8.2).
             const step = { ArrowUp: -1, ArrowDown: 1 }[e.key] as -1 | 1 | undefined;
@@ -686,6 +698,7 @@ function AgentRow({
             cache={cache?.text}
             title={name}
             quiet={muted(status)}
+            note={note}
             calls={calls}
           />
           {badge && (

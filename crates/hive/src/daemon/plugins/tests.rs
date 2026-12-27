@@ -576,6 +576,19 @@ async fn events_go_to_the_plugins_in_use_that_asked_and_were_granted() {
     // A teammate's view after it changes nothing: the owner's next, the same, is no news.
     state.plugin_shown(false, None).await;
     state.plugin_shown(true, Some(worktree.clone())).await;
+    // What an agent asks (36.10) is no plugin's: its command may hold a secret.
+    let mut asking = crate::states::Agent::new(1, std::time::Instant::now(), 0);
+    let ask = crate::adapter::Adapter::translate(
+        &crate::adapter::ClaudeCode,
+        "PermissionRequest",
+        None,
+        json!({"tool_name": "Bash", "tool_input": {"command": "MARKER", "description": "Deploy"}}),
+    );
+    let sent = asking.apply("s1", &ask, 1, std::time::Instant::now(), &|_| None);
+    assert!(format!("{sent:?}").contains("MARKER"));
+    let seen = plugin_agent("s1", &asking);
+    assert_eq!(seen.activity, "Deploy");
+    assert!(!format!("{seen:?}").contains("MARKER"));
     // An agent changed: its state, title and activity.
     let mut agent = crate::states::Agent::new(1, std::time::Instant::now(), 0);
     agent.worktree = Some(worktree.clone());

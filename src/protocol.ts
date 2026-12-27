@@ -1097,9 +1097,35 @@ export type AgentStatus = {
   /** Show an OS notification for `alert`: the service's call (out of the focused window's view). */
   notify: boolean;
   subagents: Subagent[];
+  /**
+   * What the dialog it is on asks (36.10), one line of untrusted text the service cleaned and cut:
+   * only for the bell's list. A command may hold a secret, so this field is put in no OS
+   * notification, tray or log (`activity`, which has a Bash command's first line when the call has
+   * no description, has its own rule). Absent without one, or when this user is not alerted for the
+   * agent.
+   */
+  asks?: string;
+  /** When the dialog that `asks` opened (ms since the epoch); absent without `asks`. */
+  asks_since_ms?: number;
   /** Its background commands (28.8), running ones oldest first; absent when there are none. */
   background?: BackgroundCommand[];
+  /**
+   * This user keeps it pending (36.9): `pending`, looked at or not, until its state changes.
+   * Absent when they do not.
+   */
+  kept?: boolean;
+  /**
+   * When this user asked to be reminded of it (36.9; ms since the epoch): not `pending` until
+   * then. Absent without a reminder.
+   */
+  remind_at?: number;
 } & Doing;
+
+/**
+ * Mirrors `hive_protocol::AgentMark` (36.9): what the user asks of an agent that waits. Kept
+ * pending until its state changes, reminded of at a time (ms since the epoch), or neither again.
+ */
+export type AgentMark = { kind: "keep" } | { kind: "remind"; at_ms: number } | { kind: "clear" };
 
 /**
  * Mirrors `hive_protocol::BackgroundCommand` (28.8): a `run_in_background` Bash command or a

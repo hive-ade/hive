@@ -1542,6 +1542,13 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
     hive.alert_for(true).unwrap();
     let every = Control::AlertFor { every: true };
     assert_eq!(service.control().await, (0, every));
+    let mark = AgentMark::Remind { at_ms: 9 };
+    hive.mark_agent("s".into(), mark).unwrap();
+    let marked = Control::MarkAgent {
+        id: "s".into(),
+        mark,
+    };
+    assert_eq!(service.control().await, (0, marked));
     hive.list_scripts("/r".into()).unwrap();
     let scripts = Control::ListScripts { path: "/r".into() };
     assert_eq!(service.control().await, (0, scripts));
@@ -2622,6 +2629,7 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     assert_eq!(hive.edit_comment("/r".into(), 1, "b".into()), not_connected);
     assert_eq!(hive.read_mention("1".into()), not_connected);
     assert_eq!(hive.alert_for(false), not_connected);
+    assert_eq!(hive.mark_agent("s".into(), AgentMark::Keep), not_connected);
     assert_eq!(hive.list_scripts("/r".into()), not_connected);
     assert_eq!(
         hive.open_file("/r".into(), "a".into(), DiffBase::Head),
@@ -3077,6 +3085,7 @@ fn commands_reach_the_managed_hive() {
             edit_comment,
             read_mention,
             alert_for,
+            mark_agent,
             list_scripts,
             open_file,
             open_table,
@@ -3254,6 +3263,7 @@ fn commands_reach_the_managed_hive() {
     let edit_comment = json!({"path": "/r", "id": 1, "body": "b"});
     let read_mention = json!({"id": "1"});
     let alert_for = json!({"every": true});
+    let mark_agent = json!({"id": "s", "mark": {"kind": "remind", "at_ms": 9}});
     let scripts = json!({"path": "/r"});
     let file = json!({"worktree": "/r", "path": "a", "base": "head"});
     let table = json!({"worktree": "/r", "path": "a.csv"});
@@ -3337,6 +3347,7 @@ fn commands_reach_the_managed_hive() {
         ("edit_comment", &edit_comment),
         ("read_mention", &read_mention),
         ("alert_for", &alert_for),
+        ("mark_agent", &mark_agent),
         ("list_scripts", &scripts),
         ("open_file", &file),
         ("open_table", &table),
@@ -3531,6 +3542,7 @@ fn commands_reach_the_managed_hive() {
         ("edit_comment", edit_comment),
         ("read_mention", read_mention),
         ("alert_for", alert_for),
+        ("mark_agent", mark_agent),
         ("list_scripts", scripts),
         ("open_file", file.clone()),
         ("open_table", table),

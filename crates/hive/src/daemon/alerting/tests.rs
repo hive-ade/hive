@@ -362,6 +362,81 @@ async fn hive_agents_lists_an_agent_pending_only_when_it_alerts_the_owner() {
     assert!(state.listed_agent("s", &mine).pending);
 }
 
+/// What an agent asks permission for (36.10): its command may hold a secret.
+const SECRET: &str = "deploy --token MARKER";
+
+/// An agent of the terminal `channel` that asks for [`SECRET`], and the message that said it.
+fn asking(channel: u32) -> (Agent, Control) {
+    let now = Instant::now();
+    let mut agent = Agent::working(channel, now);
+    let call = serde_json::json!({
+        "tool_name": "Bash", "tool_input": {"command": SECRET, "description": "Deploy"},
+    });
+    let ask = ClaudeCode.translate("PermissionRequest", Some(channel.to_string()), call);
+    let state = agent.apply("s", &ask, 1, now, &|_| None).unwrap();
+    (agent, state)
+}
+
+/// The agent's states `app` was sent since the last look, as they crossed the socket.
+fn raw(app: &mut App) -> String {
+    let mut out = String::new();
+    while let Ok(frame) = app.sent.try_recv() {
+        if let Control::AgentState { .. } = frame.to_control().unwrap() {
+            out += std::str::from_utf8(&frame.payload).unwrap();
+        }
+    }
+    out
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_agents_recipients_are_told_what_it_asks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, mut owner, mut bob, mut carol) = service(tmp.path());
+    // Bob drives it; the owner and carol only watch.
+    listed(&state, 7, "bob");
+    bob.session.channels().map(2, 7);
+    carol.session.spectating.start(3, (7, None));
+    owner.session.spectating.start(4, (7, None));
+    let (agent, message) = asking(7);
+    state.agent_out(&agent, &message, None);
+    let told = format!("\"asks\":\"{SECRET}\"");
+    assert!(raw(&mut bob).contains(&told));
+    for app in [&mut owner, &mut carol] {
+        let sent = raw(app);
+        assert!(sent.contains("waiting_permission"), "{sent}");
+        assert!(!sent.contains("asks") && !sent.contains("MARKER"), "{sent}");
+    }
+    // Alerted for it from now on, carol is told; no more once she stops following bob.
+    assert!(follow(&state, &carol, Some(("bob", "b1"))));
+    state.agent_out(&agent, &agent.message("s"), None);
+    assert!(raw(&mut carol).contains(&told));
+    assert!(follow(&state, &carol, None));
+    state.agent_out(&agent, &agent.message("s"), None);
+    let sent = raw(&mut carol);
+    assert!(!sent.is_empty() && !sent.contains("MARKER"), "{sent}");
+    // `hive agents` names what it does, never what it asks.
+    let listed = serde_json::to_string(&state.listed_agent("s", &agent)).unwrap();
+    assert!(
+        listed.contains("Deploy") && !listed.contains("MARKER"),
+        "{listed}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reminder_tells_who_is_no_recipient_that_it_waits_never_what_it_asks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, mut owner, mut bob, _carol) = service(tmp.path());
+    listed(&state, 7, "bob");
+    bob.session.channels().map(2, 7);
+    owner.session.spectating.start(4, (7, None));
+    let (agent, _) = asking(7);
+    state.agent_to(&agent, &agent.reminder("s"), &|_| true, true);
+    let sent = raw(&mut owner);
+    assert!(sent.contains("\"alert\":\"action\""), "{sent}");
+    assert!(!sent.contains("asks") && !sent.contains("MARKER"), "{sent}");
+    assert!(raw(&mut bob).contains(SECRET));
+}
+
 #[test]
 fn only_an_agents_state_and_background_commands_alert() {
     assert_eq!(
@@ -373,8 +448,10 @@ fn only_an_agents_state_and_background_commands_alert() {
         recipient: false,
         pending: false,
         notify: false,
+        kept: false,
+        remind_at: None,
     };
-    assert_eq!(as_alerted(&removed, none), Some(removed));
+    assert_eq!(as_alerted(&removed, none, false), Some(removed));
 }
 
 #[tokio::test(flavor = "multi_thread")]

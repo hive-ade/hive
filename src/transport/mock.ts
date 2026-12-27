@@ -62,6 +62,8 @@ import { loadReplay, type ReplayEvent } from "./replay";
  */
 export const MOCK_GRAMMARS = grammarsFixture.grammars as PluginGrammar[];
 
+type AgentStateMessage = Extract<ServiceMessage, { type: "agent_state" }>;
+
 /** The mock shell's prompt, marked as fish 4 marks it (OSC 133 `A`, 17.25). */
 const PROMPT = "\x1b]133;A\x07mock$ ";
 /** With `?mock=load`, sent after every echo so the load test can time it; xterm ignores it. */
@@ -1374,7 +1376,12 @@ export function createMockTransport(
     later({ type: "driving", channel: id, terminal, driver, driver_name: name, you, cols, rows });
   };
   const encoder = new TextEncoder();
-  const later = (message: ServiceMessage) => setTimeout(() => send(message), 0);
+  /** Each agent's last `agent_state`, which `markAgent` (36.9) sends again. */
+  const lastStates = new Map<string, AgentStateMessage>();
+  const later = (message: ServiceMessage) => {
+    if (message.type === "agent_state") lastStates.set(message.id, message);
+    return setTimeout(() => send(message), 0);
+  };
   // The app side's updates (33.17): `?mock=update` offers 9.9.9.
   const updates = mockUpdates(scenario === "update", later, () => midTurn(states.values()), {
     ...(options.restart ? { restart: options.restart } : {}),
@@ -1639,13 +1646,19 @@ export function createMockTransport(
   const states = new Map<string, AgentState>();
   /** Each agent's background commands (28.8), as the service lists them. */
   const backgrounds = new Map<string, BackgroundCommand[]>();
-  const setState = (id: string, state: AgentState, activity: string | null = null) => {
+  const setState = (
+    id: string,
+    state: AgentState,
+    activity: string | null = null,
+    asks?: string,
+  ) => {
     const alert = mockAlert(states.get(id), state);
     states.set(id, state);
     const status = agentStatus(state, activity, Date.now(), alert);
     const background = backgrounds.get(id) ?? [];
     const listed = background.length ? { background } : {};
-    later({ type: "agent_state", id, ...status, subagents: [], ...listed });
+    const asked = asks ? { asks, asks_since_ms: Date.now() } : {};
+    later({ type: "agent_state", id, ...status, subagents: [], ...asked, ...listed });
     // An update waiting for the agents mid-turn looks again (33.17).
     setTimeout(updates.changed, 0);
   };
@@ -2579,6 +2592,24 @@ export function createMockTransport(
     async alertFor(every) {
       mockAlertFor.every = every;
     },
+    // As the service does (36.9): one kept or reminded of until it says another state; a
+    // reminder that comes alerts as a new pending agent.
+    async markAgent(id, mark) {
+      const was = lastStates.get(id);
+      if (!was) return void later({ type: "error", message: "That agent is no longer running" });
+      const { remind_at: _, kept: __, ...status } = was;
+      const quiet = { ...status, alert: null, notify: false };
+      if (mark.kind !== "remind") {
+        if (mark.kind === "keep") return void later({ ...quiet, pending: true, kept: true });
+        return void later({ ...quiet, pending: agentStatus(was.state).pending });
+      }
+      const waits: AgentStateMessage = { ...quiet, pending: false, remind_at: mark.at_ms };
+      later(waits);
+      setTimeout(() => {
+        if (lastStates.get(id) !== waits) return;
+        later({ ...quiet, pending: true, alert: "waiting", notify: true });
+      }, mark.at_ms - Date.now());
+    },
     async editComment(path, id, body) {
       const text = body.trim();
       if (!text)
@@ -2936,10 +2967,12 @@ export function createMockTransport(
           print(id, "\x1b[2J\x1b[3J\x1b[H");
           detect(id, terminal, `${terminal.agent}-clear`);
         }
-        // `state <state>` then moves it there, as a hook would (the inbox's alerts, 6.5).
-        const next = line.slice(6) as AgentState;
-        if (terminal.agent && line.startsWith("state ") && URGENCY.includes(next)) {
-          setState(terminal.agent, next);
+        // `state <state> [what it asks]` then moves it there, as a hook would (the inbox's
+        // alerts, 6.5; the bell's question, 36.10).
+        const [word, to, ...asks] = line.split(" ");
+        const next = to as AgentState;
+        if (terminal.agent && word === "state" && URGENCY.includes(next)) {
+          setState(terminal.agent, next, null, asks.join(" "));
         }
         if (terminal.agent && line.startsWith("bg-")) backgroundMarks(id, terminal.agent, line);
         // `title <name>` names its session, as Claude Code's own title would (`agent_title`).

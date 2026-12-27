@@ -102,6 +102,8 @@ const CLIPPED: &[&str] = &[
 /// 200; a refused request's type (29.13) is the service's word for it.
 const CLIPPED_IN: &[(&str, &str)] = &[
     ("terminal_notification", "body"),
+    // What an agent's dialog asks (36.10; its service cuts it at 200 characters).
+    ("agent_state", "asks"),
     ("agent_state", "command"),
     ("agent_state", "description"),
     ("background_finished", "command"),
@@ -271,6 +273,12 @@ pub(crate) fn typed(message: Value) -> Result<Value, String> {
     // as another's.
     let shown = crate::remote::shown_name;
     match &mut control {
+        // What a dialog asks (36.10) is a line of an agent's own text: cleaned again here.
+        Control::AgentState { asks, .. } => {
+            *asks = asks
+                .take()
+                .map(|asks| crate::remote::shown_text(&asks, TEXT));
+        }
         Control::Presence { people } => {
             people.retain(|person| hive_protocol::check_login(&person.name).is_ok());
             for person in people {

@@ -740,6 +740,48 @@ button.presence-chip:focus-visible {
   font-weight: 500;
 }
 
+/* A pending agent that asks something has a second line for it (36.10): its row grows, and its
+   cell stays on the first line, as the tree's does. */
+.inbox .inbox-pending:has(.inbox-asks) {
+  align-items: flex-start;
+  height: auto;
+  padding-block: var(--space-2);
+}
+
+.inbox-pending:has(.inbox-asks) > .state-icon {
+  margin-top: var(--space-1);
+}
+
+.inbox-lines {
+  flex: 1;
+  min-width: 0;
+}
+
+.inbox-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+/* What it asks: one line, cut at its end, however long the command or without a space. The row the
+   keyboard is on shows all of it: its tooltip needs the pointer. */
+.inbox-asks {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-small);
+  color: var(--text-2);
+}
+
+.inbox-pending:focus-visible .inbox-asks {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 /* When the row is tight the meta gives way before the item's own text. */
 :where(.inbox) .inbox-meta {
   flex: 0 4 auto;

@@ -15,7 +15,7 @@
 use super::testing::*;
 use super::*;
 use hive_protocol::multiplayer::ViewTab;
-use hive_protocol::{DiffBase, Person, ShareRole};
+use hive_protocol::{AgentMark, DiffBase, Person, ShareRole};
 
 /// Sharing on for the `default` space, with `bob` (this process's user).
 fn sharing_with(state: &Arc<State>, bob: Person) {
@@ -222,6 +222,20 @@ fn floods(shared_repo: &str) -> Vec<(&'static str, Vec<Frame>)> {
             ],
         ),
         (
+            "reminders",
+            // Accepted once he watches its terminal (`an_agent_waits`), one after the other.
+            [
+                ("x".repeat(10_000), AgentMark::Keep),
+                ("s".into(), AgentMark::Remind { at_ms: u64::MAX }),
+                ("s".into(), AgentMark::Keep),
+                ("s".into(), AgentMark::Clear),
+            ]
+            .map(|(id, mark)| control(&Control::MarkAgent { id, mark }))
+            .into_iter()
+            .chain([Frame::control(3, &watch)])
+            .collect(),
+        ),
+        (
             "watches",
             vec![
                 Frame::control(3, &watch),
@@ -258,6 +272,13 @@ fn floods(shared_repo: &str) -> Vec<(&'static str, Vec<Frame>)> {
         // Answered from what was fetched (`seed_github`): `gh` never runs in a test.
         ("GitHub opens", vec![control(&github(shared_repo))]),
     ]
+}
+
+/// The owner's agent `s` in the shared terminal, waiting for someone: a teammate may mark it.
+async fn an_agent_waits(state: &State) {
+    let mut agent = crate::states::Agent::new(5, Instant::now(), 0);
+    agent.mark(None, Some(crate::reminders::Mark::Kept));
+    state.agents.lock().await.insert("s".into(), agent);
 }
 
 /// A file read and a folder listing of the shared repository.
@@ -316,6 +337,7 @@ async fn floods_of_everything_a_teammate_may_send_leave_the_owner_served() {
     let mut lab = Lab::new(tmp.path(), ShareRole::Collaborator).await;
     std::fs::write(std::path::Path::new(&lab.shared_repo).join("a.txt"), "a\n").unwrap();
     seed_github(&lab);
+    an_agent_waits(&lab.state).await;
     for (what, frames) in floods(&lab.shared_repo) {
         let mut hostile = lab.hostile().await;
         // Past the rate's 1000 a second: capped, or dropped with why.
@@ -331,6 +353,25 @@ async fn floods_of_everything_a_teammate_may_send_leave_the_owner_served() {
     assert!(lab.owner.send(&list).await);
     let comments = lab.owner.comments().await;
     assert!(comments.len() <= COMMENTS_MOST, "{}", comments.len());
+    // His marks of the agent: at most 30 changes a minute, so one of 31 more is refused; the
+    // owner's is as it was.
+    let mut marking = lab.hostile().await;
+    let watch = Control::WatchTerminal {
+        terminal: 5,
+        from: 0,
+    };
+    assert!(marking.frame(Frame::control(3, &watch)).await);
+    for mark in [AgentMark::Keep, AgentMark::Clear].iter().cycle().take(31) {
+        let id = "s".to_owned();
+        assert!(marking.send(&Control::MarkAgent { id, mark: *mark }).await);
+    }
+    let capped = |m: &Control| matches!(m, Control::Error { message } if message.contains("set reminders 30 times"));
+    marking.until(capped).await;
+    let owners = Some(&crate::reminders::Mark::Kept);
+    assert_eq!(
+        lab.state.agents.lock().await["s"].marks().get(&None),
+        owners
+    );
     // The mentions: at most one a comment of each person named.
     for login in ["alice", "bob"] {
         assert!(lab.state.mentions.list(login).len() <= COMMENTS_MOST);

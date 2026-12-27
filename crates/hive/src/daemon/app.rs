@@ -630,6 +630,12 @@ pub(super) async fn app_frame(
             state.viewed(session, viewed).await;
         }
         Ok(Control::AlertFor { every }) => state.alert_for(session, every).await,
+        Ok(Control::MarkAgent { id, mark }) => {
+            let asked = state.mark_agent(session, &id, mark, crate::hook::now_ms());
+            if let Err(message) = asked.await {
+                state.reply(session, 0, &Control::Error { message });
+            }
+        }
         // A reloaded UI asks for the settings again (`replay`): the themes follow them.
         Ok(Control::GetSettings) => {
             state.send_settings(session).await;
@@ -644,6 +650,9 @@ pub(super) async fn app_frame(
         #[cfg(unix)]
         Ok(Control::SetSharing { sharing }) => {
             let reply = tokio::task::block_in_place(|| state.set_sharing(sharing));
+            // What the people taken off the list asked of the agents goes at once (36.9), with no
+            // app of theirs to close.
+            state.forget_unlisted().await;
             state.changed(session, &reply).await;
             // Shared now: the terminals open, for the owner's sidebars (29.14a).
             state.terminals_changed().await;
@@ -2428,6 +2437,7 @@ mod tests {
             cwd: Some("/r/w".into()),
             kind: EventKind::SubagentStarted,
             activity: None,
+            asks: None,
             raw: serde_json::Value::Null,
         };
         owning.apply("u", &start, 0, Instant::now(), &|cwd| Some(cwd.to_owned()));
@@ -2464,8 +2474,12 @@ mod tests {
             notify: false,
             subagents: vec![],
             activity: None,
+            asks: None,
+            asks_since_ms: None,
             since_ms: 0,
             background: vec![],
+            kept: false,
+            remind_at: None,
         };
         // Each agent's state; the named one's name too, and only after its state.
         let named = Control::AgentTitle {
