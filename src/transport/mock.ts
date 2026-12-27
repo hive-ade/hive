@@ -32,6 +32,7 @@ import type {
   Settings,
   SharedTerminal,
   Sharing,
+  Silence,
   Space,
   SpaceEnv,
   Subagent,
@@ -1362,9 +1363,22 @@ export function createMockTransport(
   const encoder = new TextEncoder();
   /** Each agent's last `agent_state`, which `markAgent` (36.9) sends again. */
   const lastStates = new Map<string, AgentStateMessage>();
+  /** The silenced spaces (36.15), and each agent's project, whose space's it is. */
+  let silences: Record<string, Silence> = {};
+  const agentProjects = new Map<string, string | null>();
+  /** As the service: `message` with its alert held back while its agent's space is silenced. */
+  const held = (message: AgentStateMessage): AgentStateMessage => {
+    const project = agentProjects.get(message.id);
+    const silence = silences[spaces.find((x) => project && x.projects.includes(project))?.id ?? ""];
+    const asks = URGENCY.indexOf(message.state) > URGENCY.indexOf("waiting_you");
+    if (!silence || (silence.except_actions && asks)) return message;
+    return { ...message, notify: false, quiet: true };
+  };
   const later = (message: ServiceMessage) => {
-    if (message.type === "agent_state") lastStates.set(message.id, message);
-    return setTimeout(() => send(message), 0);
+    if (message.type === "agent_detected") agentProjects.set(message.id, message.project);
+    if (message.type !== "agent_state") return setTimeout(() => send(message), 0);
+    lastStates.set(message.id, message);
+    return setTimeout(() => send(held(message)), 0);
   };
   // The app side's updates (33.17): `?mock=update` offers 9.9.9.
   const updates = mockUpdates(scenario === "update", later, () => midTurn(states.values()), {
@@ -2008,6 +2022,20 @@ export function createMockTransport(
         return null;
       });
     },
+    // As the service (36.15): its silences sent at each change, also when one's time comes.
+    async silenceSpace(id, silence) {
+      if (!space(id)) {
+        return void later({ type: "space_failed", message: "That space is no longer there" });
+      }
+      const change = (next: Silence | null) => {
+        const { [id]: _, ...others } = silences;
+        silences = next ? { ...others, [id]: next } : others;
+        later({ type: "silences", spaces: silences });
+      };
+      change(silence);
+      if (!silence?.until_ms) return;
+      setTimeout(() => silences[id] === silence && change(null), silence.until_ms - Date.now());
+    },
     async getSettings() {
       settingsAndThemes();
     },
@@ -2585,7 +2613,10 @@ export function createMockTransport(
       later(waits);
       setTimeout(() => {
         if (lastStates.get(id) !== waits) return;
-        later({ ...quiet, pending: true, alert: "waiting", notify: true });
+        // Never held back in a silenced space (36.15): the user set it for this time.
+        const came: AgentStateMessage = { ...quiet, pending: true, alert: "waiting", notify: true };
+        lastStates.set(id, came);
+        setTimeout(() => send(came), 0);
       }, mark.at_ms - Date.now());
     },
     async editComment(path, id, body) {

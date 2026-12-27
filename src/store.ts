@@ -81,6 +81,7 @@ import type {
   SharedTerminal,
   ShareRole,
   SharingState,
+  Silence,
   Space,
   Symbols,
   TableEdit,
@@ -416,6 +417,7 @@ export type Modal =
   | "discard-review"
   | "new-space"
   | "edit-space"
+  | "silence-space"
   | "settings"
   | "remove-merged"
   | "palette"
@@ -770,6 +772,8 @@ export type HiveState = {
   /** Every space and the current one's id (whose projects show); null until the service sent them. */
   spaces: Space[] | null;
   currentSpace: string | null;
+  /** The silenced spaces (36.15), by id: the service's word. */
+  silences: Record<string, Silence>;
   /** Why the last space request was refused. */
   spaceError: string | null;
   /**
@@ -1019,6 +1023,7 @@ export const initialState: HiveState = {
   newDir: null,
   spaces: null,
   currentSpace: null,
+  silences: {},
   spaceError: null,
   ghAccounts: {},
   ghIdentity: null,
@@ -1112,6 +1117,7 @@ export const HOST_FIELDS = [
   "projects",
   "spaces",
   "currentSpace",
+  "silences",
   "agents",
   "agentStates",
   "agentTitles",
