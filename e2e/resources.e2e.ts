@@ -107,7 +107,7 @@ test("a focused row that moves keeps the focus; a clicked one leaves none to Clo
       const url = "/src/store.ts";
       const { useHive } = await import(/* @vite-ignore */ url);
       useHive.setState((s: { resources: { sent: { left: object[] } } }) => {
-        const sent = { ...s.resources.sent, left: s.resources.sent.left.toReversed() };
+        const sent = { ...s.resources.sent, left: [...s.resources.sent.left].reverse() };
         return { resources: { ...s.resources, sent } };
       });
     });

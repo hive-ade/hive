@@ -258,6 +258,7 @@ export function ResourcesDialog() {
       <Dialog.Header subject={host}>CPU and memory</Dialog.Header>
       <Dialog.Body>
         <div
+          role="none"
           className="resources-body"
           onFocus={(e) => {
             focused.current = e.target;
