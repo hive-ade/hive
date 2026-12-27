@@ -28,7 +28,9 @@ afterEach(() => {
   unwatch.mockRestore();
 });
 
+let made = 0;
 const bar = (start: number, end: number | null, how: Bar["how"] = "ok"): Bar => ({
+  n: ++made,
   start,
   end,
   how,
@@ -36,26 +38,26 @@ const bar = (start: number, end: number | null, how: Bar["how"] = "ok"): Bar => 
 const lane = (of: Partial<Lane> & { bars: Bar[] }): Lane => ({
   kind: "tool",
   name: "Bash",
-  total: { ms: 14 * MIN, running: false },
+  total: { ms: 14 * MIN, running: false, unsure: false },
   calls: 0,
   ...of,
 });
 const bash = lane({
-  total: { ms: 3 * MIN, running: true },
+  total: { ms: 3 * MIN, running: true, unsure: false },
   calls: 2,
   bars: [bar(0, MIN, "failed"), bar(6 * MIN, null, "running")],
 });
 const permission = lane({
   kind: "permission",
   name: null,
-  total: { ms: 9 * S, running: false },
+  total: { ms: 9 * S, running: false, unsure: false },
   bars: [bar(5 * MIN, 5 * MIN + 9 * S)],
 });
 const running: TurnLanes = {
   n: 7,
   ms: 8 * MIN,
   partial: false,
-  waited: { ms: 9 * S, running: false },
+  waited: { ms: 9 * S, running: false, unsure: false },
   lanes: [bash, permission],
 };
 const turn = (n: number, of: Partial<Timeline["turns"][number]> = {}) => ({
@@ -131,7 +133,8 @@ test("what goes on grows by the second; the bars themselves are not drawn again"
   expect(text()).not.toContain("The agent ended");
   act(() => apply({ type: "agent_removed", channel: 1, id: "s1" }));
   expect(text()).toContain("The agent ended");
-  expect(text()).toContain("Took 8 min 6 s");
+  expect(text()).toContain("Took 8 min 6 s, until the agent ended");
+  expect(text()).not.toContain("going on");
   setSystemTime(AT + 60 * S);
   await act(() => Bun.sleep(1100));
   send({ turns: [], shown: null });
@@ -170,6 +173,8 @@ test("the arrow keys go from bar to bar, each said in full", () => {
   fireEvent.keyDown(slider(), { key: "ArrowRight" });
   expect(line()).toBe("Bash · since 14:38:00 · 2 min · running");
   expect(slider().getAttribute("aria-valuenow")).toBe("2");
+  // What goes on is said once, not again each second as it grows.
+  expect(slider().getAttribute("aria-valuetext")).toBe("Bash · since 14:38:00 · running");
   fireEvent.keyDown(slider(), { key: "ArrowDown" });
   expect(line()).toBe("Waiting: permission · 14:37:00 – 14:37:09 · 9 s · answered");
   const cursor = dialog().querySelector(".timeline-cursor") as HTMLElement;
@@ -181,18 +186,43 @@ test("the arrow keys go from bar to bar, each said in full", () => {
   act(() => slider().blur());
   act(() => slider().focus());
   expect(line()).toContain("Waiting: permission");
-  send({ turns: [turn(8), now7], shown: { ...running, n: 8 } });
+  const other = [bar(0, MIN, "failed"), bar(6 * MIN, null, "running")];
+  send({ turns: [turn(8), now7], shown: { ...running, n: 8, lanes: [{ ...bash, bars: other }] } });
   expect(line()).toContain("Point at a bar");
   fireEvent.keyDown(slider(), { key: "End" });
   expect(line()).toContain("since 14:38:00");
+});
+
+test("the keyboard stays on its bar when others come before it or go", () => {
+  open();
+  send({});
+  act(() => slider().focus());
+  fireEvent.keyDown(slider(), { key: "ArrowRight" });
+  const on = "Bash · since 14:38:00 · 2 min · running";
+  expect(line()).toBe(on);
+  // An approved call sorts before it, in a lane before its own.
+  const [failed, last] = bash.bars as [Bar, Bar];
+  const more = { ...bash, bars: [failed, bar(3 * MIN, 4 * MIN), last] };
+  send({ shown: { ...running, lanes: [permission, more] } });
+  expect(line()).toBe(on);
+  expect(slider().getAttribute("aria-valuenow")).toBe("3");
+  // The oldest is no longer kept.
+  send({ shown: { ...running, lanes: [{ ...bash, bars: [last] }] } });
+  expect(line()).toBe(on);
+  expect(slider().getAttribute("aria-valuenow")).toBe("1");
+  // Nor is its own: it starts over at the first.
+  send({ shown: { ...running, lanes: [{ ...bash, bars: [failed] }] } });
+  expect(slider().getAttribute("aria-valuetext")).toBe("Nothing");
+  fireEvent.keyDown(slider(), { key: "Home" });
+  expect(line()).toContain("failed");
 });
 
 test("the pointer says the bar under it, or the nearest within reach, and a press stays on it", () => {
   open();
   send({});
   const plot = slider();
-  plot.getBoundingClientRect = () => ({ left: 100, top: 50, width: 480, height: 56 }) as DOMRect;
-  // 1 px is 1 s: 5 min 9 s, in the second lane.
+  plot.getBoundingClientRect = () => ({ left: 100, top: 50, width: 483, height: 56 }) as DOMRect;
+  // 1 px is 1 s, less the 3 px a bar has at least: 5 min 9 s, in the second lane.
   const point = (type: "pointerMove" | "pointerDown", x: number, y: number) =>
     fireEvent[type](plot, { clientX: 100 + x, clientY: 50 + y });
   point("pointerMove", 316, 30);
@@ -229,7 +259,7 @@ test("another turn is asked for, and what is no longer kept is said", () => {
   const third = turn(3, { prompted: false, how: "failed" });
   send({ turns: [now7, third], shown: partial, earlier: true });
   expect(text()).toContain("Took 8 min, stopped by an error");
-  expect(text()).toContain("No prompt began this turn");
+  expect(text()).toContain("Hive saw no prompt begin this turn.");
   expect(text()).toContain("A subagent went on after the turn ended");
   expect(text()).toContain("The first things in this turn are no longer kept");
   expect(text()).toContain("Earlier turns are no longer kept");
@@ -244,10 +274,33 @@ test("another turn is asked for, and what is no longer kept is said", () => {
 
 test("a turn that asked nothing says nothing about waiting; a dialog still open does", () => {
   open();
-  send({ shown: { ...running, waited: { ms: 0, running: false } } });
+  send({ shown: { ...running, waited: { ms: 0, running: false, unsure: false } } });
   expect(text()).not.toContain("Waited for you");
-  send({ shown: { ...running, waited: { ms: 0, running: true } } });
+  send({ shown: { ...running, waited: { ms: 0, running: true, unsure: false } } });
   expect(text()).toContain("Waited for you 0 ms");
+  expect(text()).not.toContain("Nothing tells Hive");
+});
+
+test("a wait that may be a command's run by now is never said as known", () => {
+  open();
+  const guess = { ms: MIN, running: true, unsure: true };
+  const waiting = lane({
+    kind: "permission",
+    name: null,
+    total: guess,
+    bars: [{ ...bar(7 * MIN, null, "running"), unsure: true }],
+  });
+  const asking = lane({ name: "Write", calls: 1, bars: [bar(7 * MIN, 7 * MIN, "asking")] });
+  send({ shown: { ...running, waited: guess, lanes: [asking, waiting] } });
+  expect(text()).toContain("Waited for you up to 1 min");
+  expect(text()).toContain("Nothing tells Hive when you allow a command");
+  const lanes = within(dialog()).getByRole("list", { name: "Totals" });
+  expect(lanes.textContent).toBe("Write—1 callWaiting: permissionup to 1 min");
+  const legend = within(dialog()).getByRole("list", { name: "What the bars mean" });
+  expect(legend.textContent).toContain("waiting for you, or already running");
+  act(() => slider().focus());
+  fireEvent.keyDown(slider(), { key: "ArrowDown" });
+  expect(line()).toBe("Waiting: permission · since 14:39:00 · up to 1 min · no answer known yet");
 });
 
 test("a lane whose ends nobody told has no total, and a subagent says it is one", () => {
@@ -263,7 +316,7 @@ test("a lane whose ends nobody told has no total, and a subagent says it is one"
     within(all)
       .getAllByRole("listitem")
       .map((li) => li.textContent),
-  ).toEqual(["Edit—1 calls", "Explore subagent14 min", "Subagent14 min"]);
+  ).toEqual(["Edit—1 call", "Explore subagent14 min", "Subagent14 min"]);
   expect(text()).toContain("end not reported, in no total");
 });
 

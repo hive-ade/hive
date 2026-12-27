@@ -7,13 +7,15 @@ import {
   useState,
 } from "react";
 import { agentHost, sessionOf } from "../hosts";
-import type { Bar, BarState, Lane, Timeline, TurnLanes } from "../protocol";
+import type { Bar, BarState, Lane, Timeline, TimelineTurn, TurnLanes } from "../protocol";
 import { type TimelineView, useHive } from "../store";
 import {
+  BAR_PX,
   barAt,
   barLasted,
   barName,
   barTime,
+  counted,
   FIRST,
   grown,
   grows,
@@ -26,8 +28,10 @@ import {
   marks,
   moved,
   type Place,
+  placeOf,
   rows,
-  TURN,
+  totalled,
+  turnHow,
   turnLabel,
   waits,
 } from "../timeline";
@@ -45,10 +49,9 @@ type Shown = { of: TurnLanes; from: number; now: number; length: number; since: 
 
 const Track = ({ lane }: { lane: Lane }) => (
   <span className="timeline-track" data-waits={waits(lane.kind) || undefined}>
-    {lane.bars.map((bar, i) => (
+    {lane.bars.map((bar) => (
       <i
-        // biome-ignore lint/suspicious/noArrayIndexKey: a lane only grows at its end.
-        key={i}
+        key={bar.n}
         data-how={bar.how}
         style={at(
           bar.end === null
@@ -62,7 +65,12 @@ const Track = ({ lane }: { lane: Lane }) => (
 
 /** What `bar` is, in one line: the chart's, for the pointer and the keyboard alike. */
 const told = (lane: Lane, bar: Bar, { from, now }: Shown) =>
-  [barName(lane, bar), barTime(bar, from), barLasted(bar, now), how(lane, bar)].join(" · ");
+  [barName(lane, bar), barTime(bar, from), barLasted(lane, bar, now), how(lane, bar)].join(" · ");
+/** The same for a screen reader: what goes on has no length, or it would be read every second. */
+const spoken = (lane: Lane, bar: Bar, shown: Shown) =>
+  bar.end !== null
+    ? told(lane, bar, shown)
+    : [barName(lane, bar), barTime(bar, shown.from), how(lane, bar)].join(" · ");
 
 /**
  * The lanes on their axis. The keyboard has one stop in it, a slider over the plot that goes from
@@ -72,29 +80,32 @@ function Chart(shown: Shown) {
   const { of, now, length, since } = shown;
   const { lanes } = of;
   const list = useRef<HTMLUListElement>(null);
-  /** Where the keyboard is, or was, and the pointer: of this turn only. */
-  const [keyed, setKeyed] = useState<{ n: number; place: Place } | null>(null);
-  const [pointed, setPointed] = useState<{ n: number; place: Place } | null>(null);
-  const place = [pointed, keyed].find((one) => one?.n === of.n)?.place;
+  /** The bar the keyboard is on, or was, and the pointer's, by number, which names one turn's. */
+  const [keyed, setKeyed] = useState<number | undefined>();
+  const [pointed, setPointed] = useState<number | undefined>();
+  const kept = placeOf(lanes, keyed);
+  const place = placeOf(lanes, pointed) ?? kept;
   const lane = place && lanes[place.lane];
   const bar = place && lane?.bars[place.bar];
   const line = lane && bar ? told(lane, bar, shown) : null;
 
+  const numbered = (place: Place | undefined) => place && lanes[place.lane]?.bars[place.bar]?.n;
   const go = (place: Place) => {
-    setPointed(null);
-    setKeyed({ n: of.n, place });
+    setPointed(undefined);
+    setKeyed(numbered(place));
     list.current?.children[place.lane]?.scrollIntoView({ block: "nearest" });
   };
   const under = (e: PointerEvent<HTMLElement>): Place | undefined => {
     const box = e.currentTarget.getBoundingClientRect();
     const lane = Math.floor(((e.clientY - box.top) / box.height) * lanes.length);
-    const ms = length / box.width;
-    // Within the reach of a finger's width of it.
-    const bar = lanes[lane] && barAt(lanes[lane], (e.clientX - box.left) * ms, now, REACH_PX * ms);
+    // What a pixel is, as the style sheet places the bars.
+    const ms = length / Math.max(1, box.width - BAR_PX);
+    const near = { slack: REACH_PX * ms, least: BAR_PX * ms };
+    const bar = lanes[lane] && barAt(lanes[lane], (e.clientX - box.left) * ms, now, near);
     return bar === undefined ? undefined : { lane, bar };
   };
   const onKeyDown = (e: KeyboardEvent) => {
-    const to = moved(lanes, keyed?.n === of.n ? keyed.place : FIRST, e.key);
+    const to = moved(lanes, kept ?? FIRST, e.key);
     if (!to) return;
     e.preventDefault();
     go(to);
@@ -117,17 +128,21 @@ function Chart(shown: Shown) {
         <div className="timeline-plot">
           <ul ref={list} aria-label="Totals">
             {lanes.map((lane, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: lanes only come after the others.
+              // biome-ignore lint/suspicious/noArrayIndexKey: a lane keeps no state of its own.
               <li key={i}>
                 <span className="timeline-name" title={laneName(lane)}>
                   {laneName(lane)}
                   {lane.kind === "subagent" && lane.name && <small> subagent</small>}
                 </span>
                 <Track lane={lane} />
-                <span>{known(lane) ? lasted(grown(lane.total, since)) : "—"}</span>
+                <span>{known(lane) ? totalled(lane.total, since, lane.kind) : "—"}</span>
                 <span>
                   {lane.calls > 0 && lane.calls}
-                  {lane.calls > 0 && <span className="sr-only"> calls</span>}
+                  {lane.calls > 0 && (
+                    <span className="sr-only">
+                      {counted(lane.calls).slice(`${lane.calls}`.length)}
+                    </span>
+                  )}
                 </span>
               </li>
             ))}
@@ -140,19 +155,14 @@ function Chart(shown: Shown) {
             aria-valuemin={1}
             aria-valuemax={Math.max(1, lane?.bars.length ?? 1)}
             aria-valuenow={(place?.bar ?? 0) + 1}
-            aria-valuetext={line ?? "Nothing"}
-            onFocus={() =>
-              setKeyed((last) => (last?.n === of.n ? last : { n: of.n, place: FIRST }))
-            }
+            aria-valuetext={lane && bar ? spoken(lane, bar, shown) : "Nothing"}
+            onFocus={() => setKeyed(numbered(kept ?? FIRST))}
             onKeyDown={onKeyDown}
-            onPointerMove={(e) => {
-              const place = under(e);
-              setPointed(place ? { n: of.n, place } : null);
-            }}
-            onPointerLeave={() => setPointed(null)}
+            onPointerMove={(e) => setPointed(numbered(under(e)))}
+            onPointerLeave={() => setPointed(undefined)}
             onPointerDown={(e) => {
               const place = under(e);
-              if (place) setKeyed({ n: of.n, place });
+              if (place) setKeyed(numbered(place));
             }}
           >
             {bar && (
@@ -172,7 +182,7 @@ function Chart(shown: Shown) {
       <p className="timeline-line" title={line ?? undefined}>
         {line ?? <span>Point at a bar, or use the arrow keys, for its exact times</span>}
       </p>
-      <Legend lanes={lanes} />
+      <Legend lanes={lanes} unsure={of.waited.unsure} />
     </>
   );
 }
@@ -181,7 +191,7 @@ function Chart(shown: Shown) {
 const REACH_PX = 8;
 
 /** What the bars' looks mean, of those the turn has. */
-function Legend({ lanes }: { lanes: Lane[] }) {
+function Legend({ lanes, unsure }: { lanes: Lane[]; unsure: boolean }) {
   const all = (waiting: boolean) =>
     lanes.filter((lane) => waits(lane.kind) === waiting).flatMap((lane) => lane.bars);
   const has = new Set(all(false).map((bar) => bar.how));
@@ -203,7 +213,7 @@ function Legend({ lanes }: { lanes: Lane[] }) {
           <span className="timeline-track" data-waits>
             <i data-how="ok" />
           </span>
-          waiting for you
+          {unsure ? "waiting for you, or already running" : "waiting for you"}
         </li>
       )}
     </ul>
@@ -230,13 +240,13 @@ function Rows({ of, from, now }: Shown) {
           </tr>
         </thead>
         <tbody>
-          {rows(of.lanes).map(({ lane, bar, key }) => (
-            <tr key={key}>
+          {rows(of.lanes).map(({ lane, bar }) => (
+            <tr key={bar.n}>
               <td>{barTime(bar, from)}</td>
               <th scope="row" title={barName(lane, bar)}>
                 {barName(lane, bar)}
               </th>
-              <td>{barLasted(bar, now)}</td>
+              <td>{barLasted(lane, bar, now)}</td>
               <td>{how(lane, bar)}</td>
             </tr>
           ))}
@@ -270,9 +280,11 @@ function Turns({ view, sent }: { view: TimelineView; sent: Timeline }) {
     );
   }
 
+  const ended = view.ended !== null;
   const since = Math.max(0, (view.ended ?? clock) - view.at);
   const picked = String(view.turn ?? newest.n);
-  const options = turns.map((turn) => ({ value: String(turn.n), label: turnLabel(turn, since) }));
+  const label = (turn: TimelineTurn) => turnLabel(turn, { since, ended });
+  const options = turns.map((turn) => ({ value: String(turn.n), label: label(turn) }));
   if (!options.some((o) => o.value === picked)) {
     options.push({ value: picked, label: "A turn that is no longer kept" });
   }
@@ -295,11 +307,12 @@ function Turns({ view, sent }: { view: TimelineView; sent: Timeline }) {
           <p className="timeline-facts">
             <span>
               Took <b>{lasted(grown({ ms: own.ms, running: own.how === "running" }, since))}</b>,{" "}
-              {TURN[own.how]}
+              {turnHow(own.how, ended)}
             </span>
             {(shown.waited.ms > 0 || shown.waited.running) && (
               <span>
-                Waited for you <b>{lasted(grown(shown.waited, since))}</b>
+                Waited for you {shown.waited.unsure && "up to "}
+                <b>{lasted(grown(shown.waited, since))}</b>
               </span>
             )}
           </p>
@@ -314,9 +327,13 @@ function Turns({ view, sent }: { view: TimelineView; sent: Timeline }) {
           ) : (
             <Rows of={shown} from={own.start_ms} now={now} since={since} length={length} />
           )}
-          {!own.prompted && (
-            <p className="field-help">No prompt began this turn: a background task did.</p>
+          {shown.waited.unsure && (
+            <p className="field-help">
+              Nothing tells Hive when you allow a command: until it ends, and sometimes after, its
+              run counts as waiting for you.
+            </p>
           )}
+          {!own.prompted && <p className="field-help">Hive saw no prompt begin this turn.</p>}
           {own.how !== "running" && shown.ms > own.ms && (
             <p className="field-help">A subagent went on after the turn ended.</p>
           )}

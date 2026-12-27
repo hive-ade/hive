@@ -59,6 +59,16 @@ for (const theme of ["hive-dark", "hive-light"]) {
     // The turn that goes on: a call more comes by itself, and it grows.
     await expect(dialog(page)).toContainText("Took 4 min");
     await expect(dialog(page).locator(".timeline-plot li").first()).toContainText("7 calls");
+    // A command asked for a permission: it may run by now, and nothing tells Hive.
+    await expect(dialog(page)).toContainText(/Waited for you up to \d+ s/);
+    await expect(dialog(page)).toContainText("Nothing tells Hive when you allow a command");
+    const waiting = dialog(page).locator(".timeline-plot li").last();
+    await expect(waiting).toContainText(/Waiting: permission.*up to \d+ s/);
+    await chart(page).focus();
+    for (let i = 0; i < 2; i++) await page.keyboard.press("ArrowDown");
+    await expect(line(page)).toContainText("Write · asked at");
+    await page.keyboard.press("ArrowDown");
+    await expect(line(page)).toContainText(/up to \d+(\.\d)? s · no answer known yet/);
     await expectNoAxeViolations(page, [".dialog.timeline"]);
     await page.screenshot({ path: `target/e2e/timeline-running-${theme}.png` });
     const before = await lefts(page);
@@ -117,12 +127,14 @@ const large = (page: Page, calls: number) =>
     const url = "/src/store.ts";
     const { useHive } = await import(/* @vite-ignore */ url);
     const long = "mcp__a-very-long-name-without-a-single-space__".repeat(3).slice(0, 64);
+    let n = 0;
     const lane = (kind: string, name: string | null, count: number) => ({
       kind,
       name,
-      total: { ms: 3_600_000, running: true },
+      total: { ms: 3_600_000, running: true, unsure: true },
       calls: count,
       bars: Array.from({ length: count }, (_, i) => ({
+        n: ++n,
         start: i * 5000,
         end: i + 1 === count ? null : i * 5000 + 40 + (i % 7) * 600,
         how: i + 1 === count ? "running" : i % 9 ? "ok" : "failed",
@@ -136,13 +148,44 @@ const large = (page: Page, calls: number) =>
     const at_ms = Date.now();
     const ms = 3 * 3_600_000;
     const own = { n: 9, start_ms: at_ms - ms, ms, how: "running", prompted: false, calls };
-    const shown = { n: 9, ms, partial: true, waited: { ms: 9e6, running: true }, lanes };
+    const shown = {
+      n: 9,
+      ms,
+      partial: true,
+      waited: { ms: 9e6, running: true, unsure: true },
+      lanes,
+    };
     const turns = Array.from({ length: 200 }, (_, i) => ({ ...own, n: 9 + i * 10 }));
     const sent = { at_ms, turns, earlier: true, shown };
     useHive.setState((s: { timeline: object }) => ({
       timeline: { ...s.timeline, name: long.repeat(4), sent, at: at_ms },
     }));
   }, calls);
+
+test("a short call over a long one is within the pointer's reach", async ({ page }) => {
+  await agent(page);
+  await fromPalette(page);
+  await expect(dialog(page)).toContainText("Took 4 min");
+  await page.waitForTimeout(1600);
+  await large(page, 200);
+  // The first lane's bars, less the last, under one an hour and more long.
+  await page.evaluate(async () => {
+    const url = "/src/store.ts";
+    const { useHive } = await import(/* @vite-ignore */ url);
+    const { timeline } = useHive.getState();
+    const sent = structuredClone(timeline.sent);
+    sent.shown.lanes[0].bars.unshift({ n: 9999, start: 0, end: 9e6, how: "ok" });
+    useHive.setState({ timeline: { ...timeline, sent } });
+  });
+  const short = dialog(page).locator(".timeline-plot li").first().locator("i").nth(60);
+  const box = await short.boundingBox();
+  if (!box) throw new Error("no bar");
+  expect(box.width).toBeLessThan(4);
+  // Its last drawn pixel, long past its real end: never the long one under it.
+  await page.mouse.move(box.x + box.width - 0.5, box.y + 5);
+  await expect(line(page)).toContainText("Bash");
+  await expect(line(page)).not.toContainText("2 h 30 min");
+});
 
 test("the longest names and many lanes fit a small window", async ({ page }) => {
   await agent(page);

@@ -1006,20 +1006,30 @@ export type TimelineTurn = {
   start_ms: number;
   ms: number;
   how: BarState;
-  /** False when no prompt began it: a background task woke the agent. */
+  /** False when Hive saw no prompt begin it: a background task did, or the prompt is gone. */
   prompted: boolean;
   /** Its tool calls, its subagents' too. */
   calls: number;
 };
-/** The time something took, overlaps counted once; `running`: it still grows. */
-export type Total = { ms: number; running: boolean };
+/**
+ * The time something took, overlaps counted once; `running`: it still grows; `unsure`: some of it
+ * is a guess, as a bar's.
+ */
+export type Total = { ms: number; running: boolean; unsure: boolean };
 /** One thing in a lane (37.8), in ms from the turn's start; it has no `end` while it runs. */
 export type Bar = {
+  /** What names it in this agent's timeline. */
+  n: number;
   start: number;
   end: number | null;
   how: BarState;
   /** The subagent whose dialog or compaction it is; left out for the agent's own. */
   by?: string;
+  /**
+   * No hook tells when a permission was given, so how much of it was the wait and how much the
+   * command's run is not known: a wait took this long at most, a call at least.
+   */
+  unsure?: boolean;
 };
 /** A lane of a turn (37.8): a tool, a subagent, the compactions, or a kind of dialog. */
 export type Lane = {

@@ -1,4 +1,4 @@
-import type { Bar, BarState, Lane, Timeline, TurnLanes } from "./protocol";
+import type { Bar, BarState, Lane, Timeline, Total, TurnLanes } from "./protocol";
 
 // What an agent's timeline says and where it draws (37.8). The service builds the turns, their
 // lanes and totals (`hive::timeline`, #37); here is only how a time reads and how the picture
@@ -77,6 +77,14 @@ export const grows = (shown: TurnLanes | null, own: BarState | undefined): boole
 export const grown = (total: { ms: number; running: boolean }, since: number): number =>
   total.ms + (total.running ? since : 0);
 
+/** `said`, a time in a lane of `kind`, as the bound it is when it is `unsure`. */
+const bounded = (said: string, unsure: boolean | undefined, kind: Lane["kind"]): string =>
+  unsure ? `${waits(kind) ? "up to" : "at least"} ${said}` : said;
+
+/** A lane's `total` when `since` more ms went by: "3 min", "up to 3 min". */
+export const totalled = (total: Total, since: number, kind: Lane["kind"]): string =>
+  bounded(lasted(grown(total, since)), total.unsure, kind);
+
 /** Whether how long something in `lane` took is known, so its total says something. */
 export const known = (lane: Lane): boolean =>
   lane.bars.some((bar) => bar.how !== "unfinished" && bar.how !== "asking");
@@ -116,14 +124,15 @@ export const HOW: Record<BarState, string> = {
 };
 export const how = (lane: Pick<Lane, "kind">, bar: Bar): string => {
   if (!waits(lane.kind)) return HOW[bar.how];
-  return bar.how === "running" ? "no answer known yet" : "answered";
+  if (bar.how === "running") return "no answer known yet";
+  return bar.unsure ? "answered, not known when" : "answered";
 };
 
 /** How long `bar` took, `now` ms into its turn; what is known when nothing told its end. */
-export function barLasted(bar: Bar, now: number, say = exactly): string {
+export function barLasted({ kind }: Pick<Lane, "kind">, bar: Bar, now: number): string {
   if (bar.how === "asking") return "—";
-  const ms = Math.max(0, (bar.end ?? now) - bar.start);
-  return bar.how === "unfinished" ? `at most ${say(ms)}` : say(ms);
+  const said = exactly(Math.max(0, (bar.end ?? now) - bar.start));
+  return bar.how === "unfinished" ? `at most ${said}` : bounded(said, bar.unsure, kind);
 }
 
 /** When `bar` was, on the user's clock: "14:32:05 – 14:32:08"; its turn began at `from`. */
@@ -143,11 +152,22 @@ export const TURN: Record<BarState, string> = {
   unfinished: "its end was not reported",
 };
 
+/** The same, of an agent that may have `ended` in it: then it goes on no more. */
+export const turnHow = (how: BarState, ended: boolean): string =>
+  ended && how === "running" ? "until the agent ended" : TURN[how];
+
+/** "1 call", "34 calls". */
+export const counted = (calls: number): string => (calls === 1 ? "1 call" : `${calls} calls`);
+
 /** A turn as the list names it: "14:32 · 41 min · 34 calls · going on". */
-export function turnLabel(turn: Timeline["turns"][number], since: number, now?: Date): string {
+export function turnLabel(
+  turn: Timeline["turns"][number],
+  { since, ended }: { since: number; ended: boolean },
+  now?: Date,
+): string {
   const ms = grown({ ms: turn.ms, running: turn.how === "running" }, since);
-  const calls = turn.calls === 1 ? "1 call" : `${turn.calls} calls`;
-  const said = [turnTime(turn.start_ms, now), lasted(ms), calls, TURN[turn.how]];
+  const how = turnHow(turn.how, ended);
+  const said = [turnTime(turn.start_ms, now), lasted(ms), counted(turn.calls), how];
   return said.join(" · ");
 }
 
@@ -156,6 +176,15 @@ export type Place = { lane: number; bar: number };
 
 /** The bar the keyboard starts on: the first of the first lane. */
 export const FIRST: Place = { lane: 0, bar: 0 };
+
+/** Where the bar numbered `n` is now, if it is still kept: what comes late moves the others. */
+export function placeOf(lanes: Lane[], n: number | undefined): Place | undefined {
+  for (const [lane, { bars }] of lanes.entries()) {
+    const bar = bars.findIndex((bar) => bar.n === n);
+    if (bar >= 0) return { lane, bar };
+  }
+  return undefined;
+}
 
 /** Where `key` goes from `at`; undefined when it is no key of the chart's. */
 export function moved(lanes: Lane[], at: Place, key: string): Place | undefined {
@@ -179,28 +208,35 @@ export function moved(lanes: Lane[], at: Place, key: string): Place | undefined 
   return { lane, bar };
 }
 
+/** The least a bar is drawn wide, in px (`--bar-min-w`). */
+export const BAR_PX = 3;
+
 /**
- * The bar of `lane` at `ms`, `now` ms into the turn, or the nearest within `slack` ms: the shortest
- * of those there, since a longer one would hide it. Undefined when there is none.
+ * The bar of `lane` drawn at `ms`, `now` ms into the turn, or the nearest within `slack` ms: the
+ * shortest of those there, since a longer one would hide it, and of two as long the later, drawn
+ * over the other. Each is as wide as it is drawn, `least` ms or more. Undefined when there is none.
  */
-export function barAt(lane: Lane, ms: number, now: number, slack: number): number | undefined {
+export function barAt(
+  lane: Lane,
+  ms: number,
+  now: number,
+  { slack, least }: { slack: number; least: number },
+): number | undefined {
   let best: number | undefined;
-  let least: [far: number, long: number] = [slack, 0];
+  let nearest: [far: number, long: number] = [slack, Number.POSITIVE_INFINITY];
   lane.bars.forEach((bar, i) => {
-    const end = bar.end ?? now;
-    const far = Math.max(0, bar.start - ms, ms - end);
-    const long = end - bar.start;
-    const nearer = far < least[0] || (far === least[0] && (best === undefined || long < least[1]));
-    if (nearer) {
+    const long = Math.max(least, (bar.end ?? now) - bar.start);
+    const far = Math.max(0, bar.start - ms, ms - bar.start - long);
+    if (far < nearest[0] || (far === nearest[0] && long <= nearest[1])) {
       best = i;
-      least = [far, long];
+      nearest = [far, long];
     }
   });
   return best;
 }
 
 /** Every bar of `lanes` with its lane, by start: the picture as rows. */
-export const rows = (lanes: Lane[]): { lane: Lane; bar: Bar; key: string }[] =>
+export const rows = (lanes: Lane[]): { lane: Lane; bar: Bar }[] =>
   lanes
-    .flatMap((lane, l) => lane.bars.map((bar, b) => ({ lane, bar, key: `${l} ${b}` })))
+    .flatMap((lane) => lane.bars.map((bar) => ({ lane, bar })))
     .sort((a, b) => a.bar.start - b.bar.start);

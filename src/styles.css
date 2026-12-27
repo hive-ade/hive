@@ -296,7 +296,7 @@
   --tree-line-x: 5px; /* a subagent's tree line, right of its agent's indent */
   /* A turn's timeline (37.8): a lane, its columns of time and of calls, and the shortest bar. */
   --lane-h: 28px;
-  --lane-time-w: 80px;
+  --lane-time-w: 116px;
   --lane-calls-w: 40px;
   --bar-min-w: 3px;
   --row-pad: 1px; /* a completion row: its code line and 1px above and below */
