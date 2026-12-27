@@ -612,6 +612,19 @@ async fn without_gh_the_accounts_say_so() {
     assert!(daemon.wait_exit().success());
 }
 
+/// What `list_projects` is answered with but the spaces and the projects.
+async fn listed(app: &mut Conn) -> Vec<Control> {
+    let spaces = ask(app, Control::ListProjects).await;
+    assert!(matches!(spaces, Control::Spaces { .. }), "{spaces:?}");
+    let mut between = Vec::new();
+    loop {
+        match app.any_control().await.1 {
+            Control::Projects { .. } => return between,
+            other => between.push(other),
+        }
+    }
+}
+
 /// 36.15: a silence is the service's, so it is there after a restart, and one whose time came
 /// meanwhile is not; the tick of a service with nothing else to do ends the one of an app that
 /// stays.
@@ -629,18 +642,6 @@ async fn a_silenced_space_outlives_the_service_and_ends_by_the_clock() {
         id: "default".into(),
         silence: Some(silence(of)),
     };
-    /// What `list_projects` is answered with but the spaces and the projects.
-    async fn listed(app: &mut Conn) -> Vec<Control> {
-        let spaces = ask(app, Control::ListProjects).await;
-        assert!(matches!(spaces, Control::Spaces { .. }), "{spaces:?}");
-        let mut between = Vec::new();
-        loop {
-            match app.any_control().await.1 {
-                Control::Projects { .. } => return between,
-                other => between.push(other),
-            }
-        }
-    }
 
     let mut daemon = repo.env.daemon();
     let mut app = repo.env.connect(Role::App).await;
@@ -675,6 +676,42 @@ async fn a_silenced_space_outlives_the_service_and_ends_by_the_clock() {
     let mut daemon = repo.env.daemon();
     let mut app = repo.env.connect(Role::App).await;
     assert_eq!(listed(&mut app).await, []);
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// 36.15: a space that is not there cannot be silenced: the app that asked is told why, and what
+/// is silenced stays so.
+#[tokio::test]
+async fn silencing_a_space_that_is_not_there_is_refused_and_changes_no_other() {
+    let repo = Repo::new();
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    let silence = Silence {
+        until_ms: None,
+        except_actions: true,
+    };
+    let ask_for = |id: &str, silence: Option<Silence>| Control::SilenceSpace {
+        id: id.into(),
+        silence,
+    };
+    let on = Control::Silences {
+        spaces: [("default".to_owned(), silence)].into(),
+    };
+    assert_eq!(ask(&mut app, ask_for("default", Some(silence))).await, on);
+    let refused = Control::SpaceFailed {
+        message: "That space is no longer there".into(),
+    };
+    for asked in [Some(silence), None] {
+        assert_eq!(ask(&mut app, ask_for("gone", asked)).await, refused);
+    }
+    drop(app);
+    assert!(daemon.wait_exit().success());
+
+    // An app that connects afterwards is told of the one set before, and of no other.
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    assert_eq!(listed(&mut app).await, [on]);
     drop(app);
     assert!(daemon.wait_exit().success());
 }
