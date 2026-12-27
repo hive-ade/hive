@@ -279,6 +279,7 @@ fn main() {
             commands::edit_comment,
             commands::read_mention,
             commands::alert_for,
+            commands::mark_agent,
             commands::list_scripts,
             commands::open_file,
             commands::open_table,
