@@ -450,6 +450,11 @@ mod tests {
         // A `claude` in it is working, in the worktree of a subagent.
         state.owned_changed(&*state.agents.lock().await).await;
         assert_eq!(calls.taken(), [true]);
+        // The sessions the app opens again at its next start.
+        let saved = || std::fs::read_to_string(&state.restore.file).unwrap_or_default();
+        state.save_open().await;
+        assert!(saved().contains("/r"), "{}", saved());
+        std::fs::remove_file(&state.restore.file).unwrap();
         state.watch_terminal(&other, 9, (5, 0));
         assert_eq!(state.terminals_for(&other).len(), 1);
         told(&mut to_alice);
@@ -480,8 +485,7 @@ mod tests {
         state.snapshot().await;
         state.snapshot_for(&alice).await;
         state.save_open().await;
-        let saved = std::fs::read_to_string(dir.path().join("open-sessions.json")).unwrap();
-        assert!(!saved.contains("/r"), "{saved}");
+        assert!(!saved().contains("/r"), "{}", saved());
         state.to_app(5, &Control::UnhookedAgent).await;
         let badge = Control::Badge { text: "7".into() };
         state.to_app(5, &badge).await;
@@ -524,8 +528,7 @@ mod tests {
         assert_eq!(calls.taken(), [true, false, true]);
         assert_eq!(state.terminals_for(&other).len(), 1);
         state.save_open().await;
-        let saved = std::fs::read_to_string(dir.path().join("open-sessions.json")).unwrap();
-        assert!(saved.contains("/r"), "{saved}");
+        assert!(saved().contains("/r"), "{}", saved());
         // Nothing is left to take back: an ordinary attach, which it needs none of.
         state.attach(&alice, 5, 0).await;
         assert_eq!(told(&mut to_alice), []);

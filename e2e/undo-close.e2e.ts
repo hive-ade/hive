@@ -37,17 +37,22 @@ async function terminals(page: Page, count: number) {
     await page.getByTitle("New terminal or file").click();
     await page.getByRole("menuitem", { name: "Terminal" }).click();
     await expect.poll(() => screen(page, id)).toBe("mock$");
+  }
+  const bar = page.getByRole("tablist", { name: "Open terminals and files" });
+  const tabs = bar.getByRole("tab");
+  // Typed once all are open: a terminal that scrolls closes the open menu.
+  for (let id = 1; id <= count; id++) {
+    await tabs.nth(id - 1).click();
+    await page.locator(".terminal-pane:visible").click();
     await page.keyboard.type(`this is ${id}`);
     await expect.poll(() => screen(page, id)).toBe(`mock$ this is ${id}`);
   }
-  return {
-    tabs: page.getByRole("tablist", { name: "Open terminals and files" }).getByRole("tab"),
-    toasts: page.getByRole("status", { name: "Messages" }),
-  };
+  return { tabs, toasts: page.getByRole("status", { name: "Messages" }) };
 }
 
 test("a closed terminal comes back in its place with its output, by keyboard alone (36.20)", async ({
   page,
+  browserName,
 }) => {
   const { tabs, toasts } = await terminals(page, 3);
   await tabs.nth(1).click();
@@ -57,7 +62,8 @@ test("a closed terminal comes back in its place with its output, by keyboard alo
   await expect(toasts).toHaveText("Closed fix-loginUndo");
   // Its Undo is in the tab order, before its ×.
   await toasts.getByRole("button", { name: "Dismiss" }).focus();
-  await page.keyboard.press("Shift+Tab");
+  // WebKit on a Mac stops at buttons only with Option.
+  await page.keyboard.press(mac && browserName === "webkit" ? "Alt+Shift+Tab" : "Shift+Tab");
   await expect(toasts.getByRole("button", { name: "Undo" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(tabs).toHaveCount(3);

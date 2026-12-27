@@ -7,6 +7,7 @@ use hive_protocol::{Control, FrameType, Role};
 
 use crate::common::{Conn, Env, stop, wait_until};
 use crate::keep;
+use crate::terminal::{gone, printed_pid};
 use crate::worktree::Repo;
 
 /// How long a closed terminal is held.
@@ -17,6 +18,15 @@ async fn open(app: &mut Conn, channel: u32, cwd: &std::path::Path) {
     app.open_terminal(channel, cwd).await;
     app.input(channel, "echo rea''dy\r").await;
     app.output_until(channel, "ready\r\n").await;
+}
+
+/// Runs in terminal `channel` a script that waits for the file `go`, then does `then`; returns
+/// once it waits.
+async fn waiting(app: &mut Conn, channel: u32, go: &std::path::Path, then: &str) {
+    let go = go.display();
+    let script = format!("echo wai''ting; until [ -e {go} ]; do sleep 0.05; done; {then}");
+    app.input(channel, &format!("sh -c \"{script}\"\r")).await;
+    app.output_until(channel, "waiting\r\n").await;
 }
 
 async fn hold(app: &mut Conn, channel: u32) {
@@ -42,10 +52,11 @@ async fn a_closed_terminal_taken_back_in_time_goes_on_with_its_output() {
     let mut daemon = env.daemon();
     let mut app = env.connect(Role::App).await;
     open(&mut app, 1, &env.path("home")).await;
-    app.input(1, "sleep 1; echo lat''er\r").await;
-    app.output_until(1, "echo lat''er").await;
+    let go = env.path("go");
+    waiting(&mut app, 1, &go, "echo lat''er").await;
     hold(&mut app, 1).await;
     // What it prints meanwhile still arrives; taken back, none of it comes again.
+    std::fs::write(&go, "").unwrap();
     app.output_until(1, "later\r\n").await;
     app.send(1, Control::AttachTerminal { from: 0 }).await;
     app.input(1, "echo ba''ck\r").await;
@@ -68,19 +79,21 @@ async fn once_its_time_is_over_every_process_of_a_closed_terminal_ends() {
     let mut daemon = env.daemon();
     let mut app = env.connect(Role::App).await;
     open(&mut app, 1, &env.path("home")).await;
-    let before = env.processes().len();
     // A job in the background, and one in front that ignores the hangup.
-    app.input(1, "sleep 300 &; sh -c 'trap \"\" HUP; sleep 301 & wait'\r")
+    app.input(1, "sh -c 'echo pid=$$; exec sleep 300' &\r")
         .await;
-    wait_until(|| env.processes().len() >= before + 3);
+    let background = printed_pid(&mut app, 1).await;
+    app.input(1, "sh -c 'trap \"\" HUP; echo pid=$$; exec sleep 300'\r")
+        .await;
+    let front = printed_pid(&mut app, 1).await;
     let closed = Instant::now();
     hold(&mut app, 1).await;
     tokio::time::sleep(HOLD - Duration::from_secs(2)).await;
-    assert!(env.processes().len() >= before + 3, "held, it runs on");
+    assert!(!gone(background) && !gone(front), "held, it runs on");
     over(&mut app, 1).await;
     assert!(closed.elapsed() >= HOLD, "{:?}", closed.elapsed());
-    // Only the service is left.
-    wait_until(|| env.processes().len() == 1);
+    // Its shell too: only the service is left.
+    wait_until(|| gone(background) && gone(front) && env.processes().len() == 1);
     drop(app);
     assert!(daemon.wait_exit().success());
 }
@@ -125,11 +138,14 @@ async fn a_shell_that_exits_while_held_comes_back_exited() {
     let mut daemon = env.daemon();
     let mut app = env.connect(Role::App).await;
     open(&mut app, 1, &env.path("home")).await;
-    let done = env.path("done");
-    let exits = format!("sleep 1; touch '{}'; exit 3\r", done.display());
+    let go = env.path("go");
+    let script = format!("until [ -e {} ]; do sleep 0.05; done", go.display());
+    let exits = format!("echo wai''ting; sh -c '{script}'; exit 3\r");
     app.input(1, &exits).await;
+    app.output_until(1, "waiting\r\n").await;
     hold(&mut app, 1).await;
-    wait_until(|| done.exists() && env.processes().len() == 1);
+    std::fs::write(&go, "").unwrap();
+    wait_until(|| env.processes().len() == 1);
     // Past the time a shell's exit takes to be told (`pump`'s drain).
     tokio::time::sleep(Duration::from_millis(500)).await;
     app.send(1, Control::AttachTerminal { from: 0 }).await;
