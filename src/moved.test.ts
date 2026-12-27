@@ -5,6 +5,7 @@ import { apply } from "./reduce";
 import {
   type HiveState,
   initialState,
+  setDiffBase,
   setOpenFile,
   setRendered,
   setSinceSeen,
@@ -27,6 +28,7 @@ const text: FileText = {
 };
 const answer: MovedText = {
   ...file,
+  base: "head",
   version: "v",
   base_version: "o",
   blocks: [{ side: "base", line: 1, lines: 3, other: { path: "b.ts", line: 1 }, changed: false }],
@@ -62,6 +64,23 @@ test("an answer is about the very text shown, on both its sides", () => {
   expect(movedIn(s(), added)).toBeNull();
   told({ base_version: null });
   expect(movedIn(s(), added)?.blocks).toEqual(answer.blocks);
+});
+
+test("an answer for another base than the one picked is not shown, nor why it has none", () => {
+  setOpenFile(file);
+  apply({ type: "file", ...text });
+  listed("a.md");
+  told();
+  setDiffBase("/w", { commit: { id: "c1" } });
+  expect(movedIn(s(), text)).toBeNull();
+  told({ base: { commit: { id: "c2" } } });
+  expect(movedIn(s(), text)).toBeNull();
+  told({ base: { commit: { id: "c1" } } });
+  expect(movedIn(s(), text)?.blocks).toEqual(answer.blocks);
+  told({ error: "git failed" });
+  expect(movedNote({ ...s(), file: text })).toBeNull();
+  told({ base: { commit: { id: "c1" } }, error: "git failed" });
+  expect(movedNote({ ...s(), file: text })).toBe("Moved lines are not marked: git failed.");
 });
 
 test("answers are kept for the files shown only, an equal one as it was", () => {

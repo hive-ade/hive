@@ -227,7 +227,7 @@ mod tests {
     use crate::health::tests::run;
 
     struct Kept {
-        tmp: tempfile::TempDir,
+        _tmp: tempfile::TempDir,
         /// The worktree.
         dir: PathBuf,
         texts: SeenTexts,
@@ -241,7 +241,11 @@ mod tests {
             std::fs::create_dir(&dir).unwrap();
             run(&dir, &["init", "-q", "-b", "main"]);
             let texts = SeenTexts::new(top.join("hive/seen"), batch, cap);
-            Self { tmp, dir, texts }
+            Self {
+                _tmp: tmp,
+                dir,
+                texts,
+            }
         }
 
         fn write(&self, name: &str, text: impl AsRef<[u8]>) {
@@ -327,7 +331,7 @@ mod tests {
     #[test]
     fn a_link_out_of_the_worktree_is_never_copied() {
         let kept = Kept::new(BATCH_LIMIT, SIZE_CAP);
-        let secret = kept.tmp.path().join("secret");
+        let secret = kept.dir.with_file_name("secret");
         std::fs::create_dir(&secret).unwrap();
         std::fs::write(secret.join("key"), "secret").unwrap();
         std::os::unix::fs::symlink(secret.join("key"), kept.dir.join("file")).unwrap();

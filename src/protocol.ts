@@ -992,6 +992,7 @@ export type MovedBlock = {
 export type MovedText = {
   worktree: string;
   path: string;
+  base: DiffBase;
   version: string | null;
   base_version: string | null;
   blocks: MovedBlock[];

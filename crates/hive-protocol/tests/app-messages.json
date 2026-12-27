@@ -999,6 +999,7 @@
     "type": "moved",
     "worktree": "/r",
     "path": "a.rs",
+    "base": "head",
     "version": "v",
     "base_version": "b",
     "blocks": [

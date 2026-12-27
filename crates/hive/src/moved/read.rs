@@ -48,6 +48,7 @@ pub fn answer(
     Control::Moved {
         worktree,
         path,
+        base: base.clone(),
         version: ends.version,
         base_version: ends.base_version,
         blocks: ends.blocks,

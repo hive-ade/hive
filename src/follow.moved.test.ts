@@ -55,6 +55,7 @@ const answer = (path: string, more: Partial<MovedText> = {}) =>
     type: "moved",
     worktree: "/w",
     path,
+    base: "head",
     version: null,
     base_version: null,
     blocks: [],

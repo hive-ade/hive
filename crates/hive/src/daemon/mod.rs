@@ -1751,8 +1751,8 @@ impl State {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
             let latest = || session.moves.latest(turn);
-            let read = || request(&state.projects, &state.snapshots);
-            if let Some(reply) = in_turn(&state.moved_busy, latest, read).await {
+            let read = Box::new(|| request(&state.projects, &state.snapshots));
+            if let Some(reply) = in_turn(&state.moved_busy, &latest, read).await {
                 state.reply(&session, 0, &reply);
             }
         });
@@ -2850,12 +2850,13 @@ impl Drop for MoveTurn {
 }
 
 /// What `work` answers, once nothing else holds `busy`: none, and no work done, when it is no
-/// longer the `latest` by then; none either when it stopped being so meanwhile.
-async fn in_turn<T>(
+/// longer the `latest` by then; none either when it stopped being so meanwhile. (Not generic,
+/// as [`moved_within`]: one coverage record.)
+async fn in_turn(
     busy: &Mutex<()>,
-    latest: impl Fn() -> bool,
-    work: impl FnOnce() -> T,
-) -> Option<T> {
+    latest: &(dyn Fn() -> bool + Sync),
+    work: Box<dyn FnOnce() -> Control + Send + '_>,
+) -> Option<Control> {
     let _one = busy.lock().await;
     if !latest() {
         return None;
@@ -3146,20 +3147,33 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn only_the_newest_is_worked_out_and_answered_once_its_turn_comes() {
         let busy = Arc::new(Mutex::new(()));
-        assert_eq!(in_turn(&busy, || true, || 1).await, Some(1));
-        let worked = std::cell::Cell::new(false);
-        let done = in_turn(&busy, || false, || worked.set(true)).await;
-        assert_eq!((done, worked.get()), (None, false));
-        let latest = std::cell::Cell::new(true);
-        let done = in_turn(&busy, || latest.get(), || latest.set(false)).await;
-        assert_eq!((done, latest.get()), (None, false));
+        use std::sync::atomic::{AtomicBool, AtomicU32};
+        let (latest, worked) = (AtomicBool::new(true), AtomicU32::new(0));
+        let newest = || latest.load(Ordering::SeqCst);
+        let work = |still: bool| {
+            let (latest, worked) = (&latest, &worked);
+            Box::new(move || {
+                worked.fetch_add(1, Ordering::SeqCst);
+                latest.store(still, Ordering::SeqCst);
+                Control::Bye { end: false }
+            })
+        };
+        let done = Some(Control::Bye { end: false });
+        assert_eq!(in_turn(&busy, &newest, work(true)).await, done);
+        // Replaced while it is worked out, then before its turn.
+        assert_eq!(in_turn(&busy, &newest, work(false)).await, None);
+        assert_eq!(worked.load(Ordering::SeqCst), 2);
+        assert_eq!(in_turn(&busy, &newest, work(true)).await, None);
+        assert_eq!(worked.load(Ordering::SeqCst), 2);
         // Another is being worked out: it waits.
+        latest.store(true, Ordering::SeqCst);
         let held = busy.clone().lock_owned().await;
         let waits = Duration::from_millis(50);
-        let waiting = tokio::time::timeout(waits, in_turn(&busy, || true, || 2)).await;
+        let waiting = tokio::time::timeout(waits, in_turn(&busy, &newest, work(true))).await;
         assert!(waiting.is_err());
+        assert_eq!(worked.load(Ordering::SeqCst), 2);
         drop(held);
-        assert_eq!(in_turn(&busy, || true, || 2).await, Some(2));
+        assert_eq!(in_turn(&busy, &newest, work(true)).await, done);
     }
 
     /// The plugins' first read (31.2c): waited for at most [`PLUGINS_WAIT`] and only once (a

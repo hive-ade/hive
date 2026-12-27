@@ -269,6 +269,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
   moved: {
     worktree: true,
     path: true,
+    base: true,
     version: true,
     base_version: true,
     blocks: true,
