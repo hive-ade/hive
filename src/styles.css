@@ -1028,11 +1028,13 @@ button.presence-chip:focus-visible {
 }
 
 /* The rows sit 4px in from the frame's edges, each its own rounded step when hovered or
-   selected; the tree never scrolls sideways (a row cuts its name, never the window). */
+   selected; the tree never scrolls sideways (a row cuts its name, never the window). 1px of the
+   right inset is outside the scroller, so its thumb is clear of the edge's lit line (36.7). */
 .sidebar-tree {
   flex: 1;
   overflow: hidden auto;
-  padding: var(--space-2);
+  margin-right: var(--border-w);
+  padding: var(--space-2) calc(var(--space-2) - var(--border-w)) var(--space-2) var(--space-2);
 }
 
 /* No project yet (34.1): what it is, then how to add one, with its key. */
@@ -5789,7 +5791,8 @@ button.result-file:hover,
 }
 
 /* 2px over the panes, as when the sidebar had its 1px border (34.1): a tab's first pixels stay
-   its own. The line is in the middle of the 4px between the tree's rows and the pane. */
+   its own. The line is in the middle of the 4px between the tree's rows and the pane, 1px from
+   each and from the tree's scrollbar thumb. */
 .resize-handle[data-side="sidebar"] {
   right: -2px;
 }
