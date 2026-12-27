@@ -1,6 +1,8 @@
+import { noLongerWaits, noteAgent, notePull } from "./away";
 import { agentHost, spaceLabel } from "./hosts";
 import type {
   AgentState,
+  AgentStatus,
   BackgroundStatus,
   HostMessage,
   Mention,
@@ -8,6 +10,7 @@ import type {
 } from "./protocol";
 import { goToAgent } from "./shortcuts";
 import {
+  type AgentAlert,
   activateTab,
   addToInbox,
   endRestore,
@@ -116,6 +119,15 @@ export function alertText(s: HiveState, message: AgentStateMessage): AlertText {
   return { agent: id, title, body: agentPlace(s, id) };
 }
 
+/** What the bell keeps of an `agent_state` that alerts. */
+function agentAlert(s: HiveState, m: AgentStateMessage & { host?: string }, at: number) {
+  const host = m.host === undefined ? {} : { host: m.host };
+  const stop = m.stop ? { stop: m.stop } : {};
+  const { title: text } = alertText(s, m);
+  const item = { agent: m.id, state: m.state, at, text, space: spaceName(s, m.id) };
+  return { ...item, ...stop, ...host } satisfies AgentAlert;
+}
+
 /** The tone, at most one per `TONE_GAP_MS`. */
 function toneAt(s: HiveState, now: number): void {
   const volume = s.settings.notifications.volume;
@@ -169,18 +181,20 @@ export function notify(
     backgroundFinished(s, message, now, wall);
     return;
   }
-  if (message.type !== "agent_state" || !message.alert) return;
+  if (message.type === "agent_removed") noLongerWaits(message.id);
+  if (message.type !== "agent_state") return;
+  if (!message.pending) noLongerWaits(message.id);
+  if (!message.alert) return;
+  const item = agentAlert(s, message, wall);
+  noteAgent(item, message, everyHost(s).agentStates[message.id]?.state);
   // Right after a reattach, the host's summary stands for its alerts (`summarize`).
   if (message.host !== undefined && settling.has(message.host)) return;
-  const { id, state } = message;
-  const text = alertText(s, message);
-  const host = message.host === undefined ? {} : { host: message.host };
-  const stop = message.stop ? { stop: message.stop } : {};
-  const space = spaceName(s, id);
-  addToInbox({ agent: id, state, at: wall, text: text.title, space, ...stop, ...host });
+  addToInbox(item);
   if (message.quiet) return;
   toneAt(s, now);
-  if (message.notify) void transport.showNotification(text.title, text.body, id);
+  if (!message.notify) return;
+  const text = alertText(s, message);
+  void transport.showNotification(text.title, text.body, text.agent);
 }
 
 /**
@@ -332,13 +346,15 @@ function offerRemoval(s: HiveState, m: PullEnded & { host?: string }, wall: numb
   const worktree = project?.worktrees.find((w) => w.id === m.worktree);
   const several = (view.spaces?.length ?? 0) > 1 || host !== null;
   const space = several ? spaceLabel(spaceOf(view, m.project), host) : undefined;
-  addToInbox({
+  const item = {
     offer: { worktree: m.worktree, number: m.number, title: m.title, state: m.state },
     at: wall,
     text: `#${m.number} ${m.state}: remove ${worktree?.name ?? "its worktree"}?`,
     space: [space, project?.name].filter(Boolean).join(" · ") || undefined,
     ...(m.host === undefined ? {} : { host: m.host }),
-  });
+  };
+  addToInbox(item);
+  notePull(item);
 }
 
 /**
@@ -479,6 +495,12 @@ export function summarize(host: string, wall = Date.now(), s = useHive.getState(
   if (fresh.length === 0) return;
   addToInbox({ summary: true, at: wall, text: waitingOn(fresh.length, host), host });
   const states = hostView(s, host).agentStates;
+  // In the summary of an absence (36.13) each is a line of its own.
+  for (const [id] of fresh) {
+    const status = states[id] as AgentStatus;
+    const item = agentAlert(s, { type: "agent_state", id, ...status, host }, wall);
+    noteAgent(item, status, before.get(id));
+  }
   const loud = fresh.filter(([id]) => !states[id]?.quiet).length;
   if (loud === 0) return;
   toneAt(s, performance.now());

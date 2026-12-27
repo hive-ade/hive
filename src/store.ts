@@ -267,8 +267,9 @@ export type WorktreeDialog = {
  * One alert `notify` raised, kept for the bell's inbox (6.5): an agent's, a terminal's (17.25), or
  * an offer to remove a worktree whose pull request ended (17.27). `id` grows with each alert.
  */
-export type InboxItem = {
-  id: number;
+export type InboxItem = { id: number } & Alerted;
+/** An alert as `notify` raises it, `T` what it is about. */
+export type Alerted<T = InboxSubject> = {
   /** Wall clock, ms since the epoch. */
   at: number;
   /** E.g. "fix login is waiting for permission". */
@@ -277,7 +278,7 @@ export type InboxItem = {
   space?: string;
   /** The remote host it came from (26.18); absent for the local service's. */
   host?: string;
-} & InboxSubject;
+} & T;
 /** What an inbox item is about. */
 export type InboxSubject =
   /**
@@ -301,6 +302,23 @@ export type InboxSubject =
   | { summary: true };
 /** A worktree whose pull request merged or closed, as the service said (`pull_ended`). */
 export type RemoveOffer = { worktree: string; number: number; title: string; state: PullState };
+/** An alert about an agent. */
+export type AgentAlert = Alerted<{ agent: string; state: AgentState; stop?: Stop }>;
+/**
+ * What `notify` noted of an agent while Hive's window was without the focus (36.13): how its last
+ * turn `ended` (the alert it raised: an error, or it finished), if one did, and whether it came to
+ * wait for the user (`waits`) and has waited since.
+ */
+export type AwayAgent = { agent: string; ended: AgentAlert | null; waits: boolean };
+/**
+ * What happened while the user was away (36.13), the newest first: the bell's "While you were
+ * away". `at`: when they came back (wall clock).
+ */
+export type Away = {
+  at: number;
+  agents: AwayAgent[];
+  pulls: Alerted<{ offer: RemoveOffer }>[];
+};
 /** At most this many alerts are kept, the newest first. */
 export const INBOX_LIMIT = 100;
 
@@ -332,7 +350,13 @@ export const DEFAULT_SETTINGS: Settings = {
     light_theme: "hive-light",
     diff_colors: "standard",
   },
-  notifications: { volume: 100, bounce: true, menu_bar: true, command_secs: 10 },
+  notifications: {
+    volume: 100,
+    bounce: true,
+    menu_bar: true,
+    command_secs: 10,
+    away_minutes: 10,
+  },
   agents: { silence_secs: 5, confirm_close: true, keep_awake: true },
   worktrees: { default_base: null },
   projects: {},
@@ -685,6 +709,8 @@ export type HiveState = {
   terminalSearch: number | null;
   /** The alerts raised, the newest first (at most `INBOX_LIMIT`), and the newest id seen. */
   inbox: InboxItem[];
+  /** The summary of the last absence with something to say (36.13), until the next one's. */
+  away: Away | null;
   inboxSeen: number;
   /**
    * The pending agents seen when the bell was last opened, with the state they were pending in
@@ -997,6 +1023,7 @@ export const initialState: HiveState = {
   pinnedTabs: [],
   terminalSearch: null,
   inbox: [],
+  away: null,
   inboxSeen: 0,
   pendingSeen: {},
   callSeq: 0,
@@ -1796,9 +1823,7 @@ export const openFileDialog = (target: FileTarget, kind: FileDialogKind = "file"
 export const ask = (question: Question) =>
   useHive.setState((s) => ({ modal: "confirm", question: { ...question, host: s.host } }));
 /** Keeps an alert in the inbox, the newest first. */
-export const addToInbox = (
-  item: { at: number; text: string; space?: string; host?: string } & InboxSubject,
-) =>
+export const addToInbox = (item: Alerted) =>
   useHive.setState((s) => ({
     inbox: [{ ...item, id: (s.inbox[0]?.id ?? 0) + 1 }, ...s.inbox].slice(0, INBOX_LIMIT),
   }));

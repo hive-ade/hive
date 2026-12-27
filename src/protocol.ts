@@ -1260,9 +1260,16 @@ export type Settings = {
    * `volume`: the alert tone's, in percent; 0 mutes it. `bounce`: bounce the Dock icon once when
    * an agent needs an action while Hive is not focused (17.16). `menu_bar`: show the menu bar
    * icon (17.22). `command_secs`: a shell command that ran this long notifies when it ends
-   * (17.25); 0 never.
+   * (17.25); 0 never. `away_minutes`: this long without the focus is an absence, whose return
+   * offers a summary (36.13); 0 never.
    */
-  notifications: { volume: number; bounce: boolean; menu_bar: boolean; command_secs: number };
+  notifications: {
+    volume: number;
+    bounce: boolean;
+    menu_bar: boolean;
+    command_secs: number;
+    away_minutes: number;
+  };
   agents: { silence_secs: number; confirm_close: boolean; keep_awake: boolean };
   worktrees: { default_base: string | null };
   /**

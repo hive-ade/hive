@@ -164,6 +164,8 @@ test("numbers and texts are saved once typing pauses; non-numbers are not sent",
   await waitFor(() => expect(settings().notifications.volume).toBe(0));
   fireEvent.change(input("Long commands (seconds)"), { target: { value: "30" } });
   await waitFor(() => expect(settings().notifications.command_secs).toBe(30));
+  fireEvent.change(input("While you were away (minutes)"), { target: { value: "0" } });
+  await waitFor(() => expect(settings().notifications.away_minutes).toBe(0));
   section("Agents");
   fireEvent.change(input("Silence before waiting for you (seconds)"), { target: { value: "9" } });
   await waitFor(() => expect(settings().agents.silence_secs).toBe(9));

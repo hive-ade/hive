@@ -1,24 +1,27 @@
 import {
   AtIcon,
   BellIcon,
+  ClockCounterClockwiseIcon,
   GaugeIcon,
   GitMergeIcon,
   GitPullRequestIcon,
 } from "@phosphor-icons/react";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { awayLines, awayText } from "../away";
 import { useShortcut } from "../keymap";
 import { goToMention, mentionText, spaceName } from "../notify";
-import type { Agent, AgentStatus } from "../protocol";
+import type { Agent, AgentStatus, Stop } from "../protocol";
 import { goToAgent } from "../shortcuts";
 import { stopRows, stopText, useHeldOrder } from "../stops";
 import {
+  type AgentAlert,
+  type Alerted,
   activateTab,
   everyHost,
   everyMention,
   findWorktree,
   hostView,
-  type InboxItem,
   markInboxRead,
   openAgentMenu,
   openModal,
@@ -173,12 +176,15 @@ function readMentions(): void {
  * The bell's dropdown, a menu (arrows move, Enter goes to the agent, Esc closes it): the pending
  * agents first, each with what it asks (36.10; read here, answered in its terminal; → or a right
  * click: that agent's menu, 36.9), then the mentions of the user
- * (29.17), then the alerts raised, the newest first. Agents that stopped together are one row,
- * among the pending and among the alerts, which opens to their own (36.11).
+ * (29.17), then the summary of the last absence (36.13), then the alerts raised, the newest first.
+ * Agents that stopped together are one row, among the pending and among the alerts, which opens to
+ * their own (36.11).
  */
 function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void }) {
   const pending = useHive(useShallow(pendingAgents));
   const inbox = useHive((s) => s.inbox);
+  // Turned off, the summary shown goes too.
+  const away = useHive((s) => (s.settings.notifications.away_minutes > 0 ? s.away : null));
   const byHost = useHive((s) => s.mentions);
   const mentions = useMemo(() => everyMention({ mentions: byHost }), [byHost]);
   // Every host's (26.18): their keys never clash (`agentKey`).
@@ -232,13 +238,15 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
       />
     );
   };
-  const agentItem = (item: Extract<InboxItem, { agent: unknown }>) => {
+  const agentItem = (
+    item: (AgentAlert | Alerted<{ agent: null; state: null }>) & { id?: number },
+  ) => {
     // A usage alert (17.23) is about no agent: choosing it only closes the inbox.
     const usage = item.agent === null;
     const agent = usage ? undefined : agents[item.agent];
     return (
       <button
-        key={item.id}
+        key={item.id ?? item.agent}
         type="button"
         role="menuitem"
         disabled={!(agent || usage)}
@@ -264,7 +272,52 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
       </button>
     );
   };
-  const empty = pending.length === 0 && mentions.length === 0 && inbox.length === 0;
+  /** Past alerts of agents that stopped together (36.11), as one row. */
+  const stoppedRow = (row: { key: string; agents: number; stop: Stop; items: Alerted[] }) => (
+    <StopGroup
+      key={row.key}
+      text={stopText(row.agents, row.stop)}
+      icon={<StateCell state="error" />}
+      time={
+        <span className="inbox-meta">
+          <Ago at={row.items[0]?.at ?? 0} />
+        </span>
+      }
+    >
+      {row.items.map((item) => ("agent" in item ? agentItem(item) : null))}
+    </StopGroup>
+  );
+  // While the user was away (36.13): each line as the list has it elsewhere, the ones that wait
+  // read live. One that says nothing any more is not shown.
+  const lines = away && awayLines(away, pending);
+  const summary = lines ? awayText(lines) : "";
+  const awayRows = away && lines && summary && (
+    <StopGroup
+      key={away.at}
+      text="While you were away"
+      note={summary}
+      icon={<ClockCounterClockwiseIcon {...ICON} />}
+      time={
+        <span className="inbox-meta">
+          <Ago at={away.at} />
+        </span>
+      }
+    >
+      {lines.waiting.flatMap((id) => rows.filter((a) => a.id === id).map(pendingRow))}
+      {stopRows(lines.failed, stopOf).map((row) =>
+        "key" in row ? stoppedRow(row) : agentItem(row.item),
+      )}
+      {lines.finished.map((item) => agentItem(item))}
+      {lines.pulls.map((item) => (
+        <OfferItem
+          key={`${item.host ?? ""}\n${item.offer.worktree}\n${item.offer.number}`}
+          item={item}
+          onClose={onClose}
+        />
+      ))}
+    </StopGroup>
+  );
+  const empty = pending.length + mentions.length + inbox.length === 0 && !awayRows;
   return (
     <ContextMenu
       at={at}
@@ -296,7 +349,7 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
           <StopGroup
             key={row.key}
             text={stopText(row.agents, row.stop)}
-            state={failed ? "error" : "waiting_you"}
+            icon={<StateCell state={failed ? "error" : "waiting_you"} />}
             time={<Since at={since} />}
           >
             {row.items.map(pendingRow)}
@@ -323,28 +376,10 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
           </span>
         </button>
       ))}
-      {pending.length + mentions.length > 0 && inbox.length > 0 && <hr />}
-      {stopRows(inbox, (item) =>
-        "agent" in item && item.agent !== null && item.stop
-          ? { agent: item.agent, stop: item.stop }
-          : null,
-      ).map((row) => {
-        if ("key" in row) {
-          return (
-            <StopGroup
-              key={row.key}
-              text={stopText(row.agents, row.stop)}
-              state="error"
-              time={
-                <span className="inbox-meta">
-                  <Ago at={row.items[0]?.at ?? 0} />
-                </span>
-              }
-            >
-              {row.items.map((item) => ("agent" in item ? agentItem(item) : null))}
-            </StopGroup>
-          );
-        }
+      {pending.length + mentions.length > 0 && (awayRows || inbox.length > 0) && <hr />}
+      {awayRows}
+      {stopRows(inbox, stopOf).map((row) => {
+        if ("key" in row) return stoppedRow(row);
         const { item } = row;
         if ("offer" in item) return <OfferItem key={item.id} item={item} onClose={onClose} />;
         if ("summary" in item) {
@@ -468,6 +503,12 @@ function PendingRow(props: {
   );
 }
 
+/** The stop an alert is of (36.11), if it is an agent's that stopped with others. */
+const stopOf = (item: Alerted) =>
+  "agent" in item && item.agent !== null && item.stop
+    ? { agent: item.agent, stop: item.stop }
+    : null;
+
 /** How long ago an inbox item came: only this text renders on a tick, not the whole inbox. */
 function Ago({ at }: { at: number }) {
   return <>{`${useElapsed(at)} ago`}</>;
@@ -487,7 +528,7 @@ function OfferItem({
   item,
   onClose,
 }: {
-  item: InboxItem & { offer: RemoveOffer };
+  item: Alerted<{ offer: RemoveOffer }>;
   onClose: () => void;
 }) {
   const { worktree, title, state } = item.offer;
