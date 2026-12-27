@@ -1070,7 +1070,14 @@ export type Subagent = {
   teammate_name: string | null;
   state: AgentState;
   worktree: string | null;
-} & Doing;
+} & Running &
+  Doing;
+
+/** A Claude Code effort level (36.18). */
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+
+/** The model (its id) and the effort an agent or subagent runs with (36.18); absent when not known. */
+export type Running = { model?: string; effort?: Effort };
 
 /** What an agent or subagent is doing (its current tool call) and since when (ms since the epoch) its state lasts. */
 export type Doing = { activity: string | null; since_ms: number };
@@ -1131,7 +1138,11 @@ export type SessionWindow = { used_percentage: number; resets_at: number };
 /** Which window a `usage_alert` is about: the 5-hour one or the 7-day one. */
 export type UsageWindow = "session" | "week";
 
-export type AgentUsage = { context_tokens: number; context_limit: number; output_tokens: number };
+export type AgentUsage = {
+  context_tokens: number;
+  context_limit: number;
+  output_tokens: number;
+} & Running;
 
 /**
  * An agent's prompt cache (36.17): when it goes cold (Unix s; null: cold already), and the tokens

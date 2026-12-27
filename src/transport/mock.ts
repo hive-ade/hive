@@ -196,7 +196,11 @@ export const MOCK_STATES: [string, AgentState, Subagent[], string | null][] = [
     "shop",
     "with_subagents",
     [
-      sub("a1", "Explore", "working", null, "Searching useSession"),
+      {
+        ...sub("a1", "Explore", "working", null, "Searching useSession"),
+        model: "claude-haiku-4-5",
+        effort: "low",
+      },
       sub("a2", null, "working", null, "Reading src/auth/session.ts"),
     ],
     "Find where sessions expire",
@@ -257,6 +261,8 @@ function mockStates(): ServiceMessage[] {
         context_tokens: cached?.context ?? (i + 1) * 23_000,
         context_limit: 200_000,
         output_tokens: (i + 1) * 4_100,
+        model: "claude-opus-5-5",
+        effort: "high",
       },
       ...caches,
     ];
