@@ -28,7 +28,7 @@ and looked at; the folder keeps the ones that changed in a way worth seeing.
 | One heading for a group | `PanelHead` (new, `src/shell/panelParts.tsx`): the group's name as written (sentence case, so "package.json" stays itself), 12 px / 600 in `--text-2`, its count after it as a quiet mono figure. It replaces five styles: Comments' "OPEN (4)", Scripts' "PACKAGE.JSON", PRs' and Actions' "YOURS" / "JOBS (2)", "From fix-login", a plugin's section. The regions keep their names ("Checks (3)", "Jobs (2)") for screen readers | [scripts](panel/scripts-settings-group-before-dark.webp) → [after](panel/scripts-settings-group-after-dark.webp) · [comments](panel/comments-open-before-dark.webp) → [after](panel/comments-open-after-dark.webp) |
 | One line of facts | `Meta` (new): a meta line's items joined by " · ", each kept whole and wrapping as a unit, so a separator never starts a line ("· Approved"); its text stays "a · b · c" for tests and readers | [pull](panel/pull-open-before-dark.webp) → [after](panel/pull-open-after-dark.webp) |
 | A failure is a plain line (§5.3): mono, the reason as given, no box, no icon | `.panel-error`: mono 11 px, `--error`, pre-wrap, selectable, at the view's 12 px inset. It replaces four looks: `.files-error` (no inset: "rg:" showed as "g:"), `.pulls-error` (24 px inside details), the plugin's yellow box with an icon, and the diff's red line under the summary | [search](panel/files-contents-error-before-dark.webp) → [after](panel/files-contents-error-after-dark.webp) · [plugin](panel/plugin-error-before-light.webp) → [after](panel/plugin-error-after-light.webp) |
-| Every failure of a list is an alert | All of the PR and run lists' errors are the failure line with `role="alert"`, "No remote of this repository is on github.com" too: the service sends every error in one shape (`repo: null`, no list: `github.rs`, `failed`), so the app cannot tell a lasting fact from a failure (§8). Its colour is `--error`: an ink in the Hive pair (33.20: red there is an agent in error), red in One's | — |
+| Every failure of a list is an alert | All of the PR and run lists' errors are the failure line with `role="alert"`. Since 36.5 "No remote of this repository is on github.com" is not one: the service says it in a field of its own (`no_remote`), and it is a quiet note (`.hint`; `ListError`, `panelParts.tsx`). Its colour is `--error`: an ink in the Hive pair (33.20: red there is an agent in error), red in One's | — |
 | No accent colour | The worktree's own pull request: a short rounded `--text-2` mark in the row's inset (it was a flat 2 px accent edge along the rounded row); a script's play icon hovers to `--text` (it was git's green), a running script's dot is `--progress` (33.20's ink for a program at work); a drop target is a folder row filled with `--selected`, or the whole tree in a dashed `--text-3` outline for the root (both were the keyboard's active ring) | [PRs light](panel/pulls-list-before-light.webp) → [after](panel/pulls-list-after-light.webp) |
 
 ## 2. Findings and fixes, by the inventory's notes
@@ -117,10 +117,9 @@ Nothing new: the rail's squares and the plain header are the approved side panel
 
 ## 8. Proposed changes (wait for the human)
 
-No change to a decision. One question: **"not on GitHub" as a quiet note.** It is a lasting fact, but it
-arrives in the same shape as a missing `gh`, no sign-in, no network and the rate limit. Telling it apart
-needs a field from the service (never a match on the message in the app, #37). *Recommended: a small
-protocol task, if the human wants the note.*
+No change to a decision. One question, answered: **"not on GitHub" as a quiet note.** It is a lasting
+fact, but it arrived in the same shape as a missing `gh`, no sign-in, no network and the rate limit.
+*Done in 36.5 (the human, 2026-12-25): the lists carry `no_remote`.*
 
 ## 9. Left to other passes, and what stays
 
