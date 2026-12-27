@@ -207,6 +207,7 @@ fn a_comment_s_mentions_are_kept_per_person_across_restarts() {
             by: "alice".into(),
             ms: 7,
             read: false,
+            quiet: false,
         }]
     );
     assert_eq!(fx.mentions.list("carol")[0].id, "2");
@@ -398,6 +399,7 @@ fn file_of(next: u64, people: &[(&str, &[&str])]) -> Vec<u8> {
         by: "alice".into(),
         ms: 7,
         read: false,
+        quiet: false,
     };
     let people: BTreeMap<&str, Vec<Mention>> = people
         .iter()

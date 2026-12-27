@@ -373,6 +373,10 @@ pub enum Control {
     CommandFinished {
         exit: Option<i32>,
         secs: u64,
+        /// Its space is silenced for this app (36.15): the inbox item alone. Omitted when it is
+        /// not.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        quiet: bool,
     },
     /// Service → app (17.25): a program in this terminal, which has no agent, asked for a
     /// notification (OSC 9 `<body>` or OSC 777 `notify;<title>;<body>`), its text cleaned
@@ -382,6 +386,10 @@ pub enum Control {
         title: String,
         body: String,
         notify: bool,
+        /// Its space is silenced for this app (36.15): the inbox item alone. Omitted when it is
+        /// not.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        quiet: bool,
     },
     /// An agent started in this terminal (the frame channel is its `HIVE_TERMINAL_ID`). It is
     /// placed by its own `cwd`, not the terminal's (#19): `project` and `worktree` are the ids
@@ -442,6 +450,11 @@ pub enum Control {
         /// (ms since the Unix epoch): not `pending` for them until then. Omitted without one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remind_at: Option<u64>,
+        /// Its space is silenced for this app (36.15, `SilenceSpace`) and this state's alert is
+        /// held back: an `alert` is the inbox item alone, with no tone, Dock bounce or OS
+        /// notification (`notify` is false). Omitted when it is not.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        quiet: bool,
     },
     /// Service → app (28.8): one of the agent's background commands (`agent`, its session
     /// id; `id`, the task id) ended, once per command: an inbox item. `alert` is the service's
@@ -462,6 +475,10 @@ pub enum Control {
         secs: u64,
         alert: BackgroundAlert,
         notify: bool,
+        /// Its space is silenced for this app (36.15): the inbox item alone, a failure's too.
+        /// Omitted when it is not.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        quiet: bool,
     },
     /// The worktrees a live subagent works in as its own (#22) and no agent runs in: the
     /// sidebar shows each only under its subagent, not in its project's list. Sent when the
@@ -599,6 +616,20 @@ pub enum Control {
     /// App → service: makes `id` the current space.
     SelectSpace {
         id: String,
+    },
+    /// App → service (36.15): silences the space `id` for the service's owner, or (`silence`
+    /// none) lets it alert again. The owner's alone, and theirs only: a teammate is alerted as
+    /// before. Answered by `Silences` (to each of their apps when that changed something), or by
+    /// `SpaceFailed`.
+    SilenceSpace {
+        id: String,
+        silence: Option<Silence>,
+    },
+    /// Service → app (36.15): the owner's silenced spaces, by id, all of them. Sent after
+    /// `Spaces` in answer to `ListProjects` when there are some, and whenever they change (one
+    /// that ended too). Never to a teammate.
+    Silences {
+        spaces: BTreeMap<String, Silence>,
     },
     /// A space request refused, with nothing changed. Shown as is.
     SpaceFailed {
@@ -4089,6 +4120,17 @@ pub enum AgentMark {
     Clear,
 }
 
+/// A space silenced for its owner (36.15, `silence_space`): its agents and terminals alert with
+/// an inbox item alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Silence {
+    /// Until when (wall clock, ms since the Unix epoch); none until it is turned on again.
+    pub until_ms: Option<u64>,
+    /// An agent that asks for an action (a permission, a plan, a question; or an error) alerts
+    /// all the same.
+    pub except_actions: bool,
+}
+
 /// Why an agent's new state alerts (a tone, an inbox item and, out of view, an OS
 /// notification): it `Finished` (working or with subagents, then waiting for you), entered a
 /// state that asks the user for an `Action` (waiting for permission, a plan or an answer, or
@@ -4747,6 +4789,7 @@ mod tests {
             background: vec![running, ended],
             kept: true,
             remind_at: Some(6),
+            quiet: false,
         };
         assert_eq!(
             std::str::from_utf8(&Frame::control(1, &msg).payload).unwrap(),
@@ -4765,6 +4808,7 @@ mod tests {
             secs: 12,
             alert: BackgroundAlert::Failed,
             notify: true,
+            quiet: false,
         };
         assert_eq!(
             std::str::from_utf8(&Frame::control(1, &finished).payload).unwrap(),
@@ -4833,6 +4877,7 @@ mod tests {
             background: vec![],
             kept: false,
             remind_at: None,
+            quiet: false,
         };
         assert_eq!(
             &Frame::control(1, &msg).payload[..],
@@ -5048,6 +5093,19 @@ mod tests {
             },
             Control::DeleteSpace { id: "x".into() },
             Control::SelectSpace { id: "x".into() },
+            Control::SilenceSpace {
+                id: "x".into(),
+                silence: None,
+            },
+            Control::Silences {
+                spaces: BTreeMap::from([(
+                    "x".into(),
+                    Silence {
+                        until_ms: None,
+                        except_actions: false,
+                    },
+                )]),
+            },
             Control::SpaceFailed {
                 message: "m".into(),
             },

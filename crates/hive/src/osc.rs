@@ -290,6 +290,7 @@ pub fn message(alert: Alert, secs: u32, agent: bool, watched: bool) -> Option<Co
             let finished = Control::CommandFinished {
                 exit,
                 secs: took.as_secs(),
+                quiet: false,
             };
             command_alerts(took, secs, agent, watched).then_some(finished)
         }
@@ -299,6 +300,7 @@ pub fn message(alert: Alert, secs: u32, agent: bool, watched: bool) -> Option<Co
                 title,
                 body,
                 notify,
+                quiet: false,
             })
         }
     }
@@ -522,6 +524,7 @@ mod tests {
         let end = Control::CommandFinished {
             exit: Some(1),
             secs: 12,
+            quiet: false,
         };
         assert_eq!(message(finished(Some(1), 12), 10, false, false), Some(end));
         assert_eq!(message(finished(Some(1), 12), 10, true, false), None);
@@ -536,6 +539,7 @@ mod tests {
                 title,
                 body,
                 notify,
+                quiet: false,
             })
         };
         assert_eq!(message(note(), 0, false, false), sent(true));

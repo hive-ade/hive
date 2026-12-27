@@ -4661,6 +4661,20 @@ button.chevron:hover {
   overflow-wrap: anywhere;
 }
 
+/* A silenced space (36.15), in the list and on the trigger: neutral, never a state's colour; the
+   name gives way to it. */
+.space-silenced {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
 .space-list hr {
   margin: var(--space-2) 0;
   border: 0;

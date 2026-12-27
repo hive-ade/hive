@@ -81,6 +81,7 @@ const HOSTED = [
   "updateSpace",
   "deleteSpace",
   "selectSpace",
+  "silenceSpace",
   "listGhAccounts",
   "switchGhAccount",
   "getGhIdentity",

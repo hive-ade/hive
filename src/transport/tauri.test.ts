@@ -130,6 +130,8 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.updateSpace("w", "Job", env);
   await tauriTransport.deleteSpace("w");
   await tauriTransport.selectSpace("w");
+  await tauriTransport.silenceSpace("w", { until_ms: 9, except_actions: true });
+  await tauriTransport.silenceSpace("w", null);
   await tauriTransport.listClaudeLogins();
   await tauriTransport.listClaudeLogins("gpu-box");
   await tauriTransport.listGhAccounts("/g");
@@ -253,6 +255,8 @@ test("terminal and project actions call their commands", async () => {
     ["update_space", { id: "w", name: "Job", env }],
     ["delete_space", { id: "w" }],
     ["select_space", { id: "w" }],
+    ["silence_space", { id: "w", silence: { until_ms: 9, except_actions: true } }],
+    ["silence_space", { id: "w", silence: null }],
     ["list_claude_logins", {}],
     // A remote host's own accounts (27.11).
     ["list_claude_logins", { host: "gpu-box" }],

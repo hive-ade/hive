@@ -62,6 +62,7 @@ pub mod settings;
 pub mod shared;
 #[cfg(unix)]
 pub mod sharing;
+pub mod silences;
 pub mod slim;
 pub mod snapshot;
 pub mod spaces;

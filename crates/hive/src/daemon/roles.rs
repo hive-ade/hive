@@ -217,6 +217,8 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::CreateSpace { .. }
         | Control::UpdateSpace { .. }
         | Control::DeleteSpace { .. }
+        // A silence is the owner's (36.15): a teammate never sets one.
+        | Control::SilenceSpace { .. }
         | Control::ListClaudeLogins
         | Control::ListGhAccounts { .. }
         | Control::SwitchGhAccount { .. }
@@ -335,6 +337,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::ProjectRemoved { .. }
         | Control::RemoveProjectFailed { .. }
         | Control::Spaces { .. }
+        | Control::Silences { .. }
         | Control::SpaceFailed { .. }
         | Control::ClaudeLogins { .. }
         | Control::GhAccounts { .. }
@@ -522,6 +525,8 @@ tables! {
             Hello | Bye | OpenTerminal | Resize | CloseTerminal | Ack | AttachTerminal | HandOver
             | TakeBack | AskToDrive | Hook
             | StatuslineUsage | ListProjects | AddProject | RemoveProject | InitGit | CreateProject
+            // The owner's silences (36.15): a teammate is told of none.
+            | SilenceSpace | Silences
             | CreateDir | CreateSpace | UpdateSpace | DeleteSpace | SelectSpace | ListClaudeLogins
             | ListGhAccounts | SwitchGhAccount | GetGhIdentity | ListPulls | OpenPull | ActOnPull
             | CreatePull | ListRuns | OpenRun | OpenJobLog | ActOnRun | ListWorkflows | RunWorkflow

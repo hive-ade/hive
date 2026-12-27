@@ -123,6 +123,13 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             Owner,
         ),
         (Control::DeleteSpace { id: "s".into() }, Owner),
+        (
+            Control::SilenceSpace {
+                id: "s".into(),
+                silence: None,
+            },
+            Owner,
+        ),
         (Control::SelectSpace { id: "s".into() }, Viewer),
         (Control::ListClaudeLogins, Owner),
         (
@@ -808,6 +815,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "ProjectRemoved",
     "RemoveProjectFailed",
     "Spaces",
+    "Silences",
     "SpaceFailed",
     "ClaudeLogins",
     "GhAccounts",

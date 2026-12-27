@@ -30,8 +30,8 @@ import { isMac } from "./window";
 
 // Presentation of the alerts the service decided (hive.md item 5, 2.4, 13.4, #37): a tone and
 // an inbox item for each `agent_state` with an `alert`, and an OS notification when the service
-// says `notify` (the agent is not in view of the focused window). Nothing here computes a state
-// or a transition.
+// says `notify` (the agent is not in view of the focused window). One it calls `quiet` (its space
+// is silenced, 36.15) is the inbox item alone. Nothing here computes a state or a transition.
 
 /** What an alert says after the agent's name; "finished" when it finished. */
 const ALERT_TEXT: Partial<Record<AgentState, string>> = {
@@ -158,6 +158,7 @@ export function notify(
     const failed = message.type === "command_finished" && !!message.exit;
     const host = message.host === undefined ? {} : { host: message.host };
     addToInbox({ terminal: message.channel, failed, at: wall, text: text.inbox, ...host });
+    if (message.quiet) return;
     toneAt(s, now);
     const notifies = message.type === "command_finished" || message.notify;
     if (notifies) void transport.showNotification(text.title, text.body, text.agent);
@@ -174,6 +175,7 @@ export function notify(
   const text = alertText(s, message);
   const host = message.host === undefined ? {} : { host: message.host };
   addToInbox({ agent: id, state, at: wall, text: text.title, space: spaceName(s, id), ...host });
+  if (message.quiet) return;
   toneAt(s, now);
   if (message.notify) void transport.showNotification(text.title, text.body, id);
 }
@@ -211,7 +213,7 @@ const MENTION_CLICK = "mention:";
  * A host's mentions of the user came (29.17): the bell's inbox lists them as the service keeps
  * them. One new and unread since the host's first list (after its link came up) plays the tone
  * and shows an OS notification (#5), except while Hive's window has the focus and the comment's
- * file is shown on its host.
+ * file is shown on its host, or its space is silenced (`quiet`, 36.15).
  */
 function mentioned(s: HiveState, m: Extract<HostMessage, { type: "mentions" }>, now: number) {
   const key = m.host ?? "";
@@ -225,7 +227,7 @@ function mentioned(s: HiveState, m: Extract<HostMessage, { type: "mentions" }>, 
     s.fileShown &&
     s.openFile?.worktree === item.worktree &&
     s.openFile.path === item.file;
-  const first = fresh.find((item) => !inView(item));
+  const first = fresh.find((item) => !item.quiet && !inView(item));
   if (!first) return;
   toneAt(s, now);
   const place = m.host === undefined ? "" : ` on ${m.host}`;
@@ -281,7 +283,7 @@ function backgroundFinished(
   const failed = m.alert === "failed";
   const host = m.host === undefined ? {} : { host: m.host };
   addToInbox({ terminal: m.channel, failed, at: wall, text: text.title, ...host });
-  if (!failed) return;
+  if (!failed || m.quiet) return;
   toneAt(s, now);
   if (!m.notify) return;
   // The OS keeps its notifications (Notification Center), and a command line may hold a secret:
@@ -426,6 +428,10 @@ const settling = new Map<string, Map<string, AgentState>>();
 /** The hosts whose link was ever up: a later `connected` is a reattach. */
 const linked = new Set<string>();
 
+/** "2 agents waiting on gpu-box". */
+const waitingOn = (agents: number, host: string) =>
+  `${agents === 1 ? "1 agent" : `${agents} agents`} waiting on ${host}`;
+
 /** What `host`'s pending agents wait for, by key, as the store last heard. */
 function pendingOn(s: HiveState, host: string): Map<string, AgentState> {
   const view = hostView(s, host);
@@ -459,7 +465,8 @@ function linkChanged(s: HiveState, m: Extract<HostMessage, { type: "host_link" }
 
 /**
  * The summary of `host`'s agents that came to wait while its link was down (26.18): one inbox
- * item, one tone and one notification, none when nothing new waits.
+ * item, one tone and one notification, none when nothing new waits. Those held back in a silenced
+ * space (36.15) are in the inbox item only.
  */
 export function summarize(host: string, wall = Date.now(), s = useHive.getState()): void {
   const before = settling.get(host);
@@ -467,8 +474,10 @@ export function summarize(host: string, wall = Date.now(), s = useHive.getState(
   settling.delete(host);
   const fresh = [...pendingOn(s, host)].filter(([id, state]) => before.get(id) !== state);
   if (fresh.length === 0) return;
-  const title = `${fresh.length === 1 ? "1 agent" : `${fresh.length} agents`} waiting on ${host}`;
-  addToInbox({ summary: true, at: wall, text: title, host });
+  addToInbox({ summary: true, at: wall, text: waitingOn(fresh.length, host), host });
+  const states = hostView(s, host).agentStates;
+  const loud = fresh.filter(([id]) => !states[id]?.quiet).length;
+  if (loud === 0) return;
   toneAt(s, performance.now());
-  void transport.showNotification(title, "", "");
+  void transport.showNotification(waitingOn(loud, host), "", "");
 }

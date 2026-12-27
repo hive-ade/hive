@@ -506,6 +506,7 @@ async fn zsh_marks_its_commands_unless_the_user_config_does() {
         let finished = Control::CommandFinished {
             exit: Some(3),
             secs: 1,
+            quiet: false,
         };
         assert_eq!(next_mark(&mut app).await, (1, finished), "user rc: {rc:?}");
         drop(app);
@@ -717,6 +718,7 @@ async fn shell_marks_progress_and_notifications_reach_the_app() {
                 title,
                 body,
                 notify,
+                quiet: false,
             },
         )
     };
@@ -727,6 +729,7 @@ async fn shell_marks_progress_and_notifications_reach_the_app() {
     let finished = Control::CommandFinished {
         exit: Some(3),
         secs: 1,
+        quiet: false,
     };
     assert_eq!(next_mark(&mut app).await, (1, finished));
     // In view of the focused window: only the inbox.
