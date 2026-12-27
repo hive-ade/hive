@@ -804,6 +804,8 @@ export type ChangedFile = {
   staged: Staged | null;
   /** Its seen mark (27.1): "changed" when its diff changed since it was marked; absent: none. */
   seen?: SeenMark;
+  /** Its text changed since it was marked and the text of then is kept (37.12): "Since I saw it". */
+  since_seen?: boolean;
   /** What it is to its reader (37.14); absent for code. */
   class?: FileClass;
 };
@@ -1070,7 +1072,7 @@ export type SaveError = "conflict" | "too_large" | "invalid_path" | "io";
 export type FileMedia = { mime: string; token: string; version: string; url: string };
 
 /**
- * Mirrors `Control::File`: a file's text on disk (`content`, null when gone) and at HEAD
+ * Mirrors `Control::File`: a file's text on disk (`content`, null when gone) and at its base
  * (`base`, null when new), both null when `binary` or `too_large`; `version` is opaque.
  */
 export type FileText = {
@@ -1089,6 +1091,11 @@ export type FileText = {
    * absolute, shown read-only (no edit buffer, no save). Absent from an older service.
    */
   external?: boolean;
+  /**
+   * Asked "Since I saw it" (37.12): whether `base` is the text it was marked seen with, or
+   * (false) that text is gone and `base` is the diff's. Absent when not asked.
+   */
+  since_seen?: boolean;
 };
 
 /**

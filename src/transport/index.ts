@@ -406,8 +406,11 @@ export interface Transport {
   moveSession(id: string, configDir: string | null): Promise<void>;
   /** The lines of a followed worktree's files holding `query`; answered by `search_results`. */
   searchFiles(worktree: string, query: string): Promise<void>;
-  /** A file of a followed worktree on disk and at `base`; answered by `file`. */
-  openFile(worktree: string, path: string, base: DiffBase): Promise<void>;
+  /**
+   * A file of a followed worktree on disk and at `base`, or, `sinceSeen` (37.12), as it was
+   * when marked seen against `base`; answered by `file`.
+   */
+  openFile(worktree: string, path: string, base: DiffBase, sinceSeen?: boolean): Promise<void>;
   /** A CSV or TSV file of a followed worktree on disk as a table (23.6); answered by `table`. */
   openTable(worktree: string, path: string): Promise<void>;
   /**

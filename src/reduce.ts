@@ -22,6 +22,7 @@ import {
   hostPatch,
   hostView,
   inCurrentSpace,
+  leaveSinceSeen,
   leaveSpace,
   noteKey,
   type OpenFile,
@@ -683,7 +684,13 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const { type: _, ...changes } = m;
       const kept = keptChanges(s.changes[m.path], changes);
       const seen = { ...s.changesSeen, [m.path]: (s.changesSeen[m.path] ?? 0) + 1 };
-      return { changes: { ...s.changes, [m.path]: kept }, changesSeen: seen };
+      // "Since I saw it" ends with its offer (37.12); a list git could not make offers nothing.
+      const offered = new Set(kept.files.filter((f) => f.since_seen).map((f) => f.path));
+      const openFiles = leaveSinceSeen(
+        s.openFiles,
+        (f) => f.worktree === m.path && !m.error && !offered.has(f.path),
+      );
+      return { changes: { ...s.changes, [m.path]: kept }, changesSeen: seen, openFiles };
     }
     case "comments":
       return { comments: { ...s.comments, [m.path]: m.comments } };

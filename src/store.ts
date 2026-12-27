@@ -211,6 +211,11 @@ export type FileTab = OpenFile & {
   rendered?: boolean;
   /** A table file (23.6, `isTable`) shows as text, not as its table. */
   asText?: boolean;
+  /**
+   * Its diff is "Since I saw it" (37.12): with the text it was marked seen with, not the base.
+   * Gone once it is no longer offered (marked seen again) or the worktree's base is picked.
+   */
+  sinceSeen?: boolean;
   /** The rendered view's scroll as it was last seen (21.3), in pixels. */
   renderedScroll?: number;
   /**
@@ -2067,6 +2072,24 @@ export const setRendered = (rendered: boolean) =>
     ),
   }));
 
+/** The open file's diff is "Since I saw it" (37.12); its text being edited keeps the base's. */
+export const sinceSeenShown = (s: HiveState) =>
+  !s.editing && !!s.openFiles.find((t) => s.openFile && isFor(t, s.openFile))?.sinceSeen;
+
+/** Compares the open file with its text when it was marked seen, or with the base again (37.12). */
+export const setSinceSeen = (sinceSeen: boolean) =>
+  useHive.setState((s) => ({
+    openFiles: s.openFiles.map((t) =>
+      s.openFile && isFor(t, s.openFile) ? { ...t, sinceSeen } : t,
+    ),
+  }));
+
+/** `files` with "Since I saw it" left in those `leaves` says; `files` itself when none is in it. */
+export const leaveSinceSeen = (files: FileTab[], leaves: (f: FileTab) => boolean): FileTab[] =>
+  files.some((f) => f.sinceSeen && leaves(f))
+    ? files.map((f) => (f.sinceSeen && leaves(f) ? { ...f, sinceSeen: false } : f))
+    : files;
+
 /** A table's buffer asked of the service (25.4): after `edit`, or with none as it is. */
 export type TableAsk = OpenFile & { edit: TableEdit | null };
 
@@ -2577,12 +2600,13 @@ export function baseKey(base: DiffBase): string {
   return "turn" in base ? `turn:${base.turn.session}` : `commit:${base.commit.id}`;
 }
 
-/** Picks the base the worktree at `path` is compared with. */
+/** Picks the base the worktree at `path` is compared with, its files' diffs included (37.12). */
 export function setDiffBase(path: string, base: DiffBase): void {
   // Moved last: the least recently picked are the first a cap forgets (28.27).
   useHive.setState((s) => {
     const { [path]: _, ...rest } = s.diffBases;
-    return { diffBases: { ...rest, [path]: base } };
+    const openFiles = leaveSinceSeen(s.openFiles, (f) => f.worktree === path);
+    return { diffBases: { ...rest, [path]: base }, openFiles };
   });
 }
 

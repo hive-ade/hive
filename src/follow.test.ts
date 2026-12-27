@@ -24,11 +24,13 @@ import {
   setFocused,
   setOpenFile,
   setRightPanel,
+  setSinceSeen,
   setTableShown,
   setVisible,
   showHost,
   useHive,
 } from "./store";
+import { fileKey } from "./tabs";
 import { transport as realTransport, type Transport } from "./transport";
 import { MOCK_FOLDER, MOCK_REPOS } from "./transport/mock";
 import { resolve, toText } from "./viewer/buffer";
@@ -226,6 +228,40 @@ test("asks for the open file again at the base picked for its worktree", () => {
     ["/w", "a.ts", "branch"],
     ["/w", "a.ts", { turn: { session: "s1" } }],
   ]);
+  stop();
+});
+
+test("asks for the file as it was seen, against its list's base, while that is on (37.12)", () => {
+  const openFile = mock(async (..._asked: unknown[]) => {});
+  welcome();
+  setOpenFile({ worktree: "/w", path: "a.ts" });
+  // Not listed yet: there is no base to have seen it against.
+  setSinceSeen(true);
+  const stop = followOpenFile({ openFile } as unknown as Transport);
+  expect(openFile.mock.calls).toEqual([["/w", "a.ts", "head"]]);
+  const file = { path: "a.ts", status: "modified", old_path: null, staged: null } as const;
+  const files = [{ ...file, added: 1, removed: 0, seen: "changed", since_seen: true } as const];
+  // The base picked fell back to the one the list was made against.
+  setDiffBase("/w", "branch");
+  const counts = { added: 1, removed: 0, error: null };
+  apply({ type: "changes", path: "/w", ...none, files, ...counts });
+  setSinceSeen(true);
+  expect(openFile.mock.calls.slice(1)).toEqual([
+    ["/w", "a.ts", "branch"],
+    ["/w", "a.ts", "branch"],
+    ["/w", "a.ts", "head", true],
+  ]);
+  // A pair's other file keeps its own (25.1).
+  keepFile({ worktree: "/w", path: "a.ts" });
+  setOpenFile({ worktree: "/w", path: "b.ts" });
+  openFile.mockClear();
+  const pane = (path: string) => fileKey({ worktree: "/w", path });
+  useHive.setState({ splits: [{ left: pane("a.ts"), right: pane("b.ts") }] });
+  expect(openFile.mock.calls).toEqual([["/w", "a.ts", "head", true]]);
+  setSinceSeen(false);
+  setOpenFile({ worktree: "/w", path: "a.ts" });
+  setSinceSeen(false);
+  expect(openFile.mock.calls.at(-1)).toEqual(["/w", "a.ts", "branch"]);
   stop();
 });
 

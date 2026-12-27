@@ -76,8 +76,10 @@ import {
   setOpenFile,
   setRendered,
   setRightPanel,
+  setSinceSeen,
   setTableShown,
   showPanelView,
+  sinceSeenShown,
   tableShown,
   useHive,
   withCollapsed,
@@ -1657,9 +1659,28 @@ export function closeFile(f: OpenFile): void {
   else close();
 }
 
+/**
+ * Whether the open file's diff can be "Since I saw it" (37.12): it changed since it was marked
+ * seen, the service has its text of then, and it is its diff that shows.
+ */
+export function sinceSeenOffered(s: HiveState): boolean {
+  const { openFile, file } = s;
+  if (!openFile || s.editing || renderedShown(s) || tableShown(s)) return false;
+  const text = file && isFor(file, openFile) ? file : null;
+  if (text && (notice(text) || (text.media && !isPage(text.media)))) return false;
+  const changed = s.changes[openFile.worktree]?.files.find((f) => f.path === openFile.path);
+  return !!changed?.since_seen;
+}
+
 /** What `read` reads as the pane of file `own` (25.1), or the store's for the open file. */
 const usePane = <T,>(own: OpenFile | undefined, read: (s: HiveState) => T) =>
   useHive((s) => read(own ? paneState(s, own) : s));
+
+/** "Since I saw it" (37.12): what its button does, and what the diff under it is compared with. */
+const SINCE_SEEN_TITLE = "Show only what changed since you marked this file as seen";
+const SINCE_SEEN_HINT = "Compared with the file as it was when you marked it as seen.";
+const SINCE_SEEN_GONE =
+  "The file as you saw it is no longer kept: this is the whole diff. Mark it as seen to start again.";
 
 /** A file's body until the service answers (motion.md: loading is a line of text, at once). */
 const LOADING = <div className="hint file-why">Loading…</div>;
@@ -1722,6 +1743,8 @@ export function FileView(props: {
   const table = usePane(own, (s) =>
     s.table?.worktree === worktree && s.table.path === openFile?.path ? s.table : null,
   );
+  const sinceOffered = usePane(own, sinceSeenOffered);
+  const since = usePane(own, sinceSeenShown) && sinceOffered;
   const live = useHive((s) => !own || (!!s.openFile && isFor(own, s.openFile)));
   // The focus in a pair (25.1): a tab clicked in the bar brings it here, from the other pane.
   const focused = useHive((s) => !!pane && live && s.fileShown);
@@ -1765,7 +1788,19 @@ export function FileView(props: {
             {openFile.path}
           </bdi>
         </span>
-        {file && <Counts added={file.added} removed={file.removed} />}
+        {/* They count the diff with the base, not "Since I saw it" (37.12). */}
+        {file && !since && <Counts added={file.added} removed={file.removed} />}
+        {sinceOffered && (
+          <button
+            type="button"
+            className="ghost text"
+            aria-pressed={since}
+            title={since ? "Show the whole diff again" : SINCE_SEEN_TITLE}
+            onClick={() => setSinceSeen(!since)}
+          >
+            Since I saw it
+          </button>
+        )}
         {edit && change && (
           <button
             type="button"
@@ -1944,6 +1979,11 @@ export function FileView(props: {
               <div className="hint">Read-only: outside the worktree.</div>
             ) : (
               !file && <div className="hint">No changes in this file.</div>
+            )}
+            {since && text.since_seen !== undefined && (
+              <div className="hint" role="status">
+                {text.since_seen ? SINCE_SEEN_HINT : SINCE_SEEN_GONE}
+              </div>
             )}
             <CodeView key={`${worktree}\n${openFile.path}`} text={text} diff={!!file} />
           </>

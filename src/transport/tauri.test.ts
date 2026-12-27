@@ -183,6 +183,7 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.listSessionFiles("s");
   await tauriTransport.searchFiles("/r", "q");
   await tauriTransport.openFile("/r", "a.ts", "head");
+  await tauriTransport.openFile("/r", "a.ts", "head", true);
   await tauriTransport.openTable("/r", "a.csv");
   await tauriTransport.editTable("/r", "a.csv", "a\n", { op: "remove_row", at: 0 });
   await tauriTransport.saveFile("/r", "a.ts", "x", "v");
@@ -313,7 +314,8 @@ test("terminal and project actions call their commands", async () => {
     ["who_wrote", { worktree: "/r", path: "a.ts", line: 3, side: "base", base: "branch" }],
     ["list_session_files", { id: "s" }],
     ["search_files", { worktree: "/r", query: "q" }],
-    ["open_file", { worktree: "/r", path: "a.ts", base: "head" }],
+    ["open_file", { worktree: "/r", path: "a.ts", base: "head", sinceSeen: false }],
+    ["open_file", { worktree: "/r", path: "a.ts", base: "head", sinceSeen: true }],
     ["open_table", { worktree: "/r", path: "a.csv" }],
     [
       "edit_table",

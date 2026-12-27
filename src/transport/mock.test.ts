@@ -1658,6 +1658,32 @@ test("files marked seen stay seen until written again, per base (27.1)", async (
   expect(seen().filter(([, mark]) => mark)).toEqual([["package.json", "changed"]]);
 });
 
+test("a file written since it was seen is offered its text of then (37.12)", async () => {
+  const { transport, messages } = await connected();
+  const refactor = (MOCK_REPOS[1] as Project).worktrees[1]?.path as string;
+  const last = <T extends string>(type: T) => messages.filter((m) => m.type === type).at(-1);
+  await transport.openFile(refactor, "package.json", "branch", true);
+  await transport.markSeen(refactor, "branch", ["package.json"], true);
+  await tick();
+  // Never seen: its base, said not to be what was asked.
+  expect(last("file")).toMatchObject({ since_seen: false });
+  const before = last("file") as { content: string };
+  const id = await transport.openTerminal(refactor, 80, 24, () => {});
+  await transport.writeTerminal(id, "write package.json edited\r");
+  await transport.listChanges(refactor, "branch");
+  await transport.openFile(refactor, "package.json", "branch", true);
+  await tick();
+  const { files } = last("changes") as { files: { path: string }[] };
+  expect(files.find((f) => f.path === "package.json")).toMatchObject({
+    seen: "changed",
+    since_seen: true,
+  });
+  expect(last("file")).toMatchObject({ base: before.content, since_seen: true });
+  await transport.openFile(refactor, "package.json", "branch");
+  await tick();
+  expect(last("file")).not.toHaveProperty("since_seen");
+});
+
 test("a teammate's count of seen files comes with a listing that has changes (29.17)", async () => {
   const { transport, messages } = await connected();
   const checkout = MOCK_REPOS[0].worktrees[2].path;

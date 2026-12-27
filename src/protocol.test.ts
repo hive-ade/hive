@@ -240,6 +240,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
     error: true,
     media: true,
     external: true,
+    since_seen: true,
   },
   file_range: { id: true, size: true, mime: true, version: true, error: true },
   table_edited: { worktree: true, path: true, content: true, sheet: true, error: true },
