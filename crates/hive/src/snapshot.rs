@@ -65,8 +65,8 @@ const TURN_FILES: usize = 5;
 const NAME_CHARS: usize = 200;
 /// A store is pruned at most this often, unless snapshots were dropped.
 const PRUNE_EVERY: Duration = Duration::from_secs(60);
-/// The files a restore writes, or leaves, beside those it puts in place (`disk::temp`): in no
-/// snapshot.
+/// The files a restore writes, or leaves, beside those it puts in place, and the user's own named
+/// much as those ([`set_aside`]).
 const LEFT: &str = ":(glob)**/.hive-restore-*.tmp";
 /// The tools whose `PostToolUse` is an edit: one before the snapshot is done makes it late.
 pub const EDITS: [&str; 4] = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
@@ -923,19 +923,18 @@ impl Store {
         let refreshed = (|| {
             // No index yet (nothing ever staged): the snapshot index starts empty.
             if !index.exists() && repo.index.exists() {
-                // As old as the user's, read first: a file as recent as its index is one git
-                // compares, since it may have changed in the tick it was staged. A newer copy
-                // (Linux) would have it taken as it was staged.
-                let staged = repo.index.metadata()?.modified()?;
-                std::fs::copy(&repo.index, index)?;
-                let copy = std::fs::File::options().write(true).open(index)?;
-                copy.set_modified(staged)?;
+                seed(&repo.index, index)?;
             }
             let filters = self.nested_filters(worktree, index, git::NESTED)?;
             self.work_with(worktree, index, &filters, &args(&["add", "-A"]))?;
             // Not a pathspec of `git add`: one the user staged is in the index this starts from.
             let left = args(&["ls-files", "-z", "--", LEFT]);
             let left = self.work_with(worktree, index, &filters, &left)?;
+            let left: Vec<u8> = left
+                .split_inclusive(|byte| *byte == 0)
+                .filter(|path| set_aside(path))
+                .collect::<Vec<_>>()
+                .concat();
             if left.is_empty() {
                 return Ok(());
             }
@@ -1137,6 +1136,30 @@ fn fnv(bytes: &[u8]) -> u64 {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether `path`, ended by a NUL, is one only a restore writes (`disk::temp`), with its number: in
+/// no snapshot. Another name is the user's.
+fn set_aside(path: &[u8]) -> bool {
+    let name = path.rsplit(|byte| *byte == b'/').next();
+    let id = name
+        .and_then(|name| name.strip_prefix(b".hive-restore-"))
+        .and_then(|name| name.strip_suffix(b".tmp\0"));
+    id.is_some_and(|id| !id.is_empty() && id.iter().all(u8::is_ascii_digit))
+}
+
+/// Copies the `user`'s index to `index`, as old as it is, read first: a file as recent as its
+/// index is one git compares, since it may have changed in the tick it was staged. A newer copy
+/// (Linux) would have it taken as it was staged, so the copy has its name only once it is as old:
+/// one a killed service left is written over, or goes with the indexes (`Store::prune`).
+fn seed(user: &Path, index: &Path) -> io::Result<()> {
+    let staged = user.metadata()?.modified()?;
+    let new = index.with_extension("new.index");
+    std::fs::copy(user, &new)?;
+    let copy = std::fs::File::options().write(true).open(&new)?;
+    copy.set_modified(staged)?;
+    drop(copy);
+    std::fs::rename(new, index)
 }
 
 #[cfg(test)]

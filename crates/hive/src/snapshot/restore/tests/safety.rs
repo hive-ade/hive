@@ -460,7 +460,9 @@ fn what_a_restore_left_beside_a_file_is_in_no_turn() {
     s.take("s");
     let left = [".hive-restore-7.tmp", "d/e/.hive-restore-7.tmp"];
     left.iter().for_each(|path| s.write(path, "mine"));
-    s.write("d/.hive-restore.tmp", "another");
+    // The user's own, named much as those.
+    let own = ["d/.hive-restore-.tmp", "d/.hive-restore-notes.tmp"];
+    own.iter().for_each(|path| s.write(path, "another"));
     s.write("a", "2");
     // Staged, it is in the index the snapshot's starts from.
     let _ = std::fs::remove_file(s.store().index(&id(&s.root)));
@@ -468,9 +470,9 @@ fn what_a_restore_left_beside_a_file_is_in_no_turn() {
     let turn_now = s.take("t");
     let tree = ["ls-tree", "-r", "--name-only", &turn_now.tree];
     let tree = String::from_utf8(s.store().plain(&tree, &[]).unwrap()).unwrap();
-    assert_eq!(tree, ".gitignore\na\nd/.hive-restore.tmp\n");
+    assert_eq!(tree, format!(".gitignore\na\n{}\n{}\n", own[0], own[1]));
     let (files, kept) = s.plan("s");
-    let changed = [("d/.hive-restore.tmp", Delete), ("a", Write)];
+    let changed = [(own[0], Delete), (own[1], Delete), ("a", Write)];
     assert_eq!(
         files,
         changed.map(|(path, change)| (path.to_owned(), change))

@@ -852,6 +852,32 @@ fn the_store_names_the_repositorys_objects_and_puts_the_name_back() {
     assert_eq!(std::fs::read_to_string(file).unwrap(), named);
 }
 
+/// A service killed at any moment leaves no index of another time than the user's to start from.
+#[test]
+fn the_copy_of_the_users_index_takes_its_name_once_it_is_as_old() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (user, index) = (tmp.path().join("user"), tmp.path().join("1.index"));
+    let tick = SystemTime::now() - Duration::from_secs(100);
+    std::fs::write(&user, "entries").unwrap();
+    let file = std::fs::File::options().append(true).open(&user).unwrap();
+    file.set_modified(tick).unwrap();
+    let is = |path: &Path| {
+        let time = path.metadata().unwrap().modified().unwrap();
+        (std::fs::read_to_string(path).unwrap(), time)
+    };
+    // It cannot take its name: a folder has it.
+    std::fs::create_dir(&index).unwrap();
+    assert!(seed(&user, &index).is_err());
+    let copy = tmp.path().join("1.new.index");
+    assert_eq!(is(&copy), is(&user));
+    // What a killed service left is written over.
+    std::fs::remove_dir(&index).unwrap();
+    std::fs::write(&copy, "older, and longer").unwrap();
+    seed(&user, &index).unwrap();
+    assert_eq!(is(&index), is(&user));
+    assert!(!copy.exists());
+}
+
 /// Git tells a file changed in the very tick it was staged, its size the same, by its being as
 /// recent as the index: the copy a snapshot starts from is as old as the user's.
 #[test]
