@@ -128,6 +128,10 @@ pub struct Mention {
     pub ms: u64,
     /// Whether that person has read it (opened the inbox).
     pub read: bool,
+    /// Its worktree's space is silenced for this app (36.15): no tone and no OS notification.
+    /// As it is sent; never kept. Omitted when it is not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
 }
 
 #[cfg(test)]
@@ -232,6 +236,7 @@ mod tests {
             by: "alice".into(),
             ms: 9,
             read: false,
+            quiet: false,
         };
         round_trip(
             &mention,

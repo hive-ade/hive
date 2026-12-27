@@ -82,6 +82,8 @@ impl State {
         // One login for the owner, as the terminals list (`login_of`) and presence name them.
         let owner = self.owner_author().login;
         let driver = self.driver_of(agent.channel);
+        // The owner's alone (36.15): a teammate's session is alerted as ever.
+        let silence = self.silence_of(agent.project.as_deref());
         let followed: Vec<Option<String>> = sessions.iter().map(|s| self.follows(s.id)).collect();
         let keys: Vec<String> = sessions.iter().map(|s| self.app_key(s)).collect();
         let mut each: Vec<alerts::Session<'_, u64>> = (sessions.iter().zip(&followed).zip(&keys))
@@ -96,6 +98,7 @@ impl State {
                 seen: agent.seen_by(key),
                 watched: agent.watchers.contains(key),
                 mark: agent.marks().get(&s.person()).copied(),
+                silence: silence.filter(|_| s.owner()),
             })
             .collect();
         // `hive agents` runs on the owner's socket: the owner, looking at nothing.
@@ -107,6 +110,7 @@ impl State {
             seen: false,
             watched: false,
             mark: None,
+            silence: None,
         }));
         let driver = driver
             .as_ref()
@@ -136,7 +140,11 @@ impl State {
         let scope = self.scope(&sessions);
         let taken = self.held_terminals(&sessions);
         let sent = self.sent_to(agent, &sessions);
-        let alerted = self.alerted(agent, alarm(message), &sent, false);
+        let alarm = Alarm {
+            reminds,
+            ..alarm(message)
+        };
+        let alerted = self.alerted(agent, alarm, &sent, false);
         for (session, mut alerted) in sent.iter().zip(alerted).filter(|(s, _)| to(s)) {
             if reminds {
                 alerted.recipient = true;
@@ -219,10 +227,12 @@ fn alarm(message: &Control) -> Alarm {
         Control::AgentState { state, alert, .. } => Alarm {
             pending: state.pending(),
             alert: alert.is_some(),
+            action: state.asks_action(),
+            ..Alarm::default()
         },
         Control::BackgroundFinished { alert, .. } => Alarm {
-            pending: false,
             alert: *alert == BackgroundAlert::Failed,
+            ..Alarm::default()
         },
         _ => Alarm::default(),
     }
@@ -238,6 +248,7 @@ fn as_alerted(message: &Control, alerted: Alerted) -> Option<Control> {
             alert,
             kept,
             remind_at,
+            quiet,
             ..
         } => {
             // Reminded of later (36.9), its state alerts nobody meanwhile.
@@ -247,12 +258,14 @@ fn as_alerted(message: &Control, alerted: Alerted) -> Option<Control> {
             *alert = alert.filter(|_| alerted.recipient && now);
             *kept = alerted.kept;
             *remind_at = alerted.remind_at;
+            *quiet = alerted.quiet;
         }
-        Control::BackgroundFinished { notify, .. } => {
+        Control::BackgroundFinished { notify, quiet, .. } => {
             if !alerted.recipient {
                 return None;
             }
             *notify = alerted.notify;
+            *quiet = alerted.quiet;
         }
         _ => {}
     }

@@ -520,6 +520,8 @@ impl Agent {
                 secs: ended.secs,
                 alert: ended.alert,
                 notify: ended.alert == BackgroundAlert::Failed && !watched,
+                // Each session's own (`daemon::alerting`).
+                quiet: false,
             })
             .collect()
     }
@@ -702,6 +704,7 @@ impl Agent {
             // Each session's own (`daemon::alerting`).
             kept: false,
             remind_at: None,
+            quiet: false,
         }
     }
 
@@ -1311,6 +1314,7 @@ mod tests {
                 background: vec![],
                 kept: false,
                 remind_at: None,
+                quiet: false,
             })
         );
     }
@@ -1599,6 +1603,7 @@ mod tests {
                 background: vec![],
                 kept: false,
                 remind_at: None,
+                quiet: false,
             })
         );
         agent.feed("s", &hook("SubagentStart", Some("b"), json!({})), now);
@@ -1862,6 +1867,7 @@ mod tests {
                 background: vec![],
                 kept: false,
                 remind_at: None,
+                quiet: false,
             }
         );
         assert_eq!(listed, expected);
@@ -2691,6 +2697,7 @@ mod tests {
                 secs: 12,
                 alert: BackgroundAlert::Quiet,
                 notify: false,
+                quiet: false,
             }]
         );
         assert!(agent.finished("s").is_empty());

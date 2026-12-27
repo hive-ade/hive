@@ -288,6 +288,7 @@ async fn a_failed_background_command_alerts_only_the_recipients() {
         secs: 1,
         alert: BackgroundAlert::Failed,
         notify: true,
+        quiet: false,
     };
     state.agent_out(&agent, &failed, None);
     assert_eq!(bob.alerts(), [(2, false, true, true)]);
@@ -375,6 +376,7 @@ fn only_an_agents_state_and_background_commands_alert() {
         notify: false,
         kept: false,
         remind_at: None,
+        quiet: false,
     };
     assert_eq!(as_alerted(&removed, none), Some(removed));
 }
