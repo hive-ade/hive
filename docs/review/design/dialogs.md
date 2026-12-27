@@ -88,8 +88,9 @@ R's form. Their files no longer set `colors.backdrop`, so the dimming is the fra
 - `Question.safe` is gone: every question that set it was a confirmation, and all open on Cancel.
 - The mock ends a closed tab's held terminal when its worktree or project goes, as the service does
   (36.20).
-- Assertions moved to the new roles and words (`option` for `button`, "Run dev" for "Run: dev"); none was
-  dropped or loosened.
+- Assertions moved to the new roles, words and colours (`option` for `button`, "Run dev" for "Run: dev", a
+  menu's active item on `--selected`). 16.1's check of a disabled deleting button now reads an outline: its
+  exact colour, no fill, and at least 2.5:1 as seen on the foot (2:1 before), in four themes, not two.
 - Biome's `noDescendingSpecificity` **warnings on `src/styles.css` went from 63 to 90**. They are not
   errors and lint passes, but 35.2 had kept them level. The file's order would have to change to bring
   them down; that is not done here.
@@ -97,8 +98,8 @@ R's form. Their files no longer set `colors.backdrop`, so the dimming is the fra
 ## 6. Shared primitives changed
 
 `Dialog` (its header with a subject, `Fact`, `Submit`, `SUBMIT`, the key caps), `Picker`, `Segments`; `.primary` and `.secondary`
-everywhere; `input[type="checkbox"]` everywhere, a rendered Markdown's task list included;
-`Notice.detail`; `placeMenu`. Measures and tokens are in `docs/ui-reference.md`.
+everywhere; `input[type="checkbox"]` everywhere but in a rendered Markdown, whose task list keeps its
+own (20.6); `Notice.detail`; `placeMenu`. Measures and tokens are in `docs/ui-reference.md`.
 
 ## 7. On probation (identity Q9), for the human in the real app
 
