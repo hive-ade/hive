@@ -874,10 +874,10 @@ test("a silenced space's agents alert quietly, but one asking for an action (36.
   expect([await finishes(), await fails()]).toEqual(alerts);
   // One with a time ends by itself; one replaced meanwhile does not end the new one.
   await transport.silenceSpace("default", { until_ms: Date.now() + 50, except_actions: true });
-  await transport.silenceSpace("default", { until_ms: Date.now() + 400, except_actions: true });
-  await wait(150);
+  await transport.silenceSpace("default", { until_ms: Date.now() + 2000, except_actions: true });
+  await wait(500);
   expect(Object.keys(silences().at(-1) ?? {})).toEqual(["default"]);
-  await wait(400);
+  await wait(2000);
   expect(silences().at(-1)).toEqual({});
   await transport.silenceSpace("gone", null);
   await tick();

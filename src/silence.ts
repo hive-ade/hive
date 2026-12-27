@@ -5,27 +5,38 @@ import { type HiveState, hostKey, hostView, knownHosts } from "./store";
 // A silenced space (36.15). The service keeps the silences and decides what each holds back
 // (#37); here is only what the dialog offers and how a silence reads.
 
-export type SilenceFor = "hour" | "tomorrow" | "on";
+/** `keep`: the time the space's silence ends at already. */
+export type SilenceFor = "keep" | "hour" | "tomorrow" | "on";
 
 /** When a silence asked for at `now` ends (ms since the epoch); null: when turned on again. */
-const ENDS: Record<SilenceFor, (now: Date) => number | null> = {
+const ENDS: Record<Exclude<SilenceFor, "keep">, (now: Date) => number | null> = {
   hour: (now) => now.getTime() + 60 * 60_000,
   tomorrow,
   on: () => null,
 };
 
-/** The silence the dialog asks for, from `now`. */
+/** The silence the dialog asks for, from `now`; `kept` is the time the one set ends at. */
 export const silenceFor = (
   how: SilenceFor,
   except_actions: boolean,
+  kept: number | null = null,
   now = new Date(),
 ): Silence => ({
-  until_ms: ENDS[how](now),
+  until_ms: how === "keep" ? kept : ENDS[how](now),
   except_actions,
 });
 
-/** What the dialog offers, each with the time it ends at, as of `now`. */
-export const silenceChoices = (now = new Date()): { value: SilenceFor; label: string }[] => [
+/**
+ * What the dialog offers, each with the time it ends at, as of `now`; first, for a space silenced
+ * until a time (`kept`), that time.
+ */
+export const silenceChoices = (
+  kept: number | null = null,
+  now = new Date(),
+): { value: SilenceFor; label: string }[] => [
+  ...(kept === null
+    ? []
+    : [{ value: "keep" as const, label: `As it is (${silenceUntil(kept, now)})` }]),
   { value: "hour", label: `For 1 hour (${silenceUntil(ENDS.hour(now), now)})` },
   { value: "tomorrow", label: `Until tomorrow at ${clockTime(new Date(tomorrow(now)))}` },
   { value: "on", label: "Until turned on again" },
