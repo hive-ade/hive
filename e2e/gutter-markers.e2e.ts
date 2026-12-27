@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { mod } from "./host";
 import { pickTheme } from "./theme";
 
@@ -58,14 +58,15 @@ test("the editor marks added, modified and deleted lines in its gutter, in dark 
   const numbers = await view.locator(".cm-lineNumbers").boundingBox();
   expect((await gutter.boundingBox())?.x).toBeLessThan(numbers?.x ?? 0);
 
+  // The bar each draws in its element, which is as wide as the gutter (37.19).
+  const bar = (marker: Locator, property: "backgroundColor" | "backgroundImage") =>
+    marker.evaluate((e, property) => getComputedStyle(e, "::before")[property], property);
   const check = async () => {
-    await expect(added).toHaveCSS("background-color", await color(page, "--diff-added"));
-    await expect(modified.first()).toHaveCSS(
-      "background-color",
-      await color(page, "--diff-modified"),
-    );
-    await expect(deleted).toHaveCSS("background-image", /linear-gradient/);
-    const wedge = await deleted.evaluate((e) => getComputedStyle(e).backgroundImage);
+    const [plus, tilde] = [await color(page, "--diff-added"), await color(page, "--diff-modified")];
+    await expect.poll(() => bar(added, "backgroundColor")).toBe(plus);
+    await expect.poll(() => bar(modified.first(), "backgroundColor")).toBe(tilde);
+    await expect.poll(() => bar(deleted, "backgroundImage")).toMatch(/linear-gradient/);
+    const wedge = await bar(deleted, "backgroundImage");
     expect(wedge).toContain(await color(page, "--diff-removed"));
   };
   expect(await cssVar(page, "--bg")).toBe("#282c33");
