@@ -79,6 +79,8 @@ export function NewWorktreeDialog() {
 
   // The base's row: a branch both local and remote is its first.
   const at = rows.findIndex((r) => "branch" in r && r.branch === base);
+  // Named to a screen reader only while it is drawn: the list may be scrolled away from it.
+  const drawn = virtual.getVirtualItems().some((item) => item.index === at);
 
   // The service created the worktree: run the project's setup script in a terminal of its
   // own (6.8), open its terminal, select it, and close unless the service had something to
@@ -224,7 +226,7 @@ export function NewWorktreeDialog() {
                 aria-expanded="true"
                 aria-autocomplete="list"
                 aria-controls={listId}
-                aria-activedescendant={at < 0 ? undefined : rowId(listId, at)}
+                aria-activedescendant={drawn ? rowId(listId, at) : undefined}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {

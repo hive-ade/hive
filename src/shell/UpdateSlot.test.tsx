@@ -112,13 +112,12 @@ test("a click on the waiting slot updates now, or not yet", () => {
   expect(dialog.textContent).toContain(
     "Hive restarts to update to v0.2.0 once 2 agents finish their turn. Updating now ends every terminal and the agents in them.",
   );
-  // "Close" only closes: the update still waits (there is no × for the pointer since 36.1).
+  // Opens on "Close", which only closes: Enter neither restarts Hive nor calls the update off.
+  expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Close" }));
   fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(useHive.getState().update?.phase).toBe("waiting");
   fireEvent.click(slotButton() as HTMLButtonElement);
-  // Opens on "Don't update yet": Enter restarts nothing.
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Don't update yet" }));
   fireEvent.click(screen.getByRole("button", { name: "Don't update yet" }));
   expect(cancel).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("dialog")).toBeNull();
