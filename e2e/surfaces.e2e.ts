@@ -88,7 +88,7 @@ test("the themes' list dims nothing: a preview is the window itself (30.5)", asy
 });
 
 for (const theme of ["hive-dark", "hive-light"]) {
-  test(`what is behind Settings is dimmed little: a change shows as it is made, in ${theme} (#47)`, async ({
+  test(`what is behind Settings is dimmed little, and the terminal is in view beside it and under it, in ${theme} (#47)`, async ({
     page,
   }) => {
     await page.goto("/");
