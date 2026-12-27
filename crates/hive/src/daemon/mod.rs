@@ -2698,6 +2698,9 @@ async fn watch_health(state: Arc<State>, interval: std::time::Duration) {
         // The worktrees as last listed: git's registry and each worktree's `HEAD` tell when
         // they change (`watch_registry`), so the tick does not list them again (19.5).
         state.refresh_health().await;
+        // Stays stoppable when every tick is already late, git taking longer than `interval`
+        // (as 31.7): else the service would not end until git was quick again.
+        tokio::task::yield_now().await;
     }
 }
 
@@ -3829,6 +3832,27 @@ mod tests {
         state.ask_user_path();
         assert!(state.asking_path.load(Ordering::SeqCst));
         assert_eq!(*state.user_path.borrow(), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_health_check_can_be_stopped_when_every_tick_is_late() {
+        // Git slower than the interval (30 s in the service): the next tick is always due.
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::paths::canonical(dir.path()).unwrap().join("r");
+        std::fs::create_dir(&root).unwrap();
+        crate::health::tests::run(&root, &["init", "-q"]);
+        crate::health::tests::commit(&root, "a");
+        let state = test_state(dir.path());
+        state.projects.add(&root.display().to_string()).unwrap();
+        // Aborted, a task only ends where it waits: tokio's budget, which would make a loop that
+        // never waits by itself do so now and then, is left out.
+        let ticking = watch_health(state, std::time::Duration::from_millis(1));
+        let ticking = tokio::spawn(tokio::task::unconstrained(ticking));
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        ticking.abort();
+        // The tick going on, far below a second; a loop that never waits took 5 s to over 10.
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), ticking).await;
+        assert!(ended.expect("still running").unwrap_err().is_cancelled());
     }
 
     #[tokio::test(flavor = "multi_thread")]

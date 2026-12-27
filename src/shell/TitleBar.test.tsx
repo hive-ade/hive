@@ -124,6 +124,9 @@ test("the open inbox renders on a tick only when an item's time text changes (19
       apply({ type: "welcome", version: "0.1.0", distro: null });
       addToInbox({ agent: null, state: null, at: Date.now() - 300_000, text: "Usage" });
     });
+    // What the app asked for once connected is answered before the count: when a test file run
+    // before this one (bun's order is the disk's) connected the mock, it sends the logins.
+    act(() => jest.advanceTimersByTime(1));
     fireEvent.click(document.querySelector(".pending-bell") as HTMLButtonElement);
     const meta = () => screen.getAllByRole("menuitem").map((m) => m.textContent);
     commits = 0;
