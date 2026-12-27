@@ -115,14 +115,41 @@ test("one answered leaves the group, one alone is a plain row, the focus still i
     "derror10s",
     "bwaiting for you30s",
   ]);
-  // Its row held the focus: the list takes it, and the arrows go on from there.
-  expect(focused()).toBe(menu());
+  // Its row held the focus: the one now in its place takes it, and the arrows go on from there.
+  expect(focused().textContent).toBe("cerror20s");
   press("ArrowDown");
-  expect(focused()).toBe(items()[0] as HTMLElement);
+  expect(focused().textContent).toBe("derror10s");
+  // D is drawn anew, as a plain row: the focus stays with it.
   says("c", "working", 0);
   expect(screen.queryByRole("group")).toBeNull();
   expect(texts()).toEqual(["derror10s", "bwaiting for you30s"]);
+  expect(focused().textContent).toBe("derror10s");
+});
+
+test("the focus stays in its place when a row becomes a group, and a group a row", () => {
+  open();
+  says("c", "working", 0);
+  says("b", "working", 0);
+  fireEvent.click(bell());
+  expect(focused().textContent).toBe("aerror40s");
+  says("c", "error", 0, { stop: LIMIT });
+  expect(focused().textContent).toBe("2 agents stopped: Work's limit40s");
+  says("a", "working", 0);
+  expect(focused().textContent).toBe("cerror0s");
+  // The last place's gone: the one before it.
+  says("d", "waiting_you", 0);
+  press("ArrowDown");
+  says("d", "working", 0);
+  expect(focused().textContent).toBe("cerror0s");
+  // None left: the list itself, where the arrows go to its ends.
+  says("c", "working", 0);
   expect(focused()).toBe(menu());
+  for (const id of ["a", "b", "c"]) says(id, "waiting_you", 0);
+  press("ArrowUp");
+  expect(focused()).toBe(items().at(-1) as HTMLElement);
+  act(() => menu().focus());
+  press("ArrowDown");
+  expect(focused()).toBe(items()[0] as HTMLElement);
 });
 
 test("one that Claude Code's idle notice made wait is still in its group", () => {
@@ -146,10 +173,40 @@ test("the open list keeps its rows' places; opened again, they are in the order 
   fireEvent.click(bell());
   fireEvent.click(bell());
   expect(texts()).toHaveLength(3);
-  expect(texts()).toEqual(
-    pendingAgents(useHive.getState()).map((a) => expect.stringMatching(a.id)),
-  );
+  const names = pendingAgents(useHive.getState()).map((a) => a.id);
+  expect(texts().map((text) => text?.[0])).toEqual(names);
   expect(texts()[0]).toBe("awaiting for you5s");
+});
+
+test("one that leaves its group, or begins one, while it is pending stays where it was", () => {
+  open();
+  says("d", "error", 10, { stop: LIMIT });
+  fireEvent.click(bell());
+  const names = () => texts().map((text) => text?.replace(/\d+s$/, ""));
+  expect(names()).toEqual(["3 agents stopped: Work's limit", "bwaiting for you"]);
+  // The subagents of c, then of a, ask for a permission: neither shows that it stopped.
+  says("c", "waiting_permission", 0);
+  const asks = (id: string) => `${id}waiting for permission`;
+  expect(names()).toEqual(["2 agents stopped: Work's limit", asks("c"), "bwaiting for you"]);
+  says("a", "waiting_permission", 0);
+  expect(names()).toEqual(["derror", asks("a"), asks("c"), "bwaiting for you"]);
+  // Answered, they show it again: back in their group.
+  for (const id of ["a", "c"]) says(id, "error", 0, { stop: LIMIT });
+  expect(names()).toEqual(["3 agents stopped: Work's limit", "bwaiting for you"]);
+  // All at once, each in its order.
+  act(() => {
+    const s = useHive.getState();
+    const status = agentStatus("waiting_permission", null, Date.now() - 500);
+    const asking = { ...status, subagents: [] };
+    useHive.setState({ agentStates: { ...s.agentStates, a: asking, c: asking, d: asking } });
+  });
+  expect(names()).toEqual([asks("a"), asks("c"), asks("d"), "bwaiting for you"]);
+  // One waiting that stops with nobody else is a row, and a group once another does.
+  const other = { ...LIMIT, group: 8 };
+  says("a", "error", 0, { stop: other });
+  expect(names()[0]).toBe("aerror");
+  says("b", "error", 0, { stop: other });
+  expect(names()).toEqual(["2 agents stopped: Work's limit", asks("c"), asks("d")]);
 });
 
 test("the alerts of a group are one row of the log, and one tone and notification", () => {

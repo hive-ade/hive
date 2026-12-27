@@ -46,14 +46,20 @@ import { ICON } from "./icons";
 
 const closeMenu = () => openMenu(null);
 
-/** Up/down move between the menu's enabled items, wrapping around; Esc and Tab close it. */
 /** A menu's enabled items: actions, and settings it switches (the bell's, 29.16). */
 const ITEMS = "[role=menuitem]:not(:disabled), [role=menuitemcheckbox]:not(:disabled)";
 
+const itemsOf = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLElement>(ITEMS)];
+
+/**
+ * Up/down move between the menu's enabled items, wrapping around; from the menu itself, to its last
+ * and first. Esc and Tab close it.
+ */
 function moveInMenu(event: KeyboardEvent<HTMLElement>, onClose: () => void): void {
-  const items = [...event.currentTarget.querySelectorAll<HTMLElement>(ITEMS)];
-  const at = items.indexOf(document.activeElement as HTMLElement);
+  const items = itemsOf(event.currentTarget);
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  const on = items.indexOf(document.activeElement as HTMLElement);
+  const at = on < 0 && step === -1 ? 0 : on;
   if (event.key === "Escape" || event.key === "Tab") onClose();
   else if (step) items[(at + step + items.length) % items.length]?.focus();
   else return;
@@ -112,9 +118,23 @@ export function ContextMenu(props: {
     // A disabled item cannot take the focus (the terminal menu's Copy with no selection).
     (el.querySelector<HTMLElement>(ITEMS) ?? el).focus();
   }, [at]);
-  // The item the focus was on is gone (a row of the bell's, 36.11): the arrows and Esc still work.
+  // The item the focus was on is gone (a row of the bell's, 36.11): the focus goes to the same
+  // one drawn elsewhere (`data-item`), else to the item now in its place, else to the menu.
+  const last = useRef<{ place: number; item: string | undefined }>({ place: 0, item: undefined });
+  const remember = () => {
+    const place = itemsOf(ref.current as HTMLDivElement).indexOf(
+      document.activeElement as HTMLElement,
+    );
+    if (place < 0) return;
+    last.current = { place, item: (document.activeElement as HTMLElement).dataset.item };
+  };
   useLayoutEffect(() => {
-    if (document.activeElement === document.body) ref.current?.focus();
+    if (document.activeElement !== document.body) return remember();
+    const el = ref.current as HTMLDivElement;
+    const items = itemsOf(el);
+    const { place, item } = last.current;
+    const same = item && items.find((i) => i.dataset.item === item);
+    (same || items[Math.min(place, items.length - 1)] || el).focus();
   });
   return (
     <div
@@ -124,6 +144,7 @@ export function ContextMenu(props: {
       aria-label={props.label}
       aria-describedby={props.describedBy}
       tabIndex={-1}
+      onFocus={remember}
       onKeyDown={(e) => moveInMenu(e, onClose)}
     >
       {props.children}

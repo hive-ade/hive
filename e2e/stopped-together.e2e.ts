@@ -44,9 +44,11 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await expect(list.locator(".inbox-pending")).toHaveCount(1);
     await expectNoAxeViolations(page, [".context-menu"]);
     await page.screenshot({ path: `target/e2e/stopped-${theme}.png` });
-    while (!(await row.evaluate((el) => el === document.activeElement))) {
+    // The list opens on its first row, the longest pending; the group is one of its two.
+    for (let i = 0; i < 2 && !(await row.evaluate((el) => el.matches(":focus"))); i++) {
       await page.keyboard.press("ArrowDown");
     }
+    await expect(row).toBeFocused();
     await page.keyboard.press("ArrowRight");
     const group = list.getByRole("group", { name });
     const own = group.getByRole("menuitem");

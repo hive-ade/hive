@@ -223,12 +223,14 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
   const [opened] = useState(() => useHive.getState().callSeq);
   // Not items, so read with the menu: what is pending and the key, or that there is nothing.
   const id = useId();
-  const pendingRow = (a: Agent) => {
+  // `item`: its row's own name in the list, which may have the agent twice (36.13).
+  const pendingRow = (a: Agent, item = a.id) => {
     const status = states[a.id];
     const call = calls[a.id] ?? 0;
     return (
       <PendingRow
         key={a.id}
+        item={item}
         title={titles[a.id] ?? "Claude"}
         space={spaces[pending.indexOf(a)]}
         status={status}
@@ -303,7 +305,9 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
         </span>
       }
     >
-      {lines.waiting.flatMap((id) => rows.filter((a) => a.id === id).map(pendingRow))}
+      {lines.waiting.flatMap((id) =>
+        rows.filter((a) => a.id === id).map((a) => pendingRow(a, `away ${id}`)),
+      )}
       {stopRows(lines.failed, stopOf).map((row) =>
         "key" in row ? stoppedRow(row) : agentItem(row.item),
       )}
@@ -352,7 +356,7 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
             icon={<StateCell state={failed ? "error" : "waiting_you"} />}
             time={<Since at={since} />}
           >
-            {row.items.map(pendingRow)}
+            {row.items.map((a) => pendingRow(a))}
           </StopGroup>
         );
       })}
@@ -459,6 +463,7 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
  * it goes to the agent (`onGo`); → or a right click opens its menu at a place (`onActions`, 36.9).
  */
 function PendingRow(props: {
+  item: string;
   title: string;
   space: string | undefined;
   status: AgentStatus | undefined;
@@ -472,6 +477,7 @@ function PendingRow(props: {
       type="button"
       role="menuitem"
       className="inbox-pending"
+      data-item={props.item}
       aria-haspopup="menu"
       aria-keyshortcuts="ArrowRight"
       onClick={props.onGo}
