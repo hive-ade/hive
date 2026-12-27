@@ -400,6 +400,26 @@ fn the_built_config_has_the_csp_and_builds_its_own_window() {
     assert!(opener.is_empty(), "{opener:?}");
 }
 
+/// The licences of the bundled fonts (their OFL, and CC BY 4.0's credit for the emoji, 36.8)
+/// reach the user inside the app: each file beside the fonts is a resource, and nothing else is.
+/// The release configs' own resources are merged with these.
+#[test]
+fn the_bundle_carries_the_licence_of_every_font() {
+    let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    let listed: std::collections::BTreeMap<String, String> =
+        serde_json::from_value(config["bundle"]["resources"].clone()).unwrap();
+    let fonts = "../src/assets/fonts";
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(fonts);
+    let licences: std::collections::BTreeMap<String, String> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("LICENSE-") || name.starts_with("README-"))
+        .map(|name| (format!("{fonts}/{name}"), format!("licenses/{name}")))
+        .collect();
+    assert!(licences.contains_key("../src/assets/fonts/LICENSE-Twemoji.txt"));
+    assert_eq!(listed, licences);
+}
+
 #[test]
 fn bridge_runs_a_constant_script_without_a_shell_config() {
     let (program, args, bundled) = bridge_command(false, &|_| None, None);
