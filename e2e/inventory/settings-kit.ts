@@ -54,13 +54,10 @@ export async function openSettings(page: Page, key: string, section?: string): P
   return dialog;
 }
 
-/**
- * Shows `section` from the navigation. The click is the element's own: at the smallest windows
- * the last rows sit under the dialog's footer, where the pointer cannot reach them.
- */
+/** Shows `section` from the navigation. */
 export async function go(dialog: Locator, section: string) {
   const row = dialog.locator(".settings-nav").getByRole("button", { name: section, exact: true });
-  await row.dispatchEvent("click");
+  await row.click();
   await expect(row).toHaveAttribute("aria-current", "page");
 }
 
