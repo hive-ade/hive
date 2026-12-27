@@ -37,7 +37,7 @@ The tokens live as CSS custom properties in `src/styles.css`, with Hive Dark's v
 | `--danger-hover` | `#DB8A8E` | Danger button hover, both themes |
 | `--warning-surface` / `--warning-border` | `rgba(222,193,132,0.10)` / `0.28` | The editor's conflict banner |
 | `--match` | `rgba(222,193,132,0.3)` | Search result highlights in lists |
-| `--backdrop` | the theme's `panel` | Behind a modal dialog: the frame's colour (36.1), drawn at 78 %, at 45 % beside a message, not at all behind the themes' list |
+| `--backdrop` | the theme's `panel` | Behind a modal dialog: the frame's colour (36.1), drawn at 78 %, at 45 % beside a message, at 30 % behind Settings (37.18), not at all behind the themes' list |
 | `--shadow` / `--shadow-picker` / `--shadow-toast` | `rgba(0,0,0,0.45)` / `0.4` / `0.3` | Shadow colours (dialogs and popovers / the picker / the terminal's search bar); their geometry is the `--elevation-*` tokens' (below) |
 
 Since 30.5a no colour outside these tokens is written in `src/styles.css`; a web page's white under the Preview is the token `--page-bg` (33.1). Other values seen: canvas behind the prototype `#1B1E23` (not used in the app), dialog shadow `0 16px 40px`, picker shadow `0 12px 32px`, pending chip `rgba(222,193,132,0.10)` background (`0.18` hover) and `0.28` border, sidebar resize hover `rgba(71,103,158,0.6)`.
@@ -105,7 +105,7 @@ The UI's face is **Atkinson Hyperlegible Next** (33.20, the human's Q6 of `docs/
 | `--radius-sm` | 3px | Kbd chips, checkbox, branch list rows |
 | `--radius` | 4px | Buttons, text fields |
 | `--radius-md` | 6px | Cards, Claude Code boxes; dialogs, the palette, menus and toasts (36.1) |
-| `--radius-lg` | 10px | The panes (34.5), Settings' among them |
+| `--radius-lg` | 10px | The panes (34.5) |
 | `--bar-h` | 34px | Title bar, sidebar header, tab bar, right panel header |
 | `--status-h` | 24px | Status bar |
 | `--row-project-h`, `--row-worktree-h`, `--row-subagent-h`, `--row-file-h`, `--row-picker-h`, `--row-branch-h` | 26, 24, 18, 22, 30, 24px | The row heights below |
@@ -122,7 +122,7 @@ The UI's face is **Atkinson Hyperlegible Next** (33.20, the human's Q6 of `docs/
 | `--sidebar-w` | 264px | Sidebar width (resizable 200–440 in the prototype) |
 | `--right-w` | 380px | Right panel width (resizable 280–640), a 36px rail of view icons included (25.3). With the view closed only the rail shows, 36px wide, no icon selected (26.12). Tab order: the rail, then the X, then the view; closed, the rail alone |
 
-Row heights: project 26px, worktree 24px, subagent line 18px, file row 22px, picker row 30px, branch row 24px. Indents: project 6px, worktree 20px, agent 40px, subagent 56px. Buttons: primary/secondary 28px high (empty-state primary 30px), ghost 24px, icon 26×24, window buttons 46px wide. Text fields 28px. Dialogs, the palette and the pickers 600px wide, 88px from the top (36.1). Settings is a view: its sections on the frame, 168–264px with the window, and its text at most 720px wide in the pane.
+Row heights: project 26px, worktree 24px, subagent line 18px, file row 22px, picker row 30px, branch row 24px. Indents: project 6px, worktree 20px, agent 40px, subagent 56px. Buttons: primary/secondary 28px high (empty-state primary 30px), ghost 24px, icon 26×24, window buttons 46px wide. Text fields 28px. Dialogs, the palette and the pickers 600px wide, 88px from the top (36.1). Settings is a dialog in the same place (#47, 37.18), 760 × 608px in every section and `--elevation-dialog` around it, less where the window is smaller: its sections on the frame's colour at its left, 168–190px wide and as tall as it, all in view at 640 × 500.
 
 Icons (7.7): Phosphor only (`@phosphor-icons/react`), regular weight at 14px (`ICON` in `src/shell/icons.tsx`), `currentColor`, `aria-hidden` when decorative, and an accessible name (`title` or `aria-label`) on icon-only buttons. Exceptions: chevrons and stepper carets 10px bold, inline plus/check beside text 12px, the title bar's update and bell 16px bold, the window buttons light, empty-state icons 28px light (the prototype's). The scale is 10, 12, 14, 16 and 28 (33.1, `src/tokens.test.ts`). Agent states are Hive's own drawings, the state cells (above, 33.20). Files and folders in the file tree use `@react-symbols/icons`; the logo is not drawn inside the window (33.20). No leading icons on context-menu items, Settings' sections or the palette's headings (36.1; an agent's state cell, and a kind's mark where a list mixes kinds, stay).
 
