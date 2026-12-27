@@ -81,11 +81,11 @@ impl State {
         // By person, then the oldest: the first of each.
         came.sort();
         came.dedup_by(|next, first| next.0 == first.0);
-        for (who, _, id) in came {
-            if let Some(agent) = agents.get_mut(&id) {
-                agent.remind(&who, &self.viewing(agent.channel));
-                self.keep_marks(&id, agent);
-                self.agent_to(agent, &agent.reminder(&id), &|s| s.person() == who, true);
+        for (id, agent) in agents.iter_mut() {
+            for (who, _, _) in came.iter().filter(|(_, _, of)| of == id) {
+                agent.remind(who, &self.viewing(agent.channel));
+                self.keep_marks(id, agent);
+                self.agent_to(agent, &agent.reminder(id), &|s| s.person() == *who, true);
             }
         }
     }

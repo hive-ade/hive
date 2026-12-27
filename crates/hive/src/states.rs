@@ -1215,12 +1215,16 @@ mod tests {
         assert!(pending(&agent));
     }
 
+    /// The field `name` of an `agent_state`, as it is sent; `None` when null or left out.
+    fn field<T: serde::de::DeserializeOwned>(message: &Control, name: &str) -> Option<T> {
+        let sent = serde_json::to_value(message).unwrap();
+        assert_eq!(sent["type"], "agent_state");
+        serde_json::from_value(sent[name].clone()).unwrap()
+    }
+
     /// What the agent's message says is asked.
     fn asked(agent: &Agent) -> Option<String> {
-        match agent.message("s") {
-            Control::AgentState { asks, .. } => asks,
-            other => panic!("{other:?}"),
-        }
+        field(&agent.message("s"), "asks")
     }
 
     /// A permission for `command`, of the agent or of its subagent.
@@ -1238,10 +1242,8 @@ mod tests {
 
     /// The question and the alert of a message sent.
     fn sent_asks(sent: Option<Control>) -> (Option<String>, Option<Alert>) {
-        match sent {
-            Some(Control::AgentState { asks, alert, .. }) => (asks, alert),
-            other => panic!("{other:?}"),
-        }
+        let sent = sent.unwrap();
+        (field(&sent, "asks"), field(&sent, "alert"))
     }
 
     #[test]
@@ -1357,16 +1359,12 @@ mod tests {
         let at = |secs| start + Duration::from_secs(secs);
         let mut agent = Agent::new(1, start, 0);
         // The question shown and since when, with since when the state shown lasts.
-        let waits = |agent: &Agent| match agent.message("s") {
-            Control::AgentState {
-                asks,
-                asks_since_ms,
-                since_ms,
-                ..
-            } => (asks.unwrap_or_default(), asks_since_ms, since_ms),
-            other => panic!("{other:?}"),
+        let waits = |agent: &Agent| {
+            let sent = agent.message("s");
+            let since: [Option<u64>; 2] = [field(&sent, "asks_since_ms"), field(&sent, "since_ms")];
+            (asked(agent).unwrap_or_default(), since)
         };
-        let says = |text: &str, asked, state| (text.to_owned(), asked, state);
+        let says = |text: &str, asked: Option<u64>, state| (text.to_owned(), [asked, Some(state)]);
         assert_eq!(waits(&agent), says("", None, 0));
         agent.feed("s", &permission(Some("a"), "make a"), at(1));
         assert_eq!(waits(&agent), says("make a", Some(1_000), 1_000));
@@ -3159,10 +3157,8 @@ mod tests {
         agent.mark(ME, Some(Mark::Remind { at_ms: 10 }));
         agent.feed("s", &hook("SubagentStop", Some("a"), json!({})), now);
         assert_eq!(agent.marks().len(), 1);
-        let Some(Control::AgentState { alert, .. }) = agent.feed("s", &stop, now) else {
-            panic!("no message")
-        };
-        assert_eq!(alert, Some(Alert::Finished));
+        let sent = agent.feed("s", &stop, now).unwrap();
+        assert_eq!(field(&sent, "alert"), Some(Alert::Finished));
         assert!(agent.marks().is_empty());
     }
 
@@ -3247,10 +3243,7 @@ mod tests {
     #[test]
     fn a_reminder_alerts_as_entering_the_state_does_and_an_idle_one_as_waiting() {
         let now = Instant::now();
-        let alert = |agent: &Agent| match agent.reminder("s") {
-            Control::AgentState { alert, .. } => alert,
-            other => panic!("{other:?}"),
-        };
+        let alert = |agent: &Agent| field(&agent.reminder("s"), "alert");
         assert_eq!(alert(&waiting(now)), Some(Alert::Waiting));
         assert_eq!(alert(&Agent::new(1, now, 0)), Some(Alert::Waiting));
         let mut failed = Agent::new(1, now, 0);
