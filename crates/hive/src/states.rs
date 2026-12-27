@@ -48,10 +48,11 @@ struct Asked {
     since_ms: u64,
 }
 
-/// Why the agent's turn failed, when that stops others too (36.11).
+/// The agent's turn failed.
 #[derive(Debug)]
 struct Stopped {
-    reason: StopReason,
+    /// Why, when that stops others too (36.11).
+    reason: Option<StopReason>,
     /// The group it is in for each person it alerted, connected or not. A group is over once no
     /// agent holds it, so nothing else may keep one.
     groups: HashMap<Who, Arc<Group>>,
@@ -129,8 +130,8 @@ pub struct Agent {
     /// What the dialog of the agent itself (key `None`) and of each subagent on one asks
     /// (36.10): forgotten when that one leaves its state.
     asks: HashMap<Option<String>, Asked>,
-    /// What stopped it (36.11), until it works or asks for something: Claude Code's idle notice
-    /// makes a failed agent wait for you, still stopped.
+    /// Its turn failed (36.11, 36.13), until it works, asks for something or ends one: Claude
+    /// Code's idle notice makes a failed agent wait for you, still stopped.
     stopped: Option<Stopped>,
     /// Its state and activity when a compaction began (`PreCompact`), back at `PostCompact`.
     compacting: Option<(AgentState, Option<String>)>,
@@ -425,8 +426,8 @@ impl Agent {
                     if let (EventKind::TurnFailed { error }, true) =
                         (&event.kind, agent.state != AgentState::Error)
                     {
-                        agent.stopped = stop_reason(error.as_deref()).map(|reason| Stopped {
-                            reason,
+                        agent.stopped = Some(Stopped {
+                            reason: stop_reason(error.as_deref()),
                             groups: HashMap::new(),
                         });
                     }
@@ -569,7 +570,7 @@ impl Agent {
         });
     }
 
-    /// What stopped it (36.11), while that is what it shows.
+    /// The failure it stopped on, while that is what it shows.
     fn stop(&self) -> Option<&Stopped> {
         let shown = self.state == self.displayed();
         self.stopped.as_ref().filter(|_| shown)
@@ -577,10 +578,9 @@ impl Agent {
 
     /// What stopped it, and others with it (36.11), while that is what it shows.
     pub fn cause(&self) -> Option<Cause> {
-        self.stop().map(|stop| Cause {
-            account: self.claude_dir.clone(),
-            reason: stop.reason,
-        })
+        let reason = self.stop()?.reason?;
+        let account = self.claude_dir.clone();
+        Some(Cause { account, reason })
     }
 
     /// It is in these groups, one for each person its stop alerts.
@@ -839,6 +839,7 @@ impl Agent {
             remind_at: None,
             quiet: false,
             stop: None,
+            failed: self.stop().is_some(),
         }
     }
 
@@ -1346,6 +1347,20 @@ mod tests {
         let limited = Some(StopReason::RateLimit);
         // Told to wait for you by a notice, it is still stopped.
         assert_eq!(reason(&[limit(), notification("idle_prompt")]), limited);
+        // It says it failed (36.13), whatever the cause, as long as nothing else happened.
+        let own = || failed(json!("invalid_request"));
+        let says = |events: &[AgentEvent]| {
+            let message = after(events).message("s");
+            matches!(message, Control::AgentState { failed: true, .. })
+        };
+        assert!(says(&[own()]) && says(&[limit()]));
+        assert!(says(&[own(), notification("idle_prompt")]));
+        assert!(!says(&[]) && !says(&[notification("idle_prompt")]));
+        let idle = notification("idle_prompt");
+        for name in ["UserPromptSubmit", "PermissionRequest", "Stop"] {
+            let then = hook(name, None, json!({}));
+            assert!(!says(&[own(), idle.clone(), then]), "{name}");
+        }
         // Another failure of one that failed already changes nothing.
         let server = || failed(json!("server_error"));
         assert_eq!(reason(&[limit(), server()]), limited);
@@ -1776,6 +1791,7 @@ mod tests {
                 remind_at: None,
                 quiet: false,
                 stop: None,
+                failed: false,
             })
         );
     }
@@ -2068,6 +2084,7 @@ mod tests {
                 remind_at: None,
                 quiet: false,
                 stop: None,
+                failed: false,
             })
         );
         agent.feed("s", &hook("SubagentStart", Some("b"), json!({})), now);
@@ -2335,6 +2352,7 @@ mod tests {
                 remind_at: None,
                 quiet: false,
                 stop: None,
+                failed: false,
             }
         );
         assert_eq!(listed, expected);

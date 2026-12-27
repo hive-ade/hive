@@ -162,7 +162,8 @@
       "reason": "rate_limit",
       "group": 4,
       "account": "Work"
-    }
+    },
+    "failed": true
   },
   {
     "type": "background_finished",
