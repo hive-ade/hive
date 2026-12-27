@@ -832,3 +832,12 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 36.1 | The palette, the worktree and commit pickers and New worktree's branches are one listbox each, named from their field; every picker opens in a dialog's place and width, with one foot (navigate, its action, close). | pending |
 | 36.1 | A number outside a setting's bounds, or a fraction, is marked in its field and not saved, as before; nothing is written under it, since the bounds are in its help. | pending |
 | 36.1 | The styled tooltip (Q9 item 10, on probation) is not built: tooltips stay the system's (`title`). | pending |
+| 37.11 | The conflict radar's bounds, as constants in `hive::conflicts`: a run 2 s after a change, 20 s a repository, then a rest of nine times what it took (5 s at least); 60 worktrees, 500 pairs a run, 100 files a pair, a store of 256 MiB (past it: deleted, and that repository left alone 10 min). What a bound left out is said as "not compared", never as clean. | pending |
+| 37.11 | The radar compares the current space's worktrees only, paused while the window is hidden, as the health check; its store goes when the project leaves the space, so coming back reads it all again. | pending |
+| 37.11 | Results are kept by the two commits, not only their trees as the task said: the same trees merge differently from another base. | pending |
+| 37.11 | A file only one of two worktrees changed, which conflicts because the other has the main branch's change of it, is told of the main branch only. The main worktree's uncommitted work counts as the main branch. | pending |
+| 37.11 | The mark is an icon button in the row's own grey (two crossing circles), its words in the tooltip and name; none on the main worktree's row, nor on one that was only not compared. It opens a list in the pickers' dialog, not a view of the right panel: it is read once and closed. | pending |
+| 37.11 | "Show conflicts" is in the palette without a shortcut (#35), for the worktree shown, only when there is something to say. | pending |
+| 37.11 | A file of the list opens in the editor in the marked worktree, not as a diff between the two sides. | pending |
+| 37.11 | The repository's own merge drivers and filters never run in the radar: a file of theirs is merged as text, so it may be told when the driver would have solved it. | pending |
+| 37.11 | A guest of a shared Hive is told no conflicts: they name worktrees of the owner's that may not be shared. | pending |
