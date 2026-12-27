@@ -167,17 +167,18 @@ test("diff: the notice of a discard leaves the last change's buttons in reach", 
     const { transport } = await import(/* @vite-ignore */ service);
     useHive.setState({ panelWidth: 280, sidebarWidth: 180 });
     const { worktree, path, content, version } = useHive.getState().file;
-    // Changes all the way down, a line apart.
-    const more = Array.from({ length: 30 }, (_, i) => `new ${i}\n// session helper ${i}\n`);
-    await transport.saveFile(worktree, path, `${content}${more.join("")}the end`, version);
+    // Taller than the window, its very last line changed too.
+    const lines = `${content.trimEnd()} // the end`.split("\n");
+    lines.splice(20, 0, ...Array.from({ length: 40 }, (_, i) => `// new ${i}`));
+    await transport.saveFile(worktree, path, lines.join("\n"), version);
     await transport.listChanges(worktree, "head");
   });
   await page.setViewportSize({ width: 640, height: 500 });
   await view.getByRole("button", { name: `Discard ${IMPORT}` }).click();
   const toast = page.getByRole("status", { name: "Messages" }).locator(".toast");
   await expect(toast).toContainText("Discarded a change");
-  // The very last line's, scrolled to the end.
-  const last = view.getByRole("button", { name: "Discard the change at line 101 (1 line added)" });
+  // Scrolled to the end.
+  const last = view.getByRole("button", { name: /^Discard the change/ }).last();
   const end = () =>
     view.locator(".cm-scroller").evaluate((el) => {
       el.scrollTop = el.scrollHeight;
@@ -189,5 +190,7 @@ test("diff: the notice of a discard leaves the last change's buttons in reach", 
       return button && notice && Math.round(notice.y - button.y - button.height);
     })
     .toBeGreaterThanOrEqual(0);
+  await last.click();
+  await expect(toast).toContainText("and 1 more");
   await page.screenshot({ path: "target/e2e/hunks-notice-narrow.png" });
 });
