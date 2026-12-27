@@ -5613,6 +5613,9 @@ input[type="checkbox"]:focus-visible {
 
 /* A group's name: the palette's kinds, the commit picker's sections (27.2). */
 .picker-heading {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: var(--space-3) var(--space-4) var(--space-1);
   font-size: var(--fs-small);
   color: var(--text-2);
@@ -5666,6 +5669,18 @@ input[type="checkbox"]:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: inherit;
+}
+
+/* A long file name gives way before its folder, which is cut last (37.11). */
+.conflict-row .picker-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.conflict-row .picker-path {
+  flex: 1 0 0;
 }
 
 .dialog footer.picker-hints {
@@ -7599,6 +7614,20 @@ button.link {
 
 button.link:hover {
   text-decoration: underline;
+}
+
+/* What a worktree would conflict with (37.11): a quiet mark, no state's colour. */
+.conflict-mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 100%;
+  padding: 0 var(--space-1);
+  color: var(--text-3);
+}
+
+.conflict-mark:hover {
+  color: var(--text);
 }
 
 .pull-badge {

@@ -28,6 +28,7 @@ import {
   MOCK_CHANGES,
   MOCK_CLAUDE_DIR,
   MOCK_COMMITS,
+  MOCK_CONFLICTS,
   MOCK_DIAGNOSTICS,
   MOCK_FILES,
   MOCK_FOLDER,
@@ -640,6 +641,21 @@ test("a scenario fails the connection instead", async () => {
     await tick();
     expect(messages.map((m): string => m.type)).toEqual([...types]);
   }
+});
+
+test("conflicts: shop's worktrees would conflict, each side telling of the other", async () => {
+  const messages: ServiceMessage[] = [];
+  await createMockTransport("conflicts").connect((m) => messages.push(m));
+  await tick();
+  expect(messages.filter((m) => m.type === "conflicts")).toEqual([MOCK_CONFLICTS]);
+  const shop = MOCK_REPOS[0];
+  expect(MOCK_CONFLICTS.project).toBe(shop?.id as string);
+  const paths = shop?.worktrees.map((w) => w.path);
+  expect(MOCK_CONFLICTS.worktrees.map((w) => w.path)).toEqual(paths?.slice(1) as string[]);
+  expect(MOCK_CONFLICTS.worktrees[0]?.with.map((w) => w.worktree)).toEqual([
+    paths?.[0],
+    paths?.[2],
+  ] as string[]);
 });
 
 test("states: shop also lists the worktree a subagent owns", async () => {

@@ -98,6 +98,7 @@ import type {
   UninstallList,
   ViewContent,
   Worktree,
+  WorktreeConflicts,
   WorktreeFiles,
   WorktreeScripts,
 } from "./protocol";
@@ -488,6 +489,7 @@ export type Modal =
   | "new-pull"
   | "push"
   | "run-workflow"
+  | "conflicts"
   | null;
 /** What the note dialog edits (36.12). */
 export type NoteDialog = { target: NoteTarget; host: string | null; name: string };
@@ -933,6 +935,11 @@ export type HiveState = {
   changes: Record<string, Changes>;
   /** By worktree path: the last `commits` the service sent for it (27.2). */
   commits: Record<string, Commits>;
+  /**
+   * By worktree path: what it would conflict with if merged (37.11), and its project, whose next
+   * `conflicts` replaces it. One the service has nothing to say of is not here.
+   */
+  conflicts: Record<string, WorktreeConflicts & { project: string }>;
   /** By worktree path: the last `scripts` the service sent for it (23.4). */
   scripts: Record<string, WorktreeScripts>;
   /** By terminal id: the script it was opened to run (UI state, `src/scripts.ts`). */
@@ -1173,6 +1180,7 @@ export const initialState: HiveState = {
   worktreeFiles: null,
   changes: {},
   commits: {},
+  conflicts: {},
   scripts: {},
   scriptRuns: {},
   changesSeen: {},
@@ -1261,6 +1269,7 @@ export const HOST_FIELDS = [
   "changes",
   "changesSeen",
   "commits",
+  "conflicts",
   "scripts",
   "file",
   "table",

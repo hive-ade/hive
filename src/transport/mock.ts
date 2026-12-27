@@ -315,6 +315,42 @@ export const MOCK_CHANGES: Record<string, ChangedFile[]> = {
   ],
 };
 
+const SHOP_PATH = "/home/user/projects/shop";
+const inShop = (name: string) => `${SHOP_PATH}/.claude/worktrees/${name}`;
+
+/**
+ * What `?mock=conflicts` says of shop (37.11): fix-login would conflict with the main branch and
+ * with feat-checkout, which was not compared with one more.
+ */
+export const MOCK_CONFLICTS: Extract<ServiceMessage, { type: "conflicts" }> = {
+  type: "conflicts",
+  project: SHOP_PATH,
+  worktrees: [
+    {
+      path: inShop("fix-login"),
+      with: [
+        { worktree: SHOP_PATH, name: "main", files: ["src/auth/constants.ts"] },
+        {
+          worktree: inShop("feat-checkout"),
+          name: "feat-checkout",
+          files: ["src/auth/constants.ts", "src/auth/session.ts"],
+        },
+      ],
+    },
+    {
+      path: inShop("feat-checkout"),
+      with: [
+        {
+          worktree: inShop("fix-login"),
+          name: "fix-login",
+          files: ["src/auth/constants.ts", "src/auth/session.ts"],
+        },
+      ],
+      unchecked: 1,
+    },
+  ],
+};
+
 /**
  * Another person's counts of seen files (29.17), by worktree: a teammate saw one of
  * feat-checkout's changes against any base.
@@ -1980,6 +2016,7 @@ export function createMockTransport(
       for (const m of mockStates()) later(m);
       later({ type: "subagent_worktrees", worktrees: [MOCK_OWN_WORKTREE] });
     }
+    if (scenario === "conflicts") later(MOCK_CONFLICTS);
     if (scenario === "shared") later({ type: "terminals", terminals: sharedHere(projects) });
     sendUsage(true);
   };

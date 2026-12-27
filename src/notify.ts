@@ -212,8 +212,8 @@ export function notify(
  */
 const knownMentions = new Map<string, Set<string>>();
 
-/** Characters a mention's file name never shows (29.17): control and bidirectional ones. */
-const UNSHOWN = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
+/** Characters a file's or a person's name never shows (29.17): control and bidirectional ones. */
+export const UNSHOWN = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
 /** The most characters of a mention's file name shown. */
 export const MENTION_FILE_CHARS = 200;
 

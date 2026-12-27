@@ -53,6 +53,7 @@ import {
 import { openClaude, showOpenFailure, watchTerminal } from "../terminals";
 import { transport } from "../transport";
 import { cacheMinutes, cacheNote, runsWith } from "../usage";
+import { ConflictMark } from "./Conflicts";
 import { HostDown } from "./Hosts";
 import {
   BranchIcon,
@@ -440,6 +441,7 @@ const WorktreeNode = memo(function WorktreeNode({
         </button>
         <WorktreePresence path={w.path} />
         {w.status && <Health status={w.status} />}
+        <ConflictMark worktree={w.id} />
         <PullBadge worktree={w.id} />
         <RunBadge worktree={w.id} />
         {/* After the badges, in the row's right column of indicators (7.13). */}

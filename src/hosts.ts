@@ -56,6 +56,8 @@ export const REMOTE_TYPES = [
   "brought_back",
   "bring_back_failed",
   "worktree_status",
+  // Its worktrees that would conflict (37.11), which a teammate is never sent.
+  "conflicts",
   "sessions",
   "session_deleted",
   "delete_session_failed",
