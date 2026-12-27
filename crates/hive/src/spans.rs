@@ -291,9 +291,9 @@ impl Spans {
         };
         if let Some(turn) = self.last_turn(who)
             && turn.end.is_none()
-            && turn.start.sent_ns > at.sent_ns
+            && turn.start.sent_ns >= at.sent_ns
         {
-            // Its first call came first.
+            // Its first call came first, or it came twice.
             turn.start = turn.start.or_earlier(at);
             turn.what = what;
             return;
