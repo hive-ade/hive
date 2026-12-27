@@ -1759,14 +1759,17 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         hidden: true,
     };
     assert_eq!(service.control().await, (0, dirs));
-    hive.open_file("/r".into(), "a".into(), DiffBase::Head)
-        .unwrap();
-    let open = Control::OpenFile {
-        worktree: "/r".into(),
-        path: "a".into(),
-        base: DiffBase::Head,
-    };
-    assert_eq!(service.control().await, (0, open));
+    for since_seen in [false, true] {
+        hive.open_file("/r".into(), "a".into(), DiffBase::Head, since_seen)
+            .unwrap();
+        let open = Control::OpenFile {
+            worktree: "/r".into(),
+            path: "a".into(),
+            base: DiffBase::Head,
+            since_seen,
+        };
+        assert_eq!(service.control().await, (0, open));
+    }
     hive.open_table("/r".into(), "a.csv".into()).unwrap();
     let table = Control::OpenTable {
         worktree: "/r".into(),
@@ -2770,7 +2773,7 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     assert_eq!(hive.silence_space("w".into(), None), not_connected);
     assert_eq!(hive.list_scripts("/r".into()), not_connected);
     assert_eq!(
-        hive.open_file("/r".into(), "a".into(), DiffBase::Head),
+        hive.open_file("/r".into(), "a".into(), DiffBase::Head, false),
         not_connected
     );
     assert_eq!(hive.open_table("/r".into(), "a".into()), not_connected);
@@ -3419,7 +3422,7 @@ fn commands_reach_the_managed_hive() {
     let mark_agent = json!({"id": "s", "mark": {"kind": "remind", "at_ms": 9}});
     let silence = json!({"id": "w", "silence": {"until_ms": null, "except_actions": true}});
     let scripts = json!({"path": "/r"});
-    let file = json!({"worktree": "/r", "path": "a", "base": "head"});
+    let file = json!({"worktree": "/r", "path": "a", "base": "head", "sinceSeen": true});
     let table = json!({"worktree": "/r", "path": "a.csv"});
     let edit_table = json!({
         "worktree": "/r",
@@ -6782,6 +6785,7 @@ async fn a_file_url_is_read_from_the_service_in_ranges() {
             version: "4-1".into(),
         }),
         external: false,
+        since_seen: None,
     };
     service.send(0, file).await;
     let shown = next(&mut rx).await;

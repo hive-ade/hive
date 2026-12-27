@@ -50,6 +50,13 @@ impl<T: Serialize + DeserializeOwned + Default + PartialEq> WorktreeStore<T> {
         self.file.write(&all)
     }
 
+    /// Every worktree's data; `None` when the file is there but cannot be used, so what its
+    /// data names is never taken for unnamed. A missing file has none.
+    pub fn told(&self) -> Option<BTreeMap<String, T>> {
+        let _lock = self.lock();
+        self.file.told()
+    }
+
     /// Every worktree's data.
     pub fn all(&self) -> BTreeMap<String, T> {
         let _lock = self.lock();
@@ -312,6 +319,26 @@ mod tests {
         let over = format!("{saved}{}", " ".repeat(4096 - saved.len() + 1));
         let newer = saved.replace(r#""x":"1""#, r#""x":{"v":2}"#);
         [cut, over, newer]
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_used_is_told_apart_from_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = folder(&tmp, "a");
+        let file = tmp.path().join("store.json");
+        let store = Store::new(file.clone(), 4096);
+        assert_eq!(store.told(), Some(BTreeMap::new()));
+        store.update(&a, |d| d.extend(data(&[("x", "1")]))).unwrap();
+        let all = BTreeMap::from([(a, data(&[("x", "1")]))]);
+        assert_eq!(store.told(), Some(all));
+        let saved = std::fs::read_to_string(&file).unwrap();
+        for bad in bad_files(&saved) {
+            std::fs::write(&file, &bad).unwrap();
+            assert_eq!(store.told(), None, "{bad}");
+            // Only asked: neither moved aside nor said.
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), bad);
+            assert!(crate::json_store::warnings().is_empty(), "{bad}");
+        }
     }
 
     #[test]

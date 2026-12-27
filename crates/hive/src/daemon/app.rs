@@ -1485,10 +1485,14 @@ pub(super) async fn app_frame(
             worktree,
             path,
             base,
+            since_seen,
         }) => {
-            let snapshots = state.snapshots.clone();
+            let reading = state.clone();
+            // Only the owner's marks keep a text (37.12): anyone else gets the diff's base.
+            let since_seen = since_seen && session.owner();
             state.projects(session, move |projects| {
-                file::answer::open(projects, &snapshots, worktree, path, &base)
+                let seen = since_seen.then_some(&reading.seen);
+                file::answer::open(projects, &reading.snapshots, worktree, path, &base, seen)
             })
         }
         Ok(Control::ReadFile {

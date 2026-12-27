@@ -1563,6 +1563,7 @@ async fn a_viewer_is_served_what_it_may_see_and_refused_the_rest_before_any_work
         worktree: shared_repo.clone(),
         path: "a.txt".into(),
         base: DiffBase::Head,
+        since_seen: false,
     };
     bob.1.send(Frame::control(0, &open)).await.unwrap();
     let Control::File { content, .. } = next(&mut bob).await else {
@@ -1576,6 +1577,7 @@ async fn a_viewer_is_served_what_it_may_see_and_refused_the_rest_before_any_work
         worktree: shared_repo.clone(),
         path: absolute.to_string_lossy().into_owned(),
         base: DiffBase::Head,
+        since_seen: false,
     };
     bob.1.send(Frame::control(0, &open)).await.unwrap();
     let request = "open_file".to_owned();
@@ -1691,6 +1693,7 @@ async fn a_viewer_reads_nothing_in_git_and_the_owner_reads_it_as_before() {
         worktree: shared_repo.clone(),
         path: path.into(),
         base: DiffBase::Head,
+        since_seen: false,
     };
     let table = |path: &str| Control::OpenTable {
         worktree: shared_repo.clone(),
@@ -3274,6 +3277,33 @@ async fn each_person_marks_seen_for_themselves_and_sees_the_others_counts() {
     let his = review(&mut bob, &list).await;
     let counted = vec![("alice".into(), 2)];
     assert_eq!(marks(&his), (vec![Some(Marked), None], counted));
+    // Changed since: the owner alone is offered the text she saw (37.12).
+    std::fs::write(std::path::Path::new(&shared_repo).join("a.txt"), "later\n").unwrap();
+    let offered = |changes: &Control| match changes {
+        Control::Changes { files, .. } => files.iter().filter(|f| f.since_seen).count(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(offered(&review(&mut alice, &list).await), 1);
+    assert_eq!(offered(&review(&mut bob, &list).await), 0);
+    let open = Control::OpenFile {
+        worktree: shared_repo.clone(),
+        path: "a.txt".into(),
+        base: DiffBase::Head,
+        since_seen: true,
+    };
+    for (client, since) in [(&mut alice, true), (&mut bob, false)] {
+        client.1.send(Frame::control(0, &open)).await.unwrap();
+        let file = until(client, |m| matches!(m, Control::File { .. })).await;
+        let Control::File {
+            base, since_seen, ..
+        } = file
+        else {
+            panic!("{file:?}")
+        };
+        // Asked by him, it is the diff's base, as if not asked.
+        assert_eq!(since_seen, since.then_some(true), "{base:?}");
+        assert_eq!(base.is_some(), since, "{base:?}");
+    }
     // Someone no longer on the list is not counted, and their marks go.
     let seen_json = || std::fs::read_to_string(tmp.path().join("seen.json")).unwrap();
     assert!(seen_json().contains("\"bob\""), "{}", seen_json());

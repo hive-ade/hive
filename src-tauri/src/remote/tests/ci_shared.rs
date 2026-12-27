@@ -356,8 +356,13 @@ async fn a_collaborator_works_in_the_shared_space_only(
     let link = team_hive.on(Some(bob)).unwrap();
 
     // He reads its file, and saves one: written by alice's service, so alice's.
-    link.open_file(repo.clone(), "a.txt".into(), hive_protocol::DiffBase::Head)
-        .unwrap();
+    link.open_file(
+        repo.clone(),
+        "a.txt".into(),
+        hive_protocol::DiffBase::Head,
+        false,
+    )
+    .unwrap();
     let file = next_from(team_rx, bob, "file").await;
     assert_eq!(file["content"], "hello\n", "{file}");
     link.save_file(repo.clone(), "b.txt".into(), "by bob\n".into(), None)
@@ -374,14 +379,20 @@ async fn a_collaborator_works_in_the_shared_space_only(
     // Outside the shared space (a folder of alice's, a `..` out of the repository) and alice's
     // own settings: refused before any work, by name, never its payload.
     let private = format!("{home}/private");
-    link.open_file(private, "s.txt".into(), hive_protocol::DiffBase::Head)
-        .unwrap();
+    link.open_file(
+        private,
+        "s.txt".into(),
+        hive_protocol::DiffBase::Head,
+        false,
+    )
+    .unwrap();
     let refused = next_from(team_rx, bob, "not_allowed").await;
     assert_eq!(refused["request"], "open_file", "{refused}");
     link.open_file(
         repo.clone(),
         "../private/s.txt".into(),
         hive_protocol::DiffBase::Head,
+        false,
     )
     .unwrap();
     let refused = next_from(team_rx, bob, "not_allowed").await;

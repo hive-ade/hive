@@ -2813,11 +2813,18 @@ impl Host {
     }
 
     /// The answer arrives as `file`.
-    pub fn open_file(&self, worktree: String, path: String, base: DiffBase) -> Result<(), String> {
+    pub fn open_file(
+        &self,
+        worktree: String,
+        path: String,
+        base: DiffBase,
+        since_seen: bool,
+    ) -> Result<(), String> {
         let open = Control::OpenFile {
             worktree,
             path,
             base,
+            since_seen,
         };
         self.link().send(0, &open)
     }
@@ -4714,8 +4721,10 @@ pub mod commands {
         worktree: String,
         path: String,
         base: DiffBase,
+        since_seen: bool,
     ) -> Result<(), String> {
-        hive.on(host.as_deref())?.open_file(worktree, path, base)
+        hive.on(host.as_deref())?
+            .open_file(worktree, path, base, since_seen)
     }
 
     #[tauri::command]

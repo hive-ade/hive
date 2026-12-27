@@ -821,6 +821,7 @@
         "removed": 0,
         "staged": "partly",
         "seen": "seen",
+        "since_seen": true,
         "class": "tests"
       }
     ],
@@ -1070,7 +1071,8 @@
       "token": "t",
       "version": "4-1"
     },
-    "external": false
+    "external": false,
+    "since_seen": true
   },
   {
     "type": "file_range",

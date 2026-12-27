@@ -846,6 +846,7 @@ fn samples() -> Vec<Control> {
                 staged: Some(Staged::Partly),
                 seen: Some(SeenMark::Seen),
                 class: FileClass::Tests,
+                since_seen: true,
             }],
             added: 1,
             removed: 0,
@@ -1037,6 +1038,7 @@ fn samples() -> Vec<Control> {
                 version: s("4-1"),
             }),
             external: false,
+            since_seen: Some(true),
         },
         FileRange {
             id: 1,

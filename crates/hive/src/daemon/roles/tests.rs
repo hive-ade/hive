@@ -468,6 +468,7 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
                 worktree: w(),
                 path: p(),
                 base: DiffBase::Head,
+                since_seen: false,
             },
             Viewer,
         ),

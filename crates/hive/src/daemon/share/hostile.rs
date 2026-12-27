@@ -287,6 +287,7 @@ fn files(shared_repo: &str) -> Vec<Frame> {
         worktree: shared_repo.to_owned(),
         path: "a.txt".into(),
         base: DiffBase::Head,
+        since_seen: false,
     };
     let tree = Control::ExpandIgnored {
         path: shared_repo.to_owned(),

@@ -239,6 +239,9 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
         plugins_dir,
         ..state
     });
+    // The texts of files marked seen that no mark names (37.12) too.
+    let sweeping = state.clone();
+    std::thread::spawn(move || sweeping.seen.sweep());
     serve(listener, hold, terminated, state).await
 }
 

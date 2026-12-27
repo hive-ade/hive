@@ -8,6 +8,9 @@
 //! Marks are per person (29.17): the owner's, and each teammate's by login. A worktree's entry
 //! has a format version (`"v": 2`); one without (written before 29.17, when only the owner
 //! marked) is read as the owner's marks, and saved in the new form at its next change.
+//!
+//! What the owner marks also keeps its text ([`crate::seen_texts`], 37.12): a file changed since
+//! is offered the difference with it ("Since I saw it"). A teammate's mark keeps none.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
@@ -20,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::changes::{self, Against};
 use crate::git;
+use crate::seen_texts::{self, SeenTexts, hash, is_id};
 use crate::worktree_store::WorktreeStore;
 
 /// Room in the marks file for the owner's marks: about ten thousand.
@@ -212,6 +216,8 @@ pub struct Seen {
     store: WorktreeStore<People>,
     /// The most bytes one teammate's marks take in the file: [`GUEST_LIMIT`].
     guest_limit: u64,
+    /// The texts of the files the owner marked (37.12), in the folder `seen` next to the file.
+    texts: SeenTexts,
 }
 
 impl Seen {
@@ -225,10 +231,48 @@ impl Seen {
 
     /// Marks in a `file` of at most `limit` bytes, at most `guest_limit` of them a teammate's.
     pub fn with_limits(file: PathBuf, limit: u64, guest_limit: u64) -> Self {
+        let texts = file.with_extension("");
         Self {
             store: WorktreeStore::new(file, limit),
             guest_limit,
+            texts: SeenTexts::new(texts, seen_texts::BATCH_LIMIT, seen_texts::SIZE_CAP),
         }
+    }
+
+    /// Drops the texts kept that no mark names (37.12), at start: of a worktree removed outside
+    /// Hive, or left by a service that stopped as it marked.
+    pub fn sweep(&self) {
+        self.clean(&self.texts.hold());
+    }
+
+    /// Drops the texts no mark of the owner's names in a worktree still there; none while the
+    /// marks cannot all be told (a file that cannot be read, a later Hive's marks). `held`: a
+    /// marking whose texts are not named yet is over.
+    fn clean(&self, held: &seen_texts::Held<'_>) {
+        let named = self.store.told().and_then(|all| {
+            let known = all.values().all(|people| people.later.is_none());
+            known.then(|| {
+                (all.into_iter())
+                    .filter(|(worktree, _)| Path::new(worktree).is_dir())
+                    .flat_map(|(_, people)| people.owner.into_values())
+                    .flat_map(BTreeMap::into_values)
+                    .map(|mark| disk_side(&mark).to_owned())
+                    .collect()
+            })
+        });
+        held.clean(named.as_ref());
+    }
+
+    /// The text of the file `path` when the owner marked it seen in `worktree` against `against`
+    /// (37.12), under its old path when it was renamed since; `None` when none is kept.
+    pub fn text(&self, worktree: &str, against: &Against, path: &str) -> Option<Vec<u8>> {
+        let people = self.store.get(worktree);
+        let marks = people.owner.get(&key(against))?;
+        let mark = match marks.get(path) {
+            Some(mark) => mark,
+            None => marks.get(&renamed_from(against, path)?)?,
+        };
+        self.texts.read(&against.dir, disk_side(mark))
     }
 
     /// Drops every mark of the teammate `login` (removed from the Sharing list).
@@ -241,9 +285,11 @@ impl Seen {
         })
     }
 
-    /// Drops the marks of `worktrees` (removed ones).
+    /// Drops the marks of `worktrees` (removed ones), and the texts only they named.
     pub fn forget(&self, worktrees: &[String]) -> io::Result<()> {
-        self.store.forget(worktrees)
+        let forgotten = self.store.forget(worktrees);
+        self.sweep();
+        forgotten
     }
 
     /// Sets the owner's marks on `files`: [`Seen::apply_for`] the owner.
@@ -253,7 +299,9 @@ impl Seen {
 
     /// Sets `person`'s mark of each of `files` (the worktree's changes `against` its base) that
     /// has one: seen while its diff is the one it was marked on, else changed (also when git
-    /// cannot tell: a seen file is never shown seen unchecked).
+    /// cannot tell: a seen file is never shown seen unchecked). A file renamed since it was
+    /// marked is changed too, by the mark of its old path. One of the owner's whose text on disk
+    /// is not the one it was marked with, still kept, offers it (`since_seen`, 37.12).
     pub fn apply_for(
         &self,
         person: Person<'_>,
@@ -287,15 +335,25 @@ impl Seen {
         let others: Vec<(&str, &BTreeMap<String, String>)> = (asker.others.iter())
             .filter_map(|(person, name)| Some((*name, of(*person)?)))
             .collect();
+        let listed: HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        // By the file's path: the asker's own mark of it.
+        let owns: HashMap<String, &String> = (own.into_iter())
+            .flat_map(|marks| {
+                files
+                    .iter()
+                    .filter_map(|f| Some((f, mark_of(marks, f, &listed)?)))
+            })
+            .map(|(file, mark)| (file.path.clone(), mark))
+            .collect();
         let marked_by = |path: &String| {
-            own.is_some_and(|m| m.contains_key(path))
-                || others.iter().any(|(_, m)| m.contains_key(path))
+            owns.contains_key(path) || others.iter().any(|(_, m)| m.contains_key(path))
         };
         let marked: Vec<&ChangedFile> = files.iter().filter(|f| marked_by(&f.path)).collect();
         if marked.is_empty() {
             return Vec::new();
         }
-        let now = identities(against, &marked).unwrap_or_default();
+        let now = identities(against, &marked, &|paths| hash(&against.dir, paths));
+        let now = now.unwrap_or_default();
         let same = |marks: &BTreeMap<String, String>, path: &String| {
             marks
                 .get(path)
@@ -315,16 +373,26 @@ impl Seen {
         seen_by.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
         seen_by.truncate(SEEN_BY_MOST);
         for file in files.iter_mut() {
-            let Some(marks) = own.filter(|m| m.contains_key(&file.path)) else {
+            let Some(mark) = owns.get(&file.path) else {
                 continue;
             };
-            file.seen = Some(if same(marks, &file.path) {
-                SeenMark::Seen
-            } else {
-                SeenMark::Changed
-            });
+            if own.is_some_and(|marks| same(marks, &file.path)) {
+                file.seen = Some(SeenMark::Seen);
+                continue;
+            }
+            file.seen = Some(SeenMark::Changed);
+            let now = now.get(&file.path).map(|now| disk_side(now));
+            file.since_seen = asker.person == Person::Owner && self.offers(disk_side(mark), now);
         }
         seen_by
+    }
+
+    /// Whether a file whose side on disk was `marked` and is `now` is offered what changed since
+    /// (37.12): its text then is kept and is another one, and it is now a file git hashes, or
+    /// deleted.
+    fn offers(&self, marked: &str, now: Option<&str>) -> bool {
+        now.is_some_and(|now| now != marked && (now == NONE || is_id(now)))
+            && self.texts.has(marked)
     }
 
     /// Marks files as the owner: [`Seen::mark_for`] the owner.
@@ -341,7 +409,8 @@ impl Seen {
 
     /// Marks, as `person`, the `paths` among `files` (the worktree's changes `against` its base)
     /// as seen as they are now, or not (`seen` false); other paths are ignored. Their marks of
-    /// files no longer changed go too.
+    /// files no longer changed go too. The owner's keep the files' texts (37.12), and the texts
+    /// no mark names any more go.
     pub fn mark_for(
         &self,
         person: Person<'_>,
@@ -374,12 +443,40 @@ impl Seen {
         if chosen.is_empty() {
             return Ok(());
         }
-        let now = if seen {
-            identities(against, &chosen)?
-        } else {
-            HashMap::new()
+        let held = (person == Person::Owner).then(|| self.texts.hold());
+        let read = |paths: &[&str]| match &held {
+            // Texts that cannot be kept (a full disk) never stop a marking.
+            Some(held) => held
+                .keep(&against.dir, paths)
+                .or_else(|_| hash(&against.dir, paths)),
+            None => hash(&against.dir, paths),
         };
+        let now = if seen {
+            identities(against, &chosen, &read)
+        } else {
+            Ok(HashMap::new())
+        };
+        let to = (worktree, against);
+        let saved = now.and_then(|now| self.save((person, people), to, files, &chosen, &now));
+        if let Some(held) = &held {
+            self.clean(held);
+        }
+        saved
+    }
+
+    /// Saves the marks of `chosen`, among `files`, as [`Seen::mark_listed`] says: each with its
+    /// identity in `now`, dropped without one.
+    fn save(
+        &self,
+        (person, people): (Person<'_>, Option<Listed<'_>>),
+        (worktree, against): (&str, &Against),
+        files: &[ChangedFile],
+        chosen: &[&ChangedFile],
+        now: &HashMap<String, String>,
+    ) -> io::Result<()> {
         let listed: HashSet<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        // Where the renamed ones were: a mark there is still theirs.
+        let renamed: HashSet<&str> = files.iter().filter_map(|f| f.old_path.as_deref()).collect();
         let base = key(against);
         self.store.update_all(&mut |worktrees| {
             // Read now, under the marks' lock (29.18).
@@ -404,8 +501,16 @@ impl Seen {
             }
             let all = people.of(person);
             let marks = all.entry(key(against)).or_default();
-            marks.retain(|path, _| listed.contains(path.as_str()));
-            for file in &chosen {
+            marks.retain(|path, _| {
+                listed.contains(path.as_str()) || renamed.contains(path.as_str())
+            });
+            for file in chosen {
+                // Its mark is at its path from now on, or gone.
+                if let Some(old) = &file.old_path
+                    && !listed.contains(old.as_str())
+                {
+                    marks.remove(old);
+                }
                 match now.get(&file.path) {
                     Some(id) => marks.insert(file.path.clone(), id.clone()),
                     None => marks.remove(&file.path),
@@ -484,30 +589,65 @@ fn key(against: &Against) -> String {
     }
 }
 
-/// The diff identity of each of `files`: its base side's blob id and its side on disk, read with
-/// the filter drivers the listing turned off (`against.off`).
-fn identities(against: &Against, files: &[&ChangedFile]) -> io::Result<HashMap<String, String>> {
-    let dir = &against.dir;
+/// The mark of `file` in `marks`: its own, else, renamed since it was marked, its old path's
+/// (unless another file, among those `listed`, is there now).
+fn mark_of<'m>(
+    marks: &'m BTreeMap<String, String>,
+    file: &ChangedFile,
+    listed: &HashSet<&str>,
+) -> Option<&'m String> {
+    marks.get(&file.path).or_else(|| {
+        let old = file.old_path.as_ref()?;
+        marks.get(old).filter(|_| !listed.contains(old.as_str()))
+    })
+}
+
+/// The side on disk of a diff identity ([`identities`]).
+fn disk_side(identity: &str) -> &str {
+    identity.split_once(' ').map_or("", |(_, disk)| disk)
+}
+
+/// Where the file `path` was at `against`'s base, when it was renamed since.
+fn renamed_from(against: &Against, path: &str) -> Option<String> {
+    let off = git::FiltersOff::of(&against.dir).ok()?;
+    let entries = changes::parse_raw(&base_ids(against, &off).ok()?);
+    let entry = entries.into_iter().find(|(to, ..)| to == path.as_bytes());
+    let from = entry.and_then(|(_, _, from)| from)?;
+    Some(String::from_utf8_lossy(&from).into_owned())
+}
+
+/// `git diff --raw` of the worktree against `against`'s base, with the filter drivers `off`.
+fn base_ids(against: &Against, off: &git::FiltersOff) -> io::Result<Vec<u8>> {
     // At an agent's turn (27.2), the base side is the snapshot's.
-    let before = match &against.since {
-        Some(since) => since.raw()?,
-        None => {
-            let base = match &against.commit {
-                Some(commit) => commit.clone(),
-                None => changes::head(dir)?,
-            };
-            let args = [
-                "diff",
-                "--raw",
-                "-z",
-                "--no-abbrev",
-                "--find-renames",
-                &base,
-                "--",
-            ];
-            git::output_off(dir, &against.off, &args, &[0])?
-        }
+    if let Some(since) = &against.since {
+        return since.raw();
+    }
+    let base = match &against.commit {
+        Some(commit) => commit.clone(),
+        None => changes::head(&against.dir)?,
     };
+    let args = [
+        "diff",
+        "--raw",
+        "-z",
+        "--no-abbrev",
+        "--find-renames",
+        &base,
+        "--",
+    ];
+    git::output_off(&against.dir, off, &args, &[0])
+}
+
+/// The diff identity of each of `files`: its base side's blob id and its side on disk, read with
+/// the filter drivers the listing turned off (`against.off`); `hash` gives the blob ids of the
+/// files on disk to hash ([`hash`]).
+fn identities(
+    against: &Against,
+    files: &[&ChangedFile],
+    hash: &dyn Fn(&[&str]) -> io::Result<Vec<String>>,
+) -> io::Result<HashMap<String, String>> {
+    let dir = &against.dir;
+    let before = base_ids(against, &against.off)?;
     let before = parse_ids(&before);
     let mut after = HashMap::new();
     let mut hashed = Vec::new();
@@ -521,12 +661,8 @@ fn identities(against: &Against, files: &[&ChangedFile]) -> io::Result<HashMap<S
         };
     }
     if !hashed.is_empty() {
-        let input: String = hashed.iter().map(|p| format!("{p}\n")).collect();
-        let args = ["hash-object", "--no-filters", "--stdin-paths"];
-        let out = git::output_with(dir, &args, input.as_bytes())?;
-        // One id a line, in order; git fails as a whole on a file it cannot read.
-        let out = String::from_utf8_lossy(&out);
-        after.extend(hashed.into_iter().zip(out.lines().map(str::to_owned)));
+        let ids = hash(&hashed)?;
+        after.extend(hashed.into_iter().zip(ids));
     }
     let side = |id: Option<&String>| id.map_or(NONE, String::as_str).to_owned();
     Ok(files
@@ -1340,5 +1476,318 @@ mod tests {
             marks_of(&repo, Person::Guest("carol"), &head),
             [Some(Marked)]
         );
+    }
+    /// The files offered "Since I saw it" against `against`.
+    fn offered(repo: &Repo, against: &Against) -> Vec<String> {
+        let files = repo.listed(against).into_iter();
+        files.filter(|f| f.since_seen).map(|f| f.path).collect()
+    }
+
+    /// The text of `path` as the owner saw it.
+    fn text(repo: &Repo, against: &Against, path: &str) -> Option<String> {
+        let text = repo.seen.text(&repo.path(), against, path)?;
+        Some(String::from_utf8(text).unwrap())
+    }
+
+    /// How many texts are kept.
+    fn kept(repo: &Repo) -> usize {
+        std::fs::read_dir(repo.file.with_file_name("seen")).map_or(0, Iterator::count)
+    }
+
+    #[test]
+    fn a_file_changed_since_the_owner_saw_it_is_offered_its_text_of_then() {
+        let repo = Repo::new();
+        let head = repo.head();
+        repo.write("a", "a2\r\n");
+        repo.write("new", "one\n");
+        repo.write("b", "b2");
+        repo.mark(&head, &["a", "new"], true);
+        // Seen as it is: nothing to offer. `b` was never seen.
+        assert_eq!(offered(&repo, &head), [""; 0]);
+        repo.write("a", "a3\n");
+        repo.write("new", "one\ntwo\n");
+        repo.write("b", "b3");
+        assert_eq!(offered(&repo, &head), ["a", "new"]);
+        assert_eq!(text(&repo, &head, "a").unwrap(), "a2\r\n");
+        assert_eq!(text(&repo, &head, "new").unwrap(), "one\n");
+        assert_eq!(text(&repo, &head, "b"), None);
+        // Marked again: the text kept is the one seen now, and the one before goes.
+        repo.mark(&head, &["a"], true);
+        assert_eq!(offered(&repo, &head), ["new"]);
+        assert_eq!(text(&repo, &head, "a").unwrap(), "a3\n");
+        assert_eq!(kept(&repo), 2);
+        // Not seen any more: nor is its text kept.
+        repo.mark(&head, &["new"], false);
+        assert_eq!(text(&repo, &head, "new"), None);
+        assert_eq!(kept(&repo), 1);
+        // A text that is gone is not offered.
+        repo.write("a", "a4");
+        assert_eq!(offered(&repo, &head), ["a"]);
+        std::fs::remove_dir_all(repo.file.with_file_name("seen")).unwrap();
+        assert_eq!(offered(&repo, &head), [""; 0]);
+        assert_eq!(repo.marks(&head)[0].1, Some(Changed));
+        assert_eq!(text(&repo, &head, "a"), None);
+    }
+
+    #[test]
+    fn a_file_deleted_committed_or_back_since_it_was_seen() {
+        let repo = Repo::new();
+        let head = repo.head();
+        let fork = changes::head(&repo.dir).unwrap();
+        repo.write("a", "a2");
+        repo.write("b", "b2");
+        repo.mark(&head, &["a", "b"], true);
+        // Deleted: all of what was seen is gone.
+        std::fs::remove_file(repo.dir.join("a")).unwrap();
+        assert_eq!(offered(&repo, &head), ["a"]);
+        assert_eq!(text(&repo, &head, "a").unwrap(), "a2");
+        // Seen deleted, then back: nothing was seen to compare with.
+        repo.mark(&head, &["a"], true);
+        repo.write("a", "a5");
+        assert_eq!(repo.marks(&head)[0].1, Some(Changed));
+        assert_eq!(offered(&repo, &head), [""; 0]);
+        assert_eq!(text(&repo, &head, "a"), None);
+        // Committed and changed again: with what was seen, not with the commit.
+        run(&repo.dir, &["commit", "-q", "-am", "work"]);
+        repo.write("b", "b3");
+        assert_eq!(offered(&repo, &head), ["b"]);
+        assert_eq!(text(&repo, &head, "b").unwrap(), "b2");
+        // The same text against another commit is changed, with nothing new to read in it.
+        repo.mark(&head, &["b"], true);
+        run(&repo.dir, &["commit", "-q", "--allow-empty", "-m", "x"]);
+        run(&repo.dir, &["reset", "-q", "--soft", &fork]);
+        run(&repo.dir, &["reset", "-q"]);
+        let marks = repo.marks(&head);
+        assert!(
+            marks.contains(&("b".to_owned(), Some(Changed))),
+            "{marks:?}"
+        );
+        assert_eq!(offered(&repo, &head), [""; 0]);
+        // Under another base, its own marks, so no offer; back, the offer again.
+        repo.write("b", "b4");
+        let branch = Against {
+            commit: Some(fork),
+            base: DiffBase::Branch,
+            ..repo.head()
+        };
+        assert_eq!(offered(&repo, &branch), [""; 0]);
+        assert_eq!(text(&repo, &branch, "b"), None);
+        assert_eq!(offered(&repo, &head), ["b"]);
+    }
+
+    #[test]
+    fn a_file_renamed_since_it_was_seen_is_changed_with_its_text_kept() {
+        let repo = Repo::new();
+        let head = repo.head();
+        let long = "line\n".repeat(20);
+        for name in ["a", "b"] {
+            repo.write(name, &long);
+        }
+        run(&repo.dir, &["add", "."]);
+        run(&repo.dir, &["commit", "-q", "-m", "long"]);
+        let seen = format!("{long}seen\n");
+        repo.write("a", &seen);
+        repo.mark(&head, &["a"], true);
+        run(&repo.dir, &["add", "a"]);
+        run(&repo.dir, &["mv", "a", "z"]);
+        // Only renamed: changed since seen, with the same text.
+        assert_eq!(repo.marks(&head), of(&[("z", Some(Changed))]));
+        assert_eq!(offered(&repo, &head), [""; 0]);
+        repo.write("z", &format!("{seen}more\n"));
+        assert_eq!(offered(&repo, &head), ["z"]);
+        assert_eq!(text(&repo, &head, "z").unwrap(), seen);
+        // Another file marked meanwhile leaves its mark.
+        repo.write("b", "b2");
+        repo.mark(&head, &["b"], true);
+        assert_eq!(offered(&repo, &head), ["z"]);
+        // Another file at the old path has the mark there, and the renamed one none.
+        repo.write("a", "back");
+        let marks = repo.marks(&head);
+        assert_eq!(marks[0], ("a".to_owned(), Some(Changed)));
+        assert_eq!(marks[2], ("z".to_owned(), None));
+        std::fs::remove_file(repo.dir.join("a")).unwrap();
+        // Unmarked, or marked, at its new path: nothing of it stays at the old one.
+        repo.mark(&head, &["z"], false);
+        assert_eq!(repo.marks(&head)[1], ("z".to_owned(), None));
+        repo.mark(&head, &["z"], true);
+        assert_eq!(repo.marks(&head)[1], ("z".to_owned(), Some(Marked)));
+        let marks = json(&repo)[repo.path()]["owner"]["head"].clone();
+        let paths: Vec<&String> = marks.as_object().unwrap().keys().collect();
+        assert_eq!(paths, ["b", "z"]);
+        // A repository git cannot read tells no rename.
+        let broken = Against {
+            dir: repo.dir.join("nope"),
+            ..repo.head()
+        };
+        assert_eq!(renamed_from(&broken, "z"), None);
+        assert_eq!(renamed_from(&head, "b"), None);
+        assert_eq!(renamed_from(&head, "nope"), None);
+        assert_eq!(renamed_from(&head, "z").unwrap(), "a");
+    }
+
+    #[test]
+    fn what_cannot_be_compared_is_not_offered() {
+        let repo = Repo::new();
+        let head = repo.head();
+        let binary = |name: &str| std::fs::write(repo.dir.join(name), b"\0\x01").unwrap();
+        binary("binary");
+        repo.write("large", &"a".repeat(1_048_577));
+        repo.write("text", "text");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("a", repo.dir.join("link")).unwrap();
+        repo.mark(&head, &["binary", "large", "text", "link"], true);
+        assert_eq!(kept(&repo), 1);
+        repo.write("binary", "now text");
+        repo.write("large", "now small");
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(repo.dir.join("link")).unwrap();
+            repo.write("link", "now a file");
+        }
+        // Now too large for git to be asked its id.
+        let text = std::fs::File::options()
+            .write(true)
+            .open(repo.dir.join("text"))
+            .unwrap();
+        text.set_len(HASH_LIMIT + 1).unwrap();
+        let marks = repo.marks(&head);
+        assert!(marks.iter().all(|(_, m)| *m == Some(Changed)), "{marks:?}");
+        assert_eq!(offered(&repo, &head), [""; 0]);
+        // Back to a text the viewer shows, it is offered.
+        text.set_len(2).unwrap();
+        assert_eq!(offered(&repo, &head), ["text"]);
+    }
+
+    #[test]
+    fn a_teammate_s_mark_keeps_no_text_and_is_offered_none() {
+        let repo = Repo::new();
+        let head = repo.head();
+        repo.write("a", "a2");
+        let bob = Person::Guest("bob");
+        mark_as(&repo, bob, &["a"], true);
+        assert_eq!(kept(&repo), 0);
+        repo.mark(&head, &["a"], true);
+        repo.write("a", "a3");
+        let mut files = repo.listed(&head);
+        assert!(files[0].since_seen);
+        files[0].since_seen = false;
+        repo.seen.apply_for(bob, &repo.path(), &head, &mut files);
+        assert_eq!(files[0].seen, Some(Changed));
+        assert!(!files[0].since_seen);
+    }
+
+    #[test]
+    fn a_file_written_while_it_is_marked_keeps_the_text_its_mark_names() {
+        let repo = Repo::new();
+        let head = repo.head();
+        repo.write("a", "0\n");
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for n in 1..=300 {
+                    let text = format!("{n}\n").repeat(n);
+                    std::fs::write(repo.dir.with_extension("next"), text).unwrap();
+                    std::fs::rename(repo.dir.with_extension("next"), repo.dir.join("a")).unwrap();
+                }
+            });
+            for _ in 0..8 {
+                repo.mark(&head, &["a"], true);
+                // One whole text it had, checked to be the one its mark names.
+                let text = text(&repo, &head, "a").unwrap();
+                let n: usize = text.lines().next().unwrap().parse().unwrap();
+                assert_eq!(text, format!("{n}\n").repeat(n.max(1)));
+            }
+        });
+        assert_eq!(kept(&repo), 1);
+    }
+
+    #[test]
+    fn five_thousand_files_are_marked_with_their_texts_at_once() {
+        let repo = Repo::new();
+        let head = repo.head();
+        let names: Vec<String> = (0..5000).map(|n| format!("f{n:04}")).collect();
+        for name in &names {
+            repo.write(name, &format!("{name}\n"));
+        }
+        let paths: Vec<&str> = names.iter().map(String::as_str).collect();
+        repo.mark(&head, &paths, true);
+        assert_eq!(kept(&repo), 5000);
+        repo.write("f4999", "more\n");
+        assert_eq!(offered(&repo, &head), ["f4999"]);
+        assert_eq!(text(&repo, &head, "f4999").unwrap(), "f4999\n");
+    }
+
+    #[test]
+    fn a_marking_whose_texts_cannot_be_kept_still_marks() {
+        let repo = Repo::new();
+        let head = repo.head();
+        // A file where the texts' folder would be.
+        std::fs::create_dir_all(repo.file.parent().unwrap()).unwrap();
+        std::fs::write(repo.file.with_file_name("seen"), "").unwrap();
+        repo.write("a", "a2");
+        repo.mark(&head, &["a"], true);
+        assert_eq!(repo.marks(&head)[0].1, Some(Marked));
+        repo.write("a", "a3");
+        assert_eq!(repo.marks(&head)[0].1, Some(Changed));
+        assert_eq!(offered(&repo, &head), [""; 0]);
+    }
+
+    #[test]
+    fn texts_go_with_their_worktree_and_never_while_the_marks_are_unknown() {
+        let repo = Repo::new();
+        let head = repo.head();
+        repo.write("a", "a2");
+        repo.mark(&head, &["a"], true);
+        let marks = std::fs::read(&repo.file).unwrap();
+        // Marks that cannot be read, or a later Hive's: what they name is not known.
+        std::fs::write(&repo.file, "{").unwrap();
+        repo.seen.sweep();
+        assert_eq!(kept(&repo), 1);
+        let mut later = serde_json::from_slice::<serde_json::Value>(&marks).unwrap();
+        later["/elsewhere"] = serde_json::json!({ "v": 3 });
+        std::fs::write(&repo.file, later.to_string()).unwrap();
+        repo.seen.sweep();
+        assert_eq!(kept(&repo), 1);
+        std::fs::write(&repo.file, &marks).unwrap();
+        repo.seen.forget(&["/other".into()]).unwrap();
+        assert_eq!(kept(&repo), 1);
+        repo.seen.forget(&[repo.path()]).unwrap();
+        assert_eq!(kept(&repo), 0);
+        // A worktree removed outside Hive: at the next start, though its marks are still there.
+        repo.mark(&head, &["a"], true);
+        std::fs::rename(&repo.dir, repo.dir.with_extension("gone")).unwrap();
+        assert_eq!(kept(&repo), 1);
+        repo.seen.sweep();
+        assert_eq!(kept(&repo), 0);
+        // No marks file at all.
+        std::fs::remove_file(&repo.file).unwrap();
+        std::fs::write(repo.file.with_file_name("seen").join("left"), "x").unwrap();
+        repo.seen.sweep();
+        assert_eq!(kept(&repo), 0);
+    }
+
+    #[test]
+    fn a_clean_up_waits_for_a_marking_under_way() {
+        let repo = Repo::new();
+        let head = repo.head();
+        repo.write("a", "a2");
+        let files = repo.listed(&head);
+        let chosen: Vec<&ChangedFile> = files.iter().collect();
+        std::thread::scope(|scope| {
+            // As a marking: its text is kept, its mark not saved yet.
+            let held = repo.seen.texts.hold();
+            let read = |paths: &[&str]| held.keep(&repo.dir, paths);
+            let now = identities(&head, &chosen, &read).unwrap();
+            let cleaning = scope.spawn(|| repo.seen.sweep());
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert!(!cleaning.is_finished());
+            assert_eq!(kept(&repo), 1);
+            let path = repo.path();
+            let saved =
+                (repo.seen).save((Person::Owner, None), (&path, &head), &files, &chosen, &now);
+            saved.unwrap();
+            drop(held);
+            cleaning.join().unwrap();
+        });
+        assert_eq!(text(&repo, &head, "a").unwrap(), "a2");
     }
 }

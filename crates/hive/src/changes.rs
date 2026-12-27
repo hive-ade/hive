@@ -27,8 +27,8 @@ const UNTRACKED_BUDGET: u64 = 33_554_432; // 32 MiB
 pub(crate) const BINARY_PROBE: usize = 8000;
 /// Most bytes of JSON for the files of one `changes` message, well under `MAX_PAYLOAD`.
 const MESSAGE_BUDGET: usize = 3_145_728; // 3 MiB
-/// What a file's seen mark (27.1) may add to its JSON, set after the budget was counted.
-const SEEN_ROOM: usize = r#","seen":"changed""#.len();
+/// What a file's seen mark (27.1, 37.12) may add to its JSON, set after the budget was counted.
+const SEEN_ROOM: usize = r#","seen":"changed","since_seen":true"#.len();
 /// What a file's class (37.14) may add: told only of the files that fit.
 const CLASS_ROOM: usize = r#","class":"generated""#.len();
 
@@ -692,6 +692,7 @@ fn collect(
                 removed,
                 seen: None,
                 class: FileClass::Code,
+                since_seen: false,
             };
             (file, path)
         })
@@ -809,6 +810,7 @@ mod tests {
             staged: None,
             seen: None,
             class: FileClass::Code,
+            since_seen: false,
         }
     }
 
