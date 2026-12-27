@@ -16,6 +16,8 @@ const LONGEST = 1024;
 const MOST = 32;
 /** How long an unanswered question holds back the next (ms): a dropped link never answers. */
 const LOST = 5000;
+/** How long an answer serves the same words again (ms): a row drawn anew under the mouse. */
+const KEPT = 2000;
 
 /** A word of a line that may name a file: `line.slice(start, end)`. */
 export type Word = { text: string; start: number; end: number };
@@ -96,8 +98,11 @@ function rangeOf(word: Word, cells: Cell[]): ILink["range"] {
   };
 }
 
+/** A word as it is on screen. */
+type Placed = { text: string; range: ILink["range"] };
+
 /** The words of row `y` (1-based) that look like a path, each with its place. */
-function wordsOn(term: Terminal, y: number): { text: string; range: ILink["range"] }[] {
+function wordsOn(term: Terminal, y: number): Placed[] {
   const { text, cells } = lineAt(term, y - 1);
   return pathsIn(text)
     .map((word) => ({ text: word.text, range: rangeOf(word, cells) }))
@@ -110,11 +115,10 @@ const opens = (event: MouseEvent | KeyboardEvent) =>
   commandKey(event) && !event.altKey && !event.shiftKey;
 
 /** A row's words asked about, and xterm's callback for its links. */
-type Ask = {
-  y: number;
-  words: ReturnType<typeof wordsOn>;
-  callback: (links: ILink[] | undefined) => void;
-};
+type Ask = { y: number; words: Placed[]; callback: (links: ILink[] | undefined) => void };
+
+/** What of `ask` the service answers: the same texts have the same answer. */
+const textsOf = (ask: Ask) => ask.words.map((word) => word.text);
 
 const all = new Map<number, PathLinks>();
 
@@ -122,7 +126,7 @@ const all = new Map<number, PathLinks>();
 export const pathsAnswered = (message: TerminalPaths) =>
   all.get(message.channel)?.answered(message);
 
-/** What a held modifier shows of the link under the mouse is read from these. */
+/** What tells whether the command key is held. */
 const EVENTS = ["keydown", "keyup", "mousemove"] as const;
 
 /**
@@ -133,10 +137,13 @@ export class PathLinks implements ITerminalAddon, ILinkProvider {
   private term: Terminal | null = null;
   private provider: { dispose(): void } | null = null;
   /** The question on its way; one at a time. */
-  private flight: { query: number; at: number; ask: Ask } | null = null;
-  /** The row under the mouse, until its links are given: any other's answer is dropped. */
+  private flight: { query: number; at: number; texts: string[] } | null = null;
+  /** The row under the mouse, until its links are given: no other row's are. */
   private latest: Ask | null = null;
-  private hovered: ILink | null = null;
+  /** The last answer, for a row xterm asks about again as it is drawn anew. */
+  private last: { texts: string[]; at: number; answer: TerminalPaths } | null = null;
+  private hovered: { link: ILink; there: () => boolean } | null = null;
+  private held = false;
 
   constructor(private readonly id: number) {}
 
@@ -144,11 +151,17 @@ export class PathLinks implements ITerminalAddon, ILinkProvider {
     this.term = term;
     this.provider = term.registerLinkProvider(this);
     all.set(this.id, this);
+    // Kept while no link is hovered too: one drawn anew shows as the last did. Before the
+    // terminal's own listeners, which may hover a link or stop the event.
+    for (const type of EVENTS) window.addEventListener(type, this.keys, true);
+    window.addEventListener("blur", this.release);
   }
 
   dispose(): void {
     this.provider?.dispose();
-    this.leave();
+    for (const type of EVENTS) window.removeEventListener(type, this.keys, true);
+    window.removeEventListener("blur", this.release);
+    this.hovered = null;
     this.latest = null;
     this.term = null;
     all.delete(this.id);
@@ -156,82 +169,103 @@ export class PathLinks implements ITerminalAddon, ILinkProvider {
 
   provideLinks(y: number, callback: Ask["callback"]): void {
     const words = this.term ? wordsOn(this.term, y) : [];
-    this.latest = words.length > 0 ? { y, words, callback } : null;
-    if (!this.latest) callback(undefined);
-    else if (!this.flight || performance.now() - this.flight.at > LOST) this.ask(this.latest);
+    this.latest = { y, words, callback };
+    this.next();
   }
 
-  private ask(ask: Ask): void {
+  /** The row under the mouse: its links, from the last answer when it is that one's, or a question. */
+  private next(): void {
+    const ask = this.latest;
+    if (!ask) return;
+    const { last, flight } = this;
+    const now = performance.now();
+    const texts = textsOf(ask);
+    if (texts.length === 0) this.give(ask, []);
+    else if (last && now - last.at < KEPT && String(last.texts) === String(texts))
+      this.give(ask, this.linksOf(ask, last.answer));
+    else if (!flight || now - flight.at > LOST) this.ask(texts);
+  }
+
+  private give(ask: Ask, links: ILink[]): void {
+    this.latest = null;
+    ask.callback(links.length > 0 ? links : undefined);
+  }
+
+  private ask(texts: string[]): void {
     const query = nextQueryId();
-    this.flight = { query, at: performance.now(), ask };
-    const texts = ask.words.map((word) => word.text);
+    this.flight = { query, at: performance.now(), texts };
     // Refused (its host's link is down): no links, as when nothing is there.
     const none = { channel: this.id, query, worktree: null, paths: [] };
     transport.findPaths(this.id, query, texts).catch(() => this.answered(none));
   }
 
-  answered({ query, worktree, paths }: TerminalPaths): void {
-    if (this.flight?.query !== query) return;
-    const { ask } = this.flight;
+  answered(answer: TerminalPaths): void {
+    if (this.flight?.query !== answer.query) return;
+    this.last = { texts: this.flight.texts, at: performance.now(), answer };
     this.flight = null;
-    if (!this.term || !this.latest) return;
-    // The mouse went to another row meanwhile: that one is asked about now.
-    if (this.latest !== ask) {
-      this.ask(this.latest);
-      return;
-    }
-    this.latest = null;
-    // Printed over meanwhile: these words are not there any more.
-    const still = JSON.stringify(wordsOn(this.term, ask.y)) === JSON.stringify(ask.words);
-    if (worktree === null || !still) {
-      ask.callback(undefined);
-      return;
-    }
-    ask.callback(
-      ask.words.flatMap(({ text, range }, i) => {
-        const file = paths[i];
-        if (!file) return [];
-        const line = file.line === null ? null : file.line - 1;
-        return [this.link(text, range, () => openAt(worktree, file.path, line))];
-      }),
-    );
+    // Of another row than the one under the mouse now: that one is asked about.
+    this.next();
   }
 
-  private link(text: string, range: ILink["range"], open: () => void): ILink {
+  private linksOf(ask: Ask, { worktree, paths }: TerminalPaths): ILink[] {
+    if (worktree === null || !this.term) return [];
+    const now = new Set(wordsOn(this.term, ask.y).map((word) => JSON.stringify(word)));
+    return ask.words.flatMap((word, i) => {
+      const file = paths[i];
+      // Printed over since it was asked: it is not there any more.
+      if (!file || !now.has(JSON.stringify(word))) return [];
+      const line = file.line === null ? null : file.line - 1;
+      return [this.link(ask.y, word, () => openAt(worktree, file.path, line))];
+    });
+  }
+
+  /** Whether row `y` still has `word` where it was: xterm keeps a row's links once it changes. */
+  private there(y: number, word: Placed): boolean {
+    const now = this.term ? wordsOn(this.term, y) : [];
+    return now.some((other) => JSON.stringify(other) === JSON.stringify(word));
+  }
+
+  private link(y: number, word: Placed, open: () => void): ILink {
+    const there = () => this.there(y, word);
     const link: ILink = {
-      text,
-      range,
+      ...word,
       decorations: { underline: false, pointerCursor: false },
-      // Any other click keeps its meaning.
+      // Any other click keeps its meaning; so does a drag, which selected text.
       activate: (event) => {
-        if (event.button === 0 && opens(event)) open();
+        const click = event.button === 0 && opens(event) && !this.term?.hasSelection();
+        // Once xterm told a program that takes the mouse of the release: the file covers the
+        // terminal, which has no place for the mouse from then on.
+        if (click && there()) setTimeout(open);
       },
-      hover: (event) => {
-        this.hovered = link;
-        for (const type of EVENTS) window.addEventListener(type, this.show);
-        window.addEventListener("blur", this.hide);
+      hover: () => {
+        this.hovered = { link, there };
         // xterm puts its own `decorations`, which draw, right after this.
-        queueMicrotask(() => this.show(event));
+        queueMicrotask(this.decorate);
       },
-      leave: () => this.leave(),
+      leave: () => {
+        this.hovered = null;
+      },
     };
     return link;
   }
 
-  private readonly show = (event: MouseEvent | KeyboardEvent) => this.decorate(opens(event));
-  private readonly hide = () => this.decorate(false);
+  private readonly keys = (event: MouseEvent | KeyboardEvent) => {
+    this.held = opens(event);
+    this.decorate();
+  };
+  /** Another window took the focus, and the key's release with it. */
+  private readonly release = () => {
+    this.held = false;
+    this.decorate();
+  };
 
   /** The link under the mouse is underlined, with a pointer, only while a click would open it. */
-  private decorate(on: boolean): void {
-    const shown = this.hovered?.decorations;
-    if (!shown || shown.underline === on) return;
-    shown.underline = on;
-    shown.pointerCursor = on;
-  }
-
-  private leave(): void {
-    this.hovered = null;
-    for (const type of EVENTS) window.removeEventListener(type, this.show);
-    window.removeEventListener("blur", this.hide);
-  }
+  private readonly decorate = () => {
+    if (!this.hovered) return;
+    const { link, there } = this.hovered;
+    const on = this.held && there();
+    if (!link.decorations || link.decorations.underline === on) return;
+    link.decorations.underline = on;
+    link.decorations.pointerCursor = on;
+  };
 }

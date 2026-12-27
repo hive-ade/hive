@@ -1257,8 +1257,12 @@ fn may(role: ShareRole, need: ShareRole) -> bool {
 
 /// Whether a relative `path` from an app stays in its folder: only names, no `..`, no root,
 /// and none of them `.git` in any case (R32.5.3: a teammate reads nothing of it, as nothing in
-/// it is written, #56).
+/// it is written, #56). One longer than any path is refused before it is walked: a check of it
+/// costs a lookup per folder ([`Resolved::inside`]).
 fn relative(path: &str) -> bool {
+    if path.len() > crate::file::PATH_LIMIT {
+        return false;
+    }
     let path = Path::new(path);
     (path.components()).all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
         && !crate::file::in_git(path)

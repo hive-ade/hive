@@ -361,6 +361,7 @@ test("a path a terminal printed opens its file on a click with the command key (
   // As the service's answer comes (`connect.ts`).
   onMessage({ type: "terminal_paths", channel: id, query, worktree: "/w", paths });
   links[0]?.activate(new MouseEvent("mouseup", { ctrlKey: true }), "src/a.ts:42");
+  await settle();
   expect(useHive.getState().openFile).toMatchObject({ worktree: "/w", path: "src/a.ts" });
   find.mockRestore();
 });

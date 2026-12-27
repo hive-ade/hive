@@ -5646,3 +5646,14 @@ async fn a_teammate_with_no_app_id_back_after_a_drop_drives_nothing_again() {
     assert!(!state.drives(&back, 5));
     state.end_sharing();
 }
+
+#[test]
+fn a_path_longer_than_any_is_refused_before_its_folders_are_walked() {
+    let path = |len: usize| "a/".repeat(len / 2);
+    assert!(relative(&path(4096)));
+    assert!(!relative(&path(4098)));
+    assert!(relative("./src/a.rs"));
+    for out in ["../a", "/a", "a/../../b", ".git/config"] {
+        assert!(!relative(out), "{out}");
+    }
+}

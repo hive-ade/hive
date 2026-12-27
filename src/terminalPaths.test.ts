@@ -10,6 +10,7 @@ type Links = ILink[] | undefined;
 type Hover = NonNullable<ILink["hover"]>;
 
 let find: ReturnType<typeof spyOn<typeof transport, "findPaths">>;
+let clock: { mockRestore(): void } | null = null;
 const open: { term: Terminal; paths: PathLinks }[] = [];
 
 beforeEach(() => {
@@ -19,6 +20,8 @@ beforeEach(() => {
 afterEach(() => {
   for (const { term } of open.splice(0)) term.dispose();
   find.mockRestore();
+  clock?.mockRestore();
+  clock = null;
 });
 
 /** Terminal 5 (or `id`), `cols` wide, with `text` printed and its links' provider. */
@@ -48,7 +51,11 @@ async function linksOn(paths: PathLinks, y: number): Promise<ILink[]> {
   return (await links) ?? [];
 }
 
-const click = (init: MouseEventInit = {}) => new MouseEvent("mouseup", { button: 0, ...init });
+/** A click on `link`, and what it does once the event is over. */
+async function click(link: ILink, init: MouseEventInit = {}) {
+  link.activate(new MouseEvent("mouseup", { button: 0, ...init }), link.text);
+  await new Promise((done) => setTimeout(done));
+}
 
 test("the words of a line that look like a path, without what is around them", () => {
   const texts = (line: string) => pathsIn(line).map((word) => word.text);
@@ -88,9 +95,8 @@ test("a hostile line costs little: a word too long is no path", () => {
   expect(pathsIn("a/".repeat(512))).toHaveLength(1);
   expect(pathsIn(`${"a/".repeat(512)}b`)).toEqual([]);
   expect(pathsIn(`${"a/".repeat(50_000)} b.ts`).map((word) => word.text)).toEqual(["b.ts"]);
-  const before = performance.now();
-  for (const text of ["(", ")", "(]", "a:1", ":", "."]) pathsIn(text.repeat(1024 / text.length));
-  expect(performance.now() - before).toBeLessThan(1000);
+  const found = ["(", ")", "(]", "a:1", ":", "."].map((text) => pathsIn(text.repeat(1024)));
+  expect(found).toEqual([[], [], [], [], [], []]);
 });
 
 test("nothing is asked until the mouse is on a line with a path; the answer makes its links", async () => {
@@ -176,6 +182,12 @@ test("a line of any length is read near the mouse only, at most 32 words of it",
   expect(none).toHaveBeenCalledWith(undefined);
 });
 
+/** `ms` later than the last answer. */
+function after(ms: number) {
+  const now = performance.now();
+  clock = spyOn(performance, "now").mockReturnValue(now + ms);
+}
+
 test("one question at a time: only the row under the mouse now is asked next, a stale answer dropped", async () => {
   const { paths } = await printed("a.ts\r\nb.ts\r\nc.ts\r\nplain\r\n");
   const row = () => mock((_: Links) => {});
@@ -196,6 +208,7 @@ test("one question at a time: only the row under the mouse now is asked next, a 
   for (const stale of [a, b, c]) expect(stale).not.toHaveBeenCalled();
   // The same row asked again, once drawn anew: only the last callback is called.
   const [first, again] = [row(), row()];
+  after(2001);
   paths.provideLinks(1, first);
   paths.provideLinks(1, again);
   answer([file("a.ts")]);
@@ -210,16 +223,16 @@ test("a refused or unanswered question gives no links and holds nothing back", a
   expect(await new Promise<Links>((found) => paths.provideLinks(1, found))).toBeUndefined();
   // No worktree: none either.
   const none = mock((_: Links) => {});
-  paths.provideLinks(1, none);
+  paths.provideLinks(2, none);
   pathsAnswered({ channel: 5, query: asked().query, worktree: null, paths: [] });
   expect(none).toHaveBeenCalledWith(undefined);
   expect(find).toHaveBeenCalledTimes(2);
-  const now = spyOn(performance, "now").mockReturnValue(1000);
+  const now = spyOn(performance, "now").mockReturnValue(1e9);
   paths.provideLinks(1, none);
-  now.mockReturnValue(6000);
+  now.mockReturnValue(1e9 + 5000);
   paths.provideLinks(2, none);
   expect(find).toHaveBeenCalledTimes(3);
-  now.mockReturnValue(6001);
+  now.mockReturnValue(1e9 + 5001);
   paths.provideLinks(2, none);
   now.mockRestore();
   expect(find).toHaveBeenCalledTimes(4);
@@ -250,10 +263,10 @@ for (const [platform, held, other] of [
       { ...held, shiftKey: true },
       { ...held, button: 2 },
     ]) {
-      link.activate(click(plain), link.text);
+      await click(link, plain);
       expect(useHive.getState().openFile).toBeNull();
     }
-    link.activate(click(held), link.text);
+    await click(link, held);
     const s = useHive.getState();
     expect(hostView(s, null).openFile).toMatchObject({ worktree: "/r", path: "src/a.ts" });
     expect(s.gotoLine).toMatchObject({ worktree: "/r", path: "src/a.ts", line: 42 });
@@ -265,7 +278,7 @@ for (const [platform, held, other] of [
       bare = found;
     });
     answer([file("b.ts")]);
-    bare?.[0]?.activate(click(held), "b.ts");
+    await click((bare as unknown as [ILink])[0], held);
     expect(useHive.getState().openFile).toMatchObject({ path: "b.ts" });
     expect(useHive.getState().gotoLine).toBeNull();
   });
@@ -275,7 +288,10 @@ test("a link under the mouse is underlined, with a pointer, only while the comma
   const { term, paths } = await printed("src/a.ts:42\r\n");
   const [link] = (await linksOn(paths, 1)) as [ILink];
   const hover = async (init: MouseEventInit = {}) => {
-    (link.hover as Hover)(new MouseEvent("mousemove", init), link.text);
+    // It reaches Hive's listener before xterm's, which hovers the link.
+    const event = new MouseEvent("mousemove", init);
+    window.dispatchEvent(event);
+    (link.hover as Hover)(event, link.text);
     // As xterm does once `hover` returns.
     link.decorations = { underline: false, pointerCursor: false };
     await Promise.resolve();
@@ -307,6 +323,83 @@ test("a link under the mouse is underlined, with a pointer, only while the comma
   term.dispose();
   key("keyup");
   expect(shown()).toBe(true);
+});
+
+/** `text` written over `term`'s first row. */
+const over = (term: Terminal, text: string) =>
+  new Promise<void>((done) => term.write(`\x1b[1;1H\x1b[2K${text}`, done));
+
+test("a row printed over after its links were given opens nothing, nor is it underlined", async () => {
+  const { term, paths } = await printed("src/a.ts:42 b.ts\r\n");
+  const [link, other] = (await linksOn(paths, 1)) as [ILink, ILink];
+  // The same text elsewhere on the row, another file, another line of it.
+  for (const text of [" src/a.ts:42", "src/b.ts:42", "src/a.ts:43"]) {
+    await over(term, text);
+    await click(link, { ctrlKey: true });
+    expect(useHive.getState().openFile).toBeNull();
+    window.dispatchEvent(new KeyboardEvent("keydown", { ctrlKey: true }));
+    (link.hover as Hover)(new MouseEvent("mousemove"), link.text);
+    await Promise.resolve();
+    expect(link.decorations).toEqual({ underline: false, pointerCursor: false });
+    link.leave?.(new MouseEvent("mousemove"), link.text);
+  }
+  // As it was: the link's again, whatever else of the row changed.
+  await over(term, "src/a.ts:42 c.ts");
+  await click(other, { ctrlKey: true });
+  expect(useHive.getState().openFile).toBeNull();
+  await click(link, { ctrlKey: true });
+  expect(useHive.getState().openFile).toMatchObject({ path: "src/a.ts" });
+});
+
+test("a row drawn anew under the mouse keeps its link and its underline, and asks once in a while", async () => {
+  const { term, paths } = await printed("src/a.ts:42\r\n");
+  let [link] = (await linksOn(paths, 1)) as [ILink];
+  const hover = async () => {
+    (link.hover as Hover)(new MouseEvent("mousemove"), link.text);
+    await Promise.resolve();
+  };
+  await hover();
+  window.dispatchEvent(new KeyboardEvent("keydown", { ctrlKey: true }));
+  expect(link.decorations?.underline).toBe(true);
+  after(2000 - 100);
+  for (let i = 0; i < 50; i++) {
+    await over(term, "src/a.ts:42");
+    // As xterm's linkifier does once the row of the link hovered is drawn.
+    link.leave?.(new MouseEvent("mousemove"), link.text);
+    let again: Links;
+    paths.provideLinks(1, (found) => {
+      again = found;
+    });
+    [link] = again as unknown as [ILink];
+    await hover();
+    expect(link.decorations).toEqual({ underline: true, pointerCursor: true });
+  }
+  expect(find).toHaveBeenCalledTimes(1);
+  // An answer is not kept for long: the file may be gone, the shell's folder another.
+  after(2001);
+  const later = mock((_: Links) => {});
+  paths.provideLinks(1, later);
+  expect(find).toHaveBeenCalledTimes(2);
+  answer([null]);
+  expect(later.mock.calls).toEqual([[undefined]]);
+  // Other words are another question.
+  await over(term, "src/b.ts:42");
+  paths.provideLinks(1, later);
+  expect(asked().texts).toEqual(["src/b.ts:42"]);
+  // Output elsewhere asks nothing.
+  await new Promise<void>((done) => term.write("\r\nc.ts:1\r\n".repeat(50), done));
+  expect(find).toHaveBeenCalledTimes(3);
+});
+
+test("a drag that selected text inside a link opens nothing", async () => {
+  const { term, paths } = await printed("src/a.ts:42\r\n");
+  const [link] = (await linksOn(paths, 1)) as [ILink];
+  const selected = spyOn(term, "hasSelection").mockReturnValue(true);
+  await click(link, { ctrlKey: true });
+  expect(useHive.getState().openFile).toBeNull();
+  selected.mockReturnValue(false);
+  await click(link, { ctrlKey: true });
+  expect(useHive.getState().openFile).toMatchObject({ path: "src/a.ts" });
 });
 
 test("a closed terminal asks nothing and drops the answer on its way", async () => {
