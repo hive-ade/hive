@@ -71,10 +71,16 @@ test("a seen agent's row has its menu: kept pending, by its keys, the focus back
   expect(document.activeElement).toBe(row());
 });
 
-test("a pending agent is not offered to be kept; its reminder goes with the time chosen", () => {
-  open();
+test("a kept agent is offered to stop; a pending one to be kept, or reminded of at the time chosen", () => {
+  open({ kept: true });
   fireEvent.contextMenu(row());
-  expect(items()).toEqual(REMIND);
+  expect(items()).toEqual(["Stop keeping pending", ...REMIND]);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Stop keeping pending" }));
+  expect(sent.mock.calls).toEqual([["s1", { kind: "clear" }, null]]);
+  sent.mockClear();
+  says({});
+  fireEvent.contextMenu(row());
+  expect(items()).toEqual(["Keep pending", ...REMIND]);
   const before = Date.now();
   fireEvent.click(screen.getByRole("menuitem", { name: "Remind me in 30 min" }));
   const [id, mark, host] = sent.mock.calls[0] ?? [];
@@ -111,7 +117,7 @@ test("the menu of an agent at work says there is nothing, and one that ends clos
   expect(document.activeElement).toBe(menu());
   // It waits meanwhile: the menu offers it.
   says({});
-  expect(items()).toEqual(REMIND);
+  expect(items()).toEqual(["Keep pending", ...REMIND]);
   expect(menu().getAttribute("aria-describedby")).toBeNull();
   act(() => apply({ type: "agent_removed", channel: 1, id: "s1" }));
   expect(screen.queryByRole("menu")).toBeNull();
@@ -144,7 +150,7 @@ test("a row of the bell's list opens its agent's menu with the right arrow or a 
   expect(screen.queryByRole("menu", { name: "Agent fix login" })).toBeNull();
   fireEvent.keyDown(item, { key: "ArrowRight" });
   expect(screen.queryByRole("menu", { name: "Notifications" })).toBeNull();
-  expect(items()).toEqual(REMIND);
+  expect(items()).toEqual(["Keep pending", ...REMIND]);
   expect(menu().contains(document.activeElement)).toBe(true);
   fireEvent.keyDown(menu(), { key: "Escape" });
   expect(document.activeElement).toBe(bell());

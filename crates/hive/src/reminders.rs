@@ -6,9 +6,10 @@
 //! A mark is dropped with its session, when its agent goes back to work, or [`STALE_MS`] after
 //! it last meant something, for a session never resumed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use hive_protocol::{AgentMark, check_login};
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,11 @@ pub const STALE_MS: u64 = 30 * DAY_MS;
 const DAY_MS: u64 = 24 * 3600 * 1000;
 /// The most agents one person marks at once.
 pub const PER_PERSON: usize = 100;
+/// The most changes of their marks one teammate makes within [`CHANGES_WINDOW`], as of comments
+/// (D29.10): each writes the file.
+pub const CHANGES_MOST: usize = 30;
+/// The sliding window of [`CHANGES_MOST`].
+pub const CHANGES_WINDOW: Duration = Duration::from_secs(60);
 /// The most marks of all the teammates together, so they never fill the owner's file.
 pub const GUESTS_MOST: usize = 400;
 /// Largest file: every mark there may be fits.
@@ -114,6 +120,9 @@ pub struct Reminders {
     file: JsonStore<Kept>,
     /// None once the service ends ([`Reminders::end`]).
     kept: Mutex<Option<Kept>>,
+    /// When each teammate changed a mark within the last [`CHANGES_WINDOW`], across their
+    /// sessions and reconnects.
+    changed: Mutex<HashMap<String, Vec<Instant>>>,
 }
 
 impl Reminders {
@@ -131,6 +140,7 @@ impl Reminders {
         Self {
             file,
             kept: Mutex::new(Some(kept)),
+            changed: Mutex::default(),
         }
     }
 
@@ -150,6 +160,24 @@ impl Reminders {
         let room = marked || self.kept().as_ref().is_none_or(|kept| kept.room(person));
         room.then_some(())
             .ok_or_else(|| "Too many agents are kept pending or have a reminder".to_owned())
+    }
+
+    /// Whether `person` may change a mark at `now`; if so, counted. A teammate changes at most
+    /// [`CHANGES_MOST`] within [`CHANGES_WINDOW`]; the owner as many as they like.
+    pub fn may_change(&self, person: &Who, now: Instant) -> bool {
+        let Some(login) = person else { return true };
+        let mut changed = self.changed.lock().unwrap_or_else(PoisonError::into_inner);
+        // Bounded: only the times within the window, at most `CHANGES_MOST` a person.
+        changed.retain(|_, times| {
+            times.retain(|at| now.saturating_duration_since(*at) < CHANGES_WINDOW);
+            !times.is_empty()
+        });
+        let times = changed.entry(login.clone()).or_default();
+        let may = times.len() < CHANGES_MOST;
+        if may {
+            times.push(now);
+        }
+        may
     }
 
     /// `session` has just `marks` now, at `now_ms`; none when it ended. The file is written only
@@ -194,7 +222,8 @@ impl Reminders {
         let mut kept = self.kept();
         let Some(kept) = kept.as_mut() else { return };
         change(kept);
-        if let Err(err) = self.file.write(kept) {
+        // Off the other tasks' threads: the daemon calls it from its own.
+        if let Err(err) = tokio::task::block_in_place(|| self.file.write(kept)) {
             json_store::warn(&format!("cannot keep the agents' reminders: {err}"));
         }
     }
@@ -353,6 +382,32 @@ mod tests {
         let again = load(tmp.path(), NOW);
         assert!(again.room("x", &None).is_err());
         assert_eq!(again.of("d-99").len(), 1);
+    }
+
+    #[test]
+    fn a_teammate_changes_their_marks_thirty_times_a_minute_and_the_owner_as_they_like() {
+        let tmp = tempfile::tempdir().unwrap();
+        let reminders = load(tmp.path(), NOW);
+        let at = Instant::now();
+        let may = |who: &Who, secs| reminders.may_change(who, at + Duration::from_secs(secs));
+        let carol: Who = Some("carol".into());
+        for _ in 0..CHANGES_MOST - 1 {
+            assert!(may(&bob(), 0));
+        }
+        assert!(may(&bob(), 30));
+        assert!(!may(&bob(), 59));
+        for _ in 0..=CHANGES_MOST {
+            assert!(may(&None, 30));
+        }
+        assert!(may(&carol, 30));
+        // A minute after the first ones, they leave the window; the one at 30 s stays.
+        for _ in 0..CHANGES_MOST - 1 {
+            assert!(may(&bob(), 60));
+        }
+        assert!(!may(&bob(), 89));
+        assert!(may(&bob(), 90));
+        // Only who changed one within the window is kept.
+        assert_eq!(reminders.changed.lock().unwrap().len(), 1);
     }
 
     #[test]

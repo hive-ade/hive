@@ -1104,6 +1104,11 @@ export type AgentStatus = {
   /** Its background commands (28.8), running ones oldest first; absent when there are none. */
   background?: BackgroundCommand[];
   /**
+   * This user keeps it pending (36.9): `pending`, looked at or not, until its state changes.
+   * Absent when they do not.
+   */
+  kept?: boolean;
+  /**
    * When this user asked to be reminded of it (36.9; ms since the epoch): not `pending` until
    * then. Absent without a reminder.
    */

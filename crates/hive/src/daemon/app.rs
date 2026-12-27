@@ -646,6 +646,9 @@ pub(super) async fn app_frame(
         #[cfg(unix)]
         Ok(Control::SetSharing { sharing }) => {
             let reply = tokio::task::block_in_place(|| state.set_sharing(sharing));
+            // What the people taken off the list asked of the agents goes at once (36.9), with no
+            // app of theirs to close.
+            state.forget_unlisted().await;
             state.changed(session, &reply).await;
             // Shared now: the terminals open, for the owner's sidebars (29.14a).
             state.terminals_changed().await;
@@ -2461,6 +2464,7 @@ mod tests {
             asks: None,
             since_ms: 0,
             background: vec![],
+            kept: false,
             remind_at: None,
         };
         // Each agent's state; the named one's name too, and only after its state.

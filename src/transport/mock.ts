@@ -2581,11 +2581,11 @@ export function createMockTransport(
     async markAgent(id, mark) {
       const was = lastStates.get(id);
       if (!was) return void later({ type: "error", message: "That agent is no longer running" });
-      const { remind_at: _, ...status } = was;
+      const { remind_at: _, kept: __, ...status } = was;
       const quiet = { ...status, alert: null, notify: false };
       if (mark.kind !== "remind") {
-        const pending = mark.kind === "keep" || agentStatus(was.state).pending;
-        return void later({ ...quiet, pending });
+        if (mark.kind === "keep") return void later({ ...quiet, pending: true, kept: true });
+        return void later({ ...quiet, pending: agentStatus(was.state).pending });
       }
       const waits: AgentStateMessage = { ...quiet, pending: false, remind_at: mark.at_ms };
       later(waits);

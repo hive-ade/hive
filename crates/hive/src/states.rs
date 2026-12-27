@@ -238,12 +238,12 @@ impl Agent {
         )
     }
 
-    /// `who` asked for `mark`, or for none: whether that changed.
-    pub fn mark(&mut self, who: Who, mark: Option<Mark>) -> bool {
+    /// `who` asked for `mark`, or for none.
+    pub fn mark(&mut self, who: Who, mark: Option<Mark>) {
         match mark {
-            Some(mark) => self.marks.insert(who, mark) != Some(mark),
-            None => self.marks.remove(&who).is_some(),
-        }
+            Some(mark) => self.marks.insert(who, mark),
+            None => self.marks.remove(&who),
+        };
     }
 
     /// `people` have its terminal in view: one whose reminder came has seen it, as a new waiting
@@ -257,21 +257,19 @@ impl Agent {
         self.marks.len() != before
     }
 
-    /// One of the people `reached` (with an app that is sent it) whose reminder's time came by
-    /// `now_ms`, if any: it is pending for them again, unless they have it in view (`viewing`).
-    pub fn remind(
-        &mut self,
-        now_ms: u64,
-        reached: &HashSet<Who>,
-        viewing: &HashSet<Who>,
-    ) -> Option<Who> {
-        let due = |mark: &Mark| matches!(mark, Mark::Remind { at_ms } if *at_ms <= now_ms);
-        let (who, mark) =
-            (self.marks.iter_mut()).find(|(who, mark)| due(mark) && reached.contains(*who))?;
-        let who = who.clone();
-        *mark = Mark::Due;
+    /// The people whose reminder's time came by `now_ms`, each with that time.
+    pub fn due(&self, now_ms: u64) -> impl Iterator<Item = (&Who, u64)> {
+        self.marks.iter().filter_map(move |(who, mark)| match mark {
+            Mark::Remind { at_ms } if *at_ms <= now_ms => Some((who, *at_ms)),
+            _ => None,
+        })
+    }
+
+    /// `who`'s reminder came: it is pending for them again, unless they have it in view
+    /// (`viewing`).
+    pub fn remind(&mut self, who: &Who, viewing: &HashSet<Who>) {
+        self.mark(who.clone(), Some(Mark::Due));
         self.looked_at(viewing);
-        Some(who)
     }
 
     /// The `agent_state` of a reminder that came: it alerts as a new pending agent.
@@ -746,6 +744,7 @@ impl Agent {
             since_ms: self.since_ms,
             background: self.background.listed(),
             // Each session's own (`daemon::alerting`).
+            kept: false,
             remind_at: None,
         }
     }
@@ -1536,6 +1535,7 @@ mod tests {
                 asks: None,
                 since_ms: 1_005,
                 background: vec![],
+                kept: false,
                 remind_at: None,
             })
         );
@@ -1824,6 +1824,7 @@ mod tests {
                 asks: None,
                 since_ms: 0,
                 background: vec![],
+                kept: false,
                 remind_at: None,
             })
         );
@@ -2087,6 +2088,7 @@ mod tests {
                 asks: None,
                 since_ms: listed.since_ms,
                 background: vec![],
+                kept: false,
                 remind_at: None,
             }
         );
@@ -3047,7 +3049,7 @@ mod tests {
                 let mut agent = Agent::new(1, now, 0);
                 agent.feed("s", &rests, now);
                 assert!(agent.rests());
-                assert!(agent.mark(ME, Some(mark)));
+                agent.mark(ME, Some(mark));
                 agent.feed("s", &next, now);
                 let left = stays && mark == remind;
                 let want = left.then_some(&mark);
@@ -3100,15 +3102,15 @@ mod tests {
     }
 
     #[test]
-    fn marking_says_whether_it_changed_and_each_person_has_their_own() {
+    fn each_person_has_their_own_mark_the_last_they_asked_for() {
         let mut agent = waiting(Instant::now());
-        let remind = Mark::Remind { at_ms: 10 };
-        assert!(!agent.mark(ME, None));
-        assert!(agent.mark(ME, Some(remind)));
-        assert!(!agent.mark(ME, Some(remind)));
-        assert!(agent.mark(ME, Some(Mark::Remind { at_ms: 11 })));
-        assert!(agent.mark(bob(), Some(Mark::Kept)));
-        assert!(agent.mark(ME, None));
+        agent.mark(ME, None);
+        agent.mark(ME, Some(Mark::Kept));
+        agent.mark(ME, Some(Mark::Remind { at_ms: 11 }));
+        agent.mark(bob(), Some(Mark::Kept));
+        let both = [(ME, Mark::Remind { at_ms: 11 }), (bob(), Mark::Kept)];
+        assert_eq!(*agent.marks(), Marks::from(both));
+        agent.mark(ME, None);
         assert_eq!(*agent.marks(), Marks::from([(bob(), Mark::Kept)]));
         agent.mark(ME, Some(Mark::Kept));
         agent.mark(Some("carol".into()), Some(Mark::Kept));
@@ -3118,21 +3120,25 @@ mod tests {
     }
 
     #[test]
-    fn a_reminder_comes_at_its_time_once_to_a_person_with_an_app() {
+    fn a_reminder_is_due_from_its_time_until_it_came() {
         let mut agent = waiting(Instant::now());
         agent.mark(ME, Some(Mark::Remind { at_ms: 10 }));
         agent.mark(bob(), Some(Mark::Remind { at_ms: 20 }));
-        let nobody = people(&[]);
-        let all = people(&[ME, bob()]);
-        assert_eq!(agent.remind(9, &all, &nobody), None);
-        // Not here: it waits for them.
-        assert_eq!(agent.remind(10, &people(&[bob()]), &nobody), None);
-        assert_eq!(agent.remind(10, &all, &nobody), Some(ME));
+        agent.mark(Some("carol".into()), Some(Mark::Kept));
+        let due = |agent: &Agent, now_ms| {
+            let due = agent.due(now_ms).map(|(who, at_ms)| (who.clone(), at_ms));
+            due.collect::<Vec<_>>()
+        };
+        assert_eq!(due(&agent, 9), []);
+        assert_eq!(due(&agent, 10), [(ME, 10)]);
+        assert_eq!(due(&agent, 20), [(ME, 10), (bob(), 20)]);
+        agent.remind(&ME, &people(&[]));
         assert_eq!(agent.marks().get(&ME), Some(&Mark::Due));
-        assert_eq!(agent.remind(19, &all, &nobody), None);
+        assert_eq!(due(&agent, 20), [(bob(), 20)]);
         // Bob has it in view: seen as it comes.
-        assert_eq!(agent.remind(25, &all, &people(&[bob()])), Some(bob()));
-        assert_eq!(*agent.marks(), Marks::from([(ME, Mark::Due)]));
+        agent.remind(&bob(), &people(&[bob()]));
+        assert_eq!(agent.marks().get(&bob()), None);
+        assert_eq!(agent.marks().get(&ME), Some(&Mark::Due));
     }
 
     #[test]
