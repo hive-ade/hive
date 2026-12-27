@@ -3,17 +3,20 @@
 //! restart, and [`super::alerting`] sends each session what its person's say.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use hive_protocol::AgentMark;
 
 use super::{Session, State};
-use crate::reminders::{self, Marks, Who};
+use crate::reminders::{self, CHANGES_MOST, CHANGES_WINDOW, Marks, Who};
+use crate::sessions::valid_id;
 use crate::states::Agent;
 
 impl State {
     /// `session`'s person asks for `mark` of the agent `id` at `now_ms`: each of their apps is
     /// sent the agent again. An error for an agent the session is not sent (as for one that does
-    /// not run), one at work, a time no reminder may have, or too many marks.
+    /// not run), one at work, a time no reminder may have, too many marks, or a teammate's
+    /// changes too fast.
     pub(super) async fn mark_agent(
         &self,
         session: &Session,
@@ -33,37 +36,56 @@ impl State {
             .ok_or("That agent is no longer running")?;
         let who = session.person();
         if mark.is_some() {
+            // Kept in a file with a cap: one id as long as it would stop everyone's marks.
+            if !valid_id(id) {
+                return Err("That agent's session id is not one of Claude's".to_owned());
+            }
             if !agent.rests() {
                 return Err("That agent is at work: it does not wait for you".to_owned());
             }
             self.reminders.room(id, &who)?;
         }
-        if agent.mark(who.clone(), mark) {
-            self.keep_marks(id, agent);
-            self.agent_to(agent, &agent.message(id), &|s| s.person() == who, false);
+        if agent.marks().get(&who) == mark.as_ref() {
+            return Ok(());
         }
+        if !self.reminders.may_change(&who, Instant::now()) {
+            return Err(format!(
+                "You kept agents pending or set reminders {CHANGES_MOST} times in the last {} \
+                 seconds; wait a little",
+                CHANGES_WINDOW.as_secs()
+            ));
+        }
+        agent.mark(who.clone(), mark);
+        self.keep_marks(id, agent);
+        self.agent_to(agent, &agent.message(id), &|s| s.person() == who, false);
         Ok(())
     }
 
-    /// Alerts a person whose reminder of one of `agents` came by `now_ms`, as of a new pending
-    /// agent. One reminder a tick: many due at once ("tomorrow") never pass what an app takes
-    /// of a remote host's notifications (26.19). One whose person has no app here to alert waits
-    /// for it.
+    /// Alerts each person whose reminder of one of `agents` came by `now_ms`, as of a new pending
+    /// agent. One a person a tick, the oldest first: many due at once ("tomorrow") never pass
+    /// what an app takes of a remote host's notifications (26.19), and nobody's hold back
+    /// another's. One whose person has no app here to alert waits for it.
     pub(super) fn remind(&self, agents: &mut HashMap<String, Agent>, now_ms: u64) {
         let sessions = self.apps.all();
-        for (id, agent) in agents.iter_mut() {
+        let mut came: Vec<(Who, u64, String)> = Vec::new();
+        for (id, agent) in agents.iter() {
             // What a state changed by the tick itself ended.
             self.keep_marks(id, agent);
-            if agent.marks().is_empty() {
-                continue;
+            for (who, at_ms) in agent.due(now_ms) {
+                let sent = self.sent_to(agent, &sessions);
+                if sent.iter().any(|s| s.person() == *who) {
+                    came.push((who.clone(), at_ms, id.clone()));
+                }
             }
-            let sent = self.sent_to(agent, &sessions);
-            let reached = sent.iter().map(|s| s.person()).collect();
-            let viewing = self.viewing(agent.channel);
-            if let Some(who) = agent.remind(now_ms, &reached, &viewing) {
-                self.keep_marks(id, agent);
-                self.agent_to(agent, &agent.reminder(id), &|s| s.person() == who, true);
-                return;
+        }
+        // By person, then the oldest: the first of each.
+        came.sort();
+        came.dedup_by(|next, first| next.0 == first.0);
+        for (who, _, id) in came {
+            if let Some(agent) = agents.get_mut(&id) {
+                agent.remind(&who, &self.viewing(agent.channel));
+                self.keep_marks(&id, agent);
+                self.agent_to(agent, &agent.reminder(&id), &|s| s.person() == who, true);
             }
         }
     }

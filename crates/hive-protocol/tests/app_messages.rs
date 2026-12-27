@@ -474,6 +474,7 @@ fn samples() -> Vec<Control> {
                     }),
                 },
             ],
+            kept: true,
             remind_at: Some(3),
         },
         BackgroundFinished {

@@ -71,6 +71,8 @@ pub struct Alerted {
     pub recipient: bool,
     pub pending: bool,
     pub notify: bool,
+    /// Its person keeps the agent pending (36.9).
+    pub kept: bool,
     /// Its person's reminder of the agent (36.9): its state neither counts nor alerts until
     /// then.
     pub remind_at: Option<u64>,
@@ -105,6 +107,7 @@ pub fn targets<S: Copy>(
                     None => to && alarm.pending && !s.seen,
                 },
                 notify: to && alarm.alert && !s.watched,
+                kept: s.mark == Some(Mark::Kept),
                 remind_at: match s.mark {
                     Some(Mark::Remind { at_ms }) => Some(at_ms),
                     _ => None,
@@ -145,12 +148,14 @@ mod tests {
             recipient: true,
             pending: true,
             notify: true,
+            kept: false,
             remind_at: None,
         };
         let none = Alerted {
             recipient: false,
             pending: false,
             notify: false,
+            kept: false,
             remind_at: None,
         };
         let sent = targets(alarm, driver, sessions);
@@ -294,14 +299,20 @@ mod tests {
             let sent = targets(alarm, Some(ALICE), &[s, session(2, ALICE)]);
             // Alice's other app is as it was.
             assert_eq!(sent[1].1.pending, pending);
-            (sent[0].1.pending, sent[0].1.remind_at)
+            (sent[0].1.pending, sent[0].1.kept, sent[0].1.remind_at)
         };
         for person in [ALICE, BOB] {
             for pending in [true, false] {
-                assert_eq!(sent(marked(person, Mark::Kept), pending), (true, None));
-                assert_eq!(sent(marked(person, Mark::Due), pending), (true, None));
+                assert_eq!(
+                    sent(marked(person, Mark::Kept), pending),
+                    (true, true, None)
+                );
+                assert_eq!(
+                    sent(marked(person, Mark::Due), pending),
+                    (true, false, None)
+                );
                 let remind = marked(person, Mark::Remind { at_ms: 7 });
-                assert_eq!(sent(remind, pending), (false, Some(7)));
+                assert_eq!(sent(remind, pending), (false, false, Some(7)));
             }
         }
         // Not seen yet, and reminded of: not pending.
@@ -309,6 +320,6 @@ mod tests {
             mark: Some(Mark::Remind { at_ms: 7 }),
             ..session(1, ALICE)
         };
-        assert_eq!(sent(unseen, true), (false, Some(7)));
+        assert_eq!(sent(unseen, true), (false, false, Some(7)));
     }
 }

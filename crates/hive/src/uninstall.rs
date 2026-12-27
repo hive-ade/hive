@@ -31,7 +31,7 @@ const PROGRAM: [&str; 3] = ["bin", "shell", "hive-hooks.json"];
 /// What else Hive writes in its folder ([`Paths`]), and nothing else is removed from it: a
 /// `HIVE_HOME` naming another folder (`~/.claude`, a projects folder) loses nothing of its own.
 /// A name followed by a `.` and more is that file's own (`spaces.json.corrupt`, a `.tmp`).
-const DATA: [&str; 14] = [
+const DATA: [&str; 15] = [
     "settings.json",
     "spaces.json",
     "projects.json",
@@ -41,6 +41,7 @@ const DATA: [&str; 14] = [
     "open-sessions.json",
     "seen.json",
     "comments.json",
+    "mentions.json",
     "reminders.json",
     "shared",
     "accounts",
@@ -600,6 +601,20 @@ mod tests {
         );
         // The logs folder is the service's own (here the macOS one), listed once.
         assert_eq!(listed.iter().filter(|(p, _)| p.contains("Logs")).count(), 1);
+    }
+
+    #[test]
+    fn every_file_of_the_services_own_data_is_listed() {
+        let s = Setup::new(true);
+        let own = ["comments", "mentions", "reminders", "seen", "usage"];
+        for name in own {
+            std::fs::write(s.home().join(format!(".hive/{name}.json")), "{}").unwrap();
+        }
+        let listed = s.listed(&Choice::default());
+        for name in own {
+            let item = (format!("~/.hive/{name}.json"), Data);
+            assert!(listed.contains(&item), "{name}: {listed:?}");
+        }
     }
 
     #[test]

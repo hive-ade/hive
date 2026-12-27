@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 use super::super::share::testing::*;
 use super::super::*;
 use crate::adapter::{Adapter, ClaudeCode};
-use crate::reminders::{Mark, Marks};
+use crate::reminders::{CHANGES_MOST, Mark, Marks};
 use crate::states::Agent;
 
 /// Now, on the wall clock the service was started with.
@@ -33,6 +33,7 @@ struct Said {
     pending: bool,
     alert: Option<Alert>,
     notify: bool,
+    kept: bool,
     remind_at: Option<u64>,
 }
 
@@ -40,10 +41,15 @@ const PENDING: Said = Said {
     pending: true,
     alert: None,
     notify: false,
+    kept: false,
     remind_at: None,
 };
 const SEEN: Said = Said {
     pending: false,
+    ..PENDING
+};
+const KEPT: Said = Said {
+    kept: true,
     ..PENDING
 };
 fn reminded(at_ms: u64) -> Said {
@@ -62,6 +68,7 @@ impl App {
                 pending,
                 alert,
                 notify,
+                kept,
                 remind_at,
                 ..
             } = frame.to_control().unwrap()
@@ -70,6 +77,7 @@ impl App {
                     pending,
                     alert,
                     notify,
+                    kept,
                     remind_at,
                 });
             }
@@ -133,7 +141,11 @@ fn event(agent: &mut Agent, name: &str) {
 }
 
 async fn ask(state: &Arc<State>, app: &App, mark: AgentMark) {
-    let id = "s".to_owned();
+    ask_of(state, app, "s", mark).await;
+}
+
+async fn ask_of(state: &Arc<State>, app: &App, id: &str, mark: AgentMark) {
+    let id = id.to_owned();
     let asked = Frame::control(0, &Control::MarkAgent { id, mark });
     super::super::app::app_frame(state, &app.session, asked).await;
 }
@@ -168,7 +180,7 @@ async fn a_seen_agent_kept_pending_counts_again_until_its_state_changes() {
     bob.said();
     assert!(!listed(&state).await.pending);
     ask(&state, &owner, AgentMark::Keep).await;
-    assert_eq!(owner.said(), [PENDING]);
+    assert_eq!(owner.said(), [KEPT]);
     // Bob's own is as it was, and he is sent nothing.
     assert_eq!(bob.said(), []);
     assert!(listed(&state).await.pending);
@@ -178,11 +190,11 @@ async fn a_seen_agent_kept_pending_counts_again_until_its_state_changes() {
     look(&state, &owner, false).await;
     look(&state, &owner, true).await;
     state.realert(None).await;
-    assert_eq!(owner.said(), [PENDING]);
+    assert_eq!(owner.said(), [KEPT]);
     assert_eq!(bob.said(), [SEEN]);
     // Not alerted for the owner's agents, bob keeps it all the same.
     ask(&state, &bob, AgentMark::Keep).await;
-    assert_eq!(bob.said(), [PENDING]);
+    assert_eq!(bob.said(), [KEPT]);
     assert_eq!(on_disk(tmp.path()).len(), 2);
     // Back to work: both are gone.
     state.saw(&hook("UserPromptSubmit"), 2).await;
@@ -205,8 +217,8 @@ async fn a_reminder_leaves_the_count_and_alerts_its_person_only_when_it_is_due()
     // A quiet change meanwhile alerts them of nothing; looking at it does not end it.
     look(&state, &owner, true).await;
     look(&state, &owner, false).await;
-    assert!(owner.said().iter().all(|s| *s == reminded(at_ms)));
-    assert!(bob.said().iter().all(|s| *s == SEEN));
+    assert_eq!(owner.said(), [reminded(at_ms)]);
+    assert_eq!(bob.said(), [SEEN]);
     tick(&state, at_ms - 1).await;
     assert_eq!(owner.said(), []);
     tick(&state, at_ms).await;
@@ -241,7 +253,6 @@ async fn a_reminder_that_comes_in_view_is_seen_and_shows_no_notification() {
     look(&state, &bob, false).await;
     owner.said();
     bob.said();
-    // One a tick.
     let later = now() + 2 * HOUR;
     tick(&state, later).await;
     let seen = Said {
@@ -249,15 +260,114 @@ async fn a_reminder_that_comes_in_view_is_seen_and_shows_no_notification() {
         ..SEEN
     };
     assert_eq!(owner.said(), [seen]);
-    assert_eq!(bob.said(), []);
-    tick(&state, later).await;
+    // His own on the same tick, not in his view.
     let came = Said {
         alert: Some(Alert::Waiting),
         notify: true,
         ..PENDING
     };
     assert_eq!(bob.said(), [came]);
+    tick(&state, later).await;
     assert_eq!(owner.said(), []);
+    assert_eq!(bob.said(), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_person_is_told_one_a_tick_the_oldest_first_and_none_holds_back_another() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, mut owner, mut bob) = service(tmp.path()).await;
+    let ids = ["s", "t", "u", "v"];
+    for id in &ids[1..] {
+        let mut agent = Agent::working(8, Instant::now());
+        event(&mut agent, "Stop");
+        state.agents.lock().await.insert((*id).to_owned(), agent);
+    }
+    let start = now() + HOUR;
+    // The owner's come in the order u, s, v.
+    for (id, at_ms) in [("s", start + 2), ("u", start + 1), ("v", start + 3)] {
+        ask_of(&state, &owner, id, AgentMark::Remind { at_ms }).await;
+    }
+    let mut told = Vec::new();
+    for turn in 0..4 {
+        // Before each tick bob marks every agent again, due before any of the owner's.
+        for id in ids {
+            let mark = Mark::Remind { at_ms: start };
+            let mut agents = state.agents.lock().await;
+            (agents.get_mut(id).unwrap()).mark(Some("bob".into()), Some(mark));
+        }
+        owner.said();
+        bob.said();
+        tick(&state, start + HOUR).await;
+        assert_eq!(bob.said().len(), 1, "{turn}");
+        assert_eq!(owner.said().len(), usize::from(turn < 3), "{turn}");
+        let agents = state.agents.lock().await;
+        let came = |id: &&str| agents[*id].marks().get(&None) == Some(&Mark::Due);
+        told.push(ids.into_iter().filter(came).collect::<Vec<_>>());
+    }
+    let all = vec!["s", "u", "v"];
+    assert_eq!(told, [vec!["u"], vec!["s", "u"], all.clone(), all]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammate_changes_marks_so_many_times_a_minute_and_the_owner_is_not_counted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, mut owner, mut bob) = service(tmp.path()).await;
+    let turns = [AgentMark::Keep, AgentMark::Clear];
+    for mark in turns.into_iter().cycle().take(CHANGES_MOST) {
+        ask(&state, &bob, mark).await;
+        // Again, it changes nothing and is not counted.
+        ask(&state, &bob, mark).await;
+        ask(&state, &owner, mark).await;
+    }
+    assert_eq!(bob.said().len(), CHANGES_MOST);
+    ask(&state, &bob, AgentMark::Keep).await;
+    let errors = bob.errors();
+    assert!(
+        errors.len() == 1 && errors[0].contains("60 seconds"),
+        "{errors:?}"
+    );
+    assert_eq!(on_disk(tmp.path()), Marks::new());
+    owner.said();
+    ask(&state, &owner, AgentMark::Keep).await;
+    assert_eq!(owner.said(), [KEPT]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_with_an_overlong_id_never_keeps_anothers_mark_off_the_disk() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, owner, mut bob) = service(tmp.path()).await;
+    // Past the file's cap by itself.
+    let long = "x".repeat(300 << 10);
+    let mut agent = Agent::working(8, Instant::now());
+    event(&mut agent, "Stop");
+    state.agents.lock().await.insert(long.clone(), agent);
+    ask_of(&state, &bob, &long, AgentMark::Keep).await;
+    let errors = bob.errors();
+    assert!(
+        errors.len() == 1 && errors[0].contains("session id"),
+        "{errors:?}"
+    );
+    ask_of(&state, &bob, &long, AgentMark::Clear).await;
+    assert_eq!(bob.errors(), [""; 0]);
+    ask(&state, &owner, AgentMark::Keep).await;
+    assert_eq!(on_disk(tmp.path()), Marks::from([(None, Mark::Kept)]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammate_taken_off_the_list_while_offline_leaves_no_reminder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, owner, bob) = service(tmp.path()).await;
+    let at_ms = now() + HOUR;
+    ask(&state, &bob, AgentMark::Remind { at_ms }).await;
+    ask(&state, &owner, AgentMark::Keep).await;
+    state.apps.remove(&bob.session);
+    let sharing = Sharing::default();
+    let set = Frame::control(0, &Control::SetSharing { sharing });
+    super::super::app::app_frame(&state, &owner.session, set).await;
+    let mine = Marks::from([(None, Mark::Kept)]);
+    assert_eq!(*state.agents.lock().await["s"].marks(), mine);
+    tick(&state, now()).await;
+    assert_eq!(on_disk(tmp.path()), mine);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -351,10 +461,7 @@ async fn a_mark_that_cannot_be_is_an_error_to_the_app_that_asked() {
     };
     ask(&state, &owner, AgentMark::Remind { at_ms: 1 }).await;
     refused(owner.errors(), "passed");
-    let id = "unknown".to_owned();
-    let mark = AgentMark::Keep;
-    let unknown = Frame::control(0, &Control::MarkAgent { id, mark });
-    super::super::app::app_frame(&state, &owner.session, unknown).await;
+    ask_of(&state, &owner, "unknown", AgentMark::Keep).await;
     refused(owner.errors(), "no longer running");
     // One bob is not sent is as one that does not run.
     bob.session.spectating.stop(2);
