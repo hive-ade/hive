@@ -52,6 +52,21 @@ const lineOf = (edge: Locator) =>
     };
   });
 
+/** A computed colour, or a theme's hex, as 0-1 channels; a see-through one is an error. */
+function channels(colour: string): number[] {
+  const hex = /^#(..)(..)(..)$/.exec(colour.trim());
+  if (hex) return hex.slice(1).map((c) => Number.parseInt(c, 16) / 255);
+  const [, space, body = ""] = /^(rgb|color)\((?:srgb )?([^/]+)\)$/.exec(colour) ?? [];
+  if (!space) throw new Error(`not an opaque colour: ${colour}`);
+  return body.split(/[ ,]+/).map((c) => Number(c) / (space === "rgb" ? 255 : 1));
+}
+
+function expectColour(colour: string, wanted: number[]) {
+  const got = channels(colour);
+  expect(got).toHaveLength(3);
+  for (const [i, c] of wanted.entries()) expect(got[i]).toBeCloseTo(c, 2);
+}
+
 /** The app with two split terminals and the right panel open, so its three edges show. */
 async function open(page: Page) {
   await page.goto("/");
@@ -77,6 +92,9 @@ for (const theme of BUILT_INS) {
     await park(page);
     const radius = Number.parseFloat(await cssVar(page, "--radius-lg"));
     expect(radius).toBeGreaterThan(0);
+    const focusColour = channels(await cssVar(page, "--focus"));
+    const frame = channels(await cssVar(page, "--window"));
+    const pane = channels(await cssVar(page, "--pane"));
 
     /** `side`'s line, checked against the panes as they are now. */
     const check = async (side: Side) => {
@@ -115,6 +133,12 @@ for (const theme of BUILT_INS) {
       const hover = await check(side);
       expect(hover.box.right - hover.box.left).toBe(2);
       expect(hover.ends).toBeGreaterThanOrEqual(1);
+      // `--focus` at 70 % over what the line is on.
+      const under = side === "split" ? pane : frame;
+      expectColour(
+        hover.fill,
+        focusColour.map((c, i) => c * 0.7 + (under[i] as number) * 0.3),
+      );
 
       // Dragged: the same line, following the edge, and no other edge's.
       await page.mouse.down();
@@ -134,7 +158,14 @@ for (const theme of BUILT_INS) {
         (el as HTMLElement).focus({ focusVisible: true } as FocusOptions),
       );
       const focus = await check(side);
-      expect([focus.fill, focus.ring]).not.toEqual([hover.fill, hover.ring]);
+      // `--focus` itself: the side edges' line, the split's ring.
+      if (side === "split") {
+        const [, colour = "", ring] = /^(rgb\([^)]*\)) (.*)$/.exec(focus.ring) ?? [];
+        expectColour(colour, focusColour);
+        expect(ring).toBe("0px 0px 0px 2px inset");
+      } else {
+        expectColour(focus.fill, focusColour);
+      }
       await page.keyboard.press("ArrowLeft");
       await expect.poll(async () => (await lineOf(edge)).box.left).toBeLessThan(focus.box.left - 1);
       await check(side);
@@ -177,5 +208,22 @@ test("an edge is grabbed where it was, and a tab's first pixels stay its own", a
     .getByRole("tab", { name: /fix-login/ })
     .first()
     .boundingBox();
-  expect(await grabbed(tab?.x ?? 0, (tab?.y ?? 0) + 10, 2, 10)).toEqual([]);
+  if (!tab) throw new Error("no tab");
+  expect(await grabbed(tab.x, tab.y + 10, 2, 10)).toEqual([]);
+});
+
+test("the sidebar's line is clear of the thumb of a tree that scrolls", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 240 });
+  await page.goto("/");
+  const tree = page.locator(".sidebar-tree");
+  await expect(tree.locator(".tree-row").first()).toBeVisible();
+  expect(await tree.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  await handle(page, "sidebar").hover();
+  const line = await lineOf(handle(page, "sidebar"));
+  expect(line.shown).toBe(true);
+  // The thumb ends its transparent edge short of the scroller's.
+  const inset = Number.parseFloat(await cssVar(page, "--scrollbar-inset"));
+  const thumb = (await boxOf(page, ".sidebar-tree")).right - inset;
+  expect(line.box.left - thumb).toBeGreaterThanOrEqual(1);
+  expect((await boxOf(page, ".terminal-body")).left - line.box.right).toBeGreaterThanOrEqual(1);
 });
