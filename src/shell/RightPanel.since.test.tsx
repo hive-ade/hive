@@ -200,6 +200,9 @@ test("the version shown is the buffer's, else the text's; none when nothing is s
   const edit = startEdit(text) as EditBuffer;
   expect(shownVersion({ ...text, version: "v2" }, edit)).toBe("v");
   expect(shownVersion(text, { ...edit, version: null })).toBe("");
+  // Kept over a text on disk not looked at: the one shown before it.
+  expect(shownVersion(text, { ...edit, version: "v2", shown: "v" })).toBe("v");
+  expect(shownVersion(text, { ...edit, version: "v2", shown: null })).toBe("");
   // Deleted: shown as gone.
   expect(shownVersion({ ...text, content: null, version: null }, null)).toBe("");
   expect(shownVersion(null, null)).toBeUndefined();

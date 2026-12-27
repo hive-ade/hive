@@ -217,8 +217,8 @@ pub struct Asked<'a> {
     pub paths: &'a [String],
     /// Marked as seen, or not.
     pub seen: bool,
-    /// The version the files (one, in the app) were shown at (`file::version`), empty for one
-    /// shown as gone: marked seen only as they were shown (37.12). `None`: as they are.
+    /// The version the one file of `paths` was shown at (`file::version`), empty when it was shown
+    /// as gone: marked seen only as it was shown (37.12). `None`: the files are, as they are.
     pub shown: Option<&'a str>,
 }
 
@@ -266,9 +266,10 @@ impl Seen {
         self.clean(&self.texts.hold());
     }
 
-    /// Drops the texts no mark of the owner's names in a worktree still there; none while the
-    /// marks cannot all be told (a file that cannot be read, a later Hive's marks). `held`: a
-    /// marking whose texts are not named yet is over.
+    /// Drops the texts no mark of the owner's names in a worktree still there, those past their
+    /// age and those over the cap. While the marks cannot all be told (a file that cannot be read,
+    /// a later Hive's marks) only their age and the cap drop any. `held`: a marking whose texts
+    /// are not named yet is over.
     fn clean(&self, held: &seen_texts::Held<'_>) {
         let named = self.store.told().and_then(|all| {
             let known = all.values().all(|people| people.later.is_none());
@@ -448,8 +449,9 @@ impl Seen {
 
     /// [`Seen::mark_for`], with the logins on the Sharing list now when `people` (29.17): a
     /// teammate not on it marks nothing (a request of theirs still at work when they were taken
-    /// off), and every teammate's marks not on it go with the change. With `asked.shown`, the
-    /// first file no longer as it was shown is returned, and nothing is marked (37.12).
+    /// off), and every teammate's marks not on it go with the change. With `asked.shown`, a
+    /// file no longer as it was shown is returned, not marked (37.12); refused for more than one,
+    /// since each would take a git run.
     pub fn mark_listed(
         &self,
         (person, people): (Person<'_>, Option<Listed<'_>>),
@@ -458,6 +460,9 @@ impl Seen {
         files: &[ChangedFile],
         asked: Asked<'_>,
     ) -> io::Result<Option<String>> {
+        if asked.shown.is_some() && asked.paths.len() != 1 {
+            return Err(io::Error::other("only one file is marked as it was shown"));
+        }
         let paths: HashSet<&str> = asked.paths.iter().map(String::as_str).collect();
         let chosen: Vec<&ChangedFile> = files
             .iter()
@@ -483,8 +488,9 @@ impl Seen {
         let saved = now.and_then(|now| {
             let shown = asked.shown.filter(|_| asked.seen);
             let moved = shown.and_then(|at| {
-                let mut chosen = chosen.iter();
-                chosen.find(|f| !as_shown(&against.dir, &f.path, at, now.get(&f.path)))
+                let file = chosen.first()?;
+                let same = as_shown(&against.dir, &file.path, at, now.get(&file.path));
+                (!same).then_some(file)
             });
             match moved {
                 Some(file) => Ok(Some(file.path.clone())),
@@ -642,13 +648,14 @@ fn disk_side(identity: &str) -> &str {
 
 /// Whether the file `path` of the worktree at `dir`, whose diff identity is `now`, is as it was
 /// shown, at version `shown`: what the identity names is what was shown, whatever is written
-/// meanwhile. A link's is its target's name, so its text is only compared.
+/// meanwhile. A link's is its target's name, so its text is only compared, and one to nothing
+/// is shown as gone.
 fn as_shown(dir: &Path, path: &str, shown: &str, now: Option<&String>) -> bool {
     let disk = now.map_or(NONE, |now| disk_side(now));
     file::is_shown(dir, path, shown, |bytes| match bytes {
         Some(bytes) if is_id(disk) => id_of(dir, bytes).as_deref() == Some(disk),
         Some(_) => disk != NONE,
-        None => disk == NONE,
+        None => disk == NONE || disk.starts_with("link:"),
     })
 }
 
@@ -1741,6 +1748,66 @@ mod tests {
     }
 
     #[test]
+    fn one_file_alone_is_marked_as_it_was_shown() {
+        let repo = Repo::new();
+        let head = repo.head();
+        repo.write("a", "a2");
+        let files = repo.listed(&head);
+        let shown = file::version(b"a2");
+        let owner = (Person::Owner, None);
+        for paths in [&[][..], &["a".to_owned(), "a".to_owned()]] {
+            let asked = Asked {
+                paths,
+                seen: true,
+                shown: Some(&shown),
+            };
+            let marked = (repo.seen).mark_listed(owner, &repo.path(), &head, &files, asked);
+            let refused = marked.unwrap_err().to_string();
+            assert_eq!(refused, "only one file is marked as it was shown");
+        }
+        assert!(!repo.file.exists());
+        assert_eq!(mark_shown(&repo, Person::Owner, "a", &shown), None);
+        // Not in the list: nothing to mark, nor to say.
+        assert_eq!(mark_shown(&repo, Person::Owner, "nope", &shown), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_nothing_is_marked_as_the_gone_file_it_shows_as() {
+        let repo = Repo::new();
+        std::fs::remove_file(repo.dir.join("a")).unwrap();
+        std::os::unix::fs::symlink("nowhere", repo.dir.join("a")).unwrap();
+        assert_eq!(mark_shown(&repo, Person::Owner, "a", ""), None);
+        assert_eq!(repo.marks(&repo.head())[0].1, Some(Marked));
+    }
+
+    #[test]
+    fn a_file_renamed_since_an_agent_s_turn_is_told_the_text_it_was_seen_with() {
+        let repo = Repo::new();
+        let long = "line\n".repeat(20);
+        repo.write("a", &long);
+        run(&repo.dir, &["commit", "-q", "-am", "long"]);
+        let snapshots = crate::snapshot::Snapshots::new(repo.file.with_file_name("snapshots"));
+        snapshots.take(&repo.dir, &repo.path(), "s", 1).unwrap();
+        let turn = Against {
+            base: DiffBase::Turn {
+                session: "s".into(),
+            },
+            since: Some(snapshots.since(&repo.dir, &repo.path(), "s").unwrap()),
+            ..repo.head()
+        };
+        let seen = format!("{long}seen\n");
+        repo.write("a", &seen);
+        repo.mark(&turn, &["a"], true);
+        run(&repo.dir, &["mv", "a", "z"]);
+        repo.write("z", &format!("{seen}more\n"));
+        // Changed too, and listed before it: not taken for the renamed one.
+        repo.write("b", "b2");
+        assert_eq!(text(&repo, &turn, "z"), Some(seen));
+        assert_eq!(text(&repo, &turn, "b"), None);
+    }
+
+    #[test]
     fn what_a_mark_names_is_what_was_shown() {
         let repo = Repo::new();
         let dir = &repo.dir;
@@ -1761,6 +1828,9 @@ mod tests {
         assert!(is(NONE, "gone", ""));
         assert!(!is(NONE, "gone", &shown));
         assert!(!is(&id, "gone", ""));
+        // A link to nothing is shown as gone.
+        assert!(is("link:nowhere", "gone", ""));
+        assert!(!is("link:nowhere", "gone", &shown));
         // Too large to be shown by now, or outside the worktree.
         repo.write("large", &"a".repeat(1_048_577));
         assert!(!is(&id, "large", &shown));

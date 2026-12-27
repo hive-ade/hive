@@ -1231,9 +1231,10 @@ pub enum Control {
         base: DiffBase,
         files: Vec<String>,
         seen: bool,
-        /// The `version` `File` told when the file was shown, empty when it was gone (37.12): one
-        /// that changed since is not marked, and `Changes` names it (`not_marked`). `None`: the
-        /// files are marked as they are on disk. Left out when `None`.
+        /// The `version` `File` told when the one file of `files` was shown (more are refused),
+        /// empty when it was gone (37.12): one that changed since is not marked, and `Changes`
+        /// names it (`not_marked`). `None`: the files are marked as they are on disk. Left out
+        /// when `None`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         shown: Option<String>,
     },

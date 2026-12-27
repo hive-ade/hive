@@ -226,7 +226,7 @@ export function BufferNotes({
   const { conflict } = edit;
   const choose = (keepMine: boolean) => {
     onCompare?.(false);
-    setEdit(resolve(edit, keepMine));
+    setEdit(resolve(edit, keepMine, comparing));
   };
   return (
     <>
