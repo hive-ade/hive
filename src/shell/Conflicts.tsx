@@ -1,7 +1,7 @@
 import { IntersectIcon } from "@phosphor-icons/react";
 import { useState } from "react";
 import { UNSHOWN } from "../notify";
-import type { ConflictWith, WorktreeConflicts } from "../protocol";
+import type { ConflictWith, NotCompared, WorktreeConflicts } from "../protocol";
 import { findWorktree, openModal, select, useHive } from "../store";
 import { fileName } from "../tabs";
 import { Picker, PickerGroup, PickerRow } from "../ui/Picker";
@@ -22,15 +22,36 @@ const counted = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`
 /** The folder a file is in, empty at the worktree's root. */
 const folderName = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 
-/** "fix-login: 2 files"; a conflict git names no file of (a renamed folder) is its name only. */
-const withText = ({ name, files, more = 0 }: ConflictWith) => {
+/**
+ * "fix-login: 2 files"; a conflict git names no file of (a renamed folder) is its name only. One
+ * from before a change says so.
+ */
+const withText = ({ name, files, more = 0, old }: ConflictWith) => {
   const n = files.length + more;
-  return n === 0 ? shown(name) : `${shown(name)}: ${counted(n, "file")}`;
+  const text = n === 0 ? shown(name) : `${shown(name)}: ${counted(n, "file")}`;
+  return old ? `${text} (before the last change)` : text;
 };
 
-/** What was left out of a bound, never told as free of conflicts; nothing when all was compared. */
-const uncheckedText = ({ unchecked = 0 }: WorktreeConflicts) =>
-  unchecked === 0 ? "" : `Not compared with ${counted(unchecked, "other worktree")}`;
+const WHY: Record<NotCompared, string> = {
+  git: "git is older than 2.38",
+  size: "the changed files are too large",
+  many: "too many files, commits or worktrees",
+  history: "each has merged the other",
+  failed: "git failed or took too long",
+  waiting: "still to be compared",
+};
+
+/**
+ * What was not compared and why, never told as free of conflicts: "Not compared with 2 other
+ * worktrees: git failed or took too long"; nothing when all was compared.
+ */
+export function uncheckedText(found: WorktreeConflicts | undefined): string {
+  const parts = (found?.unchecked ?? []).map(
+    ({ why, others }, i) =>
+      `${i === 0 ? counted(others, "other worktree") : `${others} more`}: ${WHY[why]}`,
+  );
+  return parts.length === 0 ? "" : `Not compared with ${parts.join("; ")}`;
+}
 
 /** The mark's words: "Conflicts with fix-login: 2 files", at most three named. */
 export function conflictText(found: WorktreeConflicts): string {
@@ -66,6 +87,7 @@ const close = () => openModal(null);
 /**
  * What a worktree conflicts with: each branch or worktree with the files both changed. Enter (or
  * a click) opens the file as it is in the worktree; the list follows the service while it is open.
+ * One with no file to list is a row too, for the keyboard to reach: it shows the worktree.
  */
 export function ConflictsDialog() {
   const path = useHive((s) => s.modalWorktree) as string;
@@ -76,8 +98,8 @@ export function ConflictsDialog() {
   const q = query.toLowerCase();
   const others = found?.with ?? [];
   const all = others.flatMap((other, group) =>
-    other.files
-      .filter((file) => `${other.name} ${file}`.toLowerCase().includes(q))
+    (other.files.length > 0 ? other.files : [null])
+      .filter((file) => `${other.name} ${file ?? ""}`.toLowerCase().includes(q))
       .map((file) => ({ group, file })),
   );
   const rows = all.slice(0, CONFLICT_ROWS).map((row, i) => ({ ...row, i }));
@@ -87,13 +109,13 @@ export function ConflictsDialog() {
     if (!row) return;
     close();
     select(path);
-    openAt(path, row.file, null);
+    if (row.file !== null) openAt(path, row.file, null);
   };
   const notes = [
     others.length === 0 && "No conflicts found",
     others.length > 0 && q !== "" && rows.length === 0 && "No matching files",
     all.length > rows.length && `Only the first ${rows.length} files are listed`,
-    found && uncheckedText(found),
+    uncheckedText(found),
   ].filter(Boolean);
   return (
     <Picker
@@ -116,8 +138,7 @@ export function ConflictsDialog() {
     >
       {others.map((other, group) => {
         const files = rows.filter((row) => row.group === group);
-        // One without a file to list is still named, unless the filter is for files.
-        if (files.length === 0 && (q !== "" || other.files.length > 0)) return null;
+        if (files.length === 0) return null;
         return (
           <PickerGroup
             key={other.worktree ?? `branch:${other.name}`}
@@ -125,10 +146,18 @@ export function ConflictsDialog() {
           >
             {files.map(({ file, i }) => (
               <PickerRow key={file} i={i} className="conflict-row">
-                <span className="picker-name" title={shown(file)}>
-                  {shown(fileName(file))}
-                </span>
-                <span className="picker-path">{shown(folderName(file))}</span>
+                {file === null ? (
+                  <span className="picker-name">
+                    {other.more ? "Files not listed" : "A renamed folder"}
+                  </span>
+                ) : (
+                  <>
+                    <span className="picker-name" title={shown(file)}>
+                      {shown(fileName(file))}
+                    </span>
+                    <span className="picker-path">{shown(folderName(file))}</span>
+                  </>
+                )}
               </PickerRow>
             ))}
           </PickerGroup>

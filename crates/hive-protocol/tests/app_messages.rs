@@ -836,8 +836,12 @@ fn samples() -> Vec<Control> {
                     name: s("x"),
                     files: vec![s("a.rs")],
                     more: 1,
+                    old: true,
                 }],
-                unchecked: 2,
+                unchecked: vec![Unchecked {
+                    why: NotCompared::Size,
+                    others: 2,
+                }],
             }],
         },
         Files {

@@ -4,7 +4,7 @@ import { pickTheme } from "./theme";
 
 // 37.11: the conflict radar's quiet mark on a worktree's row, and the list it opens, on the mock.
 
-const MARK = "Conflicts with main: 1 file, feat-checkout: 2 files";
+const MARK = "Conflicts with main: 1 file (before the last change), feat-checkout: 2 files";
 const tree = (page: Page) => page.getByRole("navigation", { name: "Projects" });
 const list = (page: Page) => page.getByRole("dialog", { name: "Conflicts of fix-login" });
 
@@ -16,7 +16,7 @@ test("the mark opens the list by keyboard, and a file opens in the worktree", as
   await expect(page.getByRole("alert")).toHaveCount(0);
   await mark.focus();
   await page.keyboard.press("Enter");
-  await expect(list(page).getByRole("group", { name: "With main: 1 file" })).toBeVisible();
+  await expect(list(page).getByRole("group", { name: /^With main: 1 file/ })).toBeVisible();
   const field = list(page).getByRole("combobox", { name: "Filter files" });
   await expect(field).toBeFocused();
   await page.keyboard.press("Escape");
@@ -28,6 +28,25 @@ test("the mark opens the list by keyboard, and a file opens in the worktree", as
   await page.keyboard.press("Enter");
   await expect(list(page)).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "session.ts" })).toBeVisible();
+});
+
+test("a worktree only not compared has no mark, and its row says why", async ({ page }) => {
+  await page.goto("/?mock=conflicts");
+  await tree(page).getByRole("button", { name: MARK }).waitFor();
+  await page.evaluate(async () => {
+    const url = "/src/reduce.ts";
+    const { apply } = await import(/* @vite-ignore */ url);
+    const shop = "/home/user/projects/shop";
+    const path = `${shop}/.claude/worktrees/fix-login`;
+    const unchecked = [{ why: "git", others: 2 }];
+    apply({ type: "conflicts", project: shop, worktrees: [{ path, with: [], unchecked }] });
+  });
+  await expect(tree(page).getByRole("button", { name: /^Conflicts with/ })).toHaveCount(0);
+  const row = tree(page).locator(".worktree", { hasText: "fix-login" }).first();
+  await expect(row).toHaveAttribute(
+    "title",
+    /Not compared with 2 other worktrees: git is older than 2\.38$/,
+  );
 });
 
 for (const theme of ["hive-dark", "hive-light"]) {
@@ -57,7 +76,7 @@ test("long names give way at 640 × 500, and nothing scrolls sideways", async ({
         {
           path: "/home/user/projects/shop/.claude/worktrees/fix-login",
           with: [{ worktree: null, name: long, files }],
-          unchecked: 3,
+          unchecked: [{ why: "failed", others: 3 }],
         },
       ],
     });
@@ -65,7 +84,9 @@ test("long names give way at 640 × 500, and nothing scrolls sideways", async ({
   const mark = tree(page).getByRole("button", { name: /^Conflicts with a-name/ });
   await mark.click();
   const dialog = list(page);
-  await expect(dialog.getByRole("status")).toHaveText("Not compared with 3 other worktrees");
+  await expect(dialog.getByRole("status")).toHaveText(
+    "Not compared with 3 other worktrees: git failed or took too long",
+  );
   const box = await dialog.boundingBox();
   expect(box && box.x >= 0 && box.x + box.width <= 640 && box.y + box.height <= 500).toBe(true);
   // Each heading and row stays one line, inside the list.

@@ -53,7 +53,7 @@ import {
 import { openClaude, showOpenFailure, watchTerminal } from "../terminals";
 import { transport } from "../transport";
 import { cacheMinutes, cacheNote, runsWith } from "../usage";
-import { ConflictMark } from "./Conflicts";
+import { ConflictMark, uncheckedText } from "./Conflicts";
 import { HostDown } from "./Hosts";
 import {
   BranchIcon,
@@ -401,12 +401,13 @@ const WorktreeNode = memo(function WorktreeNode({
   // A Viewer opens no chat (29.13c).
   const change = useHive(mayChange);
   const note = useNoteLine({ kind: "worktree", path: w.path });
+  const unchecked = useHive((s) => uncheckedText(s.conflicts[w.path]));
   return (
     <li className={reviewed ? "in-review" : undefined}>
       <div
         ref={keepPlus}
         className="tree-row worktree"
-        title={[w.path, note].filter(Boolean).join("\n")}
+        title={[w.path, note, unchecked].filter(Boolean).join("\n")}
         data-selected={selected}
       >
         {/* One fixed box with or without agents, so every worktree's icon lines up (7.13). */}

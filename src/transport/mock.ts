@@ -320,7 +320,7 @@ const inShop = (name: string) => `${SHOP_PATH}/.claude/worktrees/${name}`;
 
 /**
  * What `?mock=conflicts` says of shop (37.11): fix-login would conflict with the main branch and
- * with feat-checkout, which was not compared with one more.
+ * with feat-checkout, which was not compared with one more; the main branch changed since.
  */
 export const MOCK_CONFLICTS: Extract<ServiceMessage, { type: "conflicts" }> = {
   type: "conflicts",
@@ -329,7 +329,7 @@ export const MOCK_CONFLICTS: Extract<ServiceMessage, { type: "conflicts" }> = {
     {
       path: inShop("fix-login"),
       with: [
-        { worktree: SHOP_PATH, name: "main", files: ["src/auth/constants.ts"] },
+        { worktree: SHOP_PATH, name: "main", files: ["src/auth/constants.ts"], old: true },
         {
           worktree: inShop("feat-checkout"),
           name: "feat-checkout",
@@ -346,7 +346,7 @@ export const MOCK_CONFLICTS: Extract<ServiceMessage, { type: "conflicts" }> = {
           files: ["src/auth/constants.ts", "src/auth/session.ts"],
         },
       ],
-      unchecked: 1,
+      unchecked: [{ why: "size", others: 1 }],
     },
   ],
 };

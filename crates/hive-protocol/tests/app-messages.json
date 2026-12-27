@@ -807,10 +807,16 @@
             "files": [
               "a.rs"
             ],
-            "more": 1
+            "more": 1,
+            "old": true
           }
         ],
-        "unchecked": 2
+        "unchecked": [
+          {
+            "why": "size",
+            "others": 2
+          }
+        ]
       }
     ]
   },

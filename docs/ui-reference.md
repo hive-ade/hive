@@ -196,7 +196,7 @@ Labels are lowercase in rows (as in the prototype), sentence case in headings an
 | (new) Atualizar worktrees (tooltip, not in the prototype) | Refresh worktrees |
 | (new) Recolher / Expandir \<projeto\> (chevron label) | Collapse / Expand \<project\> |
 | (new) Conflitos (the mark on a worktree's row, 37.11) | Conflicts with fix-login: 2 files |
-| (new) Lista de conflitos (its dialog; its note; the palette) | Conflicts of \<worktree\> · Not compared with 3 other worktrees · Show conflicts |
+| (new) Lista de conflitos (its dialog; its note; the palette) | Conflicts of \<worktree\> · Not compared with 3 other worktrees: git failed or took too long · Show conflicts |
 
 ### Terminal area
 

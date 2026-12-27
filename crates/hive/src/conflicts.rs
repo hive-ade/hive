@@ -2,93 +2,109 @@
 //! would conflict with each other, or with the main branch, before anyone merges.
 //!
 //! Each worktree is read as a commit: its `HEAD`, or, with uncommitted work, a commit on top of
-//! it whose tree is the worktree as it is now, written as the turn snapshots write theirs
-//! ([`crate::snapshot`]: Hive's own index and object store). Pairs that changed a file in common
-//! since they left the main branch are then merged with `git merge-tree --write-tree`, which
-//! touches no worktree and no index, **in Hive's bare store** (`radar/<repo>/store.git`, whose
-//! alternate is the repository's objects): the repository's configuration is never read there,
-//! nor the user's, so none of their merge drivers, hooks or filters can run, and every object
-//! written is Hive's. What the merges write is deleted after each run: only their conflicts are
-//! kept, in memory. It only reads: Hive never merges anything (#12).
+//! it whose tree is the worktree as it is now, written through an index and an object store of
+//! Hive's own ([`crate::snapshot::Store`]). Pairs that may conflict are then merged with
+//! `git merge-tree --write-tree`, which touches no worktree and no index, **in Hive's bare
+//! store** (`radar/<repo>/store.git`, whose alternate is the repository's objects): the
+//! repository's configuration is never read there, nor the user's, so none of their merge
+//! drivers, hooks or filters can run, and every object written is Hive's. What the merges write
+//! is deleted: only their conflicts are kept, in memory. It only reads: Hive never merges
+//! anything (#12).
+//!
+//! It runs unasked in the service that owns every terminal, on repositories others wrote, so
+//! everything is bounded ([`Limits`]) before it is done: a merge by the sizes of the files it
+//! would read, a worktree by the sizes of what it holds uncommitted, what is kept by the bytes of
+//! the names. Past a bound, a pair is **not compared** ([`NotCompared`]), never clean.
 //!
 //! The store is a cache. It goes when the service starts, when its repository leaves the current
-//! space, and past [`STORE_CAP`].
+//! space, and past [`Limits::store`].
 
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::ffi::OsStr;
+mod diff;
+mod run;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
-use hive_protocol::{ConflictWith, Project, Worktree, WorktreeConflicts, WorktreeStatus};
+use hive_protocol::{
+    ConflictWith, NotCompared, Project, Unchecked, Worktree, WorktreeConflicts, WorktreeStatus,
+};
 use tokio::sync::Notify;
 
-use crate::git::{self, FiltersOff, Stdout};
-use crate::snapshot::{Repo, Store, object_id};
+use self::diff::Diff;
+use self::run::{Run, marks, merged_objects, new_merged_objects, shallow, version};
+use crate::git;
+use crate::snapshot::{Repo, Store};
 
 /// How long after a change the worktrees are compared: a burst of them is one run.
 pub const SETTLE: Duration = Duration::from_secs(2);
-/// The shortest rest between two runs.
+/// The shortest rest of a repository between two runs.
 const REST: Duration = Duration::from_secs(5);
 /// A run is followed by a rest of this many times what it took: at most a tenth of the time is
-/// spent comparing, however large the repositories.
+/// spent on one repository, however large.
 const REST_TIMES: u32 = 9;
-/// The longest one run compares a repository's worktrees; what is left goes on in the next.
-const BUDGET: Duration = Duration::from_secs(20);
-/// The longest one git call on the store may take.
-const CALL: Duration = Duration::from_secs(10);
-/// The most worktrees of a repository compared.
-const SIDES: usize = 60;
-/// The most pairs merged in one run; the others are in the next.
-const PAIRS: usize = 500;
-/// The most files listed of one pair.
-const FILES: usize = 100;
-/// The most bytes of JSON of one repository's report, well under `MAX_PAYLOAD`.
-const REPORT: usize = 1 << 20;
-/// The most uncommitted files of a worktree looked at to tell whether one changed again.
-const LOOKED: usize = 2000;
-/// The most bytes of a repository's store: past it, the store is deleted, and the repository
-/// compared again only after [`PAUSE`].
-const STORE_CAP: u64 = 256 << 20;
-/// How long a repository whose store grew past [`STORE_CAP`] is left alone.
-const PAUSE: Duration = Duration::from_secs(10 * 60);
-/// Most bytes of a git call's output.
-const OUTPUT_LIMIT: u64 = 16 << 20;
-/// Files written this short a time before they were read may have changed while they were: a
-/// file system's clock is coarser than the service's.
-const SLACK: Duration = Duration::from_millis(100);
+/// What the names kept cost beside their own bytes: the sizes, the hashes and the vectors.
+const NAME: usize = 100;
 
-/// The first git whose `merge-tree` has `--write-tree`: with an older one the radar says
-/// nothing.
-const GIT: (u32, u32) = (2, 38);
-
-/// The bounds of a run.
+/// The bounds of the radar.
 #[derive(Debug, Clone, Copy)]
 struct Limits {
+    /// The first git whose `merge-tree` has `--write-tree`.
     git: (u32, u32),
-    sides: usize,
-    pairs: usize,
+    /// A repository's run: what is left goes on in the next one.
     budget: Duration,
+    /// The part of it in which worktrees are read: the rest is the merges'.
+    reads: Duration,
+    /// Worktrees of a repository, the main one always among them.
+    sides: usize,
+    /// Pairs merged in a run.
+    pairs: usize,
+    /// Bytes of a git call's output: a listing past it is too much to compare.
+    output: u64,
+    /// The largest file a merge reads. Git's merge of a text file takes about 100 bytes of memory
+    /// per byte of it in short lines, 250 at worst (measured).
+    file: u64,
+    /// All the files a merge reads, those compared to find renames included.
+    merge: u64,
+    /// What a worktree holds uncommitted, written to the store, and what all of a repository's do.
+    uncommitted: u64,
+    all_uncommitted: u64,
+    /// The files a side changed since it left the main branch.
+    changed: usize,
+    /// The bytes of every name kept, of every repository ([`NAME`] for each one more).
+    names: usize,
+    /// Files told of a pair.
     files: usize,
+    /// Bytes of a project's report: past it, conflicts are told without their files.
     report: usize,
+    /// Bytes of a repository's store: past it, it is deleted, and written anew.
     store: u64,
 }
 
 const LIMITS: Limits = Limits {
-    git: GIT,
-    sides: SIDES,
-    pairs: PAIRS,
-    budget: BUDGET,
-    files: FILES,
-    report: REPORT,
-    store: STORE_CAP,
+    git: (2, 38),
+    budget: Duration::from_secs(20),
+    reads: Duration::from_secs(10),
+    sides: 60,
+    pairs: 500,
+    output: 16 << 20,
+    file: 1 << 20,
+    merge: 32 << 20,
+    uncommitted: 32 << 20,
+    all_uncommitted: 128 << 20,
+    changed: 5000,
+    names: 32 << 20,
+    files: 100,
+    report: 1 << 20,
+    store: 256 << 20,
 };
 
 /// How long to rest after a run that took `took`.
-pub fn rest(took: Duration) -> Duration {
+fn rest(took: Duration) -> Duration {
     REST.max(took.saturating_mul(REST_TIMES))
 }
 
@@ -104,19 +120,33 @@ pub struct Radar {
     limits: Limits,
 }
 
-/// What the service saw since the last run, by worktree path.
+/// What a run of the radar found.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Ran {
+    /// The project compared, when what it is told changed, and those whose worktrees or place in
+    /// the space did.
+    pub news: Vec<(String, Vec<WorktreeConflicts>)>,
+    /// When another repository is to be compared, with no other change: at the end of its rest.
+    pub next: Option<Instant>,
+}
+
+/// What the service saw since the last run.
 #[derive(Debug, Default)]
 struct Changed {
-    /// The last status seen of each worktree.
+    /// The last status seen of each worktree, by path.
     status: HashMap<String, Option<WorktreeStatus>>,
-    /// The worktrees to read again, and whether they may have uncommitted work.
+    /// The worktrees to read again, by path, and whether they may have uncommitted work.
     stale: HashMap<String, bool>,
+    /// Something was seen: every worktree's uncommitted files are looked at again.
+    look: bool,
 }
 
 #[derive(Debug, Default)]
 struct Repos {
-    /// Whether what a service before this one left was removed.
+    /// What an earlier service left was deleted.
     cleared: bool,
+    /// Counts the runs, for the repository compared longest ago to be the next one.
+    runs: u64,
     /// By project id.
     kept: HashMap<String, Kept>,
 }
@@ -124,17 +154,42 @@ struct Repos {
 /// What is kept of one repository between runs.
 #[derive(Debug, Default)]
 struct Kept {
-    /// By worktree path.
+    /// By worktree path; a trunk's at [`MAIN`].
     sides: HashMap<String, Side>,
-    /// By the two commits, which name both trees and both histories.
-    merges: HashMap<(String, String), Merge>,
-    /// Something was left for the next run.
-    unfinished: bool,
-    /// Its store grew too large then.
-    paused: Option<Instant>,
+    /// The worktrees to read again, and whether they may have uncommitted work.
+    due: HashMap<String, bool>,
+    answers: HashMap<Pair, Answer>,
+    /// The pairs to merge, or to merge again (their answer is an old one), and the turn each was
+    /// last tried.
+    pending: HashMap<Pair, u64>,
+    /// Where two commits left each other.
+    bases: HashMap<Pair, Base>,
+    /// Why nothing at all is compared.
+    none: Option<NotCompared>,
+    /// Something changed: every worktree is looked at.
+    look: bool,
+    /// Until when it is left alone.
+    rests: Option<Instant>,
+    /// The number of its last run ([`Repos::runs`]).
+    ran: u64,
+    /// Counts reads and merges: each starts with what was done longest ago.
+    turn: u64,
+    /// The worktrees listed at its last report: path, branch and name.
+    listed: Vec<(String, Option<String>, String)>,
     /// Where its store is, once made.
     store: Option<PathBuf>,
     report: Vec<WorktreeConflicts>,
+}
+
+/// Two worktrees' paths ([`MAIN`] for the main branch), or two commits, in order.
+type Pair = (String, String);
+/// The main branch in a [`Pair`] of worktrees.
+const MAIN: &str = "";
+
+fn pair(one: &str, other: &str) -> Pair {
+    let mut both = [one.to_owned(), other.to_owned()];
+    both.sort();
+    both.into()
 }
 
 /// A worktree as last read.
@@ -143,47 +198,86 @@ struct Side {
     /// Its branch then, as listed.
     branch: Option<String>,
     read: Read,
+    /// Against the main branch; not worked out for the main side itself.
+    fork: Option<Fork>,
+    /// Its uncommitted files' bytes in the store.
+    bytes: u64,
+    /// The turn it was last read, or tried ([`Kept::turn`]).
+    at: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Read {
     /// No commit yet: there is nothing to merge.
     Unborn,
-    /// Git failed: not tried again until the worktree changes.
-    Failed,
+    /// Not tried again until the worktree changes, unless it is only waiting.
+    Not(NotCompared),
     Commit(Box<Tip>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Tip {
+    head: String,
     /// `HEAD`'s, or the one holding the uncommitted work on top of it.
     commit: String,
-    /// The uncommitted files, and their [`marks`] when read.
-    dirty: BTreeSet<Vec<u8>>,
+    /// The first of the uncommitted files, and their [`marks`] when read.
+    dirty: Vec<Vec<u8>>,
     marks: Option<u64>,
-    /// Against the main branch's commit; not worked out for the main side itself.
-    fork: Option<Fork>,
 }
 
 /// Where a side left the main branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Fork {
-    /// The main branch's commit it was worked out against.
-    main: String,
-    /// The commit they share; `None` for unrelated histories, which nothing merges.
-    base: Option<String>,
-    /// The files changed since, uncommitted ones included.
-    files: BTreeSet<Vec<u8>>,
+    /// The main branch's `HEAD` and the side's commit it was worked out for.
+    of: (String, String),
+    /// The commit they share, and what the side changed since; `None` for unrelated histories,
+    /// which nothing merges.
+    since: Option<Result<Since, NotCompared>>,
 }
 
-/// What merging two commits gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Since {
+    base: String,
+    diff: Arc<Diff>,
+    /// Its own commits, not the main branch's ([`hashed`], sorted).
+    own: Vec<u64>,
+    /// The main branch deleted or renamed, since then, something the side changed: a side that
+    /// left later has it under a name this one does not.
+    strayed: bool,
+    /// The [`Diff::weight`] of merging it with the main branch; `None` when that cannot conflict.
+    main: Option<(u64, u64)>,
+}
+
+/// The commits two histories share last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Base {
+    Unrelated,
+    One(String),
+    /// Histories that cross: git would first merge these together, whatever they hold.
+    Several,
+}
+
+/// What merging a pair last gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Answer {
+    /// The commits merged, in the pair's order (they name both trees and both histories), and
+    /// where each left the main branch.
+    of: [String; 4],
+    merge: Merge,
+    /// The two left the main branch at different commits, and no rename hides whose change a file
+    /// is: one that only one of them changed conflicts with what the main branch brought the other.
+    apart: bool,
+    /// The turn it was given ([`Kept::turn`]).
+    at: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Merge {
     Clean,
-    /// The files in conflict; none when it is about something else (a folder's rename).
-    Conflict(Vec<Vec<u8>>),
-    /// Git failed.
-    Failed,
+    /// The first files in conflict, sorted, and how many there are; none when it is about
+    /// something else (two renames of a folder).
+    Conflict(Vec<Vec<u8>>, usize),
+    Not(NotCompared),
 }
 
 /// The main branch: the main worktree, or, when that one is detached in a jj repository, its
@@ -216,236 +310,194 @@ impl<'a> Main<'a> {
             Self::Trunk(trunk) => trunk,
         }
     }
-}
 
-/// A side as the planner sees it: its commit, the one it left the main branch at, and the files
-/// it changed since. The first of a list is the main branch, with no files.
-#[derive(Debug, Clone, Copy)]
-struct Candidate<'a> {
-    commit: &'a str,
-    base: &'a str,
-    files: &'a BTreeSet<Vec<u8>>,
-}
-
-/// The pairs of `sides` (the main branch first) that may conflict, as indexes, the main branch's
-/// first: a side against the main branch when both moved since it left, two sides when they
-/// changed a file in common. Any other pair merges without a conflict of files.
-fn suspects(sides: &[Candidate<'_>]) -> Vec<(usize, usize)> {
-    let Some((main, others)) = sides.split_first() else {
-        return Vec::new();
-    };
-    let moved = |side: &Candidate<'_>| side.base != main.commit && !side.files.is_empty();
-    let with_main = others.iter().enumerate().filter(|(_, side)| moved(side));
-    let mut pairs: Vec<_> = with_main.map(|(i, _)| (0, i + 1)).collect();
-    for (i, one) in others.iter().enumerate() {
-        for (j, other) in others.iter().enumerate().skip(i + 1) {
-            if one.commit != other.commit && share(one.files, other.files) {
-                pairs.push((i + 1, j + 1));
-            }
+    fn path(self) -> Option<&'a str> {
+        match self {
+            Self::Worktree(main) => Some(&main.path),
+            Self::Trunk(_) => None,
         }
     }
-    pairs
 }
 
-/// Whether `one` and `other` name a file in common, or a file of one is a folder of the other's.
-fn share(one: &BTreeSet<Vec<u8>>, other: &BTreeSet<Vec<u8>>) -> bool {
-    let within = |files: &BTreeSet<Vec<u8>>, of: &BTreeSet<Vec<u8>>| {
-        files.iter().any(|file| {
-            let folders = file.iter().enumerate().filter(|&(_, &b)| b == b'/');
-            of.contains(file) || { folders }.any(|(end, _)| of.contains(&file[..end]))
-        })
-    };
-    within(one, other) || within(other, one)
-}
-
-/// The pairs of `suspects` to merge now: those not `known`, at most `most`.
-fn plan(
-    suspects: &[(usize, usize)],
-    known: impl Fn((usize, usize)) -> bool,
-    most: usize,
-) -> Vec<(usize, usize)> {
-    let new = suspects.iter().copied().filter(|&pair| !known(pair));
-    new.take(most).collect()
-}
-
-/// A run's git calls on one store: none once the run's time is over or the service ends.
-struct Run<'a> {
-    store: &'a Store,
-    until: Instant,
-    stopped: &'a AtomicBool,
-}
-
-impl Run<'_> {
-    fn over(&self) -> bool {
-        self.stopped.load(Ordering::SeqCst) || Instant::now() >= self.until
-    }
-
-    /// `git <args>` in the bare store, within [`CALL`] and the run's time. Its configuration is
-    /// the store's alone, not even the user's: a merge driver is only a name in the attributes.
-    /// `env`: a merge's own: the commit whose `.gitattributes` it follows (git 2.41; an older
-    /// one ignores it), and where its objects go. An error once the run is over.
-    fn git(&self, args: &[&str], env: &[(&str, &OsStr)]) -> io::Result<git::Ran> {
-        if self.over() {
-            return Err(io::ErrorKind::TimedOut.into());
-        }
-        let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-        let mut command = self.store.command(&self.store.dir)?;
-        command
-            .arg("--git-dir")
-            .arg(self.store.bare())
-            .args(&args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env_remove("GIT_CONFIG_COUNT")
-            .env_remove("GIT_CONFIG_PARAMETERS")
-            .env_remove("GIT_ATTR_SOURCE")
-            .envs(env.iter().copied());
-        let time = CALL.min(self.until.saturating_duration_since(Instant::now()));
-        let keep = Stdout::Max(OUTPUT_LIMIT);
-        git::ran(command, "git", &args, &[], keep, time)
-    }
-
-    /// The output of [`Run::git`], which must exit with one of `ok`.
-    fn out(&self, args: &[&str], ok: &[i32]) -> io::Result<Vec<u8>> {
-        let ran = self.git(args, &[])?;
-        let named: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-        let keep = Stdout::Max(OUTPUT_LIMIT);
-        git::checked(ran, "git", &named, ok, keep).map(|ran| ran.out)
-    }
-
-    /// The files that differ between two commits (a renamed one is both its names).
-    fn files(&self, from: &str, to: &str) -> io::Result<BTreeSet<Vec<u8>>> {
-        let diff = ["diff-tree", "-r", "-z", "--name-only", "--no-renames"];
-        let out = self.out(&[&diff[..], &[from, to]].concat(), &[0])?;
-        Ok(names(&out).collect())
-    }
-
-    /// Where `commit` left `main`.
-    fn fork(&self, main: &str, commit: &str) -> io::Result<Fork> {
-        // It exits with 1 and says nothing when they share no commit.
-        let out = self.out(&["merge-base", main, commit], &[0, 1])?;
-        let base = text(&out);
-        let base = object_id(&base).then_some(base);
-        let files = match &base {
-            Some(base) => self.files(base, commit)?,
-            None => BTreeSet::new(),
-        };
-        let main = main.to_owned();
-        Ok(Fork { main, base, files })
-    }
-
-    /// What merging `other` into `one` gives, by `git merge-tree --write-tree`'s exit status and
-    /// output ([`merged`]).
-    /// The objects it writes go to [`merged_objects`].
-    fn merge(&self, one: &str, other: &str) -> Merge {
-        let merge = [
-            "merge-tree",
-            "--write-tree",
-            "--name-only",
-            "--no-messages",
-            "-z",
-            one,
-            other,
-        ];
-        let objects = merged_objects(self.store);
-        let env = [
-            ("GIT_ATTR_SOURCE", OsStr::new(one)),
-            ("GIT_OBJECT_DIRECTORY", objects.as_os_str()),
-        ];
-        self.git(&merge, &env)
-            .map_or(Merge::Failed, |ran| merged(ran.code, &ran.out))
-    }
-}
-
-/// The object folder of a run's merges, which reads the store's objects: nothing in it is needed
-/// once a merge has said its conflicts.
-fn merged_objects(store: &Store) -> PathBuf {
-    store.dir.join("merged")
-}
-
-/// Makes [`merged_objects`] anew.
-fn new_merged_objects(store: &Store) -> io::Result<()> {
-    let info = merged_objects(store).join("info");
-    std::fs::create_dir_all(&info)?;
-    let mut line = store.bare().join("objects").into_os_string();
-    line.push("\n");
-    crate::wrapper::write_atomic(&info.join("alternates"), line.as_encoded_bytes(), 0o600)
-}
-
-/// What `git merge-tree --write-tree --name-only --no-messages -z` said: 0 is a clean merge and
-/// 1 one with conflicts, both printing the merged tree first, then each file in conflict, every
-/// one ended by a NUL. Any other status is a failure, and so is a 1 that printed no tree: git
-/// also ends so on a commit it cannot read.
-fn merged(code: Option<i32>, out: &[u8]) -> Merge {
-    let mut fields = names(out);
-    let tree = fields.next().unwrap_or_default();
-    match (code, object_id(&String::from_utf8_lossy(&tree))) {
-        (Some(0), true) => Merge::Clean,
-        (Some(1), true) => {
-            let mut files: Vec<_> = fields.collect();
-            files.sort();
-            Merge::Conflict(files)
-        }
-        _ => Merge::Failed,
-    }
-}
-
-/// The parts of `out` ended by a NUL.
-fn names(out: &[u8]) -> impl Iterator<Item = Vec<u8>> {
-    out.split(|&b| b == 0)
-        .filter(|name| !name.is_empty())
-        .map(<[u8]>::to_vec)
-}
-
-/// `out`'s text, trimmed.
-fn text(out: &[u8]) -> String {
-    String::from_utf8_lossy(out.trim_ascii()).into_owned()
-}
-
-/// The version of git its `git version` output `out` names, 0.0 when none is: "git version 2.39.5
-/// (Apple Git-154)".
-fn version(out: &[u8]) -> (u32, u32) {
-    let out = text(out);
-    let version = out.split_whitespace().nth(2).unwrap_or_default();
-    let mut parts = version.split('.').map(|part| part.parse::<u32>().ok());
-    let mut next = || parts.next().flatten().unwrap_or(0);
-    (next(), next())
-}
-
-/// What `files` of `dir` look like now (size and time of change), at most [`LOOKED`] of them:
-/// `None` when one changed since `since`, as it may have been read before that.
-fn marks(dir: &Path, files: &BTreeSet<Vec<u8>>, since: Option<SystemTime>) -> Option<u64> {
-    let now = SystemTime::now();
-    let mut hasher = DefaultHasher::new();
-    for file in files.iter().take(LOOKED) {
-        let meta = std::fs::symlink_metadata(dir.join(git::os_string(file))).ok();
-        let at = meta.as_ref().and_then(|meta| meta.modified().ok());
-        let during = |since: SystemTime| at.is_some_and(|at| (since..=now).contains(&at));
-        if since.is_some_and(during) {
-            return None;
-        }
-        (meta.map(|meta| meta.len()), at).hash(&mut hasher);
-    }
-    Some(hasher.finish())
+/// The bytes `names` cost to keep ([`Limits::names`]).
+fn held(names: &[Vec<u8>]) -> usize {
+    names.iter().map(|name| name.len() + NAME).sum()
 }
 
 impl Side {
+    fn tip(&self) -> Option<&Tip> {
+        match &self.read {
+            Read::Commit(tip) => Some(tip),
+            _ => None,
+        }
+    }
+
+    /// Its [`Fork::since`], when it was worked out for its commit and for the main branch as it is
+    /// now, at `main`.
+    fn since(&self, main: &Tip) -> Option<Option<&Result<Since, NotCompared>>> {
+        let (fork, tip) = (self.fork.as_ref()?, self.tip()?);
+        (fork.of == (main.commit.clone(), tip.commit.clone())).then_some(fork.since.as_ref())
+    }
+
     /// Whether its worktree `w`, no other sign of a change seen, is still as it was read.
     fn holds(&self, w: &Worktree) -> bool {
         let same = match &self.read {
             Read::Commit(tip) => {
                 tip.marks.is_some() && marks(Path::new(&w.path), &tip.dirty, None) == tip.marks
             }
-            _ => true,
+            read => *read != Read::Not(NotCompared::Waiting),
         };
         same && self.branch == w.branch
     }
 
-    fn tip(&self) -> Option<&Tip> {
-        match &self.read {
-            Read::Commit(tip) => Some(tip),
-            _ => None,
+    fn held(&self) -> usize {
+        self.tip().map_or(0, |tip| held(&tip.dirty)) + self.fork_held()
+    }
+
+    fn fork_held(&self) -> usize {
+        let since = self.fork.as_ref().and_then(|fork| fork.since.as_ref());
+        let changed = since.and_then(|since| since.as_ref().ok());
+        changed.map_or(0, |since| since.diff.held())
+    }
+}
+
+/// How a side stands for its pairs.
+#[derive(Debug, Clone, Copy)]
+enum Stand<'a> {
+    /// Nothing to merge: no commit yet, or no history shared with the main branch.
+    Nothing,
+    Not(NotCompared),
+    /// The main branch has no [`Since`].
+    Ready(&'a Tip, Option<&'a Since>),
+}
+
+/// How `key` ([`MAIN`] or a worktree's path) stands, the main branch being the side at `main`.
+fn stand<'a>(sides: &'a HashMap<String, Side>, main: &str, key: &str) -> Stand<'a> {
+    let trunk = match sides.get(main).map(|side| &side.read) {
+        None => return Stand::Not(NotCompared::Waiting),
+        Some(Read::Not(why)) => return Stand::Not(*why),
+        // Every other is read against it.
+        Some(Read::Unborn) => return Stand::Not(NotCompared::Failed),
+        Some(Read::Commit(tip)) => tip,
+    };
+    if key == MAIN {
+        return Stand::Ready(trunk, None);
+    }
+    let Some(side) = sides.get(key) else {
+        return Stand::Not(NotCompared::Waiting);
+    };
+    let tip = match &side.read {
+        Read::Not(why) => return Stand::Not(*why),
+        Read::Unborn => return Stand::Nothing,
+        Read::Commit(tip) => tip,
+    };
+    match side.since(trunk) {
+        None => Stand::Not(NotCompared::Waiting),
+        Some(None) => Stand::Nothing,
+        Some(Some(Err(why))) => Stand::Not(*why),
+        Some(Some(Ok(since))) => Stand::Ready(tip, Some(since)),
+    }
+}
+
+/// A side ready to be merged, the main branch without a [`Since`], and one that is not it.
+type Ready<'a> = ((&'a Tip, Option<&'a Since>), (&'a Tip, &'a Since));
+
+/// The two sides of a pair, which stand so, when both are ready.
+fn both_ready<'a>(sides: [Stand<'a>; 2]) -> Option<Ready<'a>> {
+    match sides {
+        [Stand::Ready(one, ours), Stand::Ready(other, Some(theirs))] => {
+            Some(((one, ours), (other, theirs)))
         }
+        _ => None,
+    }
+}
+
+/// What a pair is merged from: [`Answer::of`].
+fn names((one, ours): (&Tip, Option<&Since>), (other, theirs): (&Tip, &Since)) -> [String; 4] {
+    let base = |since: &Since| since.base.clone();
+    let left = ours.map_or_else(String::new, base);
+    [one.commit.clone(), other.commit.clone(), left, base(theirs)]
+}
+
+impl Kept {
+    /// Forgets what was read, and deletes the store.
+    fn forget(&mut self) {
+        self.empty();
+        self.sides.clear();
+        self.due.clear();
+        self.answers.clear();
+        self.pending.clear();
+        self.bases.clear();
+        self.none = None;
+        self.look = false;
+    }
+
+    /// Deletes the store, with every side whose commit is in it.
+    fn empty(&mut self) {
+        if let Some(store) = self.store.take() {
+            let _ = std::fs::remove_dir_all(store);
+        }
+        let in_git = |tip: &Tip| tip.commit == tip.head;
+        self.sides.retain(|_, side| side.tip().is_none_or(in_git));
+    }
+
+    fn next_turn(&mut self) -> u64 {
+        self.turn += 1;
+        self.turn
+    }
+
+    /// Whether a run has something to do, or to look for.
+    fn wants(&self) -> bool {
+        self.look || !self.due.is_empty() || !self.pending.is_empty()
+    }
+
+    /// The bytes of the names kept.
+    fn held(&self) -> usize {
+        let sides: usize = self.sides.values().map(Side::held).sum();
+        let answers = self.answers.values().map(|answer| match &answer.merge {
+            Merge::Conflict(files, _) => held(files),
+            _ => 0,
+        });
+        sides + answers.sum::<usize>()
+    }
+
+    /// Takes in what `project` lists now: of the worktrees no longer among `sides` nothing is
+    /// kept (their pairs in `pending` go with the next plan). Whether it lists something else
+    /// than before.
+    fn list(&mut self, project: &Project, sides: &[&Worktree]) -> bool {
+        let named = |w: &Worktree| (w.path.clone(), w.branch.clone(), w.name.clone());
+        let listed: Vec<_> = project.worktrees.iter().map(named).collect();
+        if listed == self.listed {
+            return false;
+        }
+        self.listed = listed;
+        self.look = true;
+        let paths: HashSet<&str> = sides.iter().map(|w| w.path.as_str()).collect();
+        let stays = |path: &str| path == MAIN || paths.contains(path);
+        self.sides.retain(|path, _| stays(path));
+        self.due.retain(|path, _| stays(path));
+        self.answers
+            .retain(|(one, other), _| stays(one) && stays(other));
+        true
+    }
+}
+
+/// The names kept of every repository, in bytes, and the most.
+#[derive(Debug, Clone, Copy)]
+struct Room {
+    used: usize,
+    most: usize,
+}
+
+impl Room {
+    /// Takes `new` bytes in place of `old`; not when that is too much.
+    fn take(&mut self, old: usize, new: usize) -> bool {
+        self.used = self.used.saturating_sub(old);
+        let fits = self.used.saturating_add(new) <= self.most;
+        if fits {
+            self.used += new;
+        }
+        fits
     }
 }
 
@@ -472,6 +524,7 @@ impl Radar {
             let clean = status.as_ref().is_some_and(|s| s.changes == 0);
             *changed.stale.entry(path.to_owned()).or_default() |= !clean;
         }
+        changed.look = true;
         drop(changed);
         self.poke.notify_one();
     }
@@ -492,440 +545,589 @@ impl Radar {
         self.stopped.store(true, Ordering::SeqCst);
     }
 
-    /// Compares the worktrees of `projects`' repositories (the current space's) that changed
-    /// since the last run: each project's report that is not the one of before. What is kept of
-    /// any other project goes. Runs git: call it on a blocking thread.
-    pub fn run(&self, projects: &[Project], now: Instant) -> Vec<(String, Vec<WorktreeConflicts>)> {
+    /// Compares the worktrees that changed of one of `projects`' repositories (the current
+    /// space's): the one compared longest ago, of those whose rest is over at `now`. What is kept
+    /// of any other project goes. Runs git: call it on a blocking thread.
+    pub fn run(&self, projects: &[Project], now: Instant) -> Ran {
+        let start = Instant::now();
         let mut repos = lock(&self.repos);
         if !repos.cleared {
             let _ = std::fs::remove_dir_all(&self.root);
             repos.cleared = true;
         }
-        let followed: HashMap<&str, &Project> = (projects.iter())
-            .filter(|p| !p.group && !p.folder)
-            .map(|p| (p.id.as_str(), p))
-            .collect();
-        let paths: HashSet<&str> = (followed.values())
-            .flat_map(|p| p.worktrees.iter().map(|w| w.path.as_str()))
-            .collect();
-        let mut stale = {
-            let mut changed = lock(&self.changed);
-            changed
-                .status
-                .retain(|path, _| paths.contains(path.as_str()));
-            std::mem::take(&mut changed.stale)
-        };
+        let followed: Vec<&Project> = projects.iter().filter(|p| !p.group && !p.folder).collect();
+        let ids: HashSet<&str> = followed.iter().map(|p| p.id.as_str()).collect();
         let mut news = Vec::new();
         repos.kept.retain(|id, kept| {
-            let stays = followed.contains_key(id.as_str());
+            let stays = ids.contains(id.as_str());
             if !stays {
-                kept.clear();
+                kept.forget();
                 if !kept.report.is_empty() {
                     news.push((id.clone(), Vec::new()));
                 }
             }
             stays
         });
-        for project in projects {
-            if !followed.contains_key(project.id.as_str()) {
-                continue;
-            }
-            let kept = repos.kept.entry(project.id.clone()).or_default();
-            // Left alone: what changed meanwhile is read once it no longer is.
-            if kept.paused.is_some_and(|until| now < until) {
-                continue;
-            }
-            kept.paused = None;
-            // Git failing here (a repository gone, no git): said nowhere, tried at the next
-            // change.
-            let Ok(Some(report)) = self.compare(kept, project, &mut stale) else {
-                continue;
+        // Told once each, after the run.
+        let mut other = self.take_in(&followed, &mut repos);
+        let ready = followed.iter().filter(|project| {
+            let kept = &repos.kept[&project.id];
+            kept.wants() && kept.rests.is_none_or(|until| until <= now)
+        });
+        if let Some(project) = ready.min_by_key(|project| repos.kept[&project.id].ran) {
+            repos.runs += 1;
+            let ran = repos.runs;
+            let mut room = Room {
+                used: repos.kept.values().map(Kept::held).sum(),
+                most: self.limits.names,
             };
-            if kept.unfinished {
-                self.poke.notify_one();
+            if let Some(kept) = repos.kept.get_mut(&project.id) {
+                kept.ran = ran;
+                self.compare(kept, project, &mut room);
+                let took = start.elapsed();
+                kept.rests = Some(now + took + rest(took));
             }
-            let size = kept.store.clone().map_or(0, |dir| Store { dir }.size());
-            if size > self.limits.store {
-                kept.clear();
-                kept.paused = Some(now + PAUSE);
-            }
-            if report != kept.report {
-                kept.report.clone_from(&report);
-                news.push((project.id.clone(), report));
+            other.insert(&project.id);
+        }
+        for project in followed {
+            let kept = repos.kept.get_mut(&project.id);
+            if let Some(kept) = kept.filter(|_| other.contains(project.id.as_str())) {
+                let report = self.report(kept, project);
+                if report != kept.report {
+                    kept.report.clone_from(&report);
+                    news.push((project.id.clone(), report));
+                }
             }
         }
-        news
+        let wanting = repos.kept.values().filter(|kept| kept.wants());
+        let next = wanting.map(|kept| kept.rests.unwrap_or(now)).min();
+        Ran { news, next }
     }
 
-    /// `project`'s report, when something changed since `kept`; `stale`: the worktrees to read
-    /// again, and whether they may have uncommitted work.
-    fn compare(
-        &self,
-        kept: &mut Kept,
-        project: &Project,
-        stale: &mut HashMap<String, bool>,
-    ) -> io::Result<Option<Vec<WorktreeConflicts>>> {
-        let Some(main) = Main::of(project) else {
-            return Ok(None);
+    /// What changed since the last run, and what each project lists now; those that list something
+    /// else than before: a worktree that is gone is told of no more, whatever its repository's rest.
+    fn take_in<'a>(&self, followed: &[&'a Project], repos: &mut Repos) -> HashSet<&'a str> {
+        let (mut stale, look) = {
+            let mut changed = lock(&self.changed);
+            let listed = followed.iter().flat_map(|p| &p.worktrees);
+            let paths: HashSet<&str> = listed.map(|w| w.path.as_str()).collect();
+            changed
+                .status
+                .retain(|path, _| paths.contains(path.as_str()));
+            let look = std::mem::take(&mut changed.look);
+            (std::mem::take(&mut changed.stale), look)
         };
+        let mut listed = HashSet::new();
+        for project in followed {
+            let kept = repos.kept.entry(project.id.clone()).or_default();
+            kept.look |= look;
+            let sides = self.sides(project);
+            if kept.list(project, &sides) {
+                listed.insert(project.id.as_str());
+            }
+            for w in sides {
+                if let Some(dirty) = stale.remove(&w.path) {
+                    *kept.due.entry(w.path.clone()).or_default() |= dirty;
+                }
+            }
+        }
+        listed
+    }
+
+    /// The worktrees of `project` to compare, the main one first: every other is read against it.
+    fn sides<'a>(&self, project: &'a Project) -> Vec<&'a Worktree> {
+        let mut sides: Vec<&Worktree> = project.worktrees.iter().collect();
+        sides.sort_by_key(|w| !w.main);
+        sides.truncate(self.limits.sides);
+        sides
+    }
+
+    /// Reads what changed in `project`, then merges the pairs that may conflict, within the run's
+    /// time; `kept` says what is left.
+    fn compare(&self, kept: &mut Kept, project: &Project, room: &mut Room) {
+        let main = Main::of(project);
+        let others = |main: Main<'_>| project.worktrees.iter().any(|w| !main.is(w));
         // No worktree but the main one: nothing to compare, and no git to run.
-        if project.worktrees.iter().all(|w| main.is(w)) {
-            kept.clear();
-            return Ok(Some(Vec::new()));
+        let Some(main) = main.filter(|&main| others(main)) else {
+            kept.forget();
+            return;
+        };
+        let sides = self.sides(project);
+        for &w in &sides {
+            if !kept.sides.get(&w.path).is_some_and(|side| side.holds(w)) {
+                kept.due.entry(w.path.clone()).or_insert(true);
+            }
         }
-        // The main one first: every other is read against it.
-        let mut listed: Vec<&Worktree> = project.worktrees.iter().collect();
-        listed.sort_by_key(|w| !w.main);
-        listed.truncate(self.limits.sides);
-        let before = kept.sides.len();
-        kept.sides
-            .retain(|path, _| listed.iter().any(|w| &w.path == path));
-        let gone = kept.sides.len() != before;
-        let due: Vec<(&Worktree, bool)> = (listed.iter())
-            .filter_map(|&w| {
-                let told = stale.remove(&w.path);
-                let holds = kept.sides.get(&w.path).is_some_and(|side| side.holds(w));
-                (told.is_some() || !holds).then(|| (w, told.unwrap_or(true)))
-            })
-            .collect();
-        if due.is_empty() && !gone && !kept.unfinished {
-            return Ok(None);
+        kept.look = false;
+        if kept.due.is_empty() && kept.pending.is_empty() {
+            return;
         }
-        // Until all of it is done; an error below leaves what is due to the next change.
-        for (w, _) in &due {
-            kept.sides.remove(&w.path);
+        let store = match self.store(project) {
+            Ok(store) => store,
+            Err(why) => {
+                // Asked again at the next change.
+                kept.forget();
+                kept.none = Some(why);
+                return;
+            }
+        };
+        kept.none = None;
+        kept.store = Some(store.dir.clone());
+        let start = Instant::now();
+        let run = Run {
+            store: &store,
+            limits: &self.limits,
+            until: start + self.limits.budget,
+            stopped: &self.stopped,
+        };
+        let mut pass = Pass {
+            run: &run,
+            kept,
+            room,
+            main: main.path().unwrap_or(MAIN),
+            fresh: true,
+        };
+        if let Main::Trunk(trunk) = main {
+            let read = run.trunk(Path::new(&project.path), trunk);
+            pass.keep(MAIN, None, read.unwrap_or_else(Read::Not), 0);
         }
+        pass.read(&sides, start + self.limits.reads);
+        pass.forks();
+        let mut keys = vec![MAIN];
+        let own = sides.iter().filter(|w| !main.is(w));
+        keys.extend(own.map(|w| w.path.as_str()));
+        let ready = pass.plan(&keys);
+        pass.merge(ready);
+        // One left behind is only reused by the next run.
+        let _ = std::fs::remove_dir_all(merged_objects(&store));
+        if store.size() > self.limits.store {
+            // What went is read again.
+            kept.empty();
+            kept.look = true;
+        }
+    }
+
+    /// `project`'s store, ready for a run.
+    fn store(&self, project: &Project) -> Result<Store, NotCompared> {
         let dir = Path::new(&project.path);
-        if version(&git::output(dir, &["version"], &[0])?) < self.limits.git {
-            return Ok(None);
-        }
-        let repo = Repo::of(dir)?;
         let mut name = DefaultHasher::new();
         project.id.hash(&mut name);
         let store = Store {
             dir: self.root.join(format!("{:016x}", name.finish())),
         };
-        kept.store = Some(store.dir.clone());
-        store.create(&repo)?;
-        shallow(&repo, &store)?;
-        new_merged_objects(&store)?;
-        kept.unfinished = false;
-        let run = Run {
-            store: &store,
-            until: Instant::now() + self.limits.budget,
-            stopped: &self.stopped,
-        };
-        for (w, dirty) in due {
-            if run.over() || store.size() > self.limits.store {
-                kept.unfinished = true;
-                break;
+        let made = || {
+            if version(&git::output(dir, &["version"], &[0])?) < self.limits.git {
+                return Ok(false);
             }
-            let read = read(&run, w, dirty).unwrap_or(Read::Failed);
-            let branch = w.branch.clone();
-            kept.sides.insert(w.path.clone(), Side { branch, read });
-        }
-        let tip = match main {
-            Main::Worktree(main) => (kept.sides.get(&main.path))
-                .and_then(Side::tip)
-                .map(|tip| tip.commit.clone()),
-            Main::Trunk(trunk) => head_of(dir, trunk)?,
+            let repo = Repo::of(dir)?;
+            store.create(&repo)?;
+            shallow(&repo, &store)?;
+            new_merged_objects(&store)?;
+            Ok(true)
         };
-        if let Some(tip) = &tip {
-            forks(&run, kept, tip, main);
+        match made() {
+            Ok(true) => Ok(store),
+            Ok(false) => Err(NotCompared::Git),
+            Err::<_, io::Error>(_) => Err(NotCompared::Failed),
         }
-        let report = self.report(&run, kept, project, (main, tip), &listed);
-        // One left behind is only reused by the next run.
-        let _ = std::fs::remove_dir_all(merged_objects(&store));
-        Ok(Some(report))
     }
 
-    /// Merges the pairs that may conflict and are not known yet, and tells of every one.
-    fn report(
-        &self,
-        run: &Run<'_>,
-        kept: &mut Kept,
-        project: &Project,
-        (main, tip): (Main<'_>, Option<String>),
-        listed: &[&Worktree],
-    ) -> Vec<WorktreeConflicts> {
-        let none = BTreeSet::new();
-        // Each side to compare, with its worktree (the main branch has none here), and how many
-        // could not be read.
-        let mut sides = Vec::new();
-        let mut unread = project.worktrees.len() - listed.len();
-        match &tip {
-            Some(tip) => sides.push((
-                None,
-                Candidate {
-                    commit: tip,
-                    base: tip,
-                    files: &none,
-                },
-            )),
-            None => unread += 1,
-        }
-        let mut failed = Vec::new();
-        let read = kept.sides.clone();
-        for &w in listed.iter().filter(|w| !main.is(w)) {
-            let side = read.get(&w.path);
-            if side.is_some_and(|side| side.read == Read::Unborn) {
-                continue;
-            }
-            // Read, and against the main branch as it is now.
-            let known = side.and_then(Side::tip).and_then(|side| {
-                let fork = side.fork.as_ref()?;
-                (tip.as_ref() == Some(&fork.main)).then_some((&side.commit, fork))
-            });
-            let Some((commit, Fork { base, files, .. })) = known else {
-                failed.push(w);
-                continue;
-            };
-            // Unrelated to the main branch: nothing merges it.
-            let Some(base) = base else { continue };
-            let side = Candidate {
-                commit,
-                base,
-                files,
-            };
-            sides.push((Some(w), side));
-        }
-        unread += failed.len();
-        let candidates: Vec<Candidate<'_>> = sides.iter().map(|(_, side)| *side).collect();
-        let suspects = match tip {
-            Some(_) => suspects(&candidates),
-            None => Vec::new(),
+    /// What is known of every worktree of `project` but the main branch's, in its order: those
+    /// with nothing to tell are left out.
+    fn report(&self, kept: &Kept, project: &Project) -> Vec<WorktreeConflicts> {
+        let Some(main) = Main::of(project) else {
+            return Vec::new();
         };
-        let key = |(i, j): (usize, usize)| {
-            let commit = |i: usize| candidates[i].commit.to_owned();
-            let (one, other) = (commit(i), commit(j));
-            if one <= other {
-                (one, other)
-            } else {
-                (other, one)
-            }
-        };
-        let known = |pair| kept.merges.contains_key(&key(pair));
-        let missing = suspects.iter().filter(|&&pair| !known(pair)).count();
-        let test = plan(&suspects, known, self.limits.pairs);
-        if test.len() < missing {
-            kept.unfinished = true;
-        }
-        for (i, j) in test {
-            let merge = run.merge(candidates[i].commit, candidates[j].commit);
-            // Cut by the run's end, not by its own time: the next run tries it again.
-            if merge == Merge::Failed && run.over() {
-                kept.unfinished = true;
-                break;
-            }
-            kept.merges.insert(key((i, j)), merge);
-        }
-        let wanted: HashSet<_> = suspects.iter().map(|&pair| key(pair)).collect();
-        kept.merges.retain(|key, _| wanted.contains(key));
-        // What each side conflicts with the main branch on.
-        let on_main = |side: usize, file: &Vec<u8>| {
-            let merge = kept.merges.get(&key((0, side)));
-            matches!(merge, Some(Merge::Conflict(files)) if files.contains(file))
-        };
-        let mut found: Vec<WorktreeConflicts> = Vec::new();
+        let main_key = main.path().unwrap_or(MAIN);
+        let compared = self.sides(project);
+        let compared: HashSet<&str> = compared.iter().map(|w| w.path.as_str()).collect();
+        let others: Vec<&Worktree> = project.worktrees.iter().filter(|w| !main.is(w)).collect();
         let mut room = self.limits.report;
-        for (side, w) in (sides.iter().enumerate()).filter_map(|(i, (w, _))| Some((i, (*w)?))) {
+        let mut found = Vec::new();
+        for &w in &others {
             let mut with = Vec::new();
-            let mut unchecked = unread;
-            for &(i, j) in suspects.iter().filter(|(i, j)| [*i, *j].contains(&side)) {
-                let other = if i == side { j } else { i };
-                let files = match kept.merges.get(&key((i, j))) {
-                    None | Some(Merge::Failed) => {
-                        unchecked += 1;
-                        continue;
-                    }
-                    Some(Merge::Clean) => continue,
-                    Some(Merge::Conflict(files)) => files,
-                };
-                // A file only one of the two changed since it left the main branch conflicts
-                // with what the main branch brought the other: that is told of the main branch.
-                let theirs = |file: &&Vec<u8>| {
-                    let only = |one: usize, other: usize| {
-                        other != 0 && !candidates[other].files.contains(*file) && on_main(one, file)
-                    };
-                    i == 0 || !(only(i, j) || only(j, i))
-                };
-                let shown: Vec<_> = files.iter().filter(theirs).collect();
-                if shown.is_empty() && !files.is_empty() {
+            // By reason, in their order.
+            let mut unchecked: BTreeMap<NotCompared, u64> = BTreeMap::new();
+            let mut not = |why| *unchecked.entry(why).or_default() += 1;
+            let sides = std::iter::once(None).chain(others.iter().copied().map(Some));
+            for other in sides.filter(|other| other.is_none_or(|other| other.path != w.path)) {
+                let key = other.map_or(MAIN, |other| other.path.as_str());
+                let past = [w.path.as_str(), key]
+                    .iter()
+                    .any(|&key| key != MAIN && !compared.contains(key));
+                if past {
+                    not(NotCompared::Many);
                     continue;
                 }
-                let listed = shown.iter().take(self.limits.files);
-                let entry = ConflictWith {
-                    worktree: match (other, main) {
-                        (0, Main::Worktree(main)) => Some(main.path.clone()),
-                        _ => sides[other].0.map(|w| w.path.clone()),
-                    },
-                    name: sides[other].0.map_or(main.name(), |w| &w.name).to_owned(),
-                    files: { listed }
-                        .map(|f| String::from_utf8_lossy(f).into_owned())
-                        .collect(),
-                    more: (shown.len().saturating_sub(self.limits.files)) as u64,
+                let (files, more, old) = match kept.told(main_key, &w.path, key) {
+                    Told::Nothing => continue,
+                    Told::Not(why) => {
+                        not(why);
+                        continue;
+                    }
+                    Told::Conflict(files, more, old) => (files, more, old),
                 };
-                let size = serde_json::to_vec(&entry).unwrap_or_default().len();
-                // Past what a message holds, it is not told, so not as if it were clean.
-                match room.checked_sub(size) {
+                let mut entry = ConflictWith {
+                    worktree: other
+                        .map_or(main.path(), |w| Some(&w.path))
+                        .map(str::to_owned),
+                    name: other.map_or(main.name(), |w| &w.name).to_owned(),
+                    more: more as u64,
+                    files,
+                    old,
+                };
+                let size = |entry: &ConflictWith| serde_json::to_vec(entry).map_or(0, |e| e.len());
+                // Past what a message holds, its files are only counted, then it is not told: not
+                // as if it were clean.
+                if size(&entry) > room {
+                    entry.more += entry.files.len() as u64;
+                    entry.files.clear();
+                }
+                match room.checked_sub(size(&entry)) {
                     Some(left) => {
                         room = left;
                         with.push(entry);
                     }
-                    None => unchecked += 1,
+                    None => not(NotCompared::Many),
                 }
             }
-            if !with.is_empty() || unchecked > 0 {
+            let unchecked: Vec<Unchecked> = unchecked
+                .into_iter()
+                .map(|(why, others)| Unchecked { why, others })
+                .collect();
+            if !with.is_empty() || !unchecked.is_empty() {
                 found.push(WorktreeConflicts {
                     path: w.path.clone(),
                     with,
-                    unchecked: unchecked as u64,
+                    unchecked,
                 });
             }
         }
-        // Those not compared with any.
-        let others = sides.len() + unread - 1;
-        let past = project.worktrees.iter().filter(|w| {
-            let one = |other: &&Worktree| other.path == w.path;
-            failed.iter().any(one) || !listed.iter().any(one)
-        });
-        found.extend(past.map(|w| WorktreeConflicts {
-            path: w.path.clone(),
-            with: Vec::new(),
-            unchecked: others as u64,
-        }));
-        let place = |found: &WorktreeConflicts| {
-            let mut worktrees = project.worktrees.iter();
-            worktrees.position(|w| w.path == found.path)
-        };
-        found.sort_by_key(place);
         found
     }
 }
 
+/// What is told of a pair.
+enum Told {
+    Nothing,
+    Not(NotCompared),
+    /// Its files, how many more, and whether that was before the last change of one of them.
+    Conflict(Vec<String>, usize, bool),
+}
+
 impl Kept {
-    /// Forgets what was read, and deletes the store; the report stays.
-    fn clear(&mut self) {
-        if let Some(store) = self.store.take() {
-            let _ = std::fs::remove_dir_all(store);
+    /// What to tell of the worktree at `path` and of `other`, the main branch being the side at
+    /// `main`.
+    fn told(&self, main: &str, path: &str, other: &str) -> Told {
+        if let Some(why) = self.none {
+            return Told::Not(why);
         }
-        self.sides.clear();
-        self.merges.clear();
-        self.unfinished = false;
-    }
-}
-
-/// Works out where each side of `kept` left the main branch, now at `tip`.
-fn forks(run: &Run<'_>, kept: &mut Kept, tip: &str, main: Main<'_>) {
-    for (path, side) in &mut kept.sides {
-        let is_main = matches!(main, Main::Worktree(main) if &main.path == path);
-        let Read::Commit(read) = &mut side.read else {
-            continue;
+        let stands = [path, other].map(|key| stand(&self.sides, main, key));
+        for stand in stands {
+            match stand {
+                Stand::Nothing => return Told::Nothing,
+                Stand::Not(why) if why != NotCompared::Waiting => return Told::Not(why),
+                _ => {}
+            }
+        }
+        let key = pair(path, other);
+        let place = |key| if key == MAIN { main } else { key };
+        let due = [path, other]
+            .iter()
+            .any(|key| self.due.contains_key(place(key)));
+        let waits = |stand: &Stand<'_>| matches!(stand, Stand::Not(_));
+        let old = due || self.pending.contains_key(&key) || stands.iter().any(waits);
+        let Some(answer) = self.answers.get(&key) else {
+            return Told::Not(NotCompared::Waiting);
         };
-        if is_main || read.fork.as_ref().is_some_and(|fork| fork.main == tip) {
-            continue;
+        let (files, all) = match &answer.merge {
+            Merge::Conflict(files, all) => (files, *all),
+            // An old answer that says nothing of a conflict is no word on what is there now.
+            _ if old => return Told::Not(NotCompared::Waiting),
+            Merge::Not(why) => return Told::Not(*why),
+            Merge::Clean => return Told::Nothing,
+        };
+        // A file only one of the two changed since it left the main branch conflicts with what the
+        // main branch brought the other: that is told of the main branch. In doubt, of both.
+        let brought = |file: &[u8]| match both_ready(stands) {
+            Some(((_, Some(one)), (_, two))) if answer.apart => {
+                let changed = |since: &Since| since.diff.change(file).is_some();
+                match (changed(one), changed(two)) {
+                    (true, false) => self.on_main(path, file),
+                    (false, true) => self.on_main(other, file),
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
+        let shown = files.iter().filter(|file| !brought(file));
+        let shown: Vec<String> = shown
+            .map(|file| String::from_utf8_lossy(file).into_owned())
+            .collect();
+        let more = all - files.len();
+        if shown.is_empty() && more == 0 && all > 0 {
+            return match old {
+                true => Told::Not(NotCompared::Waiting),
+                false => Told::Nothing,
+            };
         }
-        read.fork = None;
-        match run.fork(tip, &read.commit) {
-            Ok(fork) => read.fork = Some(fork),
-            Err(_) if run.over() => kept.unfinished = true,
-            Err(_) => side.read = Read::Failed,
-        }
+        Told::Conflict(shown, more, old)
+    }
+
+    /// Whether the side at `path` conflicts with the main branch on `file`.
+    fn on_main(&self, path: &str, file: &[u8]) -> bool {
+        let answer = self.answers.get(&pair(MAIN, path));
+        answer.is_some_and(|answer| match &answer.merge {
+            Merge::Conflict(files, _) => files.binary_search_by(|f| f[..].cmp(file)).is_ok(),
+            _ => false,
+        })
     }
 }
 
-/// The worktree `w` as a commit: `HEAD`'s, or, when it may be `dirty` and is, one on top of it
-/// in the store.
-fn read(run: &Run<'_>, w: &Worktree, dirty: bool) -> io::Result<Read> {
-    let dir = Path::new(&w.path);
-    let asked = [
-        "rev-parse",
-        "--is-bare-repository",
-        "HEAD^{commit}",
-        "HEAD^{tree}",
-    ];
-    // Without a commit yet it still says whether the repository is bare, then fails.
-    let out = git::output_off(dir, &FiltersOff::NONE, &asked, &[0, 128])?;
-    let out = text(&out);
-    let mut lines = out.lines();
-    let bare = lines.next().ok_or("git did not name the repository");
-    let bare = bare.map_err(io::Error::other)? == "true";
-    let mut id = || lines.next().filter(|id| object_id(id)).map(str::to_owned);
-    let (Some(head), Some(tree)) = (id(), id()) else {
-        return Ok(Read::Unborn);
-    };
-    let mut tip = Tip {
-        commit: head.clone(),
-        dirty: BTreeSet::new(),
-        marks: marks(dir, &BTreeSet::new(), None),
-        fork: None,
-    };
-    if dirty && !bare {
-        let since = SystemTime::now() - SLACK;
-        let now = written(run, dir)?;
-        if now != tree {
-            tip.commit = commit(run, &now, &head)?;
-            tip.dirty = run.files(&head, &tip.commit)?;
-            tip.marks = marks(dir, &tip.dirty, Some(since));
+/// One run over a repository.
+struct Pass<'a> {
+    run: &'a Run<'a>,
+    kept: &'a mut Kept,
+    room: &'a mut Room,
+    /// The key of the main branch's side.
+    main: &'a str,
+    /// Nothing was asked of git yet: what the run's end cuts now had all of its time, and would be
+    /// cut again.
+    fresh: bool,
+}
+
+impl Pass<'_> {
+    /// Keeps what was read at `path`.
+    fn keep(&mut self, path: &str, branch: Option<String>, read: Read, bytes: u64) {
+        let at = self.kept.next_turn();
+        let old = self.kept.sides.get(path);
+        let mut side = Side {
+            branch,
+            read,
+            // What it changed since it left the main branch is worked out again only if it moved.
+            fork: old.and_then(|old| old.fork.clone()),
+            bytes,
+            at,
+        };
+        if !self.room.take(old.map_or(0, Side::held), side.held()) {
+            side.read = Read::Not(NotCompared::Many);
+            side.fork = None;
+        }
+        self.kept.sides.insert(path.to_owned(), side);
+    }
+
+    /// Reads the worktrees that are due, the main one first, then the one read longest ago; none
+    /// is started past `until`.
+    fn read(&mut self, sides: &[&Worktree], until: Instant) {
+        let mut due: Vec<&Worktree> = sides.to_vec();
+        due.retain(|w| self.kept.due.contains_key(&w.path));
+        let at = |w: &&Worktree| {
+            let side = self.kept.sides.get(&w.path);
+            (w.path != self.main, side.map_or(0, |side| side.at))
+        };
+        due.sort_by_key(at);
+        for w in due {
+            if self.run.over() || Instant::now() >= until {
+                return;
+            }
+            let dirty = self.kept.due.get(&w.path).copied().unwrap_or(true);
+            let others = self.kept.sides.iter().filter(|(path, _)| **path != w.path);
+            let others: u64 = others.map(|(_, side)| side.bytes).sum();
+            let limits = self.run.limits;
+            let left = limits.all_uncommitted.saturating_sub(others);
+            let read = self.run.read(w, dirty, limits.uncommitted.min(left));
+            let (read, bytes) = match self.settled(read) {
+                Ok(read) => read,
+                Err(NotCompared::Waiting) => {
+                    if !self.kept.sides.contains_key(&w.path) {
+                        let read = Read::Not(NotCompared::Waiting);
+                        self.keep(&w.path, w.branch.clone(), read, 0);
+                    }
+                    self.put_last(&w.path);
+                    return;
+                }
+                Err(why) => (Read::Not(why), 0),
+            };
+            self.kept.due.remove(&w.path);
+            self.keep(&w.path, w.branch.clone(), read, bytes);
         }
     }
-    Ok(Read::Commit(Box::new(tip)))
-}
 
-/// The tree of the worktree at `dir` as it is now, in the store ([`Store::snapshot`]), through an
-/// index copied from the user's each time: as fast as one kept, and only one is ever on disk.
-fn written(run: &Run<'_>, dir: &Path) -> io::Result<String> {
-    let repo = Repo::of(dir)?;
-    let index = run.store.index("");
-    let _ = std::fs::remove_file(&index);
-    let tree = run.store.snapshot(dir, &repo, &index);
-    let _ = std::fs::remove_file(&index);
-    tree
-}
+    /// The side at `path` was cut: the others go before it next time.
+    fn put_last(&mut self, path: &str) {
+        let at = self.kept.next_turn();
+        let side = self.kept.sides.get_mut(path);
+        side.into_iter().for_each(|side| side.at = at);
+    }
 
-/// A commit of `tree` on top of `head`, in the store: the same one for the same two, by nobody,
-/// and newer than any other, as git expects of a child.
-fn commit(run: &Run<'_>, tree: &str, head: &str) -> io::Result<String> {
-    let by = "Hive <hive@localhost> 4102444800 +0000";
-    let commit =
-        format!("tree {tree}\nparent {head}\nauthor {by}\ncommitter {by}\n\nuncommitted\n");
-    let args = ["hash-object", "-t", "commit", "-w", "--stdin"].map(OsStr::new);
-    let mut command = run.store.command(&run.store.dir)?;
-    command.arg("--git-dir").arg(run.store.bare()).args(args);
-    let keep = Stdout::Max(OUTPUT_LIMIT);
-    let out = git::limited(command, "git", &args, commit.as_bytes(), &[0], keep, CALL)?;
-    let id = text(&out);
-    let written = object_id(&id).then_some(id);
-    written
-        .ok_or("git wrote no commit")
-        .map_err(io::Error::other)
-}
+    /// `result`, unless it had the whole run and was cut: that is a failure, or it would be tried
+    /// for ever.
+    fn settled<T>(&mut self, result: Result<T, NotCompared>) -> Result<T, NotCompared> {
+        let fresh = std::mem::replace(&mut self.fresh, false);
+        result.map_err(|why| match why {
+            NotCompared::Waiting if fresh => NotCompared::Failed,
+            why => why,
+        })
+    }
 
-/// The commit of the branch `trunk` of the repository at `dir`; `None` without one.
-fn head_of(dir: &Path, trunk: &str) -> io::Result<Option<String>> {
-    let name = format!("refs/heads/{trunk}^{{commit}}");
-    let args = [
-        "rev-parse",
-        "--verify",
-        "--quiet",
-        "--end-of-options",
-        &name,
-    ];
-    let out = git::output_off(dir, &FiltersOff::NONE, &args, &[0, 1])?;
-    Ok(Some(text(&out)).filter(|id| object_id(id)))
-}
+    /// Works out where each side left the main branch, those read longest ago first.
+    fn forks(&mut self) {
+        let main = self.kept.sides.get(self.main).and_then(Side::tip);
+        let Some(main) = main.cloned() else { return };
+        let left = self.kept.sides.iter().filter(|(path, side)| {
+            *path != self.main && side.tip().is_some() && side.since(&main).is_none()
+        });
+        let mut sides: Vec<_> = left.map(|(path, side)| (side.at, path.clone())).collect();
+        sides.sort();
+        let mut moved = None;
+        let run = self.run;
+        for (_, path) in sides.into_iter().take_while(|_| !run.over()) {
+            let kept = &mut *self.kept;
+            let side = kept.sides.get(&path);
+            let tip = side.and_then(Side::tip);
+            let since = tip.map_or(Ok(None), |tip| {
+                let before = side.and_then(|side| side.fork.as_ref());
+                run.since(&mut kept.bases, &main, (tip, before), &mut moved)
+            });
+            let old = side.map_or(0, Side::fork_held);
+            let commit = tip.map_or_else(String::new, |tip| tip.commit.clone());
+            let mut since = match self.settled(since) {
+                Err(NotCompared::Waiting) => return self.put_last(&path),
+                since => since.transpose(),
+            };
+            let new = match &since {
+                Some(Ok(since)) => since.diff.held(),
+                _ => 0,
+            };
+            if !self.room.take(old, new) {
+                since = Some(Err(NotCompared::Many));
+            }
+            let of = (main.commit.clone(), commit);
+            let side = self.kept.sides.get_mut(&path);
+            let fork = Some(Fork { of, since });
+            side.into_iter()
+                .for_each(|side| side.fork.clone_from(&fork));
+        }
+    }
 
-/// Tells the store where the history of `repo` ends when it is a shallow clone, as `repo`'s own
-/// `shallow` file does: else a missing parent would fail every merge.
-fn shallow(repo: &Repo, store: &Store) -> io::Result<()> {
-    let own = store.bare().join("shallow");
-    match std::fs::copy(repo.common.join("shallow"), &own) {
-        Ok(_) => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => match std::fs::remove_file(own) {
-            Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
-            _ => Ok(()),
-        },
-        Err(err) => Err(err),
+    /// The pairs of `keys` (the main branch first) to merge now, those tried longest ago first. A
+    /// pair that cannot conflict is answered here.
+    fn plan(&mut self, keys: &[&str]) -> Vec<Pair> {
+        let tried = std::mem::take(&mut self.kept.pending);
+        let mut ready = Vec::new();
+        let mut left = keys;
+        while let Some((&one, others)) = left.split_first() {
+            left = others;
+            for &other in others {
+                let key = pair(one, other);
+                // The main branch stays the first of its pairs.
+                let sides = [&key.0, &key.1].map(|key| stand(&self.kept.sides, self.main, key));
+                let answer = self.kept.answers.get(&key);
+                let at = tried.get(&key).copied();
+                let at = at.unwrap_or_else(|| answer.map_or(0, |answer| answer.at));
+                let not = |stand: &Stand<'_>| match stand {
+                    Stand::Nothing => true,
+                    Stand::Not(why) => *why != NotCompared::Waiting,
+                    Stand::Ready(..) => false,
+                };
+                if sides.iter().any(not) {
+                    self.answered(key, None);
+                    continue;
+                }
+                let Some((one, other)) = both_ready(sides) else {
+                    self.kept.pending.insert(key, at);
+                    continue;
+                };
+                let of = names(one, other);
+                if answer.is_some_and(|answer| answer.of == of) {
+                    continue;
+                }
+                let may = match one.1 {
+                    None => other.1.main.is_some(),
+                    // Working that out takes time too.
+                    Some(ours) => self.run.over() || ours.suspects(other.1),
+                };
+                if may {
+                    self.kept.pending.insert(key.clone(), at);
+                    ready.push((at, key));
+                } else {
+                    let (merge, apart) = (Merge::Clean, false);
+                    let at = self.kept.turn;
+                    self.answered(
+                        key,
+                        Some(Answer {
+                            of,
+                            merge,
+                            apart,
+                            at,
+                        }),
+                    );
+                }
+            }
+        }
+        // Stable: in their order when never tried.
+        ready.sort_by_key(|(at, _)| *at);
+        ready.into_iter().map(|(_, key)| key).collect()
+    }
+
+    /// Keeps `answer` for the pair `key`.
+    fn answered(&mut self, key: Pair, answer: Option<Answer>) {
+        let cost = |answer: &Answer| match &answer.merge {
+            Merge::Conflict(files, _) => held(files),
+            _ => 0,
+        };
+        let old = self.kept.answers.remove(&key).as_ref().map_or(0, cost);
+        let new = answer.as_ref().map_or(0, cost);
+        let fits = self.room.take(old, new);
+        if let Some(mut answer) = answer {
+            // Its files are only counted then.
+            if let (false, Merge::Conflict(files, _)) = (fits, &mut answer.merge) {
+                files.clear();
+            }
+            self.kept.answers.insert(key, answer);
+        }
+    }
+
+    /// Merges the pairs of `ready`, within the run's time and [`Limits::pairs`].
+    fn merge(&mut self, ready: Vec<Pair>) {
+        let run = self.run;
+        let ready = ready.into_iter().take(run.limits.pairs).enumerate();
+        for (i, key) in ready.take_while(|_| !run.over()) {
+            self.merge_pair(key, i == 0);
+        }
+    }
+
+    /// Merges the pair `key`, whose sides are ready. One the run's end cut is the first of the next
+    /// run; one that was the `first` and was cut goes after the others.
+    fn merge_pair(&mut self, key: Pair, first: bool) {
+        let sides = [&key.0, &key.1].map(|key| stand(&self.kept.sides, self.main, key));
+        let ready = both_ready(sides);
+        let about = ready.map(|(one, other)| {
+            let apart = one.1.is_some_and(|ours| ours.apart(other.1));
+            (names(one, other), apart)
+        });
+        let bases = &mut self.kept.bases;
+        let merge = ready.map_or(Err(NotCompared::Waiting), |(one, other)| {
+            self.run.pair(bases, one, other)
+        });
+        let merge = self.settled(merge);
+        let at = self.kept.next_turn();
+        if merge == Err(NotCompared::Waiting) {
+            if first {
+                self.kept.pending.insert(key, at);
+            }
+            return;
+        }
+        let (of, apart) = about.unwrap_or_default();
+        let merge = merge.unwrap_or_else(Merge::Not);
+        self.kept.pending.remove(&key);
+        let answer = Answer {
+            of,
+            merge,
+            apart,
+            at,
+        };
+        self.answered(key, Some(answer));
     }
 }
 

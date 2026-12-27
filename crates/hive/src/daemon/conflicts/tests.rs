@@ -69,13 +69,13 @@ async fn the_apps_are_told_of_conflicts_once_the_health_check_saw_the_worktrees(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_run_says_how_long_it_took_and_a_reloaded_ui_gets_the_conflicts() {
+async fn a_run_with_nothing_left_has_no_next_one_and_a_reloaded_ui_gets_the_conflicts() {
     let dir = tempfile::tempdir().unwrap();
     let state = test_state(dir.path());
     let id = conflicting(dir.path(), &state);
     let (_app, mut sent, _) = test_app(&state, None);
     // Git ran many times.
-    assert!(state.compare_worktrees().await > Duration::from_millis(1));
+    assert_eq!(state.compare_worktrees().await, None);
     assert_eq!(next(&mut sent, SOON).await, Some((id.clone(), 2)));
     state.snapshot().await;
     assert_eq!(next(&mut sent, SOON).await, Some((id, 2)));

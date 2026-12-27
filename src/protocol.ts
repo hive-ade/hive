@@ -660,19 +660,30 @@ export type WorktreeStatus = {
 
 /**
  * Mirrors `hive_protocol::WorktreeConflicts` (37.11): what the worktree at `path` would conflict
- * with if both were merged, and how many others it was not compared with (absent: none).
+ * with if both were merged, and the others it was not compared with, by reason (absent: none).
  */
-export type WorktreeConflicts = { path: string; with: ConflictWith[]; unchecked?: number };
+export type WorktreeConflicts = { path: string; with: ConflictWith[]; unchecked?: Unchecked[] };
+
+/** Mirrors `hive_protocol::Unchecked`. */
+export type Unchecked = { why: NotCompared; others: number };
+
+/**
+ * Mirrors `hive_protocol::NotCompared`: git older than 2.38, files too large, too many of them,
+ * histories that cross, git failing or taking too long, or a turn that has not come yet.
+ */
+export type NotCompared = "git" | "size" | "many" | "history" | "failed" | "waiting";
 
 /**
  * Mirrors `hive_protocol::ConflictWith`: a worktree, or a branch without one (null), its name, the
- * files both changed, and how many more there are (absent: none).
+ * files both changed, how many more there are (absent: none), and whether one of the two changed
+ * since (absent: no).
  */
 export type ConflictWith = {
   worktree: string | null;
   name: string;
   files: string[];
   more?: number;
+  old?: boolean;
 };
 
 /** Mirrors `hive_protocol::Project`; `error` says why its worktrees could not be listed. */

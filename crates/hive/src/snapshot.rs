@@ -88,7 +88,7 @@ pub(crate) struct Repo {
     /// Its common folder (`.git` of the main worktree).
     pub(crate) common: PathBuf,
     /// The worktree's own index (a linked worktree's is in `.git/worktrees/<name>`).
-    index: PathBuf,
+    pub(crate) index: PathBuf,
     /// `sha1` or `sha256`.
     format: String,
 }
