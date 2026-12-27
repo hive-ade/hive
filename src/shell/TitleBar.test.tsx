@@ -231,6 +231,50 @@ test("the bell's inbox: pending agents, then the alerts; going to an agent", () 
   expect(useHive.getState().selection).toBe("a");
 });
 
+test("a pending row says what the agent asks, only read, until it is answered (36.10)", () => {
+  render(<App />);
+  const rows = () => [...document.querySelectorAll<HTMLElement>(".inbox-pending")];
+  const asks = "deploy <b>--token</b> x";
+  const says = (id: string, status: object) =>
+    act(() =>
+      apply({
+        type: "agent_state",
+        id,
+        ...agentStatus("waiting_permission"),
+        subagents: [],
+        ...status,
+      }),
+    );
+  act(() => {
+    apply({ type: "welcome", version: "0.1.0", distro: null });
+    for (const [channel, id] of [
+      [1, "a"],
+      [2, "b"],
+    ] as const) {
+      apply({ type: "agent_detected", channel, id, project: null, worktree: null, cwd: null });
+    }
+  });
+  const since_ms = Date.now() - 3_000;
+  says("a", { since_ms, asks });
+  says("b", { ...agentStatus("waiting_you", null, since_ms) });
+  fireEvent.click(document.querySelector(".pending-bell") as HTMLButtonElement);
+  expect(rows().map((r) => [r.textContent, r.title])).toEqual([
+    [`Claudewaiting for permission3s${asks}`, asks],
+    ["Claudewaiting for you3s", ""],
+  ]);
+  // Text, never markup; and no line for one with nothing to say.
+  expect(rows()[0]?.querySelector("b")).toBeNull();
+  expect(rows().map((r) => r.querySelector(".inbox-asks") !== null)).toEqual([true, false]);
+  // Nothing in the row answers it: the row is the only control.
+  expect(rows()[0]?.querySelectorAll("button, input, a")).toHaveLength(0);
+  // Another question in the same state replaces it; answered, it is gone.
+  says("a", { since_ms, asks: "make" });
+  expect(rows()[0]?.querySelector(".inbox-asks")?.textContent).toBe("make");
+  says("a", { since_ms });
+  expect(rows()[0]?.textContent).toBe("Claudewaiting for permission3s");
+  expect(rows()[0]?.title).toBe("");
+});
+
 test("a terminal's inbox item shows that terminal while it is open (17.25)", () => {
   render(<App />);
   const items = () => screen.getAllByRole("menuitem");
