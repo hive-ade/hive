@@ -1029,6 +1029,12 @@ export type HiveState = {
   /** `at`, a UTF-16 offset (30.4c: a symbol of the outline), wins over `line` where given. */
   /** `moved`: the side its line counts on, for a moved block's other end (37.16). */
   gotoLine: (OpenFile & { line: number; at?: number; moved?: LineSide }) | null;
+  /**
+   * What going to a moved block's other end (37.16) did to its file beside showing it: "Since I
+   * saw it" went off (`whole`), or its unsaved edits kept its diff from showing (`edits`). Until
+   * a file is opened.
+   */
+  movedSaid: (OpenFile & { what: "whole" | "edits" }) | null;
   /** The other apps of the host's shared service and where they are (29.15, `presence`). */
   presence: PresencePerson[];
   /**
@@ -1231,6 +1237,7 @@ export const initialState: HiveState = {
   openSessionFiles: [],
   sessionFiles: {},
   gotoLine: null,
+  movedSaid: null,
   presence: [],
   following: null,
   viewLine: null,
@@ -1337,6 +1344,7 @@ export const HOST_FIELDS = [
   "newFolders",
   "movedRow",
   "gotoLine",
+  "movedSaid",
   "tableAsks",
   "tableSentFrom",
   "saveAfterAsks",
@@ -2092,6 +2100,7 @@ export const setSinceSeen = (sinceSeen: boolean) =>
     openFiles: s.openFiles.map((t) =>
       s.openFile && isFor(t, s.openFile) ? { ...t, sinceSeen } : t,
     ),
+    movedSaid: null,
   }));
 
 /** `files` with "Since I saw it" left in those `leaves` says; `files` itself when none is in it. */

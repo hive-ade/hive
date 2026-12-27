@@ -974,7 +974,7 @@ export type LineSide = "worktree" | "base";
 /**
  * Lines of a file's diff that moved (37.16): `lines` of them from `line` of its `side`; the other
  * end is `line` of `path` as it is there, on the other side (`old_path`: the file's name at the
- * base, where the lines were, when it had another). `changed`: their spaces did on the way.
+ * base, where the lines were, when it had another). `changed`: the spaces around them did.
  */
 export type MovedBlock = {
   side: LineSide;
@@ -986,7 +986,8 @@ export type MovedBlock = {
 
 /**
  * What moved in a file's diff (37.16), of the texts `version` and `base_version` name (as
- * {@link FileText}'s, null for none); `error` says why nothing was looked for.
+ * {@link FileText}'s, null for none); `error` says why nothing was looked for, `too_large` how many
+ * changed files were left out for their size.
  */
 export type MovedText = {
   worktree: string;
@@ -994,6 +995,7 @@ export type MovedText = {
   version: string | null;
   base_version: string | null;
   blocks: MovedBlock[];
+  too_large: number;
   error: string | null;
 };
 

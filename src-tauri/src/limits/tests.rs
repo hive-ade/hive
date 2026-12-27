@@ -459,6 +459,40 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
 }
 
 #[test]
+fn moved_blocks_are_capped_by_their_lines_and_their_paths_clipped() {
+    assert_eq!(MOVED, 100_000);
+    let moved = |lines: &[u64]| {
+        let block =
+            |n: &u64| json!({"side": "base", "line": 1, "lines": n, "other": {"path": "a"}});
+        json!({"type": "moved", "blocks": lines.iter().map(block).collect::<Vec<_>>()})
+    };
+    assert_eq!(check(&mut moved(&[60_000, 40_000])), Ok(()));
+    let over = |n: u64| {
+        Err(format!(
+            "sent {n} moved lines, over the {MOVED} the app takes"
+        ))
+    };
+    assert_eq!(check(&mut moved(&[60_000, 40_001])), over(100_001));
+    // One that says as many as it can, and two that go round past it.
+    let most = u64::from(u32::MAX);
+    assert_eq!(check(&mut moved(&[most])), over(most));
+    assert_eq!(check(&mut moved(&[u64::MAX, 2])), over(u64::MAX));
+    // Only in its own message.
+    let mut other = moved(&[most]);
+    other["type"] = json!("changes");
+    assert_eq!(check(&mut other), Ok(()));
+    let long = "p".repeat(PATH + 1);
+    let mut paths = moved(&[1]);
+    paths["blocks"][0]["other"] = json!({"path": long, "old_path": long});
+    check(&mut paths).unwrap();
+    let cut = format!("{}…", "p".repeat(PATH));
+    assert_eq!(
+        paths["blocks"][0]["other"],
+        json!({"path": cut, "old_path": cut})
+    );
+}
+
+#[test]
 fn references_and_definitions_are_capped_and_their_paths_and_words_clipped() {
     assert_eq!((REFERENCES, DEFINITIONS), (2000, 100));
     // Every file's matches counted together (30.3).

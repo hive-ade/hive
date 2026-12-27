@@ -51,7 +51,7 @@ import type { Transport } from ".";
 import { createMockCode, MOCK_LIBRARY, MOCK_LIBRARY_TEXT, wholeWords } from "./mockCode";
 import { createMockGit } from "./mockGit";
 import grammarsFixture from "./mockGrammars.json";
-import { MOCK_MOVED, MOVED_WORKTREE, movedBlocks, movedTexts } from "./mockMoved";
+import { MOCK_MOVED, movedBlocks, movedTexts } from "./mockMoved";
 import { MOCK_EXAMPLE, mockPlugins } from "./mockPlugins";
 import { createMockPulls } from "./mockPulls";
 import { mockResume } from "./mockResume";
@@ -1552,7 +1552,7 @@ export function createMockTransport(
     changed["/home/user/projects/shop/.claude/worktrees/feat-checkout"] =
       structuredClone(MOCK_NOISE);
   }
-  if (scenario === "moved") changed[MOVED_WORKTREE] = structuredClone(MOCK_MOVED);
+  if (scenario === "moved") Object.assign(changed, structuredClone(MOCK_MOVED));
   const bases = new Map<string, DiffBase>();
   const resend = (path: string) => later(markedChanges(path, bases.get(path) ?? "head"));
   const git = createMockGit(later, holder, changed, resend, runs);
@@ -1919,7 +1919,7 @@ export function createMockTransport(
   const written = new Map<string, string>();
   /** The texts of `?mock=moved`'s changes (37.16), theirs alone. */
   const movedAt = (worktree: string, path: string) =>
-    scenario === "moved" && worktree === MOVED_WORKTREE ? movedTexts(path) : null;
+    scenario === "moved" && worktree in MOCK_MOVED ? movedTexts(path) : null;
   const fileAt = (worktree: string, path: string): FileText => {
     const read = file(
       projects.flatMap((p) => p.worktrees.map((w) => w.path)),
@@ -2831,7 +2831,16 @@ export function createMockTransport(
     async getMoved(worktree, path) {
       const { version, base_version = null } = withBaseVersion(fileAt(worktree, path));
       const blocks = movedAt(worktree, path) ? movedBlocks(path) : [];
-      later({ type: "moved", worktree, path, version, base_version, blocks, error: null });
+      later({
+        type: "moved",
+        worktree,
+        path,
+        version,
+        base_version,
+        blocks,
+        too_large: 0,
+        error: null,
+      });
     },
     async listSessionFiles(id) {
       later({ type: "session_files", id, files: mockSessionFiles(id), truncated: false });

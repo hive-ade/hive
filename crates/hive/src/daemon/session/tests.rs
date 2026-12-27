@@ -590,7 +590,11 @@ async fn a_teammates_work_is_bounded_held_by_its_tasks_and_stopped_with_it() {
     let (owner, _queued) = session(None, None);
     assert!(owner.begin());
     let running = owner.spawn(async {});
+    // But none of its `get_moved`s is waited for any more (37.16).
+    let asked = owner.moves.next();
+    assert!(owner.moves.latest(asked));
     owner.stop_work();
+    assert!(!owner.moves.latest(asked));
     running.await.unwrap();
 }
 

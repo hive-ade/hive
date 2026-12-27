@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import type { ChangedFile, FileText, MovedBlock, MovedText } from "../protocol";
 import { apply } from "../reduce";
 import {
@@ -83,6 +83,7 @@ const answer = (more: Partial<MovedText> = {}) =>
       version: "v",
       base_version: "o",
       blocks: [block()],
+      too_large: 0,
       error: null,
       ...more,
     }),
@@ -153,22 +154,32 @@ test("the end a block left is shown in the whole diff, as text", () => {
   expect(reveal.mock.calls.map(([, line, side]) => [line, side])).toEqual([[2, "base"]]);
 });
 
-test("a line of the base waits for the base's text", () => {
-  const reveal = spyOn(moved, "revealMoved").mockImplementation(() => {});
-  act(() => setSinceSeen(true));
-  file("a.md", { base: "seen\n", base_version: "s", since_seen: true });
-  act(() => goToMoved(at, block({ side: "worktree", other: { path: "a.md", line: 2 } })));
-  expect(reveal).not.toHaveBeenCalled();
-  expect(s().gotoLine).toMatchObject({ line: 2, moved: "base" });
-  file("a.md");
-  expect(reveal).toHaveBeenCalledTimes(1);
-  // One of the worktree's side is in either.
-  act(() => setSinceSeen(true));
-  file("a.md", { base: "seen\n", base_version: "s", since_seen: true });
-  act(() => goToMoved(at, block({ other: { path: "a.md", line: 1 } })));
-  expect(reveal.mock.calls.at(-1)?.slice(1)).toEqual([1, "worktree"]);
-  expect(s().openFiles.find((f) => f.path === "a.md")?.sinceSeen).toBe(true);
-});
+const status = () => document.querySelector(".file-said[role=status]")?.textContent;
+
+for (const [side, there] of [
+  ["worktree", "base"],
+  ["base", "worktree"],
+] as const) {
+  test(`"Since I saw it" goes off at the ${there}'s end, which waits for the whole diff`, async () => {
+    const reveal = spyOn(moved, "revealMoved").mockImplementation(() => {});
+    act(() => setSinceSeen(true));
+    file("a.md", { base: "seen\n", base_version: "s", since_seen: true });
+    act(() => goToMoved(at, block({ side, other: { path: "a.md", line: 2 } })));
+    expect(s().openFiles.find((f) => f.path === "a.md")?.sinceSeen).toBe(false);
+    expect(status()).toContain("The whole diff is shown again, for the moved lines.");
+    expect(reveal).not.toHaveBeenCalled();
+    expect(s().gotoLine).toMatchObject({ line: 2, moved: there });
+    // It is there, with its label back.
+    file("a.md");
+    expect(reveal.mock.calls.map((call) => call.slice(1))).toEqual([[2, there]]);
+    answer();
+    await drawn();
+    expect(labels()).toHaveLength(1);
+    // Gone to again, there is nothing to tell.
+    act(() => goToMoved(at, block({ side, other: { path: "a.md", line: 2 } })));
+    expect(status()).toBe("");
+  });
+}
 
 test("a file with unsaved edits stays as it is: it has no line of the base", () => {
   act(() => setEditing(true));
@@ -178,6 +189,10 @@ test("a file with unsaved edits stays as it is: it has no line of the base", () 
   act(() => goToMoved(at, block({ side: "worktree", other: { path: "a.md", line: 2 } })));
   expect(s().editing).toBe(true);
   expect(s().gotoLine).toBeNull();
+  expect(status()).toBe("The moved lines are not shown: this file has unsaved edits.");
+  // One of the text being edited is shown in it.
+  act(() => goToMoved(at, block({ other: { path: "a.md", line: 1 } })));
+  expect(status()).toBe("");
 });
 
 test("the row of a file the list does not show is not looked for later", () => {
@@ -195,12 +210,13 @@ test("the row of a file the list does not show is not looked for later", () => {
   expect(s().collapsed).toMatchObject({ [`changes:${at}/src/deep`]: false });
 });
 
-test("a diff whose moved lines were not looked for says why, once, over it", () => {
-  const said = () => screen.queryByText(/^Moved lines are not marked/)?.textContent;
-  expect(said()).toBeUndefined();
+test("a diff whose moved lines were not looked for says why, in the status region over it", () => {
+  expect(status()).toBe("");
   answer({ version: null, base_version: null, blocks: [], error: "more than 200 changed files" });
-  expect(said()).toBe("Moved lines are not marked: more than 200 changed files.");
+  expect(status()).toBe("Moved lines are not marked: more than 200 changed files.");
   expect(document.querySelector(".cm-content")).not.toBeNull();
+  answer({ too_large: 1 });
+  expect(status()).toBe("1 changed file over 1 MiB was not compared for moved lines.");
   answer();
-  expect(said()).toBeUndefined();
+  expect(status()).toBe("");
 });

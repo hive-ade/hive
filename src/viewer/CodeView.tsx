@@ -90,8 +90,8 @@ export function CodeView(props: {
   useEffect(() => {
     const view = viewer.current?.view;
     if (!view || !goto || goto.path !== path || goto.worktree !== text.worktree) return;
-    // The base's lines are not in what "Since I saw it" compared: the whole diff is on its way.
-    if (goto.moved === "base" && text.since_seen) return;
+    // What "Since I saw it" compared marks no moved line: the whole diff is on its way.
+    if (goto.moved && text.since_seen) return;
     if (goto.moved) revealMoved(view, goto.line, goto.moved);
     else revealLine(view, goto.line);
     clearGotoLine();

@@ -84,7 +84,7 @@ test("the label over a moved block is a row of its first line, on both sides (37
 
   // On the new side the label is a widget before its line's text.
   const moved = { path: "a.ts", blocks: [], go: () => {} };
-  const widget = new MovedLabel({ ...block2, side: "worktree", line: 2 }, moved);
+  const widget = new MovedLabel({ ...block2, side: "worktree", line: 2 }, 2, moved);
   const label = { ...block(BlockType.WidgetBefore, 2, 0, 14), widget } as unknown as BlockInfo;
   const whole = { ...line(label, block(BlockType.Text, 2, 14, 14)), bottom: 28 } as BlockInfo;
   spyOn(view, "lineBlockAtHeight").mockReturnValue(whole);

@@ -303,6 +303,91 @@ fn the_lines_once_on_each_side_that_keep_their_order_are_the_most() {
 }
 
 #[test]
+fn what_is_between_two_lists_pairs_is_where_both_have_lines() {
+    assert_eq!(gaps(&[(1, 1), (2, 3)], 4, 5), [(0..1, 0..1), (3..4, 4..5)]);
+    assert_eq!(gaps(&[], 2, 3), [(0..2, 0..3)]);
+    assert_eq!(gaps(&[(0, 0)], 1, 3), []);
+}
+
+#[test]
+fn past_the_line_diffs_bound_the_lines_once_on_each_side_part_it_again() {
+    // Two lines at the start, then more edits than the line diff looks for: `7` and `8` are once
+    // on each side, and between them `5` twice, which only a second diff tells.
+    let others = |from: Id, n: usize| (0..n as Id).map(move |i| from + i);
+    let old: Vec<Id> = ([1, 2].into_iter())
+        .chain(others(1000, 700))
+        .chain([7, 5, 100, 5, 8])
+        .collect();
+    let new: Vec<Id> = ([1, 2].into_iter())
+        .chain(others(9000, 600))
+        .chain([7, 5, 5, 101, 8, 102])
+        .collect();
+    let kept = [
+        (0, 0),
+        (1, 1),
+        (702, 602),
+        (703, 603),
+        (705, 604),
+        (706, 606),
+    ];
+    assert_eq!(matched(&old, &new), kept[..2]);
+    assert_eq!(unchanged(&old, &new), kept);
+    // Within the bound, the line diff's word is all.
+    let (old, new) = (&old[690..], &new[590..]);
+    let kept = kept.map(|(a, b)| (a.wrapping_sub(690), b.wrapping_sub(590)));
+    assert_eq!(unchanged(old, new), kept[2..]);
+}
+
+#[test]
+fn what_a_coarse_line_diff_leaves_on_both_sides_of_a_hunk_did_not_move() {
+    // Two stretches past the line diff's bound, a kept line between them, each with its own copy
+    // of one block still in it: nothing is once on each side, so the diff has them as changed.
+    let others =
+        |mark: &str| -> String { (0..600).map(|i| format!("{mark} {}\n", i % 300)).collect() };
+    let text = |mark: &str| {
+        let part = |n: usize| format!("{}{TOTAL}{}", others(&format!("{mark}{n}")), "z\nz\n");
+        format!("{}the kept line\n{}", part(1), part(2))
+    };
+    let (old, new) = (text("old"), text("new"));
+    let ids = |text: &str, known: &mut Known<'static>| -> Vec<Id> {
+        let text: &'static str = text.to_owned().leak();
+        known.lines(text.as_bytes()).iter().map(|l| l.0).collect()
+    };
+    let mut known = Known::new();
+    let (was, now) = (ids(&old, &mut known), ids(&new, &mut known));
+    let (a, b) = (changed_ids(&was, &now), TOTAL.lines().count());
+    assert!(a > 2 * b, "{a}");
+    assert_eq!(moved(&[("a.rs", &old, &new)]), Vec::<String>::new());
+    // One that came from another file has its place told all the same.
+    let gone = ("b.rs", MAIN, "");
+    let with = format!("{new}{MAIN}");
+    let found = moved(&[("a.rs", &old, &with), gone]);
+    assert_eq!(
+        found,
+        [format!("b.rs:1 > a.rs:{} x3", new.lines().count() + 1)]
+    );
+}
+
+/// How many lines of `old` are not among those that did not change.
+fn changed_ids(old: &[Id], new: &[Id]) -> usize {
+    old.len() - unchanged(old, new).len()
+}
+
+#[test]
+fn the_steps_counted_are_the_windows_the_pairs_and_the_runs() {
+    // Two copies removed and three added, three lines each: 5 windows, 6 pairs looked at and 6
+    // kept, 6 runs of 3 lines.
+    let copies = |n: usize, mark: &str| -> String {
+        (0..n).map(|i| format!("{TOTAL}{mark}{i}\n")).collect()
+    };
+    let (old, new) = (copies(2, "-"), copies(3, "+"));
+    let files = [("a", &*old, ""), ("b", "", &*new)];
+    let (blocks, steps) = counted(&texts(&files)).unwrap();
+    // The windows over a mark too: 2 × 4 - 2 and 3 × 4 - 2 in all.
+    assert_eq!((blocks.len(), steps), (2, 6 + 10 + 6 + 6 + 6 * 3));
+}
+
+#[test]
 fn a_hunk_is_the_whole_block_wherever_the_line_diff_cut_it() {
     let slid = |text: &str, marks: &str| {
         let lines: Vec<Id> = text.bytes().map(|b| Id::from(b - b'0')).collect();

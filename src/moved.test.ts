@@ -1,8 +1,15 @@
 import { beforeEach, expect, test } from "bun:test";
-import { movedError, movedIn, movedShown } from "./moved";
+import { movedIn, movedNote, movedSaid, movedShown } from "./moved";
 import type { FileText, MovedText, ServiceMessage } from "./protocol";
 import { apply } from "./reduce";
-import { type HiveState, initialState, setOpenFile, setRendered, useHive } from "./store";
+import {
+  type HiveState,
+  initialState,
+  setOpenFile,
+  setRendered,
+  setSinceSeen,
+  useHive,
+} from "./store";
 import { fileKey } from "./tabs";
 
 beforeEach(() => useHive.setState(initialState, true));
@@ -23,6 +30,7 @@ const answer: MovedText = {
   version: "v",
   base_version: "o",
   blocks: [{ side: "base", line: 1, lines: 3, other: { path: "b.ts", line: 1 }, changed: false }],
+  too_large: 0,
   error: null,
 };
 const s = () => useHive.getState();
@@ -75,14 +83,53 @@ test("answers are kept for the files shown only, an equal one as it was", () => 
   expect(Object.keys(s().moved)).toEqual([fileKey(next)]);
 });
 
-test("why nothing was looked for is told for its file", () => {
+/** The open file shown as its diff, a change of its worktree. */
+function shown() {
   setOpenFile(file);
-  expect(movedError(s(), file)).toBeNull();
+  apply({ type: "file", ...text });
+  listed("a.md");
+}
+
+test("a diff says why nothing was looked for, or what was too large to look in", () => {
+  expect(movedNote(s())).toBeNull();
+  shown();
+  expect(movedNote(s())).toBeNull();
   told();
-  expect(movedError(s(), file)).toBeNull();
+  expect(movedNote(s())).toBeNull();
+  told({ too_large: 1 });
+  expect(movedNote(s())).toBe("1 changed file over 1 MiB was not compared for moved lines.");
+  told({ too_large: 12 });
+  expect(movedNote(s())).toBe("12 changed files over 1 MiB were not compared for moved lines.");
+  // Of another text; and why there is no answer, whatever the text.
+  told({ too_large: 1, version: "w" });
+  expect(movedNote(s())).toBeNull();
   told({ version: null, base_version: null, blocks: [], error: "more than 200 changed files" });
-  expect(movedError(s(), file)).toBe("more than 200 changed files");
-  expect(movedError(s(), { ...file, path: "b.md" })).toBeNull();
+  expect(movedNote(s())).toBe("Moved lines are not marked: more than 200 changed files.");
+  // Only on the diff that marks them.
+  expect(movedNote({ ...s(), editing: true })).toBeNull();
+});
+
+test("going to a block's other end tells what it did to that file, until another opens", () => {
+  shown();
+  const go = (what: "whole" | "edits") => useHive.setState({ movedSaid: { ...file, what } });
+  expect(movedSaid(s())).toBeNull();
+  go("whole");
+  expect(movedSaid(s())).toBe("The whole diff is shown again, for the moved lines.");
+  expect(movedSaid({ ...s(), editing: true })).toBeNull();
+  expect(movedSaid({ ...s(), openFile: { ...file, path: "b.md" } })).toBeNull();
+  expect(movedSaid({ ...s(), openFile: null })).toBeNull();
+  setSinceSeen(true);
+  expect(s().movedSaid).toBeNull();
+  go("edits");
+  expect(movedSaid(s())).toBeNull();
+  expect(movedSaid({ ...s(), editing: true })).toBe(
+    "The moved lines are not shown: this file has unsaved edits.",
+  );
+  setOpenFile(file);
+  expect(s().movedSaid).toBeNull();
+  go("whole");
+  setOpenFile(null);
+  expect(s().movedSaid).toBeNull();
 });
 
 test("only a diff that shows, of a change, on a Hive of the user's own, can have moved lines", () => {

@@ -58,12 +58,17 @@ impl Repo {
 
     /// What moved from or to `path` since `HEAD`.
     fn ends(&self, path: &str) -> Ends {
-        moved(&self.against(), path, BYTES, || {}).unwrap()
+        moved(&self.against(), path, &MOST, &|| {}).unwrap()
     }
 
     fn blocks(&self, path: &str) -> Vec<String> {
         shown(&self.ends(path).blocks)
     }
+}
+
+/// [`MOST`], but for the bytes read.
+fn within(bytes: u64) -> Most {
+    Most { bytes, ..MOST }
 }
 
 /// Blocks as `<side> <line>+<lines> <other path>:<its line>`, the old path in brackets.
@@ -112,6 +117,51 @@ fn a_block_moved_in_its_file_is_told_twice_by_line() {
     assert_eq!(
         repo.blocks("a.rs"),
         ["1+3 to a.rs:9 ~", "9+3 from a.rs:1 ~"]
+    );
+}
+
+#[test]
+fn of_two_blocks_at_a_line_the_one_that_came_is_first() {
+    let lets = "let first_value = 1;\nlet second_value = 2;\nlet third_value = 3;\n";
+    let repo = Repo::new(&[("a.rs", TOTAL), ("b.rs", lets)]);
+    repo.write("a.rs", lets);
+    repo.write("b.rs", TOTAL);
+    assert_eq!(repo.blocks("a.rs"), ["1+3 from b.rs:1", "1+3 to b.rs:1"]);
+}
+
+#[test]
+fn a_changed_file_too_large_to_look_in_is_counted_but_not_one_that_is_no_text() {
+    let limit = TEXT_LIMIT as usize;
+    let most = "x".repeat(limit);
+    let more = "x".repeat(limit + 1);
+    let zeros = "\0".repeat(limit + 1);
+    let olds = ["was", "gone", "image"].map(|path| (path, &*more));
+    let repo = Repo::new(&[&olds[..], &[("a.rs", TOTAL), ("at", &most)]].concat());
+    repo.write("a.rs", "");
+    let count = || repo.ends("a.rs").too_large;
+    assert_eq!(count(), 0);
+    // As large as is read, on both sides.
+    repo.write("at", &most[1..]);
+    repo.write("new-at", &most);
+    assert_eq!(count(), 0);
+    repo.write("new", &more);
+    assert_eq!(count(), 1);
+    // Large at the base only: changed since, or gone.
+    repo.write("was", "small");
+    assert_eq!(count(), 2);
+    std::fs::remove_file(repo.root.join("gone")).unwrap();
+    assert_eq!(count(), 3);
+    // No text, by its first bytes; nor is a generated one counted.
+    repo.write("image", &zeros);
+    repo.write("new-image", &zeros);
+    repo.write("yarn.lock", &more);
+    assert_eq!(count(), 3);
+    // Told, and still looked in the rest.
+    repo.write("b.rs", TOTAL);
+    let ends = repo.ends("a.rs");
+    assert_eq!(
+        (shown(&ends.blocks), ends.too_large),
+        (vec!["1+3 to b.rs:1".to_owned()], 3)
     );
 }
 
@@ -227,8 +277,9 @@ fn an_unmerged_file_a_link_and_a_copy_have_no_lines_of_their_own() {
 
 #[test]
 fn past_a_bound_it_says_so_and_looks_no_further() {
-    let error = |repo: &Repo, most| {
-        let looked = moved(&repo.against(), "a.rs", most, || panic!("it went on"));
+    let error = |repo: &Repo, bytes| {
+        let went_on = || panic!("it went on");
+        let looked = moved(&repo.against(), "a.rs", &within(bytes), &went_on);
         looked.unwrap_err().to_string()
     };
     let repo = Repo::new(&[("a.rs", TOTAL)]);
@@ -236,10 +287,17 @@ fn past_a_bound_it_says_so_and_looks_no_further() {
     repo.write("a.rs", "x\n");
     repo.write("b.rs", TOTAL);
     // Both sides of both files: `size` was there, `size` and two bytes are.
-    let ends = moved(&repo.against(), "a.rs", 2 * size + 2, || {}).unwrap();
+    let ends = moved(&repo.against(), "a.rs", &within(2 * size + 2), &|| {}).unwrap();
     assert_eq!(ends.blocks.len(), 1);
     assert_eq!(error(&repo, 2 * size + 1), TOO_MUCH_TEXT);
     assert_eq!(error(&repo, size - 1), TOO_MUCH_TEXT);
+    // All of it on the old side.
+    repo.write("a.rs", "");
+    std::fs::remove_file(repo.root.join("b.rs")).unwrap();
+    let ends = moved(&repo.against(), "a.rs", &within(size), &|| {}).unwrap();
+    assert_eq!(ends.version, Some(file::version(b"")));
+    repo.write("a.rs", "x\n");
+    repo.write("b.rs", TOTAL);
     for i in 0..FILES - 2 {
         repo.write(&format!("n/{i}"), "");
     }
@@ -248,21 +306,30 @@ fn past_a_bound_it_says_so_and_looks_no_further() {
     repo.write("yarn.lock", "");
     assert_eq!(repo.blocks("a.rs").len(), 1);
     repo.write("n/more", "");
-    assert_eq!(error(&repo, BYTES), TOO_MANY_FILES);
+    assert_eq!(error(&repo, MOST.bytes), TOO_MANY_FILES);
 }
 
 #[test]
 fn an_answer_too_long_to_send_is_none() {
     let deep = format!("{}/b.rs", ["d".repeat(200).as_str(); 3].join("/"));
     let block = |i: usize| format!("the first line {i}\nthe second line {i}\nthe third {i}\n");
-    let blocks = ANSWER / deep.len();
+    let blocks = MOST.answer / deep.len();
     let old: String = (0..blocks).map(block).collect();
     let new: String = (0..blocks).map(|i| format!("{i}\n{}", block(i))).collect();
     let repo = Repo::new(&[("a.rs", &old)]);
     repo.write("a.rs", "");
     repo.write(&deep, new);
-    let looked = moved(&repo.against(), "a.rs", BYTES, || {});
+    let looked = moved(&repo.against(), "a.rs", &MOST, &|| {});
     assert_eq!(looked.unwrap_err().to_string(), TOO_MANY_BLOCKS);
+    // To the byte.
+    let block = moved(&repo.against(), &deep, &MOST, &|| {}).unwrap().blocks;
+    let json = serde_json::to_vec(&block).unwrap().len();
+    let looked = |answer| {
+        let most = Most { answer, ..MOST };
+        moved(&repo.against(), &deep, &most, &|| {}).map_err(|err| err.to_string())
+    };
+    assert_eq!(looked(json).unwrap().blocks, block);
+    assert_eq!(looked(json - 1).unwrap_err(), TOO_MANY_BLOCKS);
     // The other end's name is short: it fits.
     assert_eq!(repo.ends(&deep).blocks.len(), blocks);
 }
@@ -275,7 +342,7 @@ fn another_file_written_meanwhile_is_no_end_any_more() {
     repo.write("c.rs", LOAD);
     let after = |path: &str, written: &str| {
         let write = || repo.write(written, "x\nother lines\n");
-        shown(&moved(&repo.against(), path, BYTES, write).unwrap().blocks)
+        shown(&moved(&repo.against(), path, &MOST, &write).unwrap().blocks)
     };
     assert_eq!(after("a.rs", "b.rs"), ["4+3 to c.rs:1"]);
     // The file asked itself: the app tells by its version.
@@ -284,7 +351,7 @@ fn another_file_written_meanwhile_is_no_end_any_more() {
     repo.write("c.rs", LOAD);
     let gone = || std::fs::remove_file(repo.root.join("c.rs")).unwrap();
     assert_eq!(
-        moved(&repo.against(), "a.rs", BYTES, gone).unwrap().blocks,
+        moved(&repo.against(), "a.rs", &MOST, &gone).unwrap().blocks,
         []
     );
 }
@@ -320,6 +387,7 @@ fn the_answer_is_against_the_base_asked_for() {
             path: file,
             version,
             base_version,
+            too_large: 0,
         } => {
             assert_eq!((worktree, &*file), (path.clone(), "a.rs"));
             assert_eq!(version, Some(file::version(b"")));
@@ -355,7 +423,7 @@ fn a_turn_whose_snapshot_is_gone_is_read_against_head() {
         since: Some(since),
         ..repo.against()
     };
-    let ends = moved(&against, "a.rs", BYTES, || {}).unwrap();
+    let ends = moved(&against, "a.rs", &MOST, &|| {}).unwrap();
     assert_eq!(shown(&ends.blocks), ["1+3 to b.rs:1"]);
 }
 

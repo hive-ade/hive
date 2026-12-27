@@ -13,7 +13,8 @@
 //! 4. A line is in one block at most, on each side: one source, one target. The longest block goes
 //!    first; of the same length, the one that moved least far (the same file, then the same
 //!    folder); then by path and line.
-//! 5. A block that only stands where it was, in one hunk of its file, did not move.
+//! 5. Lines that stand on both sides of one hunk are still where they were: they start no block.
+//!    The line diff leaves such ones in a stretch of a file with too many edits.
 //!
 //! What is claimed is what this can tell: a text that stands in more than [`COPIES`] places is no
 //! one's move unless something beside it says which.
@@ -293,11 +294,13 @@ fn once(old: &[Id], new: &[Id]) -> Vec<(usize, usize)> {
     });
     let mut both: Vec<(usize, usize)> = both.collect();
     both.sort_unstable();
-    // The longest increasing run of the new lines: of each length, the pair that ends lowest.
+    // The longest increasing run of the new lines (no two the same): of each length, the pair that
+    // ends lowest.
     let mut ends: Vec<usize> = Vec::new();
     let mut before = vec![None; both.len()];
     for (i, pair) in both.iter().enumerate() {
-        let len = ends.partition_point(|&end| both[end].1 < pair.1);
+        let len = ends.binary_search_by_key(&pair.1, |&end| both[end].1);
+        let len = len.unwrap_or_else(|place| place);
         before[i] = len.checked_sub(1).map(|shorter| ends[shorter]);
         match ends.get_mut(len) {
             Some(end) => *end = i,
@@ -337,8 +340,8 @@ impl Pair {
 }
 
 /// Every three lines in a row that are both removed and added, in at most [`COPIES`] places each,
-/// a pair for each two of the places: so at most [`COPIES`] pairs a line. Not those of one hunk.
-/// Also how many it looked at.
+/// a pair for each two of the places: so at most [`COPIES`] pairs a line. None for a place whose
+/// hunk has them on its other side too. Also how many it looked at.
 fn seeds(old: &[Line<'_>], new: &[Line<'_>]) -> (Vec<Pair>, usize) {
     let mut windows: Vec<([Id; 3], bool, usize)> = Vec::new();
     for (added, lines) in [(false, old), (true, new)] {
@@ -358,13 +361,14 @@ fn seeds(old: &[Line<'_>], new: &[Line<'_>]) -> (Vec<Pair>, usize) {
             continue;
         }
         looked += removed.len() * added.len();
-        for &(.., from) in removed {
-            for &(.., to) in added {
-                let (a, b) = (&old[from], &new[to]);
-                if (a.at.file, a.hunk) != (b.at.file, b.hunk) {
-                    let apart = to as isize - from as isize;
-                    pairs.push(Pair { apart, old: from });
-                }
+        let hunk = |line: &Line<'_>| (line.at.file, line.hunk);
+        let left: Vec<_> = removed.iter().map(|&(.., i)| (hunk(&old[i]), i)).collect();
+        let came: Vec<_> = added.iter().map(|&(.., i)| (hunk(&new[i]), i)).collect();
+        let stays = |hunk, others: &[((usize, usize), usize)]| others.iter().any(|o| o.0 == hunk);
+        for &(_, from) in left.iter().filter(|(at, _)| !stays(*at, &came)) {
+            for &(_, to) in came.iter().filter(|(at, _)| !stays(*at, &left)) {
+                let apart = to as isize - from as isize;
+                pairs.push(Pair { apart, old: from });
             }
         }
     }

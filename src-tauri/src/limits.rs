@@ -9,7 +9,7 @@
 //!   unknown one is dropped.
 //! - **Lists:** at most [`PROJECTS`] projects, [`SESSIONS`] sessions, [`COMMITS`] commits,
 //!   [`COMMENTS`] review comments, [`DIAGNOSTICS`] diagnostics of a file, [`SILENCES`] silenced
-//!   spaces, and [`LIST`] items in any other list of a message.
+//!   spaces, [`MOVED`] lines in all of a diff's moved blocks, and [`LIST`] items in any other list of a message.
 //! - **Terminal output:** at most [`UNACKED`] bytes of one terminal's output the UI has not
 //!   acknowledged (9.19), the service stopping at 512 KiB and a read, and [`LINK_UNACKED`] of
 //!   all of a link's terminals.
@@ -77,6 +77,9 @@ pub(crate) const SYMBOLS: usize = hive_protocol::CODE_SYMBOLS;
 /// The most diagnostics a remote's `code_diagnostics` lists (30.4b: its service sends at most
 /// 500), so drawing them never stalls the window.
 pub(crate) const DIAGNOSTICS: usize = hive_protocol::CODE_DIAGNOSTICS;
+/// The most lines the blocks of a remote's `moved` add up to (37.16: its service looks at 50,000
+/// changed lines, each in one block at most), so marking them never stalls the window.
+pub(crate) const MOVED: u64 = 100_000;
 /// The most items of any other list in a remote's message (its service lists at most 50,000
 /// files).
 pub(crate) const LIST: usize = 50_000;
@@ -184,6 +187,9 @@ const PATHS: &[(&str, &str)] = &[
     // A reference's file and a definition's (30.3).
     ("references", "path"),
     ("definition", "path"),
+    // Where the other end of a moved block is (37.16).
+    ("moved", "path"),
+    ("moved", "old_path"),
 ];
 
 /// Why the link was dropped once its remote stopped reading what the app sends.
@@ -449,6 +455,14 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
     if kind == "code_diagnostics" && items > DIAGNOSTICS {
         return Err(format!(
             "sent {items} diagnostics, over the {DIAGNOSTICS} the app takes"
+        ));
+    }
+    let blocks = message["blocks"].as_array().map_or(&[][..], Vec::as_slice);
+    let lines = blocks.iter().map(|b| b["lines"].as_u64().unwrap_or(0));
+    let lines = lines.fold(0, u64::saturating_add);
+    if kind == "moved" && lines > MOVED {
+        return Err(format!(
+            "sent {lines} moved lines, over the {MOVED} the app takes"
         ));
     }
     completions(message, &kind)?;

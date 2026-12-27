@@ -997,6 +997,7 @@ fn samples() -> Vec<Control> {
                 },
                 changed: true,
             }],
+            too_large: 1,
             error: None,
         },
         SessionFiles {

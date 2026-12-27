@@ -341,6 +341,7 @@ impl State {
         // its work in flight stops and its terminals end with it (the orchestrator's default):
         // they run as the owner, and nobody else may see them. Taken over (the same app back
         // after a drop) too: the new session starts with none.
+        session.stop_work();
         // The terminals it watches stay their opener's (29.14a): it only stops watching them.
         self.unwatch_all(session);
         // The files it had open are its no more (closed at their servers once nobody has them).
@@ -354,7 +355,6 @@ impl State {
         if !session.owner() {
             let mine: Vec<u32> = session.channels().mapped().collect();
             self.foreign().extend(mine.iter().copied());
-            session.stop_work();
             self.end_terminals(&mine).await;
         }
         // Its files watch ends with it, taken over (already out of the sessions) too (29.18):

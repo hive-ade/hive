@@ -1,14 +1,23 @@
 import { expect, test } from "bun:test";
 import type { FileText, MovedText, ServiceMessage } from "../protocol";
 import { createMockTransport, mockVersion } from "./mock";
-import { MOCK_MOVED, MOVED_FAR, MOVED_WORKTREE, movedBlocks, movedTexts } from "./mockMoved";
+import {
+  MOCK_MOVED,
+  MOVED_FAR,
+  MOVED_WORKTREE,
+  movedBlocks,
+  movedTexts,
+  SPLIT,
+  SPLIT_LONG,
+} from "./mockMoved";
 
 const linesAt = (text: string | null | undefined, line: number, lines: number) =>
   (text ?? "").split("\n").slice(line - 1, line - 1 + lines);
 
 test("each block is at its lines in both files, told from both ends", () => {
-  const all = MOCK_MOVED.flatMap(({ path }) => movedBlocks(path).map((block) => ({ path, block })));
-  expect(all).toHaveLength(6);
+  const files = Object.values(MOCK_MOVED).flat();
+  const all = files.flatMap(({ path }) => movedBlocks(path).map((block) => ({ path, block })));
+  expect(all).toHaveLength(6 + 2 * (SPLIT.steps + SPLIT_LONG.moved.length));
   for (const { path, block } of all) {
     const [here, there] = block.side === "base" ? ["base", "content"] : ["content", "base"];
     const mine = linesAt(movedTexts(path)?.[here as "base"], block.line, block.lines);

@@ -33,7 +33,7 @@ import { rememberFile } from "../closed";
 import { stageFiles } from "../git";
 import { useKeymap, withKeys } from "../keymap";
 import { inSlot } from "../layout";
-import { movedError } from "../moved";
+import { movedNote, movedSaid } from "../moved";
 import { LIMITS } from "../persist";
 import { inUse, isPluginView, viewId } from "../pluginViews";
 import type {
@@ -367,7 +367,7 @@ function showRow(worktree: string, path: string, id?: FileClass): void {
 
 /**
  * Goes to the other end of `block`, lines of a diff of `worktree` that moved (37.16): the diff of
- * its file, at the line where they are, or were, there.
+ * its file with the base, the one that marks them, at the line where they are, or were, there.
  */
 export function goToMoved(worktree: string, block: MovedBlock): void {
   const { path, line } = block.other;
@@ -380,12 +380,17 @@ export function goToMoved(worktree: string, block: MovedBlock): void {
   }
   leaveFile({ worktree, path });
   const side = block.side === "base" ? "worktree" : "base";
-  if (side === "base") setSinceSeen(false);
+  const since = sinceSeenShown(useHive.getState());
+  setSinceSeen(false);
   setRendered(false);
   setTableShown(false);
   // Unsaved edits keep it a text being edited, which has no line of the base.
   const text = useHive.getState().editing && side === "base";
-  useHive.setState({ gotoLine: text ? null : { worktree, path, line, moved: side } });
+  const what = text ? "edits" : since ? "whole" : null;
+  useHive.setState({
+    gotoLine: text ? null : { worktree, path, line, moved: side },
+    movedSaid: what && { worktree, path, what },
+  });
 }
 
 /**
@@ -1797,7 +1802,8 @@ export function FileView(props: {
     own,
     (s) => !!s.openFiles.find((t) => s.openFile && isFor(t, s.openFile))?.notMarked,
   );
-  const notMoved = usePane(own, (s) => s.openFile && movedError(s, s.openFile));
+  const movedLines = usePane(own, movedNote);
+  const wentTo = usePane(own, movedSaid);
   const live = useHive((s) => !own || (!!s.openFile && isFor(own, s.openFile)));
   // The focus in a pair (25.1): a tab clicked in the bar brings it here, from the other pane.
   const focused = useHive((s) => !!pane && live && s.fileShown);
@@ -1994,6 +2000,9 @@ export function FileView(props: {
         {since && text?.since_seen !== undefined && (
           <div>{text.since_seen ? SINCE_SEEN_HINT : SINCE_SEEN_GONE}</div>
         )}
+        {/* Going to a moved block's other end, and how they were looked for (37.16). */}
+        {wentTo && <div>{wentTo}</div>}
+        {movedLines && <div>{movedLines}</div>}
       </div>
       <div className="file-view-body">
         {edit && (asTable || (rendered && !page)) && <BufferNotes edit={edit} />}
@@ -2045,9 +2054,6 @@ export function FileView(props: {
               <div className="hint">Read-only: outside the worktree.</div>
             ) : (
               !file && <div className="hint">No changes in this file.</div>
-            )}
-            {file && notMoved && (
-              <div className="hint">Moved lines are not marked: {notMoved}.</div>
             )}
             <CodeView
               key={`${worktree}\n${openFile.path}`}

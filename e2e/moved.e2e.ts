@@ -3,6 +3,9 @@ import { expectNoAxeViolations } from "./axe";
 import { mod } from "./host";
 import { pickTheme } from "./theme";
 
+const SMALL = { from: "src/orders/small.ts", to: "src/orders/smallSteps.ts" };
+const LONG = { from: "src/orders/long.ts", to: "src/orders/longSteps.ts" };
+
 // 37.16: the blocks of lines that moved, in the diff.
 
 const CART = "src/checkout/cart.ts";
@@ -44,10 +47,10 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await pickTheme(page, theme);
     const labels = file.locator(".cm-movedLabel");
     await expect(labels).toHaveText([
-      "Moved to line 8 · 3 lines, changed on the way",
+      "Moved to line 8 · 3 lines, spacing changed",
       `Moved to ${TOTALS}:3 · 7 lines`,
-      `Moved to ${FAR}:3 · 5 lines`,
-      "Moved from line 5 · 3 lines, changed on the way",
+      `Moved to ${FAR}:3 · 4 lines`,
+      "Moved from line 5 · 3 lines, spacing changed",
     ]);
     // The lines that moved have a tint of their own; the rest of the diff keeps its colours.
     await expect(file.locator(".cm-deletedLine.cm-movedLine")).toHaveCount(14);
@@ -145,4 +148,80 @@ test("diff: a long path gives way in a narrow pane, its file's name last", async
   if (!button || !pane) throw new Error("not laid out");
   expect(button.x + button.width).toBeLessThanOrEqual(pane.x + pane.width);
   await expect(far.locator(".cm-movedAt")).toBeInViewport();
+});
+
+/** Opens the diff of `path` of fix-login, whose big files were split (`?mock=moved`). */
+async function openSplit(page: Page, path: string) {
+  await page.goto("/?mock=moved");
+  await page.getByRole("navigation", { name: "Projects" }).getByText("fix-login").click();
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await panel.getByRole("tablist", { name: "Panel" }).getByRole("tab", { name: "Diff" }).click();
+  for (const row of [/^src/, /^orders/, path === SMALL.to ? /smallSteps\.ts/ : /longSteps\.ts/]) {
+    await panel.getByRole("treeitem", { name: row }).click();
+  }
+  await expect(page.locator(".cm-movedLabel").first()).toBeVisible();
+}
+
+/** How many rows the removed line with `text` is from the middle of what shows of the diff. */
+const offMiddle = (page: Page, text: string) =>
+  page.evaluate((text) => {
+    const scroller = document.querySelector(".code-view .cm-scroller");
+    const rows = [...document.querySelectorAll(".cm-deletedLine")];
+    const row = rows.find((r) => r.textContent?.startsWith(text))?.getBoundingClientRect();
+    const box = scroller?.getBoundingClientRect();
+    if (!row || !box) return Number.POSITIVE_INFINITY;
+    return Math.abs(row.top + row.bottom - box.top - box.bottom) / 2 / row.height;
+  }, text);
+
+/** Clicks the label over the text's line `n` of the diff, scrolled to. */
+async function follow(page: Page, n: number, name: string) {
+  await page.evaluate(async (n) => {
+    const url = "/src/store.ts";
+    const { useHive } = await import(/* @vite-ignore */ url);
+    const { worktree, path } = useHive.getState().openFile;
+    useHive.setState({ gotoLine: { worktree, path, line: n } });
+  }, n);
+  await label(page, name).click();
+}
+
+test("diff: each of thirty blocks of one removed chunk is gone to in the middle", async ({
+  page,
+}) => {
+  await openSplit(page, SMALL.to);
+  // In reverse there: nine lines each, a blank one between them.
+  for (const step of [30, 15]) {
+    const line = (30 - step) * 9 + 1;
+    await follow(page, line, `Moved from ${SMALL.from}:${(step - 1) * 9 + 1} · 8 lines`);
+    await expect(page.locator(".cm-deletedChunk .cm-movedLabel")).toHaveCount(30);
+    // The last has not a half view under it.
+    const text = `export function small${step}(`;
+    await expect(page.locator(".cm-deletedLine", { hasText: text })).toBeInViewport();
+    if (step === 15) await expect.poll(() => offMiddle(page, text)).toBeLessThan(6);
+    await page.screenshot({ path: `target/e2e/moved-split-${step}.png` });
+    // And back, from its own label, to where it was.
+    await label(page, `Moved to ${SMALL.to}:${line} · 8 lines`).click();
+    await expect(page.locator(".cm-line", { hasText: text })).toBeInViewport();
+  }
+});
+
+test("diff: a removed line that a long chunk leaves out is opened and gone to", async ({
+  page,
+}) => {
+  await openSplit(page, LONG.to);
+  const opener = page.locator(".cm-deletedChunk .cm-collapsedLines");
+  for (const [i, step, open] of [
+    [0, 350, false],
+    [2, 40, false],
+    [1, 200, true],
+  ] as const) {
+    await follow(page, i * 9 + 1, `Moved from ${LONG.from}:${(step - 1) * 9 + 1} · 8 lines`);
+    const text = `export function long${step}(`;
+    await expect.poll(() => offMiddle(page, text)).toBeLessThan(6);
+    await expect(opener).toHaveCount(open ? 0 : 1);
+    const back = `Moved to ${LONG.to}:${i * 9 + 1} · 8 lines`;
+    await expect(label(page, back)).toBeInViewport();
+    await page.screenshot({ path: `target/e2e/moved-long-${step}.png` });
+    await label(page, back).click();
+    await expect(page.locator(".cm-line", { hasText: text })).toBeInViewport();
+  }
 });

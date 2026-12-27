@@ -1,6 +1,7 @@
 import { noLongerWaits, noteAgent, notePull, onlyWaiting } from "./away";
 import { agentHost, spaceLabel } from "./hosts";
 import { enterSpace } from "./jumps";
+import { plainText } from "./plainText";
 import type {
   AgentState,
   AgentStatus,
@@ -212,21 +213,19 @@ export function notify(
  */
 const knownMentions = new Map<string, Set<string>>();
 
-/** Characters a mention's file name never shows (29.17): control and bidirectional ones. */
-const UNSHOWN = /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
 /** The most characters of a mention's file name shown. */
 export const MENTION_FILE_CHARS = 200;
 
 /** A mention's file name as shown: without control or bidi characters, cut short. */
 export const mentionFile = (file: string) =>
-  Array.from(file.replace(UNSHOWN, "")).slice(0, MENTION_FILE_CHARS).join("");
+  Array.from(plainText(file)).slice(0, MENTION_FILE_CHARS).join("");
 
 /** The most characters of a mention's author shown: a display name's. */
 export const MENTION_BY_CHARS = 40;
 
 /** A mention's author as shown: cleaned as its file name, cut at a display name's length. */
 export const mentionBy = (by: string) =>
-  Array.from(by.replace(UNSHOWN, "")).slice(0, MENTION_BY_CHARS).join("");
+  Array.from(plainText(by)).slice(0, MENTION_BY_CHARS).join("");
 
 /** What a mention says (29.17): "bob mentioned you in src/x.rs:12". */
 export const mentionText = (m: Mention) =>

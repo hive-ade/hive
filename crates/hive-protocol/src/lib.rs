@@ -1579,13 +1579,15 @@ pub enum Control {
     },
     /// The blocks that moved from or to `path`, by their line. `version` and `base_version` are
     /// the texts they are in, as `File`'s: an answer about others is not shown. `error` says why
-    /// none was looked for (too much changed, or git failed).
+    /// none was looked for (too much changed, or git failed); `too_large`, how many changed files
+    /// were left out for their size, over what the diff shows.
     Moved {
         worktree: String,
         path: String,
         version: Option<String>,
         base_version: Option<String>,
         blocks: Vec<MovedBlock>,
+        too_large: u32,
         error: Option<String>,
     },
     /// App → service: `len` bytes (at most [`READ_LIMIT`]) from `offset` of the file `path`
@@ -6206,9 +6208,10 @@ mod tests {
                     version: Some("v".into()),
                     base_version: None,
                     blocks: vec![block(None), block(Some("o.rs"))],
+                    too_large: 2,
                     error: None,
                 },
-                r#"{"type":"moved","worktree":"/r","path":"a.rs","version":"v","base_version":null,"blocks":[{"side":"base","line":3,"lines":14,"other":{"path":"b.rs","line":120},"changed":true},{"side":"base","line":3,"lines":14,"other":{"path":"b.rs","old_path":"o.rs","line":120},"changed":true}],"error":null}"#,
+                r#"{"type":"moved","worktree":"/r","path":"a.rs","version":"v","base_version":null,"blocks":[{"side":"base","line":3,"lines":14,"other":{"path":"b.rs","line":120},"changed":true},{"side":"base","line":3,"lines":14,"other":{"path":"b.rs","old_path":"o.rs","line":120},"changed":true}],"too_large":2,"error":null}"#,
             ),
         ] {
             assert_eq!(serde_json::to_string(&message).unwrap(), json);
@@ -6216,10 +6219,15 @@ mod tests {
         }
         // A service before 37.16 gives no version of the base.
         let file = r#"{"type":"file","worktree":"/r","path":"a","content":null,"base":null,"version":null,"binary":false,"too_large":false,"error":null}"#;
-        let Control::File { base_version, .. } = serde_json::from_str(file).unwrap() else {
-            panic!("not a file")
-        };
-        assert_eq!(base_version, None);
+        let read = serde_json::from_str(file).unwrap();
+        let none = matches!(
+            read,
+            Control::File {
+                base_version: None,
+                ..
+            }
+        );
+        assert!(none, "{read:?}");
     }
 
     #[test]

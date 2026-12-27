@@ -103,6 +103,7 @@ async fn a_moved_block_is_told_at_both_ends_of_the_texts_shown() {
             version,
             base_version,
             blocks: vec![want],
+            too_large: 0,
             error: None,
         };
         assert_eq!(app.control().await, (0, told));

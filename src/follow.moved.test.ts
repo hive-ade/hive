@@ -58,6 +58,7 @@ const answer = (path: string, more: Partial<MovedText> = {}) =>
     version: null,
     base_version: null,
     blocks: [],
+    too_large: 0,
     error: null,
     ...more,
   });

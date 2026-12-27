@@ -272,6 +272,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
     version: true,
     base_version: true,
     blocks: true,
+    too_large: true,
     error: true,
   },
   session_files: { id: true, files: true, truncated: true },
