@@ -165,8 +165,6 @@ state(AREA, "add project: existing folder", "/", async (page, shot) => {
   await shot("add-project-focus-primary", dialog.locator("footer"), 12);
   await tabTo(page, dialog.getByRole("button", { name: "Cancel" }), true);
   await shot("add-project-focus-cancel", dialog.locator("footer"), 12);
-  await tabTo(page, dialog.getByTitle("Close (Esc)"), true);
-  await shot("add-project-focus-close", dialog.locator("header"), 12);
 });
 
 state(AREA, "add project: the folder kind select and Windows paths", "/", async (page, shot) => {
@@ -294,7 +292,7 @@ async function newWorktree(page: Page, of = "shop") {
   const menu = await menuOf(page, project(page, of), "Project");
   await menu.getByRole("menuitem", { name: /^New worktree…/ }).click();
   const dialog = await placed(page.getByRole("dialog", { name: "New worktree" }));
-  await expect(dialog.getByRole("button", { name: "main default" })).toBeVisible();
+  await expect(dialog.getByRole("option", { name: "main default" })).toBeVisible();
   await park(page);
   return dialog;
 }
@@ -341,7 +339,7 @@ state(AREA, "new worktree: a new branch", "/", async (page, shot) => {
 
   // The long remote list, scrolled with the arrow keys from the filter.
   await filter.fill("renovate");
-  const pressed = dialog.locator(".branch-row[aria-pressed=true]");
+  const pressed = dialog.locator(".branch-row[aria-selected=true]");
   await expect(pressed).toHaveText("origin/renovate/dependency-1");
   for (let i = 0; i < 12; i++) await filter.press("ArrowDown");
   await expect(pressed).toHaveText("origin/renovate/dependency-13");
@@ -457,7 +455,7 @@ state(AREA, "rename worktree", "/", async (page, shot) => {
   await menu.getByRole("menuitem", { name: "Rename…" }).click();
   const dialog = await placed(page.getByRole("dialog", { name: "Rename worktree" }));
   const name = dialog.getByLabel("New name");
-  await expect(dialog.locator(".plan")).toContainText("feat-checkout");
+  await expect(dialog.locator(".fact")).toContainText("feat-checkout");
   await shot("rename-worktree-initial", dialog, AROUND);
   await name.fill("Feat Checkout");
   await expect(dialog.getByRole("alert")).toContainText("invalid worktree name");
@@ -652,7 +650,7 @@ state(AREA, "file names: new file, new folder, rename", "/", async (page, shot) 
   const src = panel.getByRole("treeitem", { name: /^src\b/ });
   menu = await menuOf(page, src, "src");
   await shot("menu-folder", menu, HANGS);
-  await menu.getByRole("menuitem", { name: "New Folder…" }).click();
+  await menu.getByRole("menuitem", { name: "New folder…" }).click();
   await placed(dialog);
   await dialog.getByLabel("Name").fill("payments");
   await shot("file-name-new-folder", dialog, AROUND);
@@ -1409,7 +1407,7 @@ const palette = (page: Page) => page.getByRole("dialog", { name: "Command palett
 
 async function openPalette(page: Page) {
   await page.keyboard.press(`${mod}+Shift+P`);
-  await expect(palette(page).getByRole("textbox")).toBeFocused();
+  await expect(palette(page).getByRole("combobox")).toBeFocused();
   await park(page);
   return palette(page);
 }
@@ -1460,9 +1458,7 @@ state(AREA, "palette: searching, and the symbols of a file", "/", async (page, s
 
   // No server for the file yet: the palette says so.
   await field.fill("@");
-  await expect(dialog.locator(".branch-empty[role=status]")).toHaveText(
-    "No language server for this file",
-  );
+  await expect(dialog.locator(".picker-note")).toHaveText("No language server for this file");
   await shot("palette-outline-no-server", dialog, AROUND);
   await page.keyboard.press("Escape");
   await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
@@ -1481,9 +1477,7 @@ state(AREA, "palette: searching, and the symbols of a file", "/", async (page, s
   await field.fill("@");
   await expect(dialog.getByRole("region", { name: "Symbols in server.ts" })).toBeVisible();
   await hive(page, "store.useHive.setState({ symbols: null })");
-  await expect(dialog.locator(".branch-empty[role=status]")).toHaveText(
-    "Asking the language server…",
-  );
+  await expect(dialog.locator(".picker-note")).toHaveText("Asking the language server…");
   await shot("palette-outline-asking", dialog, AROUND);
   await field.fill("zzzqqq");
   await expect(dialog.getByText("No matches")).toBeVisible();
@@ -1496,7 +1490,7 @@ state(AREA, "palette: no file open for the symbols", "/", async (page, shot) => 
   await expect(tree(page)).toBeVisible();
   const dialog = await openPalette(page);
   await dialog.getByRole("textbox").fill("@");
-  await expect(dialog.locator(".branch-empty[role=status]")).toHaveText(
+  await expect(dialog.locator(".picker-note")).toHaveText(
     "Open a file in the editor to list its symbols",
   );
   await shot("palette-outline-no-file", dialog, AROUND);
@@ -1508,14 +1502,14 @@ state(AREA, "palette: the theme list", "/", async (page, shot, theme) => {
   await page.keyboard.type("Theme: Select");
   await page.keyboard.press("Enter");
   const picker = page.getByRole("dialog", { name: "Select a theme" });
-  await expect(picker.getByRole("textbox")).toBeFocused();
+  await expect(picker.getByRole("combobox")).toBeFocused();
   await park(page);
   await shot("palette-themes", picker, AROUND);
   // An arrow shows the theme it reaches: the other of the two, behind the list.
-  const other = theme.id === "one-dark" ? "One Light" : "One Dark";
-  await picker.getByRole("textbox").fill(other);
+  const other = theme.suffix === "dark" ? "One Light" : "One Dark";
+  await picker.getByRole("combobox").fill(other);
   await expect(picker.locator(".picker-name")).toHaveText([other]);
-  await picker.getByRole("textbox").fill("One");
+  await picker.getByRole("combobox").fill("One");
   await expect(picker.locator(".picker-name")).toHaveCount(2);
   const at = await picker.locator(".picker-name").allTextContents();
   for (let i = 0; i < at.indexOf(other); i++) await page.keyboard.press("ArrowDown");
@@ -1525,7 +1519,7 @@ state(AREA, "palette: the theme list", "/", async (page, shot, theme) => {
   }
   await expect(page.locator("html")).toHaveAttribute(
     "data-appearance",
-    theme.id === "one-dark" ? "light" : "dark",
+    theme.suffix === "dark" ? "light" : "dark",
   );
   await shot("palette-themes-preview");
 });
@@ -1534,7 +1528,7 @@ state(AREA, "the worktree picker", "/", async (page, shot) => {
   await expect(tree(page)).toBeVisible();
   await page.keyboard.press(`${mod}+Shift+T`);
   const picker = page.getByRole("dialog", { name: "Open a terminal in worktree" });
-  await expect(picker.getByRole("textbox")).toBeFocused();
+  await expect(picker.getByRole("combobox")).toBeFocused();
   await park(page);
   await shot("picker-list", picker, AROUND);
   await page.keyboard.press("ArrowDown");
@@ -1543,7 +1537,7 @@ state(AREA, "the worktree picker", "/", async (page, shot) => {
   await page.keyboard.type("api");
   await expect(picker.locator(".picker-row")).toHaveCount(2);
   await shot("picker-filter", picker, AROUND);
-  await picker.getByRole("textbox").fill("zzz");
+  await picker.getByRole("combobox").fill("zzz");
   await expect(picker.getByText("No worktrees found")).toBeVisible();
   await shot("picker-none", picker, AROUND);
 });
@@ -1603,7 +1597,7 @@ state(AREA, "menus: a worktree's, its items hovered and focused", "/", async (pa
   await page.keyboard.press("ArrowDown");
   await shot(
     "menu-item-focus",
-    await around(page, menu.getByRole("menuitem", { name: "Run: build" })),
+    await around(page, menu.getByRole("menuitem", { name: "Run build" })),
     28,
   );
 });
@@ -1820,19 +1814,16 @@ state(AREA, "select: closed, open, grouped, moved by keys", "/", async (page, sh
   await page.keyboard.press("Escape");
   await expect(list).toHaveCount(0);
   // The keys above only moved the active option: the theme under test is still set.
-  await expect(page.locator("html")).toHaveAttribute(
-    "data-appearance",
-    theme.id === "one-dark" ? "dark" : "light",
-  );
+  await expect(page.locator("html")).toHaveAttribute("data-appearance", theme.suffix);
 });
 
 state(AREA, "select: a long option, and a list that opens upward", "/", async (page, shot) => {
   await expect(tree(page)).toBeVisible();
   const dialog = await settings(page, "Appearance");
-  const select = dialog.getByRole("combobox", { name: "Diff colors" });
+  const select = dialog.getByRole("combobox", { name: "Theme" });
   await select.scrollIntoViewIfNeeded();
   await select.click();
-  let list = page.getByRole("listbox", { name: "Diff colors" });
+  let list = page.getByRole("listbox", { name: "Theme" });
   await expect(list).toBeVisible();
   await park(page);
   await shot("select-long-option", await around(page, select, list), HANGS);

@@ -146,7 +146,7 @@ test("editing: the tree's menu renames the open file and creates a new one", asy
   await expect(panel.getByRole("treeitem", { name: "README.md" })).toHaveCount(0);
 
   await panel.getByRole("treeitem", { name: "NOTES.md" }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "New File…" }).click();
+  await page.getByRole("menuitem", { name: "New file…" }).click();
   await dialog.getByLabel("Name").fill("todo.md");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("region", { name: "todo.md" })).toBeVisible();
@@ -165,14 +165,14 @@ test("files: the tree's menu reveals a file or a folder and opens a file with it
   await reveal.click();
   await expect(toasts).toContainText(/Only the Hive app opens the (Finder|Explorer): .*README\.md/);
   await panel.getByRole("treeitem", { name: "README.md" }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Open with Default App" }).click();
+  await page.getByRole("menuitem", { name: "Open with default app" }).click();
   await expect(toasts).toContainText(
     /Only the Hive app opens the file's default app: .*README\.md/,
   );
   // A folder is revealed, never opened.
   await panel.getByRole("treeitem", { name: "src" }).click({ button: "right" });
   await expect(reveal).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: "Open with Default App" })).toHaveCount(0);
+  await expect(page.getByRole("menuitem", { name: "Open with default app" })).toHaveCount(0);
 });
 
 test("files: New Folder shows an empty folder; a dragged file moves into it, its tab follows", async ({
@@ -181,7 +181,7 @@ test("files: New Folder shows an empty folder; a dragged file moves into it, its
   await page.goto("/");
   const { panel } = await openReadme(page);
   await panel.getByRole("treeitem", { name: "README.md" }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "New Folder…" }).click();
+  await page.getByRole("menuitem", { name: "New folder…" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading")).toHaveText("New folder");
   await dialog.getByLabel("Name").fill("notes");

@@ -58,8 +58,8 @@ test("a command opens a plugin's tab view, which closes as a tab", async ({ page
   await open(page);
   await page.keyboard.press(`${mod}+Shift+P`);
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await palette.getByRole("textbox", { name: /Search commands/ }).fill("Docker: Show logs");
-  await palette.getByRole("button", { name: /Docker: Show logs/ }).click();
+  await palette.getByRole("combobox", { name: /Search commands/ }).fill("Docker: Show logs");
+  await palette.getByRole("option", { name: /Docker: Show logs/ }).click();
   const tabs = page.getByRole("tablist", { name: "Open terminals and files" });
   const logs = tabs.getByRole("tab", { name: "Logs" });
   await expect(logs).toHaveAttribute("aria-selected", "true");

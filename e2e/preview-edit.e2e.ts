@@ -93,13 +93,13 @@ test("preview edit: a table's cells, rows and columns, then Save (25.4)", async 
   await expect(rows.nth(1).getByRole("cell")).toHaveText(["1001", "Ann", "0.00", "paid"]);
   await grid.getByRole("cell", { name: "Ann", exact: true }).click({ button: "right" });
   const menu = page.getByRole("menu", { name: "Table" });
-  await menu.getByRole("menuitem", { name: "Insert Row Below" }).click();
+  await menu.getByRole("menuitem", { name: "Insert row below" }).click();
   await expect(rows.nth(2).getByRole("cell")).toHaveText(["", "", "", ""]);
   await grid.getByRole("cell", { name: "Ann", exact: true }).click({ button: "right" });
-  await menu.getByRole("menuitem", { name: "Delete Column" }).click();
+  await menu.getByRole("menuitem", { name: "Delete column" }).click();
   await expect(grid.getByRole("columnheader")).toHaveText(["id", "total", "status"]);
   await rows.nth(2).getByRole("cell").first().click({ button: "right" });
-  await menu.getByRole("menuitem", { name: "Delete Row" }).click();
+  await menu.getByRole("menuitem", { name: "Delete row" }).click();
   await expect(rows.nth(2).getByRole("cell").first()).not.toHaveText("");
 
   await page.keyboard.press(`${mod}+s`);

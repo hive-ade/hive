@@ -6,12 +6,12 @@ test("palette: Ctrl+Shift+P runs commands, goes to worktrees and opens files", a
   const tree = page.getByRole("navigation", { name: "Projects" });
   await expect(tree.getByRole("button", { name: "fix-login" })).toBeVisible();
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  const field = palette.getByRole("textbox", { name: /Search commands/ });
+  const field = palette.getByRole("combobox", { name: /Search commands/ });
 
   // A command, with its shortcut shown, run with Enter.
   await page.keyboard.press(`${mod}+Shift+P`);
   await expect(field).toBeFocused();
-  await expect(palette.getByRole("button", { name: /Open settings/ })).toContainText(
+  await expect(palette.getByRole("option", { name: /Open settings/ })).toContainText(
     keyLabel("Ctrl+,"),
   );
   await page.screenshot({ path: "target/e2e/palette.png" });

@@ -291,7 +291,7 @@ test("the rail follows the sidebar's badges and the palette's commands", async (
   await expect(rail.locator('[aria-selected="true"]')).toHaveCount(0);
   await page.keyboard.press(`${mod}+Shift+P`);
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await expect(palette.getByRole("textbox", { name: /Search commands/ })).toBeFocused();
+  await expect(palette.getByRole("combobox", { name: /Search commands/ })).toBeFocused();
   await page.keyboard.type("Show Diff");
   await page.keyboard.press("Enter");
   await expect(rail.getByRole("tab", { name: "Diff" })).toHaveAttribute("aria-selected", "true");

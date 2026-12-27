@@ -8,6 +8,8 @@ import { defineConfig } from "@playwright/test";
 // WebKit with the host's user agent: on a Mac the macOS layout, as the app's WKWebView shows it.
 const port = Number(process.env.E2E_PORT ?? 1420);
 const url = `http://localhost:${port}`;
+/** `INVENTORY_VIEW=800x500`: the window's size, for the states that set none of their own (36.1). */
+const [width, height] = (process.env.INVENTORY_VIEW ?? "1440x900").split("x").map(Number);
 
 export default defineConfig({
   testDir: "inventory",
@@ -18,7 +20,7 @@ export default defineConfig({
     baseURL: url,
     browserName: "webkit",
     headless: true,
-    viewport: { width: 1440, height: 900 },
+    viewport: { width, height },
     deviceScaleFactor: 1,
   },
   webServer: { command: `bun run dev --port ${port}`, url, reuseExistingServer: true },

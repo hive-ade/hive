@@ -408,7 +408,7 @@ flow(
     const dialog = page.getByRole("dialog", { name: "New worktree" });
     const name = dialog.getByLabel("Worktree name");
     await expect(name).toBeFocused();
-    await expect(dialog.getByRole("button", { name: "main default" })).toHaveAttribute(
+    await expect(dialog.getByRole("option", { name: "main default" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -422,7 +422,7 @@ flow(
     await filter.fill("release");
     await expect(dialog.locator(".branch-name")).toHaveText(["origin/release/2.4"]);
     await filter.press("ArrowDown");
-    await expect(dialog.locator(".plan")).toContainText("(from origin/release/2.4)");
+    await expect(dialog.locator(".fact")).toContainText("(from origin/release/2.4)");
     await walk("named-and-based", dialog);
     await name.press("Enter");
     await expect(dialog).toHaveCount(0);
@@ -1228,12 +1228,12 @@ flow(
   async (page, walk) => {
     await expect(tree(page).getByRole("button", { name: "fix-login" })).toBeVisible();
     const palette = page.getByRole("dialog", { name: "Command palette" });
-    const field = palette.getByRole("textbox", { name: /Search commands/ });
+    const field = palette.getByRole("combobox", { name: /Search commands/ });
     await page.keyboard.press(`${mod}+Shift+P`);
     await expect(field).toBeFocused();
     await walk("opened", palette);
     await page.keyboard.type("add proj");
-    await expect(palette.getByRole("button", { name: /Add project/ }).first()).toBeVisible();
+    await expect(palette.getByRole("option", { name: /Add project/ }).first()).toBeVisible();
     await walk("a-command-typed", palette);
     await field.fill("fix-login");
     await expect(palette.getByRole("region", { name: "Agents and worktrees" })).toBeVisible();
@@ -1263,9 +1263,7 @@ flow(
     await page.keyboard.press(`${mod}+Shift+P`);
     await page.keyboard.type("@");
     // Until the project's language server is allowed (in the file's status line), no symbols.
-    await expect(palette.locator(".branch-empty[role=status]")).toHaveText(
-      "No language server for this file",
-    );
+    await expect(palette.locator(".picker-note")).toHaveText("No language server for this file");
     await walk("symbols-need-a-language-server", palette);
     await field.fill("zzzqqqxxx");
     await expect(palette.getByText("No matches")).toBeVisible();
@@ -1329,8 +1327,8 @@ flow(
     await tab(0).click();
     await page.keyboard.press(`${mod}+Shift+P`);
     const palette = page.getByRole("dialog", { name: "Command palette" });
-    await palette.getByRole("textbox", { name: /Search commands/ }).fill("Close the tab");
-    await palette.getByRole("button", { name: /^Close the tab/ }).click();
+    await palette.getByRole("combobox", { name: /Search commands/ }).fill("Close the tab");
+    await palette.getByRole("option", { name: /^Close the tab/ }).click();
     await expect(toasts(page)).toContainText("is pinned. Unpin it to close it.");
     await walk("pinned-tab-stays", toast(page));
     await dismiss(page);
@@ -1408,7 +1406,7 @@ flow(
     await expect(list.locator(".session").first()).toBeVisible();
     await walk("sessions-of-the-worktree", rightTo(400));
     await side(page).getByRole("button", { name: "Actions for Checkout totals" }).click();
-    await expect(page.getByRole("menuitem", { name: "Continue in New Session" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Continue in new session" })).toBeVisible();
     await walk("session-menu", [rightTo(200), menu(page)]);
     await page.keyboard.press("Escape");
     await side(page).getByTitle("Resume in its worktree").first().click();

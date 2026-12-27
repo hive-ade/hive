@@ -606,8 +606,8 @@ scene("tabs: a plugin's tab view", "/?views=on", async (page, shot) => {
   await terminals(page, 1);
   await page.keyboard.press(`${mod}+Shift+P`);
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await palette.getByRole("textbox", { name: /Search commands/ }).fill("Docker: Show logs");
-  await palette.getByRole("button", { name: /Docker: Show logs/ }).click();
+  await palette.getByRole("combobox", { name: /Search commands/ }).fill("Docker: Show logs");
+  await palette.getByRole("option", { name: /Docker: Show logs/ }).click();
   const logs = tabs(page).getByRole("tab", { name: "Logs" });
   await expect(logs).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".plugin-tab-pane")).toContainText("listening on :8080");

@@ -39,7 +39,7 @@ test("diff: files marked seen, counted, filtered, marked all, changed since seen
   // The palette marks all of them.
   await page.keyboard.press(`${mod}+Shift+P`);
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  await palette.getByRole("textbox", { name: /Search commands/ }).fill("mark all as seen");
+  await palette.getByRole("combobox", { name: /Search commands/ }).fill("mark all as seen");
   await page.keyboard.press("Enter");
   await expect(count).toHaveText("2 of 2 seen");
   await expect(panel.getByText("Every changed file is seen.")).toBeVisible();

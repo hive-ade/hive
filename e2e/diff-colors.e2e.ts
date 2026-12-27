@@ -20,8 +20,11 @@ async function pick(page: Page, label: string, option: string) {
   await page.keyboard.press(`${mod}+Comma`);
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByRole("button", { name: "Appearance" }).click();
-  await dialog.getByRole("combobox", { name: label }).click();
-  await page.getByRole("option", { name: option }).click();
+  const segments = dialog.getByRole("group", { name: label });
+  if (label === "Theme") {
+    await dialog.getByRole("combobox", { name: label }).click();
+    await page.getByRole("option", { name: option }).click();
+  } else await segments.getByRole("button", { name: option }).click();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
 }
@@ -83,7 +86,7 @@ test("the diff colours follow the setting, Standard or Color-blind, in One Dark 
   await check(page, panel, view);
   await page.screenshot({ path: "target/e2e/diff-colors-standard-dark.png" });
 
-  await pick(page, "Diff colors", "Color-blind (blue and orange)");
+  await pick(page, "Diff colors", "Color-blind");
   await expect.poll(() => cssVar(page, "--diff-added")).toBe("#85beff");
   expect(await cssVar(page, "--diff-removed")).toBe("#f7ad6e");
   await check(page, panel, view);

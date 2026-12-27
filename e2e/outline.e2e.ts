@@ -17,8 +17,8 @@ test("outline: @ in the palette lists the open file's symbols and goes to one", 
   const view = page.getByRole("region", { name: "src/server.ts" });
   await expect(view.locator(".cm-content")).toBeVisible();
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  const field = palette.getByRole("textbox", { name: /Search commands/ });
-  const note = palette.locator(".branch-empty[role=status]");
+  const field = palette.getByRole("combobox", { name: /Search commands/ });
+  const note = palette.locator(".picker-note");
 
   // The project not allowed yet: no server, and the palette says so.
   await page.keyboard.press(`${mod}+Shift+P`);

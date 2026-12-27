@@ -60,11 +60,6 @@ const save = (page: Page, patch: Record<string, Record<string, unknown>>) =>
 settingsState("the dialog in the window, its header and footer", "/", async (page, snap, shot) => {
   const dialog = await settings(page);
   await snap("dialog-window");
-  const close = dialog.getByTitle("Close (Esc)");
-  await close.hover();
-  await shot("dialog-close-hover", dialog.locator("header"));
-  await keyFocus(page, close);
-  await snap("dialog-close-focus", dialog.locator("header"));
   const footer = dialog.locator("footer");
   await dialog.getByRole("button", { name: "Open settings file" }).hover();
   await shot("dialog-footer-hover", footer);
@@ -199,25 +194,21 @@ settingsState("Terminal: the number field and its stepper", "/", async (page, sn
   await snap("terminal-number-out-of-range", box);
 });
 
-settingsState("Terminal: the select", "/", async (page, snap, shot) => {
+settingsState("Terminal: a fixed choice's segments", "/", async (page, snap, shot) => {
   const dialog = await settings(page, "Terminal");
-  const trigger = dialog.getByRole("combobox", { name: "Cursor style" });
-  const box = field(dialog, trigger);
+  const group = dialog.getByRole("group", { name: "Cursor style" });
+  const box = field(dialog, group);
   await dialog.getByRole("searchbox", { name: "Search settings" }).blur();
-  await snap("terminal-select", box);
-  await trigger.hover();
-  await shot("terminal-select-hover", box);
-  await keyFocus(page, trigger);
-  await snap("terminal-select-focus", box);
-  const list = await openSelect(page, dialog, "Cursor style");
-  // Open: the current option active and ticked.
-  await snap("terminal-select-open", list, 48);
-  await list.getByRole("option", { name: "Underline" }).hover();
-  await shot("terminal-select-option-hover", list, 48);
-  await page.keyboard.press("Escape");
-  await expect(list).toHaveCount(0);
-  const meta = await openSelect(page, dialog, "Option as Meta");
-  await snap("terminal-option-as-meta-open", meta, 48);
+  await snap("terminal-segments", box);
+  const bar = group.getByRole("button", { name: "Bar" });
+  await bar.hover();
+  await shot("terminal-segments-hover", box);
+  await keyFocus(page, bar);
+  await snap("terminal-segments-focus", box);
+  await snap(
+    "terminal-option-as-meta",
+    field(dialog, dialog.getByRole("group", { name: "Option as Meta" })),
+  );
 });
 
 settingsState("Terminal: the checkbox", "/", async (page, snap, shot) => {
@@ -260,7 +251,7 @@ settingsState("Terminal: macOS permissions not granted", "/?mock=denied", async 
 
 // ── Appearance ───────────────────────────────────────────────────────────────────────────────
 
-settingsState("Appearance, whole, and its selects", "/", async (page, snap) => {
+settingsState("Appearance, whole, and its selects", "/", async (page, snap, shot) => {
   const dialog = await settings(page, "Appearance");
   await expect(dialog.getByRole("region", { name: "Layout" })).toBeVisible();
   await snap("appearance", body(dialog), 0);
@@ -268,16 +259,14 @@ settingsState("Appearance, whole, and its selects", "/", async (page, snap) => {
   const themes = await openSelect(page, dialog, "Theme");
   await snap("appearance-theme-open", themes, 48);
   await page.keyboard.press("Escape");
-  const colors = await openSelect(page, dialog, "Diff colors");
-  await snap("appearance-diff-colors-open", colors, 48);
-  await colors.getByRole("option", { name: "Color-blind (blue and orange)" }).click();
-  await expect(dialog.getByRole("combobox", { name: "Diff colors" })).toHaveText(
-    "Color-blind (blue and orange)",
-  );
-  await snap(
-    "appearance-diff-colors-color-blind",
-    field(dialog, dialog.getByRole("combobox", { name: "Diff colors" })),
-  );
+  const trigger = dialog.getByRole("combobox", { name: "Theme" });
+  await trigger.hover();
+  await shot("appearance-select-hover", field(dialog, trigger));
+  await keyFocus(page, trigger);
+  await snap("appearance-select-focus", field(dialog, trigger));
+  const colors = dialog.getByRole("group", { name: "Diff colors" });
+  await colors.getByRole("button", { name: "Color-blind" }).click();
+  await snap("appearance-diff-colors-color-blind", field(dialog, colors));
 });
 
 settingsState("Appearance: System and its two themes", "/", async (page, snap, _shot) => {
@@ -1192,7 +1181,9 @@ settingsState("Keyboard: problems in the settings file", "/", async (page, snap)
 
 settingsState("About", "/", async (page, snap) => {
   const dialog = await settings(page, "About");
-  await expect(dialog.getByText("/home/mock/.hive/settings.json")).toBeVisible();
+  await expect(
+    dialog.getByRole("definition").getByText("/home/mock/.hive/settings.json"),
+  ).toBeVisible();
   await snap("about", body(dialog), 0);
   // A git that cannot be used, no claude on PATH, and terminals without hooks, as the service
   // says them.

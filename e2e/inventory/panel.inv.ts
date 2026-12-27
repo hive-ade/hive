@@ -617,13 +617,13 @@ panel("diff: what the changes are compared with", "/", async (page, shot, hover)
   const picker = page.getByRole("dialog", { name: "Compare with a commit" });
   await expect(picker.locator(".commit-short").first()).toBeVisible();
   await shot("diff-commit-picker", picker, 24);
-  await picker.getByRole("textbox", { name: "Filter commits" }).fill("depend");
+  await picker.getByRole("combobox", { name: "Filter commits" }).fill("depend");
   await expect(picker.locator(".commit-short")).toHaveText(["c3d4e5f"]);
   await shot("diff-commit-picker-filtered", picker, 24);
-  await picker.getByRole("textbox", { name: "Filter commits" }).fill("no such commit");
+  await picker.getByRole("combobox", { name: "Filter commits" }).fill("no such commit");
   await expect(picker.locator(".commit-short")).toHaveCount(0);
   await shot("diff-commit-picker-none", picker, 24);
-  await picker.getByRole("textbox", { name: "Filter commits" }).fill("depend");
+  await picker.getByRole("combobox", { name: "Filter commits" }).fill("depend");
   await page.keyboard.press("Enter");
   await expect(base).toHaveText("c3d4e5f");
   await shot("diff-base-commit", side(page).locator(".files-info"), 0);
@@ -1427,7 +1427,7 @@ panel("sessions: one live in a Hive terminal", "/", async (page, shot) => {
   await shot("sessions-live", sessionRows(page).first(), 4);
   await sessionRows(page).first().locator(".session-more").click();
   const menu = page.getByRole("menu", { name: /^Session / });
-  await expect(menu.getByRole("menuitem", { name: "Show Its Terminal" })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "Show its terminal" })).toBeVisible();
   await shot("sessions-menu-live", await around(page, sessionRows(page).first(), menu), 16);
 });
 

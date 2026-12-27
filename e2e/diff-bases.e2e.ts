@@ -44,7 +44,7 @@ test("diff bases: since an agent's last turn, and since a commit picked", async 
     "c3d4e5f",
     "d4e5f60",
   ]);
-  await picker.getByRole("textbox", { name: "Filter commits" }).fill("depend");
+  await picker.getByRole("combobox", { name: "Filter commits" }).fill("depend");
   await expect(picker.locator(".commit-short")).toHaveText(["c3d4e5f"]);
   await page.keyboard.press("Enter");
   await expect(picker).toBeHidden();
