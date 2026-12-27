@@ -14,6 +14,7 @@ pub mod cli;
 pub mod code;
 pub mod comments;
 pub mod commit;
+pub mod conflicts;
 pub mod contrast;
 pub mod cow;
 pub mod daemon;

@@ -870,6 +870,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "BroughtBack",
     "BringBackFailed",
     "WorktreeStatus",
+    "Conflicts",
     "Files",
     "Changes",
     "Comments",
@@ -1178,6 +1179,7 @@ fn a_teammate_is_sent_only_what_its_audience_lets_it_see() {
         "RestoreSessions",
         "TerminalsKept",
         "SubagentWorktrees",
+        "Conflicts",
         "Notice",
     ] {
         assert!(shown(Audience::Never).contains(&never), "{never}");

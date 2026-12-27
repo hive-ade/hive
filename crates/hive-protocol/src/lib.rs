@@ -1140,6 +1140,14 @@ pub enum Control {
         path: String,
         status: Option<WorktreeStatus>,
     },
+    /// Service → app: which worktrees of `project` would conflict if merged (37.11), replacing
+    /// what was sent for it: when that changes, and after the app's `Welcome`. A worktree with
+    /// nothing to say is left out; an empty list says nothing was found, never that every pair
+    /// was compared. The owner's apps only.
+    Conflicts {
+        project: String,
+        worktrees: Vec<WorktreeConflicts>,
+    },
     /// App → service, sent when it changes: the terminal shown (none while a file, or
     /// nothing, is), whether the app window has the focus and whether it is visible at all. An
     /// agent waiting for you in that terminal while the window has the focus was seen, so it is
@@ -3340,6 +3348,39 @@ pub struct WorktreeStatus {
     pub merged: bool,
     /// When its `HEAD` was committed, in milliseconds since the Unix epoch.
     pub last_commit_ms: u64,
+}
+
+/// What merging a worktree with the others of its repository would conflict with (37.11). Hive
+/// never merges anything (#12).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeConflicts {
+    /// The worktree's path.
+    pub path: String,
+    /// The main branch first, then the other worktrees in their project's order.
+    pub with: Vec<ConflictWith>,
+    /// How many of the others it was not compared with (a bound, or git failed): never to be
+    /// shown as free of conflicts. Omitted when none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unchecked: u64,
+}
+
+/// One side of a [`WorktreeConflicts`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConflictWith {
+    /// The other worktree's path; `None` for a main branch no worktree is on (a jj trunk).
+    pub worktree: Option<String>,
+    /// The other worktree's name, or the main branch's.
+    pub name: String,
+    /// The files that would conflict, sorted, as `changes` names files; may be empty (a
+    /// conflict about a folder's rename names no file).
+    pub files: Vec<String>,
+    /// How many more there are than `files` lists. Omitted when none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub more: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// A Claude Code session of a followed project, from its log.
@@ -6134,6 +6175,38 @@ mod tests {
             payload: Bytes::from_static(old),
         };
         assert_eq!(frame.to_control().unwrap(), list);
+    }
+
+    #[test]
+    fn conflicts_leave_out_their_zeros() {
+        let with = |more| ConflictWith {
+            worktree: None,
+            name: "main".into(),
+            files: vec!["a".into()],
+            more,
+        };
+        let message = |unchecked, more| Control::Conflicts {
+            project: "/r".into(),
+            worktrees: vec![WorktreeConflicts {
+                path: "/r/w".into(),
+                with: vec![with(more)],
+                unchecked,
+            }],
+        };
+        for (msg, json) in [
+            (
+                message(0, 0),
+                r#"{"type":"conflicts","project":"/r","worktrees":[{"path":"/r/w","with":[{"worktree":null,"name":"main","files":["a"]}]}]}"#,
+            ),
+            (
+                message(2, 1),
+                r#"{"type":"conflicts","project":"/r","worktrees":[{"path":"/r/w","with":[{"worktree":null,"name":"main","files":["a"],"more":1}],"unchecked":2}]}"#,
+            ),
+        ] {
+            let frame = Frame::control(0, &msg);
+            assert_eq!(&frame.payload[..], json.as_bytes());
+            assert_eq!(frame.to_control().unwrap(), msg);
+        }
     }
 
     #[test]

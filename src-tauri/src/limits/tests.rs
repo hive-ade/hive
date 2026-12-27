@@ -275,6 +275,27 @@ fn projects_sessions_commits_and_any_list_are_capped() {
     );
     assert_eq!(check(&mut list("files", "items", MENTIONS + 1)), Ok(()));
     assert_eq!(MENTIONS, 100);
+    // What a worktree conflicts with, and the files (37.11); the worktrees as any list.
+    let conflicts = |kind: &str, with: usize, files: usize| {
+        let other = json!({"worktree": null, "name": "main", "files": vec!["a"; files]});
+        json!({"type": kind, "worktrees": [{"path": "/r/w", "with": vec![other; with]}]})
+    };
+    assert_eq!(
+        check(&mut conflicts("conflicts", CONFLICTS, CONFLICTS)),
+        Ok(())
+    );
+    let over = format!(
+        "sent {} conflicts of a worktree, over the {CONFLICTS} the app takes",
+        CONFLICTS + 1
+    );
+    for (with, files) in [(CONFLICTS + 1, 1), (1, CONFLICTS + 1)] {
+        let sent = check(&mut conflicts("conflicts", with, files));
+        assert_eq!(sent, Err(over.clone()));
+        assert_eq!(check(&mut conflicts("files", with, files)), Ok(()));
+    }
+    let mut worktrees = list("conflicts", "worktrees", CONFLICTS + 1);
+    assert_eq!(check(&mut worktrees), Ok(()));
+    assert_eq!(CONFLICTS, 200);
     // A file's outline (30.4c), in its `items`.
     assert_eq!(check(&mut list("symbols", "items", SYMBOLS)), Ok(()));
     let over = format!(

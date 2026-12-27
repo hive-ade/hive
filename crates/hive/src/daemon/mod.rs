@@ -13,6 +13,7 @@ mod app;
 #[cfg(unix)]
 mod claim;
 mod code;
+mod conflicts;
 mod drive;
 mod hold;
 mod notes;
@@ -207,7 +208,8 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
     )
     .with_power(power)
     .with_usage(usage::Usage::load(paths.usage()))
-    .with_snapshots(crate::snapshot::Snapshots::new(paths.snapshots()));
+    .with_snapshots(crate::snapshot::Snapshots::new(paths.snapshots()))
+    .with_radar(crate::conflicts::Radar::new(paths.radar()));
     // Snapshots past their age, or of a worktree or repository that is gone (27.2), go now, in
     // the background.
     let snapshots = state.snapshots.clone();
@@ -374,6 +376,8 @@ async fn serve(
     ));
     let every = health::interval(std::env::var_os(health::INTERVAL_MS).as_deref());
     let health = tokio::spawn(watch_health(state.clone(), every));
+    let radar = conflicts::watch(state.clone(), crate::conflicts::SETTLE);
+    let radar = tokio::spawn(radar);
     let registry = tokio::spawn(watch_registry(state.clone(), Registry::new()));
     let logs = tokio::spawn(watch_sessions(state.clone(), session_watch::Watch::new()));
     let provenance = tokio::spawn(keep_provenance(state.clone()));
@@ -465,12 +469,15 @@ async fn serve(
     state.plugin_hosts.shutdown();
     let files = watches_left(&state).await;
     let dev_plugins = std::mem::take(&mut *state.plugin_watches.lock().await).into_values();
-    for task in [watcher, health, registry, logs, provenance, code, plugins]
-        .into_iter()
-        .chain(themes)
-        .chain(files)
-        .chain(dev_plugins)
-        .chain(plugin_tasks.into_iter().flatten())
+    state.radar.stop();
+    for task in [
+        watcher, health, radar, registry, logs, provenance, code, plugins,
+    ]
+    .into_iter()
+    .chain(themes)
+    .chain(files)
+    .chain(dev_plugins)
+    .chain(plugin_tasks.into_iter().flatten())
     {
         stop(task).await;
     }
@@ -721,6 +728,10 @@ struct State {
     ending: tokio::sync::Notify,
     /// The worktrees' snapshots at each agent turn (27.2).
     snapshots: Arc<crate::snapshot::Snapshots>,
+    /// Which worktrees would conflict (37.11).
+    radar: crate::conflicts::Radar,
+    /// What the apps were told of it, by project: what a new one is told.
+    conflicts: Mutex<std::collections::BTreeMap<String, Vec<hive_protocol::WorktreeConflicts>>>,
     /// Sharing with teammates (29.12): its settings, the shared socket and who is connected.
     #[cfg(unix)]
     share: share::Share,
@@ -782,6 +793,7 @@ impl State {
     ) -> Self {
         // Hive's folder in production (`with_snapshots`), the test's folder in tests.
         let bin_dir_snapshots = bin_dir.join("snapshots");
+        let bin_dir_radar = bin_dir.join("radar");
         #[cfg(unix)]
         let restore_file = restore.file.clone();
         let (statuses, code_statuses) = mpsc::unbounded_channel();
@@ -871,6 +883,8 @@ impl State {
             uninstalling: Default::default(),
             ending: Default::default(),
             snapshots: Arc::new(crate::snapshot::Snapshots::new(bin_dir_snapshots)),
+            radar: crate::conflicts::Radar::new(bin_dir_radar),
+            conflicts: Default::default(),
             // Never shared but by `run` (a remote Linux service); in tests, Hive's folder is
             // the test's.
             #[cfg(unix)]
@@ -913,6 +927,12 @@ impl State {
     /// Keeps the turn snapshots in `snapshots` (27.2).
     fn with_snapshots(mut self, snapshots: crate::snapshot::Snapshots) -> Self {
         self.snapshots = Arc::new(snapshots);
+        self
+    }
+
+    /// Compares the worktrees in `radar`'s stores (37.11).
+    fn with_radar(mut self, radar: crate::conflicts::Radar) -> Self {
+        self.radar = radar;
         self
     }
 
@@ -1291,6 +1311,7 @@ impl State {
         let shared: Vec<&Project> = projects.iter().collect();
         let mut changed = Vec::new();
         for (_, _, w, status) in health::statuses(&shared, only) {
+            self.radar.noted(&w.path, &status);
             if self.sent().changed(&w.path, &status) {
                 let path = w.path.clone();
                 changed.push(Control::WorktreeStatus { path, status });

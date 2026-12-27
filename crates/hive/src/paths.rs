@@ -186,6 +186,11 @@ impl Paths {
     }
 
     /// The Claude sessions that ran in Hive's terminals when the app last closed.
+    /// Where the conflict radar's stores are (37.11): a cache.
+    pub fn radar(&self) -> PathBuf {
+        self.data.join("radar")
+    }
+
     /// Where the worktrees' turn snapshots are kept (27.2).
     pub fn snapshots(&self) -> PathBuf {
         self.data.join("snapshots")
