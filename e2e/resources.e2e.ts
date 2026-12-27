@@ -168,7 +168,11 @@ test("an agent's menu opens it on its terminal; long names and a small window cu
     el.scrollHeight > el.clientHeight,
   ]);
   expect(overflow).toEqual([0, true]);
-  const box = await dialog(page).boundingBox();
-  expect(box && box.x >= 0 && box.x + box.width <= 640 && box.y + box.height <= 500).toBe(true);
+  // Grown, it glides up to its place.
+  const inside = async () => {
+    const box = await dialog(page).boundingBox();
+    return box && box.x >= 0 && box.x + box.width <= 640 && box.y + box.height <= 500;
+  };
+  await expect.poll(inside).toBe(true);
   await expect(dialog(page).getByRole("button", { name: "Close" })).toBeInViewport();
 });
