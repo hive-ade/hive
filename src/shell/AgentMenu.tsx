@@ -1,9 +1,10 @@
 import { agentIn, placeOf, putInPlace } from "../agentPlaces";
+import { agentHost } from "../hosts";
 import { useShortcut } from "../keymap";
 import { PLACE_NUMBERS } from "../persist";
 import type { AgentMark } from "../protocol";
 import { markAgent, REMIND_CHOICES, reminderTime, rests } from "../remind";
-import { everyHost, openAgentMenu, useHive } from "../store";
+import { everyHost, mayOwn, openAgentMenu, openTimeline, useHive } from "../store";
 import { ContextMenu } from "./WorktreeMenu";
 
 const closeMenu = () => openAgentMenu(null);
@@ -118,6 +119,8 @@ export function AgentMenu() {
     const terminal = menu && everyHost(s).agents[menu.agent]?.terminal;
     return s.tabs.some((t) => t.id === terminal);
   });
+  // What it did is the owner's, never a teammate's to see (37.8).
+  const owned = useHive((s) => !!menu && mayOwn({ host: agentHost(menu.agent), links: s.links }));
   if (!menu || !runs) return null;
   return (
     <ContextMenu
@@ -137,6 +140,21 @@ export function AgentMenu() {
         <>
           <hr />
           <PlaceItems agent={menu.agent} onClose={closeMenu} />
+        </>
+      )}
+      {owned && (
+        <>
+          <hr />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              closeMenu();
+              openTimeline(menu.agent);
+            }}
+          >
+            Timeline…
+          </button>
         </>
       )}
     </ContextMenu>

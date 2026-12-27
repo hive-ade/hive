@@ -143,6 +143,8 @@ export const tauriTransport: Transport = {
     hosted("who_wrote", { worktree, path, line, side, base }),
   listSessionFiles: (id) => hosted("list_session_files", { id }),
   getResumeCard: (id, host) => send("get_resume_card", { id, host: host ?? undefined }),
+  watchTimeline: (id, turn, host) => send("watch_timeline", { id, turn, host: host ?? undefined }),
+  unwatchTimeline: (host) => send("unwatch_timeline", { host: host ?? undefined }),
   setNote: (target, text, host) => send("set_note", { target, text, host: host ?? undefined }),
   moveSession: (id, configDir) => hosted("move_session", { id, configDir }),
   searchFiles: (worktree, query) => hosted("search_files", { worktree, query }),

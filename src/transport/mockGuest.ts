@@ -126,6 +126,9 @@ const OWNERS = [
   // Their prompts and notes (36.12).
   "getResumeCard",
   "setNote",
+  // What their agents did (37.8).
+  "watchTimeline",
+  "unwatchTimeline",
 ] as const satisfies readonly (keyof Transport)[];
 
 /** A request's type on the wire, from its method's name: `saveFile` is `save_file`. */

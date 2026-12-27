@@ -399,6 +399,17 @@ export async function createHostsTransport(
       if (host !== null && host === guest.host()) return guest.ask("getResumeCard", [id, null]);
       return (host === MOCK_HOST ? remote : local).getResumeCard(id, null);
     },
+    // An agent's turns are of the host that runs it (37.8).
+    async watchTimeline(id, turn, host) {
+      if (host !== null && host === guest.host()) {
+        return guest.ask("watchTimeline", [id, turn, null]);
+      }
+      return (host === MOCK_HOST ? remote : local).watchTimeline(id, turn, null);
+    },
+    async unwatchTimeline(host) {
+      if (host !== null && host === guest.host()) return guest.ask("unwatchTimeline", [null]);
+      return (host === MOCK_HOST ? remote : local).unwatchTimeline(null);
+    },
     async setNote(target, text, host) {
       if (host !== null && host === guest.host()) return guest.ask("setNote", [target, text, null]);
       return (host === MOCK_HOST ? remote : local).setNote(target, text, null);

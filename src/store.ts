@@ -94,6 +94,7 @@ import type {
   TableEdit,
   TableText,
   ThemeInfo,
+  Timeline,
   UninstallFailure,
   UninstallList,
   ViewContent,
@@ -472,6 +473,7 @@ export type Modal =
   | "remove-worktree"
   | "rename-worktree"
   | "note"
+  | "timeline"
   | "review-worktree"
   | "bring-back"
   | "discard-review"
@@ -491,6 +493,20 @@ export type Modal =
   | null;
 /** What the note dialog edits (36.12). */
 export type NoteDialog = { target: NoteTarget; host: string | null; name: string };
+
+/**
+ * What the timeline dialog shows (37.8): the agent's key and its name as it opened, the turn picked
+ * (null: the newest, whichever that is), what the service last sent and when that came; and when the
+ * agent ended, if it did meanwhile, which leaves the picture as it was. Ms on this app's clock.
+ */
+export type TimelineView = {
+  agent: string;
+  name: string;
+  turn: number | null;
+  sent: Timeline | null;
+  at: number;
+  ended: number | null;
+};
 
 /**
  * An agent's resume card (36.12): one line, or the whole of it (`expanded`); whether the user
@@ -903,6 +919,8 @@ export type HiveState = {
   notes: Record<string, Record<string, string>>;
   /** What the note dialog edits (36.12), of which host, and its name. */
   noteDialog: NoteDialog | null;
+  /** The timeline dialog's (37.8); null once it closed, so nothing of it stays. */
+  timeline: TimelineView | null;
   /** The resume cards open over their terminals (36.12), by agent (`src/resumeCard.ts`). */
   resumeCards: Record<string, ResumeCard>;
   /** The project a dialog opened for (e.g. the row's "New worktree"). */
@@ -1149,6 +1167,7 @@ export const initialState: HiveState = {
   mentions: {},
   notes: {},
   noteDialog: null,
+  timeline: null,
   resumeCards: {},
   modalProject: null,
   settingsSection: null,
@@ -1890,7 +1909,16 @@ export const openModal = (
     spaceError: null,
     silencing: null,
     worktreeDialog: initialState.worktreeDialog,
+    timeline: null,
   });
+/** The timeline of the agent keyed `agent` (37.8), its newest turn first. */
+export function openTimeline(agent: string): void {
+  openModal("timeline");
+  useHive.setState((s) => {
+    const name = everyHost(s).agentTitles[agent] ?? "Claude";
+    return { timeline: { agent, name, turn: null, sent: null, at: 0, ended: null } };
+  });
+}
 /** The key of a note's target in a host's `notes` (36.12). */
 export const noteKey = (target: NoteTarget): string =>
   target.kind === "session" ? `session:${target.id}` : `worktree:${target.path}`;

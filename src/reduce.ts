@@ -353,6 +353,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         resumeCards,
         selection,
         pinnedTabs,
+        ...(s.timeline?.agent === m.id && { timeline: { ...s.timeline, ended: Date.now() } }),
       };
     }
     case "agent_title":
@@ -720,6 +721,12 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     }
     case "note_failed":
       return withNotice(s, "error", m.message);
+    // For the open dialog's agent only (37.8): one that comes late is of no one's.
+    case "timeline": {
+      const { timeline } = s;
+      if (timeline?.agent !== m.id || timeline.ended !== null) return {};
+      return { timeline: { ...timeline, sent: m.timeline, at: Date.now() } };
+    }
     case "search_results": {
       const { type: _, ...searchResults } = m;
       return { searchResults };
@@ -1205,6 +1212,8 @@ const SHARED_FIELDS = [
   // The user's notes, by host, and the open resume cards, their agents keyed by host (36.12).
   "notes",
   "resumeCards",
+  // The timeline dialog (37.8), its agent keyed by host.
+  "timeline",
   "links",
   // A query's answer (30.2b): its editor takes it by its id, whichever host is shown.
   "occurrences",

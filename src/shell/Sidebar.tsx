@@ -559,6 +559,10 @@ const noTick = () => () => {};
 export const useElapsed = (since: number) =>
   useSyncExternalStore(onTick, () => elapsed(since, clock.now));
 
+/** The clock's time (ms), read again each second while `runs`: for a picture that grows (37.8). */
+export const useClock = (runs: boolean): number =>
+  useSyncExternalStore(runs ? onTick : noTick, () => clock.now);
+
 /** What the tooltip of an agent's row or tab says of it and its subagents looking stuck (37.6). */
 export const useStuckLines = (status: AgentStatus | undefined): string =>
   useSyncExternalStore(stuckLong(status) ? onTick : noTick, () => stuckLines(status, clock.now));

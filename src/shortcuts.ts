@@ -27,6 +27,7 @@ import {
   mayChange,
   mayOwn,
   openModal,
+  openTimeline,
   owner,
   pendingAgents,
   renderedShown,
@@ -230,6 +231,8 @@ const NEEDS: Partial<Record<string, (s: HiveState) => boolean>> = {
   "add-project": mayOwn,
   // Only over an agent, and never a teammate's (36.12): its prompts are the owner's.
   "resume-card": (s) => cardAgent(s) !== null,
+  // So what it did (37.8).
+  timeline: (s) => cardAgent(s) !== null,
 };
 
 /** Whether the command `c` may run now, in its context and the user's role. */
@@ -271,6 +274,10 @@ const RUNS: Record<string, () => void> = {
   "switch-agent": () => openModal("agents"),
   "find-in-terminal": findInTerminal,
   "resume-card": showCard,
+  timeline: () => {
+    const agent = cardAgent(useHive.getState());
+    if (agent) openTimeline(agent.id);
+  },
   "toggle-markdown": () => setRendered(!renderedShown(useHive.getState())),
   "close-tab": closeActiveTab,
   "pin-tab": pinShownTab,

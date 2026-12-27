@@ -831,3 +831,20 @@ test("the resume card's command is the owner's, over an agent's terminal; again 
   expect(cards()).toEqual([]);
   expect(document.activeElement).toBe(field);
 });
+
+test("the timeline's command opens it for the agent of the terminal shown (37.8)", async () => {
+  const command = COMMANDS.find((c) => c.id === "timeline") as (typeof COMMANDS)[number];
+  const holds = () => commandHolds(command, useHive.getState());
+  app();
+  expect(holds()).toBe(false);
+  act(() => command.run());
+  expect(useHive.getState()).toMatchObject({ modal: null, timeline: null });
+  const { path } = shop.worktrees[1];
+  const id = await act(() => openTerminal(path));
+  expect(holds()).toBe(false);
+  const place = { project: shop.id, worktree: path, cwd: path };
+  act(() => apply({ type: "agent_detected", channel: id, id: "s", ...place }));
+  expect(holds()).toBe(true);
+  act(() => command.run());
+  expect(useHive.getState()).toMatchObject({ modal: "timeline", timeline: { agent: "s" } });
+});

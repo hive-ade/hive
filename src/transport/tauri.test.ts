@@ -151,6 +151,10 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.renameWorktree("/r/w", "y");
   await tauriTransport.getResumeCard("s", null);
   await tauriTransport.getResumeCard("s", "gpu");
+  await tauriTransport.watchTimeline("s", null, null);
+  await tauriTransport.watchTimeline("s", 3, "gpu");
+  await tauriTransport.unwatchTimeline(null);
+  await tauriTransport.unwatchTimeline("gpu");
   await tauriTransport.setNote({ kind: "worktree", path: "/r/w" }, "n", null);
   await tauriTransport.setNote({ kind: "session", id: "s" }, "", "gpu");
   await tauriTransport.createReview("/r/w");
@@ -283,6 +287,10 @@ test("terminal and project actions call their commands", async () => {
     ["rename_worktree", { path: "/r/w", name: "y" }],
     ["get_resume_card", { id: "s", host: undefined }],
     ["get_resume_card", { id: "s", host: "gpu" }],
+    ["watch_timeline", { id: "s", turn: null, host: undefined }],
+    ["watch_timeline", { id: "s", turn: 3, host: "gpu" }],
+    ["unwatch_timeline", { host: undefined }],
+    ["unwatch_timeline", { host: "gpu" }],
     ["set_note", { target: { kind: "worktree", path: "/r/w" }, text: "n", host: undefined }],
     ["set_note", { target: { kind: "session", id: "s" }, text: "", host: "gpu" }],
     ["create_review", { path: "/r/w" }],

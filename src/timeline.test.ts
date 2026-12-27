@@ -1,0 +1,215 @@
+import { expect, test } from "bun:test";
+import type { Bar, BarState, Lane } from "./protocol";
+import {
+  barAt,
+  barLasted,
+  barName,
+  barTime,
+  clockSeconds,
+  exactly,
+  grown,
+  grows,
+  how,
+  known,
+  laneName,
+  lasted,
+  marks,
+  moved,
+  rows,
+  turnLabel,
+  turnTime,
+  waits,
+} from "./timeline";
+
+const S = 1000;
+const MIN = 60 * S;
+const HOUR = 60 * MIN;
+
+const bar = (start: number, end: number | null, how: BarState = "ok", by?: string): Bar => ({
+  start,
+  end,
+  how,
+  ...(by && { by }),
+});
+const lane = (bars: Bar[], kind: Lane["kind"] = "tool", name: string | null = "Bash"): Lane => ({
+  kind,
+  name,
+  total: { ms: 0, running: false },
+  calls: 0,
+  bars,
+});
+
+test("a time reads in its two largest units, at a glance and to the tenth", () => {
+  const said: [number, string, string][] = [
+    [0, "0 ms", "0 ms"],
+    [120.4, "120 ms", "120 ms"],
+    [999, "999 ms", "999 ms"],
+    [S, "1 s", "1 s"],
+    [3299, "3.2 s", "3.2 s"],
+    [9999, "9.9 s", "9.9 s"],
+    [10 * S, "10 s", "10 s"],
+    [42_350, "42 s", "42.3 s"],
+    [MIN - 1, "59 s", "59.9 s"],
+    [MIN, "1 min", "1 min"],
+    [14 * MIN + 3200, "14 min 3 s", "14 min 3.2 s"],
+    [HOUR - 1, "59 min 59 s", "59 min 59.9 s"],
+    [HOUR, "1 h", "1 h"],
+    [2 * HOUR + 5 * MIN + 3 * S, "2 h 5 min", "2 h 5 min 3 s"],
+    [26 * HOUR + 1 * S, "26 h", "26 h 1 s"],
+  ];
+  for (const [ms, glance, exact] of said) {
+    expect([ms, lasted(ms), exactly(ms)]).toEqual([ms, glance, exact]);
+  }
+});
+
+test("a turn's hour names its day when that is not today's", () => {
+  const at = new Date(2026, 11, 26, 9, 5, 7).getTime();
+  expect(clockSeconds(at)).toBe("09:05:07");
+  expect(turnTime(at, new Date(2026, 11, 26, 23))).toBe("09:05");
+  expect(turnTime(at, new Date(2026, 11, 27, 1))).toBe("Dec 26, 09:05");
+  const turn = { n: 1, start_ms: at, ms: 41 * MIN, prompted: true, calls: 34 };
+  const today = new Date(at);
+  expect(turnLabel({ ...turn, how: "ok" }, 5000, today)).toBe(
+    "09:05 · 41 min · 34 calls · finished",
+  );
+  // Only the one that goes on grows.
+  expect(turnLabel({ ...turn, how: "running", calls: 1 }, 5000, today)).toBe(
+    "09:05 · 41 min 5 s · 1 call · going on",
+  );
+});
+
+test("an axis has at most five marks past its start, a round step apart", () => {
+  expect(marks(1)).toEqual([0, 1]);
+  expect(marks(MIN)).toEqual([0, 15, 30, 45, 60].map((n) => n * S));
+  expect(marks(5 * MIN)).toEqual([0, 1, 2, 3, 4, 5].map((n) => n * MIN));
+  expect(marks(5 * MIN + 1)).toEqual([0, 2, 4].map((n) => n * MIN));
+  // Longer than any step there is.
+  expect(marks(1000 * 24 * HOUR)).toHaveLength(6);
+  for (let ms = 1; ms < 1e12; ms = Math.ceil(ms * 1.37)) {
+    const all = marks(ms);
+    expect(all.length).toBeLessThanOrEqual(6);
+    expect(all.length).toBeGreaterThanOrEqual(2);
+    expect(all.at(-1)).toBeLessThanOrEqual(ms);
+  }
+});
+
+test("what goes on grows with the time since, the rest does not", () => {
+  expect(grown({ ms: 5, running: true }, 7)).toBe(12);
+  expect(grown({ ms: 5, running: false }, 7)).toBe(5);
+  const shown = (bars: Bar[]) => ({
+    n: 1,
+    ms: 1,
+    partial: false,
+    waited: { ms: 0, running: false },
+    lanes: [lane([bar(0, 1)]), lane(bars)],
+  });
+  expect(grows(null, undefined)).toBe(false);
+  expect(grows(null, "running")).toBe(true);
+  expect(grows(shown([bar(0, 1)]), "ok")).toBe(false);
+  expect(grows(shown([bar(0, 1), bar(0, null, "running")]), "ok")).toBe(true);
+});
+
+test("a bar says what it is, when, for how long and how it went", () => {
+  const from = new Date(2026, 11, 26, 9, 0, 0).getTime();
+  const say = (of: Lane) => {
+    const one = of.bars[0] as Bar;
+    return [barName(of, one), barTime(one, from), barLasted(one, 65 * S), how(of, one)];
+  };
+  expect(say(lane([bar(5 * S, 8 * S, "failed")]))).toEqual([
+    "Bash",
+    "09:00:05 – 09:00:08",
+    "3 s",
+    "failed",
+  ]);
+  expect(say(lane([bar(5 * S, null, "running")], "subagent", "Explore"))).toEqual([
+    "Subagent Explore",
+    "since 09:00:05",
+    "1 min",
+    "running",
+  ]);
+  expect(say(lane([bar(5 * S, 9 * S, "unfinished")], "subagent", null))).toEqual([
+    "Subagent",
+    "09:00:05 – 09:00:09",
+    "at most 4 s",
+    "its end was not reported",
+  ]);
+  expect(say(lane([bar(5 * S, 5 * S, "asking")]))).toEqual([
+    "Bash",
+    "asked at 09:00:05",
+    "—",
+    "not started: it waits for your permission",
+  ]);
+  expect(say(lane([bar(5 * S, null, "running", "Explore")], "permission", null))).toEqual([
+    "Waiting: permission (Explore)",
+    "since 09:00:05",
+    "1 min",
+    "still open",
+  ]);
+  expect(say(lane([bar(5 * S, 6 * S)], "plan", null))).toEqual([
+    "Waiting: plan",
+    "09:00:05 – 09:00:06",
+    "1 s",
+    "answered",
+  ]);
+  // One stamped after now has taken no time yet.
+  expect(barLasted(bar(9, null, "running"), 5)).toBe("0 ms");
+  expect(laneName(lane([], "compaction", null))).toBe("Compaction");
+  const kinds = ["tool", "subagent", "compaction", "permission", "plan", "answer"] as const;
+  expect(kinds.filter(waits)).toEqual(["permission", "plan", "answer"]);
+});
+
+test("a lane's total is known when the end of something in it is", () => {
+  expect(known(lane([bar(0, 1, "unfinished"), bar(1, 1, "asking")]))).toBe(false);
+  expect(known(lane([bar(0, 1, "unfinished"), bar(1, 2)]))).toBe(true);
+});
+
+test("the keys go from bar to bar in a lane, and to the nearest in time of the next", () => {
+  const lanes = [
+    lane([bar(0, 1), bar(50, 60), bar(100, 110)]),
+    lane([bar(10, 20), bar(45, 50), bar(56, 58), bar(300, 310)]),
+  ];
+  const at = { lane: 0, bar: 1 };
+  expect(moved(lanes, at, "ArrowLeft")).toEqual({ lane: 0, bar: 0 });
+  expect(moved(lanes, { lane: 0, bar: 0 }, "ArrowLeft")).toEqual({ lane: 0, bar: 0 });
+  expect(moved(lanes, at, "ArrowRight")).toEqual({ lane: 0, bar: 2 });
+  expect(moved(lanes, { lane: 0, bar: 2 }, "ArrowRight")).toEqual({ lane: 0, bar: 2 });
+  expect(moved(lanes, at, "Home")).toEqual({ lane: 0, bar: 0 });
+  expect(moved(lanes, at, "End")).toEqual({ lane: 0, bar: 2 });
+  expect(moved(lanes, at, "ArrowDown")).toEqual({ lane: 1, bar: 1 });
+  expect(moved(lanes, { lane: 1, bar: 3 }, "ArrowUp")).toEqual({ lane: 0, bar: 2 });
+  expect(moved(lanes, at, "ArrowUp")).toEqual(at);
+  expect(moved(lanes, { lane: 1, bar: 3 }, "ArrowDown")).toEqual({ lane: 1, bar: 3 });
+  expect(moved(lanes, at, "a")).toBeUndefined();
+  // A turn with nothing in it yet.
+  expect(moved([], { lane: 0, bar: 0 }, "ArrowDown")).toEqual({ lane: 0, bar: 0 });
+  expect(moved([], { lane: 0, bar: 0 }, "End")).toEqual({ lane: 0, bar: 0 });
+});
+
+test("the pointer takes the shortest bar under it, else the nearest within reach", () => {
+  const of = lane([bar(0, 1000), bar(100, 101), bar(1200, 1201), bar(1500, null, "running")]);
+  const at = (ms: number) => barAt(of, ms, 1600, 20);
+  expect(at(100)).toBe(1);
+  expect(at(50)).toBe(0);
+  // Inside the long one: the short one beside is not under it.
+  expect(at(110)).toBe(0);
+  expect(at(1019)).toBe(0);
+  expect(at(1020)).toBe(0);
+  expect(at(1021)).toBeUndefined();
+  expect(at(1180)).toBe(2);
+  expect(at(1221)).toBe(2);
+  expect(at(1222)).toBeUndefined();
+  expect(at(1600)).toBe(3);
+  expect(at(1700)).toBeUndefined();
+  // Of two as long, the first.
+  expect(barAt(lane([bar(0, 10), bar(0, 10)]), 5, 10, 0)).toBe(0);
+});
+
+test("the table has every bar of every lane, by its start", () => {
+  const a = lane([bar(5, 6), bar(30, 31)]);
+  const b = lane([bar(10, 11)], "compaction", null);
+  expect(rows([a, b]).map(({ lane, bar, key }) => [lane.kind, bar.start, key])).toEqual([
+    ["tool", 5, "0 0"],
+    ["compaction", 10, "1 0"],
+    ["tool", 30, "0 1"],
+  ]);
+});

@@ -268,6 +268,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
   resume_card: { id: true, prompt: true, answer: true, files: true },
   notes: { items: true },
   note_failed: { message: true },
+  timeline: { id: true, timeline: true },
   file_saved: { worktree: true, path: true, version: true },
   save_failed: { worktree: true, path: true, error: true, message: true },
   file_created: { worktree: true, path: true },
