@@ -1,7 +1,7 @@
-import { type OpenFile, onHost, setSaveAfterAsks, useHive } from "../store";
-import { asksPending, fileTabState, patchEdits } from "../tabs";
+import { hostView, type OpenFile, onHost, setSaveAfterAsks, useHive } from "../store";
+import { asksPending, closedAnswered, fileTabState, patchEdits } from "../tabs";
 import { transport } from "../transport";
-import { failed, startSave } from "./buffer";
+import { type EditBuffer, failed, startSave } from "./buffer";
 
 /** Sends file `f`'s buffer, open or kept in its tab, with the version it was based on. */
 export function saveBuffer(f: OpenFile): void {
@@ -15,9 +15,11 @@ export function saveBuffer(f: OpenFile): void {
     .saveFile(next.worktree, next.path, next.doc.toString(), next.version)
     .catch((error: unknown) => {
       // Never sent (e.g. not connected), so no answer will come.
-      useHive.setState((state) =>
-        onHost(state, host, (s) => patchEdits(s, f, (b) => failed(b, "io", String(error)))),
-      );
+      const answer = (b: EditBuffer) => failed(b, "io", String(error));
+      useHive.setState((state) => ({
+        ...onHost(state, host, (s) => patchEdits(s, f, answer)),
+        closed: closedAnswered(hostView(state, host), f, answer),
+      }));
     });
 }
 

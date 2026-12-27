@@ -30,6 +30,18 @@ export function patchEdits(
   };
 }
 
+/** The closed tabs (36.20) after the `answer` to a save of file `f` that one of them waits for. */
+export const closedAnswered = (
+  s: HiveState,
+  f: OpenFile,
+  answer: (b: EditBuffer) => EditBuffer,
+): HiveState["closed"] =>
+  s.closed.map((c) => {
+    if (!("file" in c.was) || c.host !== s.host || !isFor(c.was.file, f)) return c;
+    const { edit } = c.was.file;
+    return edit?.saving ? { ...c, was: { file: { ...c.was.file, edit: answer(edit) } } } : c;
+  });
+
 /** The key of a file's tab in `tabOrder`. */
 export const fileKey = (f: OpenFile) => `file:${f.worktree}\n${f.path}`;
 
