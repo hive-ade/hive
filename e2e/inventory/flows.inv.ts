@@ -409,7 +409,7 @@ flow(
     const name = dialog.getByLabel("Worktree name");
     await expect(name).toBeFocused();
     await expect(dialog.getByRole("option", { name: "main default" })).toHaveAttribute(
-      "aria-pressed",
+      "aria-selected",
       "true",
     );
     await walk("dialog", dialog);
@@ -1003,8 +1003,15 @@ flow(
     const dialog = page.getByRole("dialog", { name: "Update Hive?" });
     await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
     await walk("asked-while-an-agent-runs", dialog);
-    await dialog.getByRole("button", { name: "Update and restart" }).click();
-    await expect(toasts(page)).toContainText("Update failed: mock: nothing to install");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    // The fake app side always installs: a failure is put as its message would.
+    await page.evaluate(async () => {
+      const url = "/src/reduce.ts";
+      const { apply } = await import(/* @vite-ignore */ url);
+      apply({ type: "update_failed", error: "signature mismatch" });
+    });
+    await expect(toasts(page)).toContainText("Update failed: signature mismatch");
     await expect(update).toBeEnabled();
     await walk("install-failed", toast(page));
   },
@@ -1126,7 +1133,7 @@ flow(
     await settings.getByLabel("New account name").fill("Work");
     await walk("settings-new-account", await slice(settings, 300));
     await settings.getByRole("button", { name: "Add", exact: true }).click();
-    await expect(settings.getByRole("status")).toHaveText("Work is made: log in to it.");
+    await expect(settings.locator("p[role=status]")).toHaveText("Work is made: log in to it.");
     await walk("account-made-log-in", await slice(settings, 300));
     await page.keyboard.press("Escape");
     await expect(settings).toBeHidden();
@@ -1238,7 +1245,7 @@ flow(
     await expect(palette.getByRole("option", { name: /Add project/ }).first()).toBeVisible();
     await walk("a-command-typed", palette);
     await field.fill("fix-login");
-    await expect(palette.getByRole("region", { name: "Agents and worktrees" })).toBeVisible();
+    await expect(palette.getByRole("group", { name: "Agents and worktrees" })).toBeVisible();
     await walk("a-worktree-typed", palette);
     await page.keyboard.press("Enter");
     await expect(palette).toBeHidden();
@@ -1250,8 +1257,8 @@ flow(
     await page.keyboard.press(`${mod}+Shift+P`);
     await page.keyboard.type("rememberMe");
     const hit = palette
-      .getByRole("region", { name: "Files" })
-      .getByRole("button", { name: /src\/auth\/session\.ts:\d+/ })
+      .getByRole("group", { name: "Files" })
+      .getByRole("option", { name: /src\/auth\/session\.ts:\d+/ })
       .first();
     await expect(hit).toBeVisible();
     await walk("text-in-files", palette);
@@ -1273,7 +1280,7 @@ flow(
     await field.fill("Theme: Select");
     await page.keyboard.press("Enter");
     const themes = page.getByRole("dialog", { name: "Select a theme" });
-    await expect(themes.getByRole("button", { name: /Dusk/ }).first()).toBeVisible();
+    await expect(themes.getByRole("option", { name: /Dusk/ }).first()).toBeVisible();
     await walk("themes", themes);
     await page.keyboard.press("Escape");
     await expect(themes).toBeHidden();

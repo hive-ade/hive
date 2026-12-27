@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { findWorktree, openModal, select, useHive } from "../store";
 import { transport } from "../transport";
-import { Dialog } from "../ui/Dialog";
+import { Dialog, SUBMIT } from "../ui/Dialog";
 import { DeleteWorktreeDialog } from "./WorktreeMenu";
 
 const close = () => openModal(null);
@@ -24,7 +24,7 @@ export function ReviewWorktreeDialog() {
   const failed = createFailure?.name === w.path ? createFailure.message : null;
   return (
     <Dialog
-      focus="button[type=submit]"
+      focus={SUBMIT}
       onSubmit={() => {
         if (created) close();
         else void transport.createReview(w.path);
@@ -90,7 +90,7 @@ export function BringBackDialog() {
   const more = plan ? plan.total - plan.commits.length : 0;
   return (
     <Dialog
-      focus="button[type=submit]"
+      focus={SUBMIT}
       onSubmit={() => {
         if (plan && plan.total > 0)
           void transport.bringBack(w.path, plan.into, plan.base, plan.tip);

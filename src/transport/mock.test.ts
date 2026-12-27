@@ -1066,6 +1066,29 @@ test("a held terminal comes back with its agent, or ends: its time over, ten new
   expect(await told(inside)).toEqual(["terminal_opened", true, false, "terminal_exited"]);
 });
 
+test("a worktree renamed, or a project removed, ends the terminals held in it: closed, they are not in use", async () => {
+  const messages: ServiceMessage[] = [];
+  const transport = createMockTransport("normal", undefined, { hold: 60_000 });
+  await transport.connect((m) => messages.push(m));
+  const [shop] = MOCK_REPOS;
+  const [main, login] = shop.worktrees;
+  const renames = () => transport.renameWorktree(login.path, "renamed");
+  const removes = () => transport.removeProject(shop.id);
+  for (const [cwd, go] of [
+    [login.path, renames],
+    [main.path, removes],
+  ] as const) {
+    const id = await transport.openTerminal(cwd, 80, 24, () => {});
+    await transport.holdTerminal(id);
+    await tick();
+    messages.length = 0;
+    await go();
+    await tick();
+    expect(messages.map((m) => m.type)).toContain("terminal_exited");
+    expect(messages.filter((m) => m.type.endsWith("_failed"))).toEqual([]);
+  }
+});
+
 test("claude detects an idle agent where the terminal is; lines set it working; exit removes it first", async () => {
   const { transport, messages } = await connected();
   const [shop] = MOCK_REPOS;

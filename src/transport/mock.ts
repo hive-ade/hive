@@ -1546,6 +1546,10 @@ export function createMockTransport(
     if (ids.length === 0) return null;
     return `in use by ${ids.map(([id]) => `fish (${id})`).join(", ")}: close its terminals first`;
   };
+  // As the service (36.20): what goes, or moves, ends the held terminals in it first.
+  const endHeldIn = (path: string) => {
+    for (const id of held.keys()) if (inside(terminals.get(id), path)) endHeld(id);
+  };
   // As `Projects::remove_worktree`: 4.4's checks unless `force`; a worktree a review reviews
   // leaves it an ordinary worktree (its link goes).
   const removeWorktreeAt = (path: string, force: boolean) => {
@@ -1553,7 +1557,7 @@ export function createMockTransport(
       void later({ type: "remove_worktree_failed", path, message });
     const refused = linkedRefusal(path);
     if (refused) return failed(refused);
-    for (const id of held.keys()) if (inside(terminals.get(id), path)) endHeld(id);
+    endHeldIn(path);
     if (!force && inUse(path)) return failed(inUse(path) as string);
     if (!force && MOCK_CHANGES[path]?.length) {
       return failed(
@@ -2420,6 +2424,7 @@ export function createMockTransport(
     },
     async removeProject(id) {
       const project = find(id);
+      for (const w of project?.worktrees ?? []) endHeldIn(w.path);
       const busy = project?.worktrees.map((w) => inUse(w.path)).find((m) => m !== null);
       const inGroup =
         project?.parent &&
@@ -2625,6 +2630,7 @@ export function createMockTransport(
         void later({ type: "rename_worktree_failed", path, name, message });
       const refused = linkedRefusal(path);
       if (refused) return failed(refused);
+      endHeldIn(path);
       if (inUse(path)) return failed(inUse(path) as string);
       const project = holder(path) as Project;
       const taken = nameError(project, name);

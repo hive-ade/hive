@@ -195,18 +195,12 @@ state(AREA, "a tab closed, with its Undo", "/", async (page, shot) => {
   for (let i = 0; i < 3; i++) await terminal(page);
   const toasts = page.getByRole("status", { name: "Messages" });
   await tabs(page).last().hover();
-  await page
-    .getByRole("button", { name: /^Close/ })
-    .last()
-    .click();
+  await page.locator(".tab-close").last().click();
   await park(page);
   await expect(toasts.locator(".toast")).toBeVisible();
   await shot("undo-close", toasts, HANGS);
   await tabs(page).last().hover();
-  await page
-    .getByRole("button", { name: /^Close/ })
-    .last()
-    .click();
+  await page.locator(".tab-close").last().click();
   await park(page);
   await shot("undo-close-two", toasts, HANGS);
 });

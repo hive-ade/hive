@@ -156,14 +156,14 @@ function Body({ className, children }: { className?: string; children: ReactNode
 
 /**
  * One name and its literal of the plain line: "folder .claude/worktrees/fix-cart/". A long literal
- * is cut at its end and whole in its `title`.
+ * is cut at its end and whole in its `title`; one not known yet (a refused name) is a dash.
  */
 export function Fact(props: { name: string; children: string; note?: string }) {
   return (
     <>
       <span>{props.name} </span>
       <b title={props.children}>
-        {props.children}
+        {props.children || "—"}
         {props.note && <i> {props.note}</i>}
       </b>
     </>
