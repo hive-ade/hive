@@ -32,6 +32,7 @@ test("shop lists its pull requests; api has no GitHub remote", async () => {
     repo: null,
     mine: [],
     error: "No remote of this repository is on github.com",
+    no_remote: true,
   });
 });
 

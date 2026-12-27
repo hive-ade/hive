@@ -3627,6 +3627,7 @@ const REMOTE_TO_UI: &[&str] = &[
     "agent_state",
     "background_finished",
     "agent_usage",
+    "agent_cache",
     "subagent_worktrees",
     "session_usage",
     "spaces",

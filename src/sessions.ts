@@ -4,6 +4,7 @@ import type { OpenSession, ServiceMessage, Session, SessionTarget } from "./prot
 import { activateTab, ask, resumeAtLaunch, resumeFailed, showNotice, useHive } from "./store";
 import { resumeRefused, resumeTerminal } from "./terminals";
 import { transport } from "./transport";
+import { tokens } from "./usage";
 import { openPath } from "./viewer/external";
 
 // What the sidebar's Sessions do with a Claude session. Claude runs in a Hive terminal as the
@@ -107,14 +108,6 @@ export function remove(session: Session): void {
     action: "Delete",
     run: () => void transport.deleteSession(session.id),
   });
-}
-
-/** A token count, short: "950", "84k", "1.2M". */
-export function tokens(n: number): string {
-  if (n < 1000) return `${n}`;
-  // Below what would round to "1000k".
-  if (n < 999_500) return `${Math.round(n / 1000)}k`;
-  return `${(n / 1_000_000).toFixed(1)}M`;
 }
 
 /** A session's tokens for its card ("84k ctx · 12k out"); null before any usage. */

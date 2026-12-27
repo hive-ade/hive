@@ -165,6 +165,7 @@ mod tests {
             review: Vec::new(),
             fetched_ms: 1,
             error: error.map(Into::into),
+            no_remote: false,
         }
     }
 
