@@ -84,7 +84,9 @@ import type {
   SharedTerminal,
   ShareRole,
   SharingState,
+  Silence,
   Space,
+  Stop,
   Symbols,
   TableEdit,
   TableText,
@@ -267,8 +269,9 @@ export type WorktreeDialog = {
  * One alert `notify` raised, kept for the bell's inbox (6.5): an agent's, a terminal's (17.25), or
  * an offer to remove a worktree whose pull request ended (17.27). `id` grows with each alert.
  */
-export type InboxItem = {
-  id: number;
+export type InboxItem = { id: number } & Alerted;
+/** An alert as `notify` raises it, `T` what it is about. */
+export type Alerted<T = InboxSubject> = {
   /** Wall clock, ms since the epoch. */
   at: number;
   /** E.g. "fix login is waiting for permission". */
@@ -277,11 +280,14 @@ export type InboxItem = {
   space?: string;
   /** The remote host it came from (26.18); absent for the local service's. */
   host?: string;
-} & InboxSubject;
+} & T;
 /** What an inbox item is about. */
 export type InboxSubject =
-  /** The agent's session id: clicking the item goes to it while it runs. */
-  | { agent: string; state: AgentState }
+  /**
+   * The agent's session id: clicking the item goes to it while it runs. `stop`: it stopped with
+   * others (36.11), whose items are under one row.
+   */
+  | { agent: string; state: AgentState; stop?: Stop }
   /** A usage alert (17.23), about no agent: clicking the item only closes the inbox. */
   | { agent: null; state: null }
   /** Clicking the item opens the dialog removing the worktree while it is there. */
@@ -298,6 +304,23 @@ export type InboxSubject =
   | { summary: true };
 /** A worktree whose pull request merged or closed, as the service said (`pull_ended`). */
 export type RemoveOffer = { worktree: string; number: number; title: string; state: PullState };
+/** An alert about an agent. */
+export type AgentAlert = Alerted<{ agent: string; state: AgentState; stop?: Stop }>;
+/**
+ * What `notify` noted of an agent while Hive's window was without the focus (36.13): how its last
+ * turn `ended` (the alert it raised: an error, or it finished), if one did, and whether it came to
+ * wait for the user (`waits`) and has waited since.
+ */
+export type AwayAgent = { agent: string; ended: AgentAlert | null; waits: boolean };
+/**
+ * What happened while the user was away (36.13), the newest first: the bell's "While you were
+ * away". `at`: when they came back (wall clock).
+ */
+export type Away = {
+  at: number;
+  agents: AwayAgent[];
+  pulls: Alerted<{ offer: RemoveOffer }>[];
+};
 /** At most this many alerts are kept, the newest first. */
 export const INBOX_LIMIT = 100;
 
@@ -329,7 +352,13 @@ export const DEFAULT_SETTINGS: Settings = {
     light_theme: "hive-light",
     diff_colors: "standard",
   },
-  notifications: { volume: 100, bounce: true, menu_bar: true, command_secs: 10 },
+  notifications: {
+    volume: 100,
+    bounce: true,
+    menu_bar: true,
+    command_secs: 10,
+    away_minutes: 10,
+  },
   agents: { silence_secs: 5, confirm_close: true, keep_awake: true },
   worktrees: { default_base: null },
   projects: {},
@@ -444,6 +473,7 @@ export type Modal =
   | "discard-review"
   | "new-space"
   | "edit-space"
+  | "silence-space"
   | "settings"
   | "remove-merged"
   | "palette"
@@ -719,6 +749,8 @@ export type HiveState = {
   terminalSearch: number | null;
   /** The alerts raised, the newest first (at most `INBOX_LIMIT`), and the newest id seen. */
   inbox: InboxItem[];
+  /** The summary of the last absence with something to say (36.13), until the next one's. */
+  away: Away | null;
   inboxSeen: number;
   /**
    * The pending agents seen when the bell was last opened, with the state they were pending in
@@ -819,8 +851,12 @@ export type HiveState = {
    * while such a request is the last one no answer moves it (36.14).
    */
   spaceAsked: readonly { id: string; moved: boolean }[];
+  /** The silenced spaces (36.15), by id: the service's word. */
+  silences: Record<string, Silence>;
   /** Why the last space request was refused. */
   spaceError: string | null;
+  /** What the silence dialog asked for (36.15): it closes on the `silences` that says so. */
+  silencing: { id: string; silence: Silence } | null;
   /**
    * The last `gh_accounts` answer (9.30) of each gh config folder (24.13), by folder ("": `gh`'s
    * own config), for the space dialog and the settings; a folder is missing until asked.
@@ -1037,6 +1073,7 @@ export const initialState: HiveState = {
   pinnedTabs: [],
   terminalSearch: null,
   inbox: [],
+  away: null,
   inboxSeen: 0,
   pendingSeen: {},
   callSeq: 0,
@@ -1074,7 +1111,9 @@ export const initialState: HiveState = {
   spaces: null,
   currentSpace: null,
   spaceAsked: [],
+  silences: {},
   spaceError: null,
+  silencing: null,
   ghAccounts: {},
   ghIdentity: null,
   claudeLogins: null,
@@ -1169,6 +1208,7 @@ export const HOST_FIELDS = [
   "spaces",
   "currentSpace",
   "spaceAsked",
+  "silences",
   "agents",
   "agentStates",
   "agentTitles",
@@ -1818,6 +1858,7 @@ export const openModal = (
     projectCreated: null,
     newDir: null,
     spaceError: null,
+    silencing: null,
     worktreeDialog: initialState.worktreeDialog,
   });
 export const openMenu = (menu: WorktreeMenu | null) => useHive.setState({ menu });
@@ -1837,9 +1878,7 @@ export const openFileDialog = (target: FileTarget, kind: FileDialogKind = "file"
 export const ask = (question: Question) =>
   useHive.setState((s) => ({ modal: "confirm", question: { ...question, host: s.host } }));
 /** Keeps an alert in the inbox, the newest first. */
-export const addToInbox = (
-  item: { at: number; text: string; space?: string; host?: string } & InboxSubject,
-) =>
+export const addToInbox = (item: Alerted) =>
   useHive.setState((s) => ({
     inbox: [{ ...item, id: (s.inbox[0]?.id ?? 0) + 1 }, ...s.inbox].slice(0, INBOX_LIMIT),
   }));

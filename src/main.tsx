@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { followAway } from "./away";
 import { connect } from "./connect";
 import { followDock } from "./dock";
 import {
@@ -35,6 +36,7 @@ followAlertFor(transport);
 followPerson();
 stopOnInput();
 followDock();
+export const stopAway = followAway();
 followTray();
 // Quitting and an update's restart ask about unsaved edits (33.18).
 export const stopUnsaved = followUnsaved();

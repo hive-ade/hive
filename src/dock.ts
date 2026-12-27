@@ -10,13 +10,15 @@ import { bounceDock, setDockBadge } from "./window";
  * Whether `message` bounces the Dock: an agent that entered a state asking for an action (the
  * service's `action` alert: 🟡 or 🔴, never the snapshot after `welcome`), still pending, while
  * the window is not focused and the `notifications.bounce` setting is on. A 🟠 (finished or
- * waiting, seen or not) never bounces.
+ * waiting, seen or not) never bounces, nor does one held back in a silenced space (36.15) or in
+ * a group that alerted already (36.11).
  */
 export function shouldBounce(message: ServiceMessage, s: HiveState): boolean {
   return (
     message.type === "agent_state" &&
     message.alert === "action" &&
     message.pending &&
+    !message.quiet &&
     !s.focused &&
     s.settings.notifications.bounce
   );

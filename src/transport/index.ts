@@ -15,6 +15,7 @@ import type {
   Settings,
   Sharing,
   ShownView,
+  Silence,
   SpaceEnv,
   TableEdit,
   ViewAt,
@@ -151,6 +152,11 @@ export interface Transport {
   deleteSpace(id: string): Promise<void>;
   /** Makes `id` the current space: the sidebar and the Sessions panel show its projects. */
   selectSpace(id: string): Promise<void>;
+  /**
+   * Holds the space's alerts back, or (null) lets it alert again (36.15). Answered by `silences`
+   * or `space_failed`.
+   */
+  silenceSpace(id: string, silence: Silence | null): Promise<void>;
   /**
    * Whether each Claude account has logged in (21.6), the default one first; answered by
    * `claude_logins`: this Mac's, or with `host` that remote host's own (27.11).

@@ -598,6 +598,39 @@ test("a space asked for while the link is down can be picked again after it is b
   onMessage({ type: "host_link", host: HOST, state: "removed" } as HostMessage);
 });
 
+test("a new link forgets the spaces asked for and the silences of its own host alone", () => {
+  linked();
+  const until = { until_ms: 5, except_actions: true };
+  apply({ type: "silences", spaces: { home: until } });
+  enterSpace("work", false);
+  remote({ type: "silences", spaces: { t: until } });
+  showHost(HOST);
+  expect(s().silences).toEqual({ t: until });
+  useHive.setState({ spaceAsked: [{ id: "u", moved: true }] });
+  onMessage({ type: "host_link", host: HOST, state: "reconnecting", reason: "x", retry_secs: 1 });
+  onMessage({ type: "host_link", host: HOST, state: "connected" } as HostMessage);
+  expect([s().silences, s().spaceAsked]).toEqual([{}, []]);
+  showHost(null);
+  expect(s().silences).toEqual({ home: until });
+  expect(s().spaceAsked.map((a) => a.id)).toEqual(["work"]);
+  onMessage({ type: "host_link", host: HOST, state: "removed" } as HostMessage);
+});
+
+test("a silence set or refused while a space is awaited leaves the space's answer to come", () => {
+  agent("ask", 1, api.id, "waiting_permission");
+  addTab(7, fixLogin.path);
+  jump();
+  const silence = { until_ms: null, except_actions: true };
+  useHive.setState({ silencing: { id: "home", silence } });
+  apply({ type: "silences", spaces: { home: silence } });
+  expect(s().spaceAsked).toEqual([{ id: "work", moved: true }]);
+  // Its answer keeps where the jump went; the silence refused after it is no answer to a space.
+  to("work");
+  apply({ type: "space_failed", message: "That space is no longer there" });
+  enterSpace("home", false);
+  expect([s().selection, s().spaceAsked.map((a) => a.id)]).toEqual(["ask", ["home"]]);
+});
+
 test("a space the user's role may not show is not awaited; another refusal changes nothing", () => {
   enterSpace("work", false);
   apply({ type: "not_allowed", request: "save_file" });

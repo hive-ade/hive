@@ -31,6 +31,8 @@ export const REMOTE_TYPES = [
   "subagent_worktrees",
   "session_usage",
   "spaces",
+  // Its spaces its owner silenced (36.15), kept by that host's service.
+  "silences",
   "space_failed",
   "projects",
   "project_added",

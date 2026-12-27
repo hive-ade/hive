@@ -506,6 +506,7 @@ async fn zsh_marks_its_commands_unless_the_user_config_does() {
         let finished = Control::CommandFinished {
             exit: Some(3),
             secs: 1,
+            quiet: false,
         };
         assert_eq!(next_mark(&mut app).await, (1, finished), "user rc: {rc:?}");
         drop(app);
@@ -717,6 +718,7 @@ async fn shell_marks_progress_and_notifications_reach_the_app() {
                 title,
                 body,
                 notify,
+                quiet: false,
             },
         )
     };
@@ -727,12 +729,50 @@ async fn shell_marks_progress_and_notifications_reach_the_app() {
     let finished = Control::CommandFinished {
         exit: Some(3),
         secs: 1,
+        quiet: false,
     };
     assert_eq!(next_mark(&mut app).await, (1, finished));
     // In view of the focused window: only the inbox.
     app.send(0, view(1)).await;
     app.input(1, "printf '\\x1b]9;seen\\a'\r").await;
     assert_eq!(next_mark(&mut app).await, note("", "seen", false));
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// 36.15: what a program prints in a terminal of a silenced space is sent held back.
+#[tokio::test]
+async fn a_programs_notification_in_a_silenced_space_is_sent_quiet() {
+    let repo = Repo::new();
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    let path = repo.root.display().to_string();
+    app.send(0, Control::AddProject { path }).await;
+    let added = app.control().await.1;
+    assert!(matches!(added, Control::ProjectAdded { .. }), "{added:?}");
+    app.open_terminal(1, &repo.root).await;
+    let print = "printf '\\x1b]777;notify;make;done\\a'\r";
+    let note = |quiet: bool| Control::TerminalNotification {
+        title: "make".into(),
+        body: "done".into(),
+        notify: !quiet,
+        quiet,
+    };
+    app.input(1, print).await;
+    assert_eq!(next_mark(&mut app).await, (1, note(false)));
+    let silence = Some(hive_protocol::Silence {
+        until_ms: None,
+        except_actions: true,
+    });
+    let id = "default".to_owned();
+    app.send(0, Control::SilenceSpace { id, silence }).await;
+    let answered = async { while !matches!(app.control().await.1, Control::Silences { .. }) {} };
+    let answered = tokio::time::timeout(crate::common::TIMEOUT, answered).await;
+    answered.expect("no answer");
+    // A terminal's notifications less than a second apart are dropped (17.25).
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    app.input(1, print).await;
+    assert_eq!(next_mark(&mut app).await, (1, note(true)));
     drop(app);
     assert!(daemon.wait_exit().success());
 }

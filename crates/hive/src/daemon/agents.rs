@@ -102,7 +102,7 @@ impl State {
         let now = Instant::now();
         agent.clock(now, crate::hook::now_ms());
         if let Some(state) = agent.apply(id, event, sent_ns, now, &place) {
-            self.agent_out(agent, &state, None);
+            self.agent_changed(agent, &state);
         }
         self.keep_marks(id, agent);
         // After the state that lists them as ended (28.8).
@@ -373,7 +373,7 @@ impl State {
             if agent.usage.interrupted()
                 && let Some(message) = agent.interrupt(id, now)
             {
-                self.agent_out(agent, &message, None);
+                self.agent_changed(agent, &message);
             }
         }
         self.expire_background(&mut agents, now).await;
