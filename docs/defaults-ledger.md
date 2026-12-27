@@ -836,3 +836,5 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 37.20 | A program's download (`get`) is accepted only from Hive's signed list and Hive's own plugins, never from a folder or Git install; its hosts are fixed in the code (`docs/spike/plugins-languages.md` §6.1). | pending |
 | 37.20 | Servers that need Node (pyright, YAML, CSS, Prisma, Bash) are not offered; who has one on the `PATH` keeps it, and those languages keep highlighting. | pending |
 | 37.20 | In a project on a TypeScript below 7 the errors are hidden, with a line that says so; `code.servers` and `code.diagnostics_off` stay, `code.off` becomes the plugin's switch. | pending |
+| 37.20 | Permission for language servers is one answer for each project and language (`code_languages`), in Hive's own sentences; today's `code: false` stops every server, sandboxed or not, and "Not now" becomes "Don't allow", since it is stored. | pending |
+| 37.20 | Every Install and Update reads the plugin list anew and installs nothing if it cannot; only TypeScript's archive inside the app installs offline. | pending |
