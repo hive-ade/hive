@@ -1012,6 +1012,7 @@ fn samples() -> Vec<Control> {
         Moved {
             worktree: s("/r"),
             path: s("a.rs"),
+            base: DiffBase::Head,
             version: Some(s("v")),
             base_version: Some(s("b")),
             blocks: vec![MovedBlock {

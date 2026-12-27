@@ -80,6 +80,8 @@ const answer = (more: Partial<MovedText> = {}) =>
       type: "moved",
       worktree: at,
       path: "a.md",
+      // The one asked for: a Claude worktree's is its branch.
+      base: "branch",
       version: "v",
       base_version: "o",
       blocks: [block()],

@@ -1666,13 +1666,15 @@ pub enum Control {
         path: String,
         base: DiffBase,
     },
-    /// The blocks that moved from or to `path`, by their line. `version` and `base_version` are
-    /// the texts they are in, as `File`'s: an answer about others is not shown. `error` says why
+    /// The blocks that moved from or to `path`, by their line. `base` is the one asked for;
+    /// `version` and `base_version` are the texts they are in, as `File`'s: an answer about
+    /// another base or other texts is not shown. `error` says why
     /// none was looked for (too much changed, or git failed); `too_large`, how many changed files
     /// were left out for their size, over what the diff shows.
     Moved {
         worktree: String,
         path: String,
+        base: DiffBase,
         version: Option<String>,
         base_version: Option<String>,
         blocks: Vec<MovedBlock>,
@@ -6513,13 +6515,14 @@ mod tests {
                 Control::Moved {
                     worktree: "/r".into(),
                     path: "a.rs".into(),
+                    base: DiffBase::Branch,
                     version: Some("v".into()),
                     base_version: None,
                     blocks: vec![block(None), block(Some("o.rs"))],
                     too_large: 2,
                     error: None,
                 },
-                r#"{"type":"moved","worktree":"/r","path":"a.rs","version":"v","base_version":null,"blocks":[{"side":"base","line":3,"lines":14,"other":{"path":"b.rs","line":120},"changed":true},{"side":"base","line":3,"lines":14,"other":{"path":"b.rs","old_path":"o.rs","line":120},"changed":true}],"too_large":2,"error":null}"#,
+                r#"{"type":"moved","worktree":"/r","path":"a.rs","base":"branch","version":"v","base_version":null,"blocks":[{"side":"base","line":3,"lines":14,"other":{"path":"b.rs","line":120},"changed":true},{"side":"base","line":3,"lines":14,"other":{"path":"b.rs","old_path":"o.rs","line":120},"changed":true}],"too_large":2,"error":null}"#,
             ),
         ] {
             assert_eq!(serde_json::to_string(&message).unwrap(), json);

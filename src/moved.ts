@@ -2,13 +2,22 @@
 // only for which file they are asked, and whether an answer is about the text shown.
 
 import type { FileText, MovedText } from "./protocol";
-import { type HiveState, mayOwn, renderedShown, tableShown } from "./store";
+import { baseKey, diffBase, type HiveState, mayOwn, renderedShown, tableShown } from "./store";
 import { asideFile, fileKey } from "./tabs";
 import { isFor } from "./viewer/buffer";
 
-/** The service's answer about the very text shown, on both its sides; null for none. */
-export function movedIn(s: HiveState, text: FileText): MovedText | null {
+/** The service's answer for `text`'s file against the base picked; null for none. */
+function answered(s: HiveState, text: FileText): MovedText | null {
   const moved = s.moved[fileKey(text)];
+  return moved && baseKey(moved.base) === baseKey(diffBase(s, text.worktree)) ? moved : null;
+}
+
+/**
+ * The service's answer about the very text shown, on both its sides, against the base picked: with
+ * another one the file's own text may be the same and its other ends elsewhere. Null for none.
+ */
+export function movedIn(s: HiveState, text: FileText): MovedText | null {
+  const moved = answered(s, text);
   const same =
     moved?.version === text.version && moved.base_version === (text.base_version ?? null);
   return moved && same ? moved : null;
@@ -21,7 +30,7 @@ export function movedIn(s: HiveState, text: FileText): MovedText | null {
 export function movedNote(s: HiveState): string | null {
   const text = movedShown(s);
   if (!text) return null;
-  const error = s.moved[fileKey(text)]?.error;
+  const error = answered(s, text)?.error;
   if (error) return `Moved lines are not marked: ${error}.`;
   const large = movedIn(s, text)?.too_large ?? 0;
   if (large === 0) return null;

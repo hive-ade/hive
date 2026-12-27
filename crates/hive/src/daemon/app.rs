@@ -2314,8 +2314,12 @@ mod tests {
         for (app_id, kept) in [(Some("b"), None), (None, keep)] {
             assert!(!state.seat_owner(&owner(app_id, kept), OWNER_APPS));
         }
-        // Taken over: its end says nothing of the service's life.
+        // Taken over: its end says nothing of the service's life. The `get_moved` it asked is
+        // waited for no more (37.16), and no other session's.
+        let (asked, other) = (first.moves.next(), second.moves.next());
         assert_eq!(state.unseat(&first, Ended::Dropped).await, None);
+        assert!(!first.moves.latest(asked));
+        assert!(second.moves.latest(other));
         // Another app still there: nothing yet; the last one gone: kept for its time.
         assert_eq!(state.unseat(&second, Ended::Dropped).await, None);
         let keep_for = secs;

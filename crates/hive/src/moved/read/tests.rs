@@ -223,6 +223,20 @@ fn what_the_diff_shows_no_text_of_is_no_end() {
 }
 
 #[test]
+#[cfg(unix)]
+fn a_file_that_a_link_replaced_did_not_move() {
+    let repo = Repo::new(&[("a.rs", TOTAL)]);
+    std::fs::remove_file(repo.root.join("a.rs")).unwrap();
+    repo.write("b.rs", TOTAL);
+    // Gone, its lines are at `b.rs`; a link there, nothing says what became of it.
+    assert_eq!(repo.blocks("b.rs"), ["1+3 from a.rs:1"]);
+    assert_eq!(repo.blocks("a.rs"), ["1+3 to b.rs:1"]);
+    std::os::unix::fs::symlink("b.rs", repo.root.join("a.rs")).unwrap();
+    assert_eq!(repo.blocks("b.rs"), Vec::<String>::new());
+    assert_eq!(repo.ends("a.rs"), Ends::default());
+}
+
+#[test]
 fn text_is_what_the_app_counts_the_lines_of() {
     for text in ["", "a", "a\r\nb\r\n", "\n\n", "é\n"] {
         assert!(is_text(text.as_bytes()), "{text:?}");
@@ -385,11 +399,12 @@ fn the_answer_is_against_the_base_asked_for() {
             error: None,
             worktree,
             path: file,
+            base: of,
             version,
             base_version,
             too_large: 0,
         } => {
-            assert_eq!((worktree, &*file), (path.clone(), "a.rs"));
+            assert_eq!((worktree, &*file, &of), (path.clone(), "a.rs", base));
             assert_eq!(version, Some(file::version(b"")));
             assert!(base_version.is_some());
             shown(&blocks)

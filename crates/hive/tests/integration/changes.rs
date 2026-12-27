@@ -94,12 +94,13 @@ async fn a_moved_block_is_told_at_both_ends_of_the_texts_shown() {
         let ask = Control::GetMoved {
             worktree: worktree.clone(),
             path: path.clone(),
-            base,
+            base: base.clone(),
         };
         app.send(0, ask).await;
         let told = Control::Moved {
             worktree,
             path,
+            base,
             version,
             base_version,
             blocks: vec![want],

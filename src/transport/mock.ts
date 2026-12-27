@@ -2858,13 +2858,14 @@ export function createMockTransport(
       const origin = mockAuthor(sessions, worktree, path, line, side);
       later({ type: "line_author", worktree, path, line, side, origin });
     },
-    async getMoved(worktree, path) {
+    async getMoved(worktree, path, base) {
       const { version, base_version = null } = withBaseVersion(fileAt(worktree, path));
       const blocks = movedAt(worktree, path) ? movedBlocks(path) : [];
       later({
         type: "moved",
         worktree,
         path,
+        base,
         version,
         base_version,
         blocks,
