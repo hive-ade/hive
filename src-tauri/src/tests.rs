@@ -1514,13 +1514,20 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
     hive.list_commits("/r".into()).unwrap();
     let commits = Control::ListCommits { path: "/r".into() };
     assert_eq!(service.control().await, (0, commits));
-    hive.mark_seen("/r".into(), DiffBase::Head, vec!["a".into()], false)
-        .unwrap();
+    hive.mark_seen(
+        "/r".into(),
+        DiffBase::Head,
+        vec!["a".into()],
+        true,
+        Some("1-a".into()),
+    )
+    .unwrap();
     let mark = Control::MarkSeen {
         path: "/r".into(),
         base: DiffBase::Head,
         files: vec!["a".into()],
-        seen: false,
+        seen: true,
+        shown: Some("1-a".into()),
     };
     assert_eq!(service.control().await, (0, mark));
     hive.list_comments("/r".into()).unwrap();
@@ -2756,7 +2763,7 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     );
     assert_eq!(hive.list_commits("/r".into()), not_connected);
     assert_eq!(
-        hive.mark_seen("/r".into(), DiffBase::Head, vec![], true),
+        hive.mark_seen("/r".into(), DiffBase::Head, vec![], true, None),
         not_connected
     );
     assert_eq!(hive.list_comments("/r".into()), not_connected);

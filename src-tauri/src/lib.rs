@@ -2467,19 +2467,21 @@ impl Host {
         self.link().send(0, &Control::ListCommits { path })
     }
 
-    /// Marks files seen in the diff, or not (27.1); the answer arrives as `changes`.
+    /// Marks files seen in the diff, or not (27.1), at the version `shown` if given (37.12); the answer arrives as `changes`.
     pub fn mark_seen(
         &self,
         path: String,
         base: DiffBase,
         files: Vec<String>,
         seen: bool,
+        shown: Option<String>,
     ) -> Result<(), String> {
         let mark = Control::MarkSeen {
             path,
             base,
             files,
             seen,
+            shown,
         };
         self.link().send(0, &mark)
     }
@@ -4617,8 +4619,10 @@ pub mod commands {
         base: DiffBase,
         files: Vec<String>,
         seen: bool,
+        shown: Option<String>,
     ) -> Result<(), String> {
-        hive.on(host.as_deref())?.mark_seen(path, base, files, seen)
+        hive.on(host.as_deref())?
+            .mark_seen(path, base, files, seen, shown)
     }
 
     #[tauri::command]

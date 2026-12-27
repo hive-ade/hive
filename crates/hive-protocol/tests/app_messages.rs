@@ -862,6 +862,7 @@ fn samples() -> Vec<Control> {
                 count: 1,
                 noise: 1,
             }],
+            not_marked: Some(s("a")),
         },
         Commits {
             path: s("/r"),

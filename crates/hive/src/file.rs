@@ -277,6 +277,21 @@ pub fn read_at(against: &changes::Against, path: &str) -> io::Result<(Side, Side
     }
 }
 
+/// Whether the file `path` of the worktree at `dir` is on disk as it was shown (37.12), at the
+/// `version` told then, empty when it was gone; `is` is asked about its bytes then (`None`: gone).
+pub fn is_shown(
+    dir: &Path,
+    path: &str,
+    version: &str,
+    is: impl FnOnce(Option<&[u8]>) -> bool,
+) -> bool {
+    match relative(path).and_then(|rel| on_disk(dir, rel)) {
+        Ok(Side::Bytes(bytes)) => self::version(&bytes) == version && is(Some(&bytes)),
+        Ok(Side::Missing) => version.is_empty() && is(None),
+        _ => false,
+    }
+}
+
 /// [`read`] with `base` as the base side: the text marked seen (37.12).
 fn read_from(dir: &Path, path: &str, base: Vec<u8>) -> io::Result<(Side, Side)> {
     Ok((on_disk(dir, relative(path)?)?, Side::Bytes(base)))
@@ -1303,7 +1318,11 @@ pub fn parse_ls_tree(out: &[u8]) -> Option<(String, u64)> {
 /// Where a rename to `path` since `commit` came from, as the Changes panel lists it; against
 /// `HEAD`, a staged rename. Read again on every `changes` while the file is open, so read as the
 /// Changes listing is: the repository's filter drivers off, nothing fetched (R32.5.8).
-fn renamed_from(dir: &Path, path: &str, commit: Option<&str>) -> io::Result<Option<String>> {
+pub(crate) fn renamed_from(
+    dir: &Path,
+    path: &str,
+    commit: Option<&str>,
+) -> io::Result<Option<String>> {
     let off = git::FiltersOff::of(dir)?;
     let entries = match commit {
         Some(commit) => changes::committed(dir, commit, &off)?,

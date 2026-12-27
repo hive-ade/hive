@@ -22,9 +22,9 @@ use hive_protocol::{ChangedFile, DiffBase, PEOPLE_LIMIT, SeenMark};
 use serde::{Deserialize, Serialize};
 
 use crate::changes::{self, Against};
-use crate::git;
-use crate::seen_texts::{self, SeenTexts, hash, is_id};
+use crate::seen_texts::{self, SeenTexts, hash, id_of, is_id};
 use crate::worktree_store::WorktreeStore;
+use crate::{file, git};
 
 /// Room in the marks file for the owner's marks: about ten thousand.
 pub const OWNER_LIMIT: u64 = 1_048_576; // 1 MiB
@@ -207,6 +207,27 @@ impl From<People> for Saved {
                 owner: people.owner,
                 guests: people.guests,
             },
+        }
+    }
+}
+
+/// The marks one request asks (27.1).
+#[derive(Debug, Clone, Copy)]
+pub struct Asked<'a> {
+    pub paths: &'a [String],
+    /// Marked as seen, or not.
+    pub seen: bool,
+    /// The version the files (one, in the app) were shown at (`file::version`), empty for one
+    /// shown as gone: marked seen only as they were shown (37.12). `None`: as they are.
+    pub shown: Option<&'a str>,
+}
+
+impl<'a> From<(&'a [String], bool)> for Asked<'a> {
+    fn from((paths, seen): (&'a [String], bool)) -> Self {
+        Self {
+            paths,
+            seen,
+            shown: None,
         }
     }
 }
@@ -420,28 +441,30 @@ impl Seen {
         paths: &[String],
         seen: bool,
     ) -> io::Result<()> {
-        self.mark_listed((person, None), worktree, against, files, paths, seen)
+        let asked = Asked::from((paths, seen));
+        self.mark_listed((person, None), worktree, against, files, asked)
+            .map(drop)
     }
 
     /// [`Seen::mark_for`], with the logins on the Sharing list now when `people` (29.17): a
     /// teammate not on it marks nothing (a request of theirs still at work when they were taken
-    /// off), and every teammate's marks not on it go with the change.
+    /// off), and every teammate's marks not on it go with the change. With `asked.shown`, the
+    /// first file no longer as it was shown is returned, and nothing is marked (37.12).
     pub fn mark_listed(
         &self,
         (person, people): (Person<'_>, Option<Listed<'_>>),
         worktree: &str,
         against: &Against,
         files: &[ChangedFile],
-        paths: &[String],
-        seen: bool,
-    ) -> io::Result<()> {
-        let paths: HashSet<&str> = paths.iter().map(String::as_str).collect();
+        asked: Asked<'_>,
+    ) -> io::Result<Option<String>> {
+        let paths: HashSet<&str> = asked.paths.iter().map(String::as_str).collect();
         let chosen: Vec<&ChangedFile> = files
             .iter()
             .filter(|f| paths.contains(f.path.as_str()))
             .collect();
         if chosen.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let held = (person == Person::Owner).then(|| self.texts.hold());
         let read = |paths: &[&str]| match &held {
@@ -451,13 +474,23 @@ impl Seen {
                 .or_else(|_| hash(&against.dir, paths)),
             None => hash(&against.dir, paths),
         };
-        let now = if seen {
+        let now = if asked.seen {
             identities(against, &chosen, &read)
         } else {
             Ok(HashMap::new())
         };
         let to = (worktree, against);
-        let saved = now.and_then(|now| self.save((person, people), to, files, &chosen, &now));
+        let saved = now.and_then(|now| {
+            let shown = asked.shown.filter(|_| asked.seen);
+            let moved = shown.and_then(|at| {
+                let mut chosen = chosen.iter();
+                chosen.find(|f| !as_shown(&against.dir, &f.path, at, now.get(&f.path)))
+            });
+            match moved {
+                Some(file) => Ok(Some(file.path.clone())),
+                None => (self.save((person, people), to, files, &chosen, &now)).map(|()| None),
+            }
+        });
         if let Some(held) = &held {
             self.clean(held);
         }
@@ -607,10 +640,24 @@ fn disk_side(identity: &str) -> &str {
     identity.split_once(' ').map_or("", |(_, disk)| disk)
 }
 
-/// Where the file `path` was at `against`'s base, when it was renamed since.
+/// Whether the file `path` of the worktree at `dir`, whose diff identity is `now`, is as it was
+/// shown, at version `shown`: what the identity names is what was shown, whatever is written
+/// meanwhile. A link's is its target's name, so its text is only compared.
+fn as_shown(dir: &Path, path: &str, shown: &str, now: Option<&String>) -> bool {
+    let disk = now.map_or(NONE, |now| disk_side(now));
+    file::is_shown(dir, path, shown, |bytes| match bytes {
+        Some(bytes) if is_id(disk) => id_of(dir, bytes).as_deref() == Some(disk),
+        Some(_) => disk != NONE,
+        None => disk == NONE,
+    })
+}
+
+/// Where the file `path` was at `against`'s base, when it was renamed since, as the listing says.
 fn renamed_from(against: &Against, path: &str) -> Option<String> {
-    let off = git::FiltersOff::of(&against.dir).ok()?;
-    let entries = changes::parse_raw(&base_ids(against, &off).ok()?);
+    let Some(since) = &against.since else {
+        return file::renamed_from(&against.dir, path, against.commit.as_deref()).ok()?;
+    };
+    let entries = changes::parse_raw(&since.raw().ok()?);
     let entry = entries.into_iter().find(|(to, ..)| to == path.as_bytes());
     let from = entry.and_then(|(_, _, from)| from)?;
     Some(String::from_utf8_lossy(&from).into_owned())
@@ -1424,8 +1471,7 @@ mod tests {
                 &path,
                 &head,
                 &files,
-                &a,
-                false,
+                Asked::from((&a[..], false)),
             )
             .unwrap_err();
         assert_eq!(refused.to_string(), "bob is no longer on the Sharing list");
@@ -1437,8 +1483,7 @@ mod tests {
                 &path,
                 &head,
                 &files,
-                &a,
-                true,
+                Asked::from((&a[..], true)),
             )
             .unwrap();
         assert_eq!(marks_of(&repo, Person::Guest("bob"), &head), [None]);
@@ -1463,8 +1508,7 @@ mod tests {
                 &path,
                 &head,
                 &files,
-                &a,
-                false,
+                Asked::from((&a[..], false)),
             )
             .unwrap_err();
         assert_eq!(
@@ -1626,6 +1670,104 @@ mod tests {
     }
 
     #[test]
+    fn a_file_renamed_and_mostly_rewritten_is_offered_and_told_the_text_it_was_seen_with() {
+        let repo = Repo::new();
+        let head = repo.head();
+        let long = "line\n".repeat(20);
+        repo.write("a", &long);
+        run(&repo.dir, &["commit", "-q", "-am", "long"]);
+        let seen = format!("{long}seen\n");
+        repo.write("a", &seen);
+        repo.mark(&head, &["a"], true);
+        run(&repo.dir, &["mv", "a", "z"]);
+        // `git diff HEAD` sees another file by now; the index, and so the list, a rename.
+        repo.write("z", &"other\n".repeat(200));
+        assert_eq!(repo.listed(&head)[0].old_path.as_deref(), Some("a"));
+        assert_eq!(offered(&repo, &head), ["z"]);
+        assert_eq!(text(&repo, &head, "z"), Some(seen));
+    }
+
+    /// Marks `path` as seen by `person` as it was shown at `shown`: the file not marked, if any.
+    fn mark_shown(repo: &Repo, person: Person<'_>, path: &str, shown: &str) -> Option<String> {
+        let head = repo.head();
+        let files = repo.listed(&head);
+        let asked = Asked {
+            paths: &[path.to_owned()],
+            seen: true,
+            shown: Some(shown),
+        };
+        let marked = (repo.seen).mark_listed((person, None), &repo.path(), &head, &files, asked);
+        marked.unwrap()
+    }
+
+    #[test]
+    fn a_file_is_marked_only_as_it_was_shown() {
+        let repo = Repo::new();
+        let head = repo.head();
+        let version = |text: &str| file::version(text.as_bytes());
+        repo.write("a", "a2");
+        let not = Some("a".to_owned());
+        for person in [Person::Owner, Person::Guest("bob")] {
+            // Shown before the last edit, or as gone: neither marked nor kept.
+            assert_eq!(mark_shown(&repo, person, "a", &version("a1")), not);
+            assert_eq!(mark_shown(&repo, person, "a", ""), not);
+            assert!(!repo.file.exists());
+            assert_eq!(kept(&repo), 0);
+        }
+        assert_eq!(mark_shown(&repo, Person::Owner, "a", &version("a2")), None);
+        assert_eq!(repo.marks(&head)[0].1, Some(Marked));
+        assert_eq!(text(&repo, &head, "a").unwrap(), "a2");
+        // The mark there stays when a later one is refused, with its text.
+        repo.write("a", "a3");
+        assert_eq!(mark_shown(&repo, Person::Owner, "a", &version("a2")), not);
+        assert_eq!(repo.marks(&head)[0].1, Some(Changed));
+        assert_eq!(text(&repo, &head, "a").unwrap(), "a2");
+        // Deleted: only as gone.
+        std::fs::remove_file(repo.dir.join("a")).unwrap();
+        assert_eq!(mark_shown(&repo, Person::Owner, "a", &version("a3")), not);
+        assert_eq!(mark_shown(&repo, Person::Owner, "a", ""), None);
+        assert_eq!(repo.marks(&head)[0].1, Some(Marked));
+        // Unmarked, whatever was shown.
+        let asked = Asked {
+            paths: &["a".to_owned()],
+            seen: false,
+            shown: Some("old"),
+        };
+        let files = repo.listed(&head);
+        let owner = (Person::Owner, None);
+        let marked = (repo.seen).mark_listed(owner, &repo.path(), &head, &files, asked);
+        assert_eq!(marked.unwrap(), None);
+        assert_eq!(repo.marks(&head)[0].1, None);
+    }
+
+    #[test]
+    fn what_a_mark_names_is_what_was_shown() {
+        let repo = Repo::new();
+        let dir = &repo.dir;
+        repo.write("a", "a2");
+        let shown = file::version(b"a2");
+        let id = hash(dir, &["a"]).unwrap().remove(0);
+        let is = |disk: &str, path: &str, shown: &str| {
+            as_shown(dir, path, shown, Some(&format!("x {disk}")))
+        };
+        assert!(is(&id, "a", &shown));
+        // Read as another text, or as gone, just before: not what was shown.
+        assert!(!is(&"0".repeat(40), "a", &shown));
+        assert!(!is(NONE, "a", &shown));
+        assert!(!as_shown(dir, "a", &shown, None));
+        // One git is not asked about (a link, an odd name): by its text alone.
+        assert!(is("link:a", "a", &shown));
+        assert!(!is("link:a", "a", "other"));
+        assert!(is(NONE, "gone", ""));
+        assert!(!is(NONE, "gone", &shown));
+        assert!(!is(&id, "gone", ""));
+        // Too large to be shown by now, or outside the worktree.
+        repo.write("large", &"a".repeat(1_048_577));
+        assert!(!is(&id, "large", &shown));
+        assert!(!is(&id, "../r/a", &shown));
+    }
+
+    #[test]
     fn what_cannot_be_compared_is_not_offered() {
         let repo = Repo::new();
         let head = repo.head();
@@ -1685,8 +1827,14 @@ mod tests {
             scope.spawn(|| {
                 for n in 1..=300 {
                     let text = format!("{n}\n").repeat(n);
-                    std::fs::write(repo.dir.with_extension("next"), text).unwrap();
-                    std::fs::rename(repo.dir.with_extension("next"), repo.dir.join("a")).unwrap();
+                    let next = repo.dir.with_extension("next");
+                    std::fs::write(&next, text).unwrap();
+                    // Windows refuses it while the marking reads the file: tried again.
+                    let moved = (0..100_000).any(|_| {
+                        std::thread::yield_now();
+                        std::fs::rename(&next, repo.dir.join("a")).is_ok()
+                    });
+                    assert!(moved);
                 }
             });
             for _ in 0..8 {
@@ -1760,7 +1908,7 @@ mod tests {
         assert_eq!(kept(&repo), 0);
         // No marks file at all.
         std::fs::remove_file(&repo.file).unwrap();
-        std::fs::write(repo.file.with_file_name("seen").join("left"), "x").unwrap();
+        std::fs::write(repo.file.with_file_name("seen").join("copy-0"), "x").unwrap();
         repo.seen.sweep();
         assert_eq!(kept(&repo), 0);
     }

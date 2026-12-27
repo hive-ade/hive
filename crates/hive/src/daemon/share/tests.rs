@@ -2373,6 +2373,7 @@ async fn a_teammates_requests_reading_git_are_at_most_two_at_work_across_their_a
             base: DiffBase::Head,
             files: vec!["a".into(); 5000],
             seen: true,
+            shown: None,
         },
         Control::ListCommits {
             path: shared_repo.clone(),
@@ -3260,6 +3261,7 @@ async fn each_person_marks_seen_for_themselves_and_sees_the_others_counts() {
         base: DiffBase::Head,
         files: files.iter().map(|f| (*f).to_owned()).collect(),
         seen: true,
+        shown: None,
     };
     let list = Control::ListChanges {
         path: shared_repo.clone(),

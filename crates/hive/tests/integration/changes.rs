@@ -88,6 +88,7 @@ async fn a_worktree_lists_what_differs_from_head() {
             error: Some(error),
             turns: vec![],
             seen_by: vec![],
+            not_marked: None,
         }
     );
     follow(&mut conn, &root).await;
@@ -122,6 +123,7 @@ async fn a_worktree_lists_what_differs_from_head() {
             error: None,
             turns: vec![],
             seen_by: vec![],
+            not_marked: None,
         }
     );
 
@@ -151,6 +153,7 @@ async fn a_worktree_lists_what_differs_from_head() {
             error: None,
             turns: vec![],
             seen_by: vec![],
+            not_marked: None,
         }
     );
 
@@ -214,6 +217,7 @@ async fn seen_marks_are_kept_invalidated_and_dropped_with_the_worktree() {
         base: DiffBase::Branch,
         files: vec!["README".into(), "nope".into()],
         seen: true,
+        shown: None,
     };
     conn.send(0, mark).await;
     let seen = Some(SeenMark::Seen);
@@ -259,6 +263,21 @@ async fn seen_marks_are_kept_invalidated_and_dropped_with_the_worktree() {
         open(&mut conn, &wt, "new.txt", true).await,
         (None, Some(false))
     );
+    // Marked as it was shown, not as an agent left it since: said, and the mark stays.
+    let shown = |version: &str| Control::MarkSeen {
+        path: wt.clone(),
+        base: DiffBase::Branch,
+        files: vec!["README".into()],
+        seen: true,
+        shown: Some(version.into()),
+    };
+    conn.send(0, shown("an older version")).await;
+    let refused = conn.control().await.1;
+    let Control::Changes { not_marked, .. } = &refused else {
+        panic!("{refused:?}")
+    };
+    assert_eq!(not_marked.as_deref(), Some("README"));
+    assert_eq!(marks(refused), changed);
     let texts = || std::fs::read_dir(repo.env.path("data/hive/seen")).map_or(0, Iterator::count);
     assert_eq!(texts(), 1);
 

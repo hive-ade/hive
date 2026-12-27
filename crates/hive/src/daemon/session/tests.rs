@@ -435,9 +435,9 @@ fn a_teammate_gets_its_terminals_worktrees_projects_and_sessions_its_way() {
         message(json!({
             "type": "changes", "path": path, "base": "head", "branch": null, "base_error": null,
             "files": [{"path": "a", "status": "modified", "old_path": null, "added": 1,
-                       "removed": 0, "staged": null, "seen": seen}],
+                       "removed": 0, "staged": null, "seen": seen, "since_seen": true}],
             "added": 1, "removed": 0, "error": null, "turns": [],
-            "seen_by": [{"name": "alice", "count": 1}]
+            "seen_by": [{"name": "alice", "count": 1}], "not_marked": "a"
         }))
     };
     let unseen = message(json!({
