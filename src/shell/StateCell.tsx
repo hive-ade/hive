@@ -111,22 +111,25 @@ const UNKNOWN = { drawing: walls(true), label: "Unknown state" };
 
 /**
  * An agent's state as its cell, named for screen readers. A `muted` one (a waiting for you
- * already seen, 15.6) is drawn in the muted text colour and named so. An `arrive` one is a call
+ * already seen, 15.6, or one put off, 36.9) is drawn in the muted text colour and named so, or by
+ * its `note` (its reminder's time). An `arrive` one is a call
  * (33.23): it arrives once as it mounts, so its parent mounts a new cell for each call
  * (`useArrival`, keyed); any other cell is drawn still.
  */
 export function StateCell({
   state,
   muted,
+  note = "seen",
   arrive,
 }: {
   state: AgentState;
   muted?: boolean;
+  note?: string;
   arrive?: boolean;
 }) {
   const known = Object.hasOwn(DRAWING, state);
   const name = known ? STATE_LABEL[state] : UNKNOWN.label;
-  const label = muted ? `${name}, seen` : name;
+  const label = muted ? `${name}, ${note}` : name;
   return (
     <span
       className="state-icon"

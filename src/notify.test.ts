@@ -241,6 +241,9 @@ test("every alert the service marks notifies with the agent's name, what happene
     title: "fix login finished",
     body: "shop · feat",
   });
+  // A reminder of a resumed session comes while it is idle (36.9).
+  const idle = alertText(useHive.getState(), state("a", "idle", "waiting"));
+  expect(idle.title).toBe("fix login is waiting for you");
 });
 
 test("an alert the service does not mark (in view of the focused window) is not notified", async () => {

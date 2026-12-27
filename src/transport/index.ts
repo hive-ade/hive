@@ -2,6 +2,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import type { PushAt, WorkflowValue } from "../git";
 import type {
   AccountDir,
+  AgentMark,
   AppMode,
   CodeChange,
   DiffBase,
@@ -343,6 +344,11 @@ export interface Transport {
    * only the agents its user drives and those of the person followed. No answer.
    */
   alertFor(every: boolean, host: string): Promise<void>;
+  /**
+   * Keeps the agent `id` (its session id) of `host` (null: this Mac's) pending, or sets or cancels
+   * its reminder (36.9); answered by its `agent_state`, or `error` when it cannot be done.
+   */
+  markAgent(id: string, mark: AgentMark, host: string | null): Promise<void>;
   /** The scripts of the worktree at `path` (23.4); answered by `scripts`. */
   listScripts(path: string): Promise<void>;
   /** Claude sessions of the followed projects; answered by `sessions`. */

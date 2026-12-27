@@ -1097,7 +1097,18 @@ export type AgentStatus = {
   subagents: Subagent[];
   /** Its background commands (28.8), running ones oldest first; absent when there are none. */
   background?: BackgroundCommand[];
+  /**
+   * When this user asked to be reminded of it (36.9; ms since the epoch): not `pending` until
+   * then. Absent without a reminder.
+   */
+  remind_at?: number;
 } & Doing;
+
+/**
+ * Mirrors `hive_protocol::AgentMark` (36.9): what the user asks of an agent that waits. Kept
+ * pending until its state changes, reminded of at a time (ms since the epoch), or neither again.
+ */
+export type AgentMark = { kind: "keep" } | { kind: "remind"; at_ms: number } | { kind: "clear" };
 
 /**
  * Mirrors `hive_protocol::BackgroundCommand` (28.8): a `run_in_background` Bash command or a

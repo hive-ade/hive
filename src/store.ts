@@ -468,6 +468,7 @@ export type Question = {
   safe?: boolean;
 };
 /** A worktree row's context menu, at the pointer. */
+export type AgentMenuAt = { agent: string; x: number; y: number };
 export type WorktreeMenu = { worktree: string; x: number; y: number };
 /** A project row's context menu, at the pointer. */
 export type ProjectMenu = { project: string; x: number; y: number };
@@ -505,6 +506,8 @@ export type HiveState = {
   modal: Modal;
   menu: WorktreeMenu | null;
   projectMenu: ProjectMenu | null;
+  /** The menu of an agent (36.9), by its key in the store, at the pointer. */
+  agentMenu: AgentMenuAt | null;
   sessionMenu: SessionMenu | null;
   fileMenu: (FileTarget & { x: number; y: number }) | null;
   /** The editor's line number menu (27.5), at the pointer. */
@@ -928,6 +931,7 @@ export const initialState: HiveState = {
   modal: null,
   menu: null,
   projectMenu: null,
+  agentMenu: null,
   sessionMenu: null,
   fileMenu: null,
   fileDialog: null,
@@ -1758,6 +1762,7 @@ export const openModal = (
 export const openMenu = (menu: WorktreeMenu | null) => useHive.setState({ menu });
 export const openProjectMenu = (projectMenu: ProjectMenu | null) =>
   useHive.setState({ projectMenu });
+export const openAgentMenu = (agentMenu: AgentMenuAt | null) => useHive.setState({ agentMenu });
 export const openSessionMenu = (sessionMenu: SessionMenu | null) =>
   useHive.setState({ sessionMenu });
 export const openFileMenu = (fileMenu: HiveState["fileMenu"]) => useHive.setState({ fileMenu });
@@ -2122,7 +2127,14 @@ export function switchedHost(s: HiveState, host: string | null): Partial<HiveSta
   const { [hostKey(host)]: data = hostStart(hostKey(host)), ...stash } = all;
   // A dialog, a question or a menu asked on the host left would act on the one shown now: they
   // close (26.18 review).
-  const closed = { modal: null, question: null, menu: null, projectMenu: null, sessionMenu: null };
+  const closed = {
+    modal: null,
+    question: null,
+    menu: null,
+    projectMenu: null,
+    agentMenu: null,
+    sessionMenu: null,
+  };
   const shown = { ...left, ...data, host, stash, ...closed };
   return { ...shown, ...selected({ ...s, ...shown }, spacePlace({ ...s, ...shown })) };
 }
@@ -2557,21 +2569,26 @@ export function unseenPending(s: HiveState): number {
 
 /**
  * The status of highest `urgency` among `agents` (rule 1, for a collapsed node), a pending one
- * first at equal urgency (a seen 🟠 propagates as not pending, 15.6), or null.
+ * first at equal urgency (a seen 🟠 propagates as not pending, 15.6), one with a reminder last
+ * whatever its state (36.9: it is put off), or null.
  */
 export function mostUrgent(s: HiveState, agents: Agent[]): AgentStatus | null {
   let top: AgentStatus | undefined;
   for (const a of agents) {
     const status = s.agentStates[a.id];
-    const rank = (x: AgentStatus) => x.urgency * 2 + Number(x.pending);
+    const rank = (x: AgentStatus) =>
+      x.remind_at === undefined ? x.urgency * 2 + Number(x.pending) : -1;
     if (status && (!top || rank(status) > rank(top))) top = status;
   }
   return top ?? null;
 }
 
-/** Waiting for you yet not pending (seen, interrupted, 13.3's quiet 🟠): drawn muted (15.6). */
+/**
+ * Waiting for you yet not pending (seen, interrupted, 13.3's quiet 🟠), or in any state with a
+ * reminder set (36.9): drawn muted (15.6).
+ */
 export const muted = (status: AgentStatus | null | undefined): boolean =>
-  status?.state === "waiting_you" && !status.pending;
+  !!status && !status.pending && (status.state === "waiting_you" || status.remind_at !== undefined);
 
 /**
  * What outlines terminal `id`'s pane in a split (17.26): its agent's state while the service

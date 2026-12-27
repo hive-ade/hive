@@ -385,6 +385,10 @@ export async function createHostsTransport(
       if (host === guest.host()) return guest.ask("alertFor", [every, host]);
       return remote.alertFor(every, host);
     },
+    async markAgent(id, mark, host) {
+      if (host !== null && host === guest.host()) return guest.ask("markAgent", [id, mark, null]);
+      return (host === MOCK_HOST ? remote : local).markAgent(id, mark, null);
+    },
     async readMention(id, host) {
       if (host !== null && host === guest.host()) return guest.ask("readMention", [id, null]);
       return (host === MOCK_HOST ? remote : local).readMention(id, null);

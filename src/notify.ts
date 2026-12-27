@@ -109,7 +109,8 @@ export type AlertText = { agent: string; title: string; body: string };
  */
 export function alertText(s: HiveState, message: AgentStateMessage): AlertText {
   const { id, state, alert } = message;
-  const what = alert === "finished" ? "finished" : ALERT_TEXT[state];
+  // A reminder of a resumed session, idle, alerts too (36.9).
+  const what = alert === "finished" ? "finished" : (ALERT_TEXT[state] ?? ALERT_TEXT.waiting_you);
   const title = `${everyHost(s).agentTitles[id] ?? "Claude"} ${what}`;
   return { agent: id, title, body: agentPlace(s, id) };
 }

@@ -25,6 +25,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useShortcut } from "../keymap";
 import { closeViewTab, findView, placeViewTabs, showViewTab, viewId } from "../pluginViews";
 import type { ProgressState } from "../protocol";
+import { reminderLine, reminderNote } from "../remind";
 import { draggedFrom, useReorder } from "../reorder";
 import {
   accountLine,
@@ -87,6 +88,7 @@ import {
 } from "../terminals";
 import { isDirty, isFor } from "../viewer/buffer";
 import { isMac } from "../window";
+import { RemindItems } from "./AgentMenu";
 import { HostOverlay } from "./Hosts";
 import { AddFolderIcon, CloseIcon, FileIcon, ICON, PlusIcon, TerminalIcon } from "./icons";
 import { PluginView } from "./PluginView";
@@ -235,11 +237,12 @@ function TerminalTab(props: { tab: Tab; onMenu: (menu: TabMenu) => void; drag: D
   const call = useHive((s) => (agent ? s.agentCalls[agent] : undefined));
   const calls = useArrival(agentState ?? undefined, call);
   const seen = useHive((s) => muted(agent ? s.agentStates[agent] : null));
+  const status = useHive((s) => (agent ? s.agentStates[agent] : undefined));
   const title = useHive((s) => (agent ? s.agentTitles[agent] : undefined));
   const label = title ?? name;
   const paired = pair ? `Split with ${pair.partner}` : undefined;
   const account = useHive((s) => accountLine(s, tab.id));
-  const tip = [title, tab.cwd, account].filter(Boolean).join("\n");
+  const tip = [title, tab.cwd, account, reminderLine(status)].filter(Boolean).join("\n");
   const pinned = useHive((s) => isPinned(s, tab));
   return (
     <TabItem
@@ -259,7 +262,15 @@ function TerminalTab(props: { tab: Tab; onMenu: (menu: TabMenu) => void; drag: D
       onClose={() => closeTerminal(tab.id)}
     >
       {pair?.side === "left" && <SquareSplitHorizontalIcon className="tab-split" {...ICON} />}
-      {agentState && <StateCell key={calls} state={agentState} muted={seen} arrive={calls > 0} />}
+      {agentState && (
+        <StateCell
+          key={calls}
+          state={agentState}
+          muted={seen}
+          note={reminderNote(status)}
+          arrive={calls > 0}
+        />
+      )}
       <span className="tab-name" data-agent={title ? true : undefined}>
         {label}
       </span>
@@ -592,10 +603,12 @@ function PinAndClose(props: {
 function TerminalTabMenu(props: { tab: number; at: TabMenu; onClose: () => void }) {
   const { tab, at, onClose } = props;
   const item = useHive((s) => s.tabs.find((t) => t.id === tab));
+  const agent = useHive((s) => Object.values(s.agents).find((a) => a.terminal === tab)?.id);
   if (!item) return null;
   return (
     <ContextMenu at={at} label="Terminal" onClose={onClose}>
       <AccountNote tab={tab} />
+      {agent && <RemindItems agent={agent} onClose={onClose} divided />}
       <SplitItem tab={tab} onClose={onClose} />
       <PairItems tab={tab} onClose={onClose} />
       <PinAndClose
