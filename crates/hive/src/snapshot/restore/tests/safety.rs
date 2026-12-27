@@ -371,8 +371,8 @@ fn an_undo_works_wherever_hive_was_stopped() {
 #[test]
 fn what_a_killed_restore_was_writing_is_cleared_at_the_start() {
     let s = setup();
-    s.write("d/a", "1");
-    s.write("d/b", "1");
+    s.write("d/a", "half, and the rest");
+    s.write("d/b", "half, and the rest");
     s.take("s");
     s.write("d/a", "2");
     s.write("d/b", "2");
@@ -386,6 +386,24 @@ fn what_a_killed_restore_was_writing_is_cleared_at_the_start() {
     std::fs::write(&done, ".").unwrap();
     s.snapshots.sweep(NOW);
     assert!(s.gone(&temp));
+    // Or what it had just taken out, whole.
+    s.write(&temp, "2");
+    s.snapshots.sweep(NOW);
+    assert!(s.gone(&temp));
+    // Anything else was written by somebody just then, and is nowhere else.
+    for text in ["mine", "half mine", "2 "] {
+        s.write(&temp, text);
+        s.snapshots.sweep(NOW);
+        assert_eq!(s.read(&temp), text.as_bytes());
+        s.remove(&temp);
+    }
+    symlink("half", s.root.join(&temp)).unwrap();
+    s.snapshots.sweep(NOW);
+    assert!(s.gone(&temp));
+    std::fs::create_dir(s.root.join(&temp)).unwrap();
+    s.snapshots.sweep(NOW);
+    assert!(!s.gone(&temp));
+    std::fs::remove_dir(s.root.join(&temp)).unwrap();
     assert_eq!(s.saves()[0].files.total, 2);
     // How far it went is not known: any may have one.
     std::fs::remove_file(&done).unwrap();

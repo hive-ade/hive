@@ -292,14 +292,14 @@ pub(super) fn tidy(all: &Path) {
             continue;
         };
         for id in ids(&saves).unwrap_or_default() {
-            let Ok((_, save)) = read(&saves, id) else {
+            let Ok((dir, save)) = read(&saves, id) else {
                 continue;
             };
             // The one it was at; any, when that could not be noted.
             let (at, most) = save.done.map_or((0, save.files.len()), |done| (done, 1));
             let most = if save.ended { 0 } else { most };
-            for file in save.files.iter().skip(at).take(most) {
-                let _ = disk.clear(&file.path, id);
+            for (i, file) in save.files.iter().enumerate().skip(at).take(most) {
+                let _ = disk.clear(&file.path, id, &before(&dir, i), &after(&dir, i));
             }
         }
     }
