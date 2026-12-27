@@ -2,7 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { syntaxTree } from "@codemirror/language";
-import { getOriginalDoc } from "@codemirror/merge";
+import { getChunks, getOriginalDoc } from "@codemirror/merge";
 import { SearchQuery, setSearchQuery } from "@codemirror/search";
 import { EditorState } from "@codemirror/state";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
@@ -316,6 +316,29 @@ test("compare shows the text against the disk's, read-only, until editing again"
   editor.compare(null);
   expect(view.state.facet(EditorState.readOnly)).toBe(false);
   expect(view.dom.classList.contains("cm-merge-b")).toBe(false);
+});
+
+test("each small change of a long file is a change of its own, in the diff and against the disk (37.21)", () => {
+  const changes = (view: Viewer["view"]) => getChunks(view.state)?.chunks.map((c) => c.changes);
+  for (const [lines, edits] of [
+    [1500, 15],
+    [20_000, 100],
+  ] as const) {
+    const before = Array.from({ length: lines }, (_, i) => `const value${i} = compute(${i});`);
+    const after = before.map((line, i) =>
+      i % (lines / edits) === 7 ? line.replace("compute", "computed") : line,
+    );
+    const [original, content] = [`${before.join("\n")}\n`, `${after.join("\n")}\n`];
+    viewer = createViewer(document.body, "notes.txt");
+    viewer.show({ content, original });
+    expect(changes(viewer.view)).toHaveLength(edits);
+    viewer.destroy();
+    viewer = null;
+
+    const { editor } = editing(content);
+    editor.compare(original);
+    expect(changes(editor.view)).toHaveLength(edits);
+  }
 });
 
 test("the editor highlights by the file name's language", async () => {
