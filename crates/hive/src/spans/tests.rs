@@ -406,6 +406,24 @@ fn a_permission_is_of_the_open_call_it_asks_for() {
     assert_eq!(asked(&fed), [false, true, true, true]);
 }
 
+#[test]
+fn a_permission_is_of_one_call_that_has_not_asked() {
+    let mut fed = Fed::new();
+    let edit = json!({"tool_name": "Edit", "tool_input": {"file_path": "/a"}});
+    let make = json!({"tool_name": "Bash", "tool_input": {"command": "make"}});
+    fed.bash(0, "a", "make");
+    // Another tool's is not its own, though that one's start never came.
+    fed.hook(1, "PermissionRequest", edit);
+    assert!(!fed.call("a").asked);
+    // Two of the same call ask one after the other: each is of its own.
+    fed.bash(2, "b", "make");
+    let asked = |fed: &Fed| ["a", "b"].map(|id| fed.call(id).permission.map(|at| at.sent_ns));
+    fed.hook(3, "PermissionRequest", make.clone());
+    fed.hook(4, "PermissionRequest", make);
+    let at = |secs| Some(fed.at(secs, secs).sent_ns);
+    assert_eq!(asked(&fed), [at(4), at(3)]);
+}
+
 /// The end of a Bash call that ran for `secs`.
 fn ran(id: &str, secs: u64) -> Value {
     let mut end = bash(id, "");
