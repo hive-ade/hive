@@ -8,9 +8,10 @@
 #                               is frozen, D17.0; --all adds windows); exit 1 if one failed
 #   scripts/ci.sh green [<rev>] print the green `ci` and `macos` runs of a commit (default HEAD,
 #                               any branch: /release checks main's HEAD); exit 1 if one is missing
-#   scripts/ci.sh dispatch <workflow file>  a manual run of a workflow on this branch's pushed tip
-#                               (e.g. release.yml's dry run, which stops at ci-green unless ci and
-#                               macos are green there)
+#   scripts/ci.sh dispatch <workflow file> [<input>=<value>…]  a manual run of a workflow on this
+#                               branch's pushed tip (e.g. release.yml's dry run, which stops at
+#                               ci-green unless ci and macos are green there; or a quick slice of
+#                               the weekly mutants, mutants-full.yml slice=5/100)
 #   scripts/ci.sh runs [<rev>]  every run of a commit (default HEAD, any branch)
 #   scripts/ci.sh logs <run-id> the failed steps' logs (empty for a reusable workflow's jobs,
 #                               "mutants / …": gh 2.46; use `jobs` then `log`)
@@ -110,7 +111,15 @@ case "${1:-}" in
       echo "green $url"
     done
     ;;
-  dispatch) gh workflow run "${2:?workflow file}" --ref "$branch" ;;
+  dispatch)
+    workflow=${2:?workflow file}
+    shift 2
+    for input; do
+      shift
+      set -- "$@" -f "$input"
+    done
+    gh workflow run "$workflow" --ref "$branch" "$@"
+    ;;
   runs)
     gh run list --commit "$(git rev-parse "${2:-HEAD}")" --json databaseId,workflowName,conclusion,url \
       -q '.[] | "\(.databaseId) \(.workflowName) \(.conclusion) \(.url)"'
@@ -126,11 +135,12 @@ case "${1:-}" in
     ;;
   log) gh api --allow-escape-sequences "repos/{owner}/{repo}/actions/jobs/${2:?job id}/logs" ;;
   survivors)
-    # The issue mutants-full.yml keeps open for surviving mutants: one comment per failed run.
+    # The issue mutants-full.yml keeps open until every mutant was tested with none surviving: one
+    # comment per run, with its slice, whether it is complete, and its survivors.
     n=$(gh issue list --state open --search 'in:title "Weekly mutation testing: surviving mutants"' \
       --json number -q '.[0].number // empty')
     # --json: gh 2.46's plain view asks for the retired Projects (classic) and fails.
     [ -z "$n" ] || gh issue view "$n" --json url,body,comments -q '.url, .body, (.comments[] | .body)'
     ;;
-  *) echo "usage: scripts/ci.sh push [v<x.y.z>] | watch [--all] | green [<rev>] | dispatch <workflow file> | runs [<rev>] | logs <run-id> | cancel <run-id> | jobs <run-id> | log <job-id> | survivors" >&2; exit 2 ;;
+  *) echo "usage: scripts/ci.sh push [v<x.y.z>] | watch [--all] | green [<rev>] | dispatch <workflow file> [<input>=<value>…] | runs [<rev>] | logs <run-id> | cancel <run-id> | jobs <run-id> | log <job-id> | survivors" >&2; exit 2 ;;
 esac
