@@ -199,7 +199,8 @@ mod tests {
     use std::path::Path;
     use std::time::{Duration, Instant};
 
-    use hive_protocol::{Frame, RestoreChange, RestoreFile};
+    use hive_protocol::Frame;
+    use serde_json::{Value, json};
     use tokio::sync::mpsc::UnboundedReceiver;
 
     use super::*;
@@ -252,34 +253,26 @@ mod tests {
             std::fs::write(Path::new(&self.path).join(name), text).unwrap();
         }
 
-        async fn plan(&mut self, from: &RestoreFrom) -> (Vec<RestoreFile>, String, Option<String>) {
+        /// The next message as the app reads it, which is of `kind`.
+        async fn answer(&mut self, kind: &str) -> serde_json::Value {
+            let message = serde_json::to_value(next(&mut self.rx).await).unwrap();
+            assert_eq!(message["type"], kind, "{message}");
+            message
+        }
+
+        /// The files a restore of all of it would change, its token and its error.
+        async fn plan(&mut self, from: &RestoreFrom) -> (Value, String, Value) {
             let (path, what) = (self.path.clone(), (from.clone(), None));
             self.state.plan_restore(&self.session, path, what);
-            let Control::RestorePlan {
-                files,
-                token,
-                error,
-                ..
-            } = next(&mut self.rx).await
-            else {
-                unreachable!()
-            };
-            (files, token, error)
+            let mut plan = self.answer("restore_plan").await;
+            let token = plan["token"].as_str().unwrap().to_owned();
+            (plan["files"].take(), token, plan["error"].take())
         }
 
         /// The end of a restore: how many files, its save, whether it was an undo, its error.
-        async fn restored(&mut self) -> (u64, Option<u64>, bool, Option<String>) {
-            let Control::Restored {
-                files,
-                save,
-                undone,
-                error,
-                ..
-            } = next(&mut self.rx).await
-            else {
-                unreachable!()
-            };
-            (files, save, undone, error)
+        async fn restored(&mut self) -> [Value; 4] {
+            let mut end = self.answer("restored").await;
+            ["files", "save", "undone", "error"].map(|key| end[key].take())
         }
     }
 
@@ -300,47 +293,46 @@ mod tests {
         agent.title = Some("tests".into());
         s.state.agents.lock().await.insert("named".into(), agent);
         s.state.list_turns(&s.session, s.path.clone());
-        let Control::Turns {
-            turns,
-            saves,
-            error,
-            path,
-        } = next(&mut s.rx).await
-        else {
-            unreachable!()
-        };
-        assert_eq!((path, saves, error), (s.path.clone(), vec![], None));
-        let shown = |t: &PastTurn| (t.title.clone(), t.prompt.clone(), t.n);
-        let expected = [
-            ("tests".to_owned(), None, 1),
-            ("01234567".to_owned(), Some("Fix it".to_owned()), 1),
-        ];
-        assert_eq!(turns.iter().map(shown).collect::<Vec<_>>(), expected);
+        let listed = s.answer("turns").await;
+        assert_eq!(listed["path"], s.path);
+        assert_eq!(
+            (&listed["saves"], &listed["error"]),
+            (&json!([]), &json!(null))
+        );
+        let turns = listed["turns"].as_array().unwrap();
+        let shown = |t: &Value| [t["title"].clone(), t["prompt"].clone(), t["n"].clone()];
+        assert_eq!(
+            turns.iter().map(shown).collect::<Vec<_>>(),
+            [
+                [json!("tests"), json!(null), json!(1)],
+                [json!("01234567"), json!("Fix it"), json!(1)],
+            ]
+        );
 
         let from = from("0123456789");
         let (files, token, error) = s.plan(&from).await;
-        let new = RestoreFile {
-            path: "new.txt".into(),
-            change: RestoreChange::Delete,
-        };
-        assert_eq!((files, error), (vec![new], None));
+        let new = json!([{"path": "new.txt", "change": "delete"}]);
+        assert_eq!((files, error), (new, json!(null)));
         // Another list than the one agreed to: nothing changes.
         let what = || (from.clone(), None);
         s.state
             .restore(&s.session, s.path.clone(), what(), "other".into());
-        let (files, save, undone, error) = s.restored().await;
-        assert_eq!((files, save, undone), (0, None, false));
-        assert!(error.unwrap().contains("changed since"));
+        let [files, save, undone, error] = s.restored().await;
+        assert_eq!([files, save, undone], [json!(0), json!(null), json!(false)]);
+        assert!(error.as_str().unwrap().contains("changed since"));
         let new = Path::new(&s.path).join("new.txt");
         assert!(new.exists());
         s.state.restore(&s.session, s.path.clone(), what(), token);
-        let (files, save, undone, error) = s.restored().await;
-        assert_eq!((files, undone, error), (1, false, None));
+        let [files, save, undone, error] = s.restored().await;
+        assert_eq!(
+            [files, undone, error],
+            [json!(1), json!(false), json!(null)]
+        );
         assert!(!new.exists());
         s.state
-            .undo_restore(&s.session, s.path.clone(), save.unwrap());
-        let (files, again, undone, error) = s.restored().await;
-        assert_eq!((files, undone, error), (1, true, None));
+            .undo_restore(&s.session, s.path.clone(), save.as_u64().unwrap());
+        let [files, again, undone, error] = s.restored().await;
+        assert_eq!([files, undone, error], [json!(1), json!(true), json!(null)]);
         assert_ne!(again, save);
         assert_eq!(std::fs::read_to_string(new).unwrap(), "n");
     }
@@ -351,7 +343,7 @@ mod tests {
         s.turn("s", None);
         s.write("new.txt", "n");
         let (_, token, _) = s.plan(&from("s")).await;
-        let refused = |why: &str| (0, None, false, Some(why.to_owned()));
+        let refused = |undo: bool, why: &str| [json!(0), json!(null), json!(undo), json!(why)];
         let agents = [
             // At work here; a subagent of one elsewhere at work here.
             (Some(s.path.clone()), None),
@@ -361,8 +353,7 @@ mod tests {
             let mut agent = Agent::working(1, Instant::now());
             agent.worktree = worktree;
             if let Some(worktree) = of_subagent {
-                let start =
-                    serde_json::json!({"session_id": "w", "agent_id": "a", "cwd": worktree});
+                let start = json!({"session_id": "w", "agent_id": "a", "cwd": worktree});
                 let start = ClaudeCode.translate("SubagentStart", Some("1".into()), start);
                 agent.apply("w", &start, 0, Instant::now(), &|cwd| Some(cwd.to_owned()));
             }
@@ -370,27 +361,27 @@ mod tests {
             let what = (from("s"), None);
             s.state
                 .restore(&s.session, s.path.clone(), what, token.clone());
-            assert_eq!(s.restored().await, refused(WORKING));
+            assert_eq!(s.restored().await, refused(false, WORKING));
             let (files, token, error) = s.plan(&from("s")).await;
-            assert_eq!((files, token.as_str()), (vec![], ""));
-            assert_eq!(error.as_deref(), Some(WORKING));
+            assert_eq!(
+                (files, token.as_str(), error),
+                (json!([]), "", json!(WORKING))
+            );
         }
         // At work in another worktree only.
         let mut agent = Agent::working(1, Instant::now());
         agent.worktree = Some("/elsewhere".into());
         s.state.agents.lock().await.insert("w".into(), agent);
-        assert_eq!(s.plan(&from("s")).await.2, None);
+        assert_eq!(s.plan(&from("s")).await.2, json!(null));
 
         // A Claude in a terminal of the Mac's, or one of Hive's with no agent followed.
         let procs = s.state.procs_dir.clone().unwrap().join("77");
         std::fs::create_dir(&procs).unwrap();
         std::fs::write(procs.join("stat"), "77 (claude) S 1 77 77 0 0").unwrap();
         std::os::unix::fs::symlink(&s.path, procs.join("cwd")).unwrap();
-        assert_eq!(s.plan(&from("s")).await.2.as_deref(), Some(OUTSIDE));
+        assert_eq!(s.plan(&from("s")).await.2, json!(OUTSIDE));
         s.state.undo_restore(&s.session, s.path.clone(), 1);
-        let (files, save, undone, error) = s.restored().await;
-        assert_eq!((files, save, undone), (0, None, true));
-        assert_eq!(error.as_deref(), Some(OUTSIDE));
+        assert_eq!(s.restored().await, refused(true, OUTSIDE));
         // The one of the agent followed, which its state speaks for.
         let terminal = crate::terminal::Terminal {
             session: 77,
@@ -399,7 +390,7 @@ mod tests {
             claude_dir: None,
         };
         s.state.terminals.lock().await.insert(1, terminal);
-        assert_eq!(s.plan(&from("s")).await.2, None);
+        assert_eq!(s.plan(&from("s")).await.2, json!(null));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -407,13 +398,12 @@ mod tests {
         let mut s = Setup::new();
         s.path = "/nope".into();
         s.state.list_turns(&s.session, s.path.clone());
-        let Control::Turns { turns, error, .. } = next(&mut s.rx).await else {
-            unreachable!()
-        };
-        assert!(turns.is_empty());
-        assert!(error.unwrap().contains("/nope"));
-        assert!(s.plan(&from("s")).await.2.unwrap().contains("/nope"));
+        let listed = s.answer("turns").await;
+        assert_eq!(listed["turns"], json!([]));
+        let named = |error: &Value| error.as_str().unwrap().contains("/nope");
+        assert!(named(&listed["error"]));
+        assert!(named(&s.plan(&from("s")).await.2));
         s.state.undo_restore(&s.session, s.path.clone(), 1);
-        assert!(s.restored().await.3.unwrap().contains("/nope"));
+        assert!(named(&s.restored().await[3]));
     }
 }

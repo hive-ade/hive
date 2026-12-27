@@ -1063,6 +1063,43 @@ fn a_file_swapped_after_it_was_looked_at_is_not_touched() {
 }
 
 #[test]
+fn what_the_disk_refuses_is_an_error_and_a_copy_that_cannot_go_stays() {
+    let s = setup();
+    s.write("shut/a", "1");
+    s.write("read/a", "1");
+    let disk = Disk::open(&s.root).unwrap();
+    let saved = s.tmp.path().join("saved");
+    std::fs::write(&saved, "new").unwrap();
+    let file = Kept {
+        perm: 0o644,
+        link: false,
+    };
+    let error = |err: io::Error| err.raw_os_error();
+    let denied = Some(nix::errno::Errno::EACCES as i32);
+    // Neither "nothing there" nor "in the way": it cannot tell.
+    chmod(&s.root.join("shut"), 0o000);
+    assert_eq!(disk.look("shut/a").map_err(error), Err(denied));
+    chmod(&s.root.join("shut"), 0o700);
+    let long = "n".repeat(300);
+    let too_long = Some(nix::errno::Errno::ENAMETOOLONG as i32);
+    assert_eq!(disk.look(&long).map_err(error), Err(too_long));
+    // A folder it may not make.
+    let read = s.root.join("read");
+    chmod(&read, 0o500);
+    let put = disk.put("read/new/a", None, &file, &saved);
+    assert_eq!(put.map_err(error), Err(denied));
+    let kept = read.join("save");
+    chmod(&read, 0o700);
+    std::fs::create_dir(&kept).unwrap();
+    chmod(&read, 0o500);
+    saves::drop_dir(&kept);
+    assert!(kept.exists());
+    chmod(&read, 0o700);
+    saves::drop_dir(&kept);
+    assert!(!kept.exists());
+}
+
+#[test]
 fn a_new_file_gets_the_umasks_permissions_and_a_program_who_reads_it_may_run_it() {
     assert_eq!(with_exec(0o777, false), 0o666);
     assert_eq!(with_exec(0o640, true), 0o750);

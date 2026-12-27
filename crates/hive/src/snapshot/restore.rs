@@ -369,10 +369,8 @@ impl Held<'_> {
         }
         let hidden = self.hidden()?;
         let encoded = self.encoded(wants.iter().map(|(name, _)| name))?;
-        let ignored = self.ignored(
-            wants.iter().map(|(name, e)| (name, e.then.is_none())),
-            rules,
-        )?;
+        let names = wants.iter().map(|(name, e)| (name, e.then.is_none()));
+        let ignored = self.ignored(names, rules)?;
         let blobs = wants.iter().filter_map(|(_, e)| Some(&e.then.as_ref()?.1));
         let sizes = self.sizes(blobs)?;
         let mut restorable = Vec::new();
@@ -752,14 +750,12 @@ impl Held<'_> {
         let files = saved.inspect_err(|_| saves::drop_dir(&dir))?;
         let total = steps.len();
         for (done, (step, saved)) in steps.iter().zip(&files).enumerate() {
-            let changed = match (&step.seen, &saved.after) {
-                (Some(seen), None) => self.disk.remove(&step.path, seen),
-                (seen, Some(after)) => {
-                    let bytes = saves::after(&dir, done);
-                    self.disk.put(&step.path, seen.as_ref(), after, &bytes)
-                }
-                // Nothing there, nothing wanted: never a step.
-                (None, None) => Ok(()),
+            let (path, seen) = (&step.path, step.seen.as_ref());
+            let bytes = saves::after(&dir, done);
+            let changed = match &saved.after {
+                Some(after) => self.disk.put(path, seen, after, &bytes),
+                // Nothing there and nothing wanted is never a step.
+                None => seen.map_or(Ok(()), |seen| self.disk.remove(path, seen)),
             };
             if let Err(err) = changed {
                 if done == 0 {
@@ -892,10 +888,9 @@ fn wants(raw: &[u8]) -> Vec<Entry> {
     let fields: Vec<&[u8]> = raw.split(|&b| b == 0).collect();
     let entry = |[meta, name]: &[&[u8]; 2]| {
         let meta = String::from_utf8_lossy(meta.strip_prefix(b":")?).into_owned();
-        let parts: Vec<&str> = meta.split(' ').collect();
-        let [then, now, was, is, _] = parts[..] else {
-            return None;
-        };
+        let mut parts = meta.split(' ');
+        let mut next = || parts.next();
+        let (then, now, was, is) = (next()?, next()?, next()?, next()?);
         let side =
             |mode: &str, oid: &str| (mode != "000000").then(|| (mode.to_owned(), oid.to_owned()));
         Some(Entry {
