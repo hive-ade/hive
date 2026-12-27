@@ -169,7 +169,8 @@ function readMentions(): void {
 
 /**
  * The bell's dropdown, a menu (arrows move, Enter goes to the agent, Esc closes it): the pending
- * agents first (→ or a right click: that agent's menu, 36.9), then the mentions of the user
+ * agents first, each with what it asks (36.10; read here, answered in its terminal; → or a right
+ * click: that agent's menu, 36.9), then the mentions of the user
  * (29.17), then the alerts raised, the newest first.
  */
 function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void }) {
@@ -241,6 +242,7 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
             className="inbox-pending"
             aria-haspopup="menu"
             aria-keyshortcuts="ArrowRight"
+            title={status?.asks}
             onClick={go(a)}
             onContextMenu={(e) => actions(a, menuAt(e))}
             onKeyDown={(e) => {
@@ -251,11 +253,16 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
             }}
           >
             <StateCell key={call} state={state} arrive={call > opened} />
-            <span className="label">{titles[a.id] ?? "Claude"}</span>
-            <span className="inbox-meta">
-              {[spaces[i], STATE_LABEL[state]].filter(Boolean).join(" · ")}
+            <span className="inbox-lines">
+              <span className="inbox-line">
+                <span className="label">{titles[a.id] ?? "Claude"}</span>
+                <span className="inbox-meta">
+                  {[spaces[i], STATE_LABEL[state]].filter(Boolean).join(" · ")}
+                </span>
+                {status && <Since at={status.since_ms} />}
+              </span>
+              {status?.asks && <span className="inbox-asks">{status.asks}</span>}
             </span>
-            {status && <Since at={status.since_ms} />}
           </button>
         );
       })}

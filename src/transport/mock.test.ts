@@ -962,6 +962,16 @@ test("claude detects an idle agent where the terminal is; lines set it working; 
     ["working", null],
     ["waiting_you", "finished"],
   ]);
+  // The rest of the line is what it asks (36.10).
+  await transport.writeTerminal(id, "state waiting_permission make all\rstate waiting_you\r");
+  await tick();
+  const asked = messages.slice(-4).map((m) => m.type === "agent_state" && [m.state, m.asks]);
+  expect(asked).toEqual([
+    ["working", undefined],
+    ["waiting_permission", "make all"],
+    ["working", undefined],
+    ["waiting_you", undefined],
+  ]);
   await transport.writeTerminal(id, "exit\r");
   await tick();
   expect(messages.slice(-2)).toEqual([
