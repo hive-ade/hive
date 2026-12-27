@@ -83,6 +83,7 @@ import type {
   SharingState,
   Silence,
   Space,
+  Stop,
   Symbols,
   TableEdit,
   TableText,
@@ -278,8 +279,11 @@ export type InboxItem = {
 } & InboxSubject;
 /** What an inbox item is about. */
 export type InboxSubject =
-  /** The agent's session id: clicking the item goes to it while it runs. */
-  | { agent: string; state: AgentState }
+  /**
+   * The agent's session id: clicking the item goes to it while it runs. `stop`: it stopped with
+   * others (36.11), whose items are under one row.
+   */
+  | { agent: string; state: AgentState; stop?: Stop }
   /** A usage alert (17.23), about no agent: clicking the item only closes the inbox. */
   | { agent: null; state: null }
   /** Clicking the item opens the dialog removing the worktree while it is there. */

@@ -2475,6 +2475,7 @@ mod tests {
             kept: false,
             remind_at: None,
             quiet: false,
+            stop: None,
         };
         // Each agent's state; the named one's name too, and only after its state.
         let named = Control::AgentTitle {

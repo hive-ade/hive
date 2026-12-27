@@ -157,7 +157,12 @@
     ],
     "kept": true,
     "remind_at": 3,
-    "quiet": true
+    "quiet": true,
+    "stop": {
+      "reason": "rate_limit",
+      "group": 4,
+      "account": "Work"
+    }
   },
   {
     "type": "background_finished",

@@ -1144,11 +1144,34 @@ export type AgentStatus = {
    */
   remind_at?: number;
   /**
-   * Its space is silenced and this state's alert is held back (36.15): an inbox item, no tone,
-   * Dock bounce or OS notification. Absent when it is not.
+   * Its space is silenced and this state's alert is held back (36.15), or an earlier one of its
+   * `stop`'s group alerted this app already (36.11): an inbox item, no tone, Dock bounce or OS
+   * notification. Absent when it is not.
    */
   quiet?: boolean;
+  /**
+   * Why its turn failed, when that stops many agents at once (36.11): those of one `group` are one
+   * row of the bell. Absent with any other state or failure.
+   */
+  stop?: Stop;
 } & Doing;
+
+/** Mirrors `hive_protocol::StopReason` (36.11). */
+export type StopReason =
+  | "rate_limit"
+  | "authentication_failed"
+  | "oauth_org_not_allowed"
+  | "account_on_hold"
+  | "billing_error"
+  | "server_error"
+  | "cloud_credential_error";
+
+/**
+ * Mirrors `hive_protocol::Stop` (36.11): an agent stopped, with the others of its `group` on its
+ * service, by one cause. `account`: the Claude account's name, only for the owner, when there are
+ * several.
+ */
+export type Stop = { reason: StopReason; group: number; account?: string };
 
 /**
  * Mirrors `hive_protocol::AgentMark` (36.9): what the user asks of an agent that waits. Kept

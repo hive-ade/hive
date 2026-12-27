@@ -7,6 +7,7 @@ pub mod anchor;
 pub mod background;
 pub mod bridge;
 pub mod browser_cleanup;
+pub mod bursts;
 pub mod changes;
 pub mod checkout;
 pub mod cli;

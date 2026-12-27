@@ -112,6 +112,10 @@ export function ContextMenu(props: {
     // A disabled item cannot take the focus (the terminal menu's Copy with no selection).
     (el.querySelector<HTMLElement>(ITEMS) ?? el).focus();
   }, [at]);
+  // The item the focus was on is gone (a row of the bell's, 36.11): the arrows and Esc still work.
+  useLayoutEffect(() => {
+    if (document.activeElement === document.body) ref.current?.focus();
+  });
   return (
     <div
       ref={ref}

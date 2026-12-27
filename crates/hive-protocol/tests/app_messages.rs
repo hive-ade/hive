@@ -483,6 +483,11 @@ fn samples() -> Vec<Control> {
             kept: true,
             remind_at: Some(3),
             quiet: true,
+            stop: Some(Stop {
+                reason: StopReason::RateLimit,
+                group: 4,
+                account: Some(s("Work")),
+            }),
         },
         BackgroundFinished {
             agent: s("s"),

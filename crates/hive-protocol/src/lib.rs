@@ -451,10 +451,16 @@ pub enum Control {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remind_at: Option<u64>,
         /// Its space is silenced for this app (36.15, `SilenceSpace`) and this state's alert is
-        /// held back: an `alert` is the inbox item alone, with no tone, Dock bounce or OS
-        /// notification (`notify` is false). Omitted when it is not.
+        /// held back, or an earlier one of its burst alerted this app already (36.11, `stop`): an
+        /// `alert` is the inbox item alone, with no tone, Dock bounce or OS notification
+        /// (`notify` is false). Omitted when it is not.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         quiet: bool,
+        /// Why its turn failed, when the cause is one that stops many agents at once (36.11), for
+        /// its recipients only: the agents of one `group` are one row of the bell. Omitted with
+        /// any other state or failure, and when its alert was held back in a silenced space.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop: Option<Stop>,
     },
     /// Service → app (28.8): one of the agent's background commands (`agent`, its session
     /// id; `id`, the task id) ended, once per command: an inbox item. `alert` is the service's
@@ -4040,6 +4046,34 @@ pub enum Notification {
     Other(String),
 }
 
+/// Why a turn failed (`StopFailure`'s `error`), of the account or of the service (36.11): it
+/// stops every agent that depends on it. A failure of the agent's own request is none of these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    RateLimit,
+    AuthenticationFailed,
+    OauthOrgNotAllowed,
+    AccountOnHold,
+    BillingError,
+    ServerError,
+    CloudCredentialError,
+}
+
+/// An agent stopped with others for one cause (36.11): the same reason, on the same account,
+/// each within a minute of the one before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stop {
+    pub reason: StopReason,
+    /// The same for the agents that stopped together; one agent may be alone in it. Never used
+    /// again by a later group of the same service.
+    pub group: u64,
+    /// The name of the Claude account, for the owner's apps only, when there are several.
+    /// Omitted without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
 /// Visual state of an agent ("Mapeamento de estados" in `docs/hive.md`). Declared from least
 /// to most urgent, so the most urgent of several states is their `max`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -4790,6 +4824,7 @@ mod tests {
             kept: true,
             remind_at: Some(6),
             quiet: false,
+            stop: None,
         };
         assert_eq!(
             std::str::from_utf8(&Frame::control(1, &msg).payload).unwrap(),
@@ -4878,6 +4913,7 @@ mod tests {
             kept: false,
             remind_at: None,
             quiet: false,
+            stop: None,
         };
         assert_eq!(
             &Frame::control(1, &msg).payload[..],

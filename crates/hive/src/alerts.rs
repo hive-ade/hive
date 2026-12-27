@@ -16,6 +16,8 @@
 //! - A space the owner silenced (36.15) changes none of that: an alert of its agents is held back
 //!   from the owner's sessions alone, `quiet` ([`held_back`]): its inbox item, with no tone and
 //!   no notification.
+//! - Of the agents that stop together for one cause ([`crate::bursts`], 36.11), the first alerts
+//!   each app and the others are `quiet` there.
 //! - Everyone else gets `pending: false`, `notify: false`: the state dot and the sidebar's
 //!   propagated state, no sound, no notification, no bell count (#5).
 //!
@@ -72,15 +74,17 @@ pub struct Session<'a, S> {
     pub mark: Option<Mark>,
     /// The agent's space is silenced for its person (36.15).
     pub silence: Option<Silence>,
+    /// Another agent stopped by the same cause just alerted this app (36.11).
+    pub told: bool,
 }
 
 /// Whether an alert `alarm` says is held back from a recipient whose space is silenced as
-/// `silence` says: it stays an inbox item, with no tone, Dock bounce or OS notification. The one
-/// place that decides it. A reminder is its person's own request for that time, so none is held
-/// back.
-pub fn held_back(alarm: Alarm, silence: Option<Silence>) -> bool {
+/// `silence` says, or whom another agent of its burst alerted already (`told`): it stays an inbox
+/// item, with no tone, Dock bounce or OS notification. The one place that decides it. A reminder
+/// is its person's own request for that time, so none is held back.
+pub fn held_back(alarm: Alarm, silence: Option<Silence>, told: bool) -> bool {
     let silenced = silence.is_some_and(|s| !(s.except_actions && alarm.action));
-    silenced && !alarm.reminds
+    (silenced || told) && !alarm.reminds
 }
 
 /// What one session is sent for the agent.
@@ -98,6 +102,9 @@ pub struct Alerted {
     pub remind_at: Option<u64>,
     /// Its alerts are held back ([`held_back`]): `notify` is false.
     pub quiet: bool,
+    /// It alerts, and no silence holds it back: it begins or joins a burst (36.11). A reminder is
+    /// no stop.
+    pub joins: bool,
 }
 
 /// The agent's `pending` and `notify` for each of `sessions`, in their order. `driver` is its
@@ -120,7 +127,7 @@ pub fn targets<S: Copy>(
         .iter()
         .map(|s| {
             let to = recipient(s);
-            let quiet = to && held_back(alarm, s.silence);
+            let quiet = to && held_back(alarm, s.silence, s.told);
             let alerted = Alerted {
                 recipient: to,
                 // What they asked for themself holds whoever drives it.
@@ -136,6 +143,7 @@ pub fn targets<S: Copy>(
                     _ => None,
                 },
                 quiet,
+                joins: to && alarm.alert && !alarm.reminds && !held_back(alarm, s.silence, false),
             };
             (s.id, alerted)
         })
@@ -160,6 +168,7 @@ mod tests {
             watched: false,
             mark: None,
             silence: None,
+            told: false,
         }
     }
 
@@ -177,6 +186,7 @@ mod tests {
             kept: false,
             remind_at: None,
             quiet: false,
+            joins: true,
         };
         let none = Alerted {
             recipient: false,
@@ -185,6 +195,7 @@ mod tests {
             kept: false,
             remind_at: None,
             quiet: false,
+            joins: false,
         };
         let sent = targets(alarm, driver, sessions);
         assert_eq!(sent.len(), sessions.len());
@@ -382,7 +393,10 @@ mod tests {
         ];
         for (silence, action, reminds, held) in table {
             let alarm = alarm(action, reminds);
-            assert_eq!(held_back(alarm, silence), held, "{silence:?} {alarm:?}");
+            let back = |told| held_back(alarm, silence, told);
+            assert_eq!(back(false), held, "{silence:?} {alarm:?}");
+            // Another agent of its burst alerted already: held back, a reminder never.
+            assert_eq!(back(true), !reminds, "{silence:?} {alarm:?}");
         }
     }
 
@@ -419,5 +433,53 @@ mod tests {
         assert_eq!(sent(asks, Person::Owner), [loud, loud]);
         // Not a recipient: nothing alerts them, so nothing is held back.
         assert_eq!(sent(alarm, BOB), [(false, false, false), loud]);
+    }
+
+    #[test]
+    fn a_stop_joins_a_burst_unless_a_silence_holds_it_back() {
+        let silence = |except_actions| {
+            Some(Silence {
+                until_ms: None,
+                except_actions,
+            })
+        };
+        let stops = Alarm {
+            pending: true,
+            alert: true,
+            action: true,
+            reminds: false,
+        };
+        let reminds = Alarm {
+            reminds: true,
+            ..stops
+        };
+        let resent = Alarm {
+            alert: false,
+            ..stops
+        };
+        // Each row: the alarm, the silence, whether another agent told this app; then whether it
+        // notifies, is quiet, and joins.
+        let table = [
+            (stops, None, false, (true, false, true)),
+            (stops, None, true, (false, true, true)),
+            (stops, silence(true), true, (false, true, true)),
+            (stops, silence(false), false, (false, true, false)),
+            (stops, silence(false), true, (false, true, false)),
+            (reminds, None, true, (true, false, false)),
+            (resent, None, false, (false, false, false)),
+        ];
+        for (alarm, silence, told, want) in table {
+            let owner = Session {
+                silence,
+                told,
+                ..session(1, Person::Owner)
+            };
+            let sent = targets(alarm, None, &[owner, session(2, BOB)]);
+            let got = (sent[0].1.notify, sent[0].1.quiet, sent[0].1.joins);
+            assert_eq!(got, want, "{alarm:?} {silence:?} {told}");
+            // Pending as ever, and nothing of it is bob's.
+            assert!(sent[0].1.pending);
+            assert!(!sent[1].1.quiet && !sent[1].1.joins);
+        }
     }
 }

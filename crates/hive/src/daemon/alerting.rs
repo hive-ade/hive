@@ -10,17 +10,26 @@
 //! `background_finished` at all (it is only an alert; the state lists the command).
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard, PoisonError};
 
-use hive_protocol::{BackgroundAlert, Control, ListedAgent};
+use hive_protocol::{AgentState, BackgroundAlert, Control, ListedAgent, Stop};
 
 use super::{Session, State};
 use crate::alerts::{self, Alarm, Alerted, Person};
-use crate::reminders::Mark;
+use crate::bursts::{Bursts, Cause};
+use crate::reminders::{Mark, Who};
 use crate::states::Agent;
 
 /// The id `hive agents` is counted by among the sessions: no session has it.
 const CLI: u64 = u64::MAX;
+
+/// An alert of an agent stopped by a cause that stops others too (36.11).
+enum Stopping {
+    /// Its turn just failed, at this wall clock time (ms since the epoch).
+    Now(Cause, u64),
+    /// It is told to wait for you later, still stopped: Claude Code's idle notice.
+    Still,
+}
 
 impl State {
     /// The apps whose focused window has the terminal `channel` (the service's id) in view, by
@@ -71,13 +80,15 @@ impl State {
     }
 
     /// What each of `sessions` (those `agent` is sent to), then `hive agents` when `cli`, is
-    /// alerted of a change `alarm` says ([`alerts::targets`]), in their order.
+    /// alerted of a change `alarm` says ([`alerts::targets`]), in their order; `stopping`, when it
+    /// alerts of a stop (36.11).
     fn alerted(
         &self,
         agent: &Agent,
         alarm: Alarm,
         sessions: &[Arc<Session>],
         cli: bool,
+        stopping: Option<&Stopping>,
     ) -> Vec<Alerted> {
         // One login for the owner, as the terminals list (`login_of`) and presence name them.
         let owner = self.owner_author().login;
@@ -86,6 +97,15 @@ impl State {
         let silence = self.silence_of(agent.project.as_deref());
         let followed: Vec<Option<String>> = sessions.iter().map(|s| self.follows(s.id)).collect();
         let keys: Vec<String> = sessions.iter().map(|s| self.app_key(s)).collect();
+        // An app the first of its burst alerted; the idle notices of a group say nothing new.
+        let told = |s: &Session| match stopping {
+            Some(Stopping::Now(cause, at)) => {
+                let app = (s.person(), self.app_key(s));
+                self.bursts().alerted(&app, cause, agent.channel, *at)
+            }
+            Some(Stopping::Still) => agent.group(&s.person()).is_some_and(|g| g.shared()),
+            None => false,
+        };
         let mut each: Vec<alerts::Session<'_, u64>> = (sessions.iter().zip(&followed).zip(&keys))
             .map(|((s, followed), key)| alerts::Session {
                 id: s.id,
@@ -99,6 +119,7 @@ impl State {
                 watched: agent.watchers.contains(key),
                 mark: agent.marks().get(&s.person()).copied(),
                 silence: silence.filter(|_| s.owner()),
+                told: told(s),
             })
             .collect();
         // `hive agents` runs on the owner's socket: the owner, looking at nothing.
@@ -110,13 +131,54 @@ impl State {
             seen: false,
             watched: false,
             mark: None,
-            silence: None,
+            silence,
+            told: false,
         }));
         let driver = driver
             .as_ref()
             .map(|(login, guest)| driver_person(login, *guest, &owner));
         let alerted = alerts::targets(alarm, driver, &each);
         alerted.into_iter().map(|(_, alerted)| alerted).collect()
+    }
+
+    fn bursts(&self) -> MutexGuard<'_, Bursts> {
+        self.bursts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `agent` changed, as `message` says: sent to every session. When it stopped for a cause that
+    /// stops others too (36.11), it joins first the group of each person it alerts, the owner's
+    /// with no app connected too. Called with the agents lock held, so two never both begin one.
+    pub(super) fn agent_changed(&self, agent: &mut Agent, message: &Control) {
+        if let Some(Stopping::Now(cause, at)) = stopping(agent, message) {
+            let sent = self.sent_to(agent, &self.apps.all());
+            let alerted = self.alerted(agent, alarm(message), &sent, true, None);
+            let people = sent.iter().map(|s| s.person()).chain([None]);
+            let people: HashSet<Who> = (people.zip(alerted))
+                .filter_map(|(who, alerted)| alerted.joins.then_some(who))
+                .collect();
+            let mut bursts = self.bursts();
+            let group = |who: Who| {
+                let group = bursts.join(who.clone(), &cause, agent.channel, at);
+                (who, group)
+            };
+            let groups = people.into_iter().map(group).collect();
+            agent.grouped(groups);
+        }
+        self.agent_out(agent, message, None);
+    }
+
+    /// Why `agent` stopped, for `session`, one of its recipients (36.11): with the account's name
+    /// for the owner alone, when there are several.
+    fn stop_for(&self, agent: &Agent, session: &Session) -> Option<Stop> {
+        let group = agent.group(&session.person())?.id;
+        let Cause { account, reason } = agent.cause()?;
+        let named = session.owner() && !self.settings.account_dirs().is_empty();
+        let account = named.then(|| self.settings.account_name(account.as_deref()));
+        Some(Stop {
+            reason,
+            group,
+            account,
+        })
     }
 
     /// Sends `message`, one of `agent`'s (`agent_state`, `background_finished`), to every
@@ -144,7 +206,9 @@ impl State {
             reminds,
             ..alarm(message)
         };
-        let alerted = self.alerted(agent, alarm, &sent, false);
+        // A reminder that came is no stop.
+        let stopping = stopping(agent, message).filter(|_| !reminds);
+        let alerted = self.alerted(agent, alarm, &sent, false, stopping.as_ref());
         for (session, mut alerted) in sent.iter().zip(alerted).filter(|(s, _)| to(s)) {
             // A reminder alerts someone who may still not read what it asks.
             let told = alerted.recipient;
@@ -152,7 +216,13 @@ impl State {
                 alerted.recipient = true;
                 alerted.notify = !agent.watchers.contains(&self.app_key(session));
             }
-            if let Some(shown) = as_alerted(message, alerted, told) {
+            if let (Some(Stopping::Now(cause, at)), true) = (&stopping, alerted.joins) {
+                let app = (session.person(), self.app_key(session));
+                let loud = alerted.notify;
+                (self.bursts()).sent(app, cause, agent.channel, loud, *at);
+            }
+            let stop = self.stop_for(agent, session).filter(|_| told);
+            if let Some(shown) = as_alerted(message, alerted, told, stop) {
                 session.deliver(agent.channel, &shown, (scope.as_ref(), &taken));
             }
         }
@@ -208,7 +278,7 @@ impl State {
         let mut listed = agent.listed(id);
         let sessions = self.apps.all();
         let sent = self.sent_to(agent, &sessions);
-        let alerted = self.alerted(agent, Alarm::default(), &sent, true);
+        let alerted = self.alerted(agent, Alarm::default(), &sent, true, None);
         let owners = (sent.iter().map(|s| s.owner())).chain([true]);
         let to_owner = owners.zip(&alerted).any(|(owner, a)| owner && a.recipient);
         let mine = format!("{}\n", self.owner_login());
@@ -240,9 +310,33 @@ fn alarm(message: &Control) -> Alarm {
     }
 }
 
+/// Whether `message`, `agent`'s, alerts of a stop, and which.
+fn stopping(agent: &Agent, message: &Control) -> Option<Stopping> {
+    let Control::AgentState {
+        alert: Some(_),
+        state,
+        since_ms,
+        ..
+    } = message
+    else {
+        return None;
+    };
+    let cause = agent.cause()?;
+    Some(match state {
+        AgentState::Error => Stopping::Now(cause, *since_ms),
+        _ => Stopping::Still,
+    })
+}
+
 /// `message` as one session is sent it, `alerted` as it is, with what the agent asks only when
-/// `told` (36.10: a command may hold a secret, so only its recipients are); `None`: not sent to it.
-fn as_alerted(message: &Control, alerted: Alerted, told: bool) -> Option<Control> {
+/// `told` (36.10: a command may hold a secret, so only its recipients are) and why it stopped
+/// (`why`, 36.11); `None`: not sent to it.
+fn as_alerted(
+    message: &Control,
+    alerted: Alerted,
+    told: bool,
+    why: Option<Stop>,
+) -> Option<Control> {
     let mut message = message.clone();
     match &mut message {
         Control::AgentState {
@@ -254,8 +348,10 @@ fn as_alerted(message: &Control, alerted: Alerted, told: bool) -> Option<Control
             asks,
             asks_since_ms,
             quiet,
+            stop,
             ..
         } => {
+            *stop = why;
             *asks = asks.take().filter(|_| told);
             *asks_since_ms = asks_since_ms.filter(|_| told);
             // Reminded of later (36.9), its state alerts nobody meanwhile.
