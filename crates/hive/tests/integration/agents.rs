@@ -688,6 +688,34 @@ async fn clear_in_claude_ends_the_session_and_detects_the_new_one_in_the_same_te
     assert!(daemon.wait_exit().success());
 }
 
+/// How long an agent waits orders F8 (36.14): a reloaded page is told the same moment again.
+#[tokio::test]
+async fn a_reloaded_ui_is_told_the_same_since() {
+    let repo = Repo::new();
+    let _daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    app.open_terminal(1, &repo.root).await;
+    let start = json!({"session_id": "s", "cwd": repo.root.display().to_string()});
+    hook(&repo, &mut app, "1", "SessionStart", start).await;
+    let asks = json!({"session_id": "s", "tool_name": "Bash"});
+    let seen = hook(&repo, &mut app, "1", "PermissionRequest", asks).await;
+    assert_eq!(seen, [(1, state("s", WaitingPermission, vec![]))]);
+
+    let mut told = Vec::new();
+    for _ in 0..2 {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        app.send(0, Control::Resync).await;
+        // The frame itself: `Conn::control` zeroes the times.
+        told.push(loop {
+            let frame = app.next().await.expect("connection closed");
+            if let Ok(Control::AgentState { since_ms, .. }) = frame.to_control() {
+                break since_ms;
+            }
+        });
+    }
+    assert!(told[0] > 0 && told[0] == told[1], "{told:?}");
+}
+
 #[tokio::test]
 async fn agent_states_follow_hook_events_and_terminal_silence() {
     let repo = Repo::new();
