@@ -109,6 +109,9 @@ pub struct Sample {
     pub pid: i32,
     pub ppid: i32,
     pub session: i32,
+    /// Whether it has a controlling terminal: someone may be at work in it. What a terminal left
+    /// behind has none: it left its session, or the session lost its terminal as it ended.
+    pub terminal: bool,
     /// When it started, in the system's own unit: with the pid, it names one process.
     pub started: u64,
     /// The CPU time it has used so far.
@@ -240,6 +243,7 @@ fn sample(dir: &Path) -> Option<Sample> {
         pid,
         ppid: id(1)?,
         session: id(3)?,
+        terminal: id(4)? != 0,
         started: number(STARTED)?,
         cpu: Duration::from_millis(ticks.saturating_mul(TICK_MS)),
         memory: resident(&dir.join("status")).unwrap_or(0),
@@ -564,6 +568,7 @@ mod tests {
             pid: 10,
             ppid: 1,
             session: 7,
+            terminal: false,
             started: 4242,
             cpu: Duration::from_secs(2),
             memory: 0,
@@ -601,6 +606,12 @@ mod tests {
         assert_eq!(read().key, None);
         std::os::unix::fs::symlink("/b/bun (deleted)", root.path().join("10/exe")).unwrap();
         assert_eq!(read().name, "bun server");
+        // A terminal's number may be negative: it is one's all the same.
+        for (number, terminal) in [("34816", true), ("-2147483000", true), ("0", false)] {
+            let after = after.replacen("7 0", &format!("7 {number}"), 1);
+            write("stat", &format!("10 (node) S {after}"));
+            assert_eq!(read().terminal, terminal, "{number}");
+        }
     }
 
     #[cfg(unix)]

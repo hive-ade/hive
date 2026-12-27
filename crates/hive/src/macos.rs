@@ -135,6 +135,8 @@ pub fn sample(pid: i32, buf: &mut Vec<u8>) -> Option<Sample> {
         pid,
         ppid: info.pbi_ppid as i32,
         session,
+        // `NODEV`: none.
+        terminal: info.e_tdev != u32::MAX,
         started: start(&info),
         cpu: ticks(usage.ri_user_time.saturating_add(usage.ri_system_time)),
         memory: usage.ri_phys_footprint,

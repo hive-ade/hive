@@ -67,7 +67,7 @@ impl State {
             let mut wait = SECOND;
             // An error: the session is gone.
             while visible.wait_for(|visible| *visible).await.is_ok() {
-                let Some(session) = to.upgrade() else { return };
+                let Some(session) = to.upgrade() else { break };
                 let message = state.resources(&session, &mut meter, &mut places).await;
                 state.reply(&session, 0, &message);
                 drop(session);

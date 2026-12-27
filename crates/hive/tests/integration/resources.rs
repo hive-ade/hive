@@ -101,12 +101,16 @@ async fn what_the_service_runs_has_no_key_of_the_terminal_it_was_started_in() {
 async fn what_a_closed_terminal_leaves_is_listed_and_ended_and_an_open_ones_is_not() {
     let env = Env::new();
     let (server, stubborn) = (detached(&env, "server"), detached(&env, "stubborn"));
+    let mux = detached(&env, "any-mux");
     let daemon = env.daemon();
     let mut app = env.connect(Role::App).await;
     let home = env.path("home");
     let open = run(&mut app, 1, &home, &server.display().to_string()).await;
     let asked = run(&mut app, 2, &home, &server.display().to_string()).await;
     let killed = run(&mut app, 3, &home, &format!("{} x", stubborn.display())).await;
+    // One that runs terminals of its own, from the terminal the other server is in.
+    app.input(2, &format!("{} t\r", mux.display())).await;
+    let working = printed_pid(&mut app, 2).await;
     app.send(0, Control::WatchResources).await;
 
     // All of them are their terminals', detached as they are; CPU is known from the second on.
@@ -121,6 +125,9 @@ async fn what_a_closed_terminal_leaves_is_listed_and_ended_and_an_open_ones_is_n
         assert!(of.memory > 0);
     }
     assert!(left.is_empty(), "{left:?}");
+    let two = terminals.iter().find(|t| t.id == 2).unwrap();
+    let mux = two.processes.iter().find(|p| p.pid as i32 == working);
+    let mux = mux.map(|p| (p.pid, p.started)).unwrap();
     let mine = &terminals.iter().find(|t| t.id == 1).unwrap().processes;
     let mine = mine.iter().find(|p| p.pid as i32 == open).unwrap();
     let not = "It is not a process that a closed terminal left behind";
@@ -131,6 +138,9 @@ async fn what_a_closed_terminal_leaves_is_listed_and_ended_and_an_open_ones_is_n
     app.send(3, Control::CloseTerminal).await;
     let (terminals, left) = resources(&mut app, |_, left| left.len() == 2).await;
     assert!(terminals.len() == 1 && has(&terminals[0], open));
+    // Not the one with a process at work in a terminal it holds.
+    assert_eq!(end(&mut app, mux).await.as_deref(), Some(not));
+    assert!(!gone(working));
     let canonical = home.canonicalize().unwrap().display().to_string();
     for (pid, name) in [(asked, "server"), (killed, "stubborn")] {
         let found = left.iter().find(|p| p.process.pid as i32 == pid).unwrap();

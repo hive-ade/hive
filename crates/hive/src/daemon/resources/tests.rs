@@ -93,6 +93,7 @@ fn process(pid: i32, session: i32, key: Option<String>) -> Sample {
         pid,
         ppid: 1,
         session,
+        terminal: false,
         started: 7,
         cpu: Duration::ZERO,
         memory: 10,
@@ -240,6 +241,26 @@ async fn a_hidden_window_pauses_the_reading_which_starts_again_at_once() {
     assert_eq!(fake.reads(), 4);
 }
 
+/// Nothing holds the task's session once it is gone, and the task ends by itself, whether the
+/// window was shown or hidden.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_reading_ends_with_its_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, fake) = service(dir.path());
+    for (visible, reads) in [(true, 1), (false, 2)] {
+        let (one, mut to_one, _out) = test_app(&state, None);
+        state.watch_resources(&one);
+        next(&mut to_one).await;
+        show(&state, &one, visible).await;
+        let task = one.take_resources().unwrap();
+        state.apps.lock().clear();
+        drop(one);
+        let ended = tokio::time::timeout(Duration::from_secs(10), task).await;
+        ended.unwrap().unwrap();
+        assert_eq!(fake.reads(), reads, "{visible}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_service_that_ends_stops_reading_first() {
     let dir = tempfile::tempdir().unwrap();
@@ -325,10 +346,10 @@ async fn each_terminal_and_each_left_process_is_named_and_placed() {
         process(42, 42, closed),
         process(50, 50, None),
     ];
-    // More under the first than are named, each a child of the one before.
+    // More under the first than are named, each a child of the one before, the agent the last.
     let under = (60..67).map(|pid| Sample {
         ppid: if pid == 60 { 40 } else { pid - 1 },
-        name: "tmux".into(),
+        name: if pid == 66 { "claude" } else { "tmux" }.into(),
         ..process(pid, pid, None)
     });
     fake.table.lock().unwrap().extend(under);
@@ -358,7 +379,9 @@ async fn each_terminal_and_each_left_process_is_named_and_placed() {
         below_more: 0,
     };
     let first = LeftProcess {
-        below: vec!["tmux".into(); BELOW],
+        below: ["claude", "tmux", "tmux", "tmux", "tmux"]
+            .map(str::to_owned)
+            .into(),
         below_more: 2,
         ..left(40, Some(&root), Some(&root))
     };

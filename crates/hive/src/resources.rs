@@ -13,8 +13,11 @@
 //!   whose service no longer runs), or no key to read and a parent left behind;
 //! - neither it nor any process above it, up to the system's first, is one that explains why it
 //!   runs or one Hive knows nothing of: this service, another Hive, an app the system opened, a
-//!   terminal multiplexer ([`MULTIPLEXERS`]), another user's process, or one that is not in the
-//!   table.
+//!   terminal multiplexer ([`MULTIPLEXERS`]), an `ssh`, another user's process, or one that is not
+//!   in the table;
+//! - nor is any of them at work in a terminal: one with a controlling terminal
+//!   ([`Sample::terminal`]) explains itself, what is above it (the server of any multiplexer, an
+//!   editor with a terminal open) and all that is under those.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -39,8 +42,12 @@ const CLEAR: u32 = 50;
 /// Hive's own programs, never listed as left behind: its service runs terminals of its own (a
 /// Hive developed in a Hive terminal).
 const HIVE: [&str; 4] = ["hive", "hive-app", "hive-plugins", "Hive"];
-/// The programs made to outlive a terminal: what they run may be at work in another one, so
-/// neither they nor anything under them is ever left behind.
+/// A connection's master (`ControlPersist`) may carry other terminals' sessions, and Hive's own
+/// link: never listed as left behind.
+const SSH: &str = "ssh";
+/// The programs made to outlive a terminal, never left behind, nor anything under them. Any other
+/// is known by the terminals it holds; these also when Hive sees none: a pane whose program is
+/// over, or is another user's, which macOS hides.
 const MULTIPLEXERS: [&str; 3] = ["tmux", "screen", "zellij"];
 
 /// Whether `name` is a multiplexer's: "tmux", "tmux:" (its title), "SCREEN", "screen-4.9.1".
@@ -172,11 +179,14 @@ impl<'a> Found<'a> {
             Some(Origin::Earlier(service)) => !running.contains(&service),
             None => false,
         };
+        // Those at work in a terminal, and all above them.
+        let in_terminal = table().filter(|p| p.terminal).flat_map(line);
+        let at_work: HashSet<i32> = in_terminal.map(|p| p.pid).collect();
         // One that explains why it and what is under it run. The session 1 is launchd's: an app
         // opened from a terminal gets the terminal's environment.
         let explained = |p: &Sample| {
-            let hive = HIVE.contains(&p.name.as_str());
-            !p.mine || p.session == 1 || hive || multiplexes(&p.name)
+            let kept = HIVE.contains(&p.name.as_str()) || p.name == SSH || multiplexes(&p.name);
+            !p.mine || p.session == 1 || kept || at_work.contains(&p.pid)
         };
         // Every process above it is known, up to the system's first, and none explains it.
         let orphan = |p: &'a Sample| {
@@ -204,7 +214,7 @@ impl<'a> Found<'a> {
     }
 
     /// What the process `pid` started, and what those did, whatever they are: they may stop once
-    /// it ends.
+    /// it ends. Agents first: they are what the user must not miss.
     pub fn below(&self, pid: i32) -> Vec<&'a Sample> {
         let (mut below, mut seen, mut next) = (Vec::new(), HashSet::from([pid]), vec![pid]);
         while let Some(pid) = next.pop() {
@@ -215,6 +225,7 @@ impl<'a> Found<'a> {
                 }
             }
         }
+        below.sort_by_key(|p| p.name != "claude");
         below
     }
 }
@@ -346,6 +357,7 @@ mod tests {
             pid,
             ppid,
             session: pid,
+            terminal: false,
             started: pid.unsigned_abs().into(),
             cpu: Duration::ZERO,
             memory: 1,
@@ -511,6 +523,10 @@ mod tests {
             named("hive", process(59, 40)),
             named("tmux", process(60, 40)),
             process(61, 60),
+            // A connection others may share, and what it runs; an agent of keys is no connection.
+            named("ssh", keyed(62, 1, closed)),
+            keyed(63, 62, closed),
+            named("ssh-agent", keyed(64, 1, closed)),
             // Of a live terminal, though a left one started it.
             Sample {
                 session: 10,
@@ -527,7 +543,7 @@ mod tests {
         ];
         let (one, two, left) = found(&table);
         assert_eq!((one, two), (vec![57], vec![58]));
-        assert_eq!(left, [40, 41, 42, 43, 45]);
+        assert_eq!(left, [40, 41, 42, 43, 45, 64]);
     }
 
     /// What runs under a live process that explains it is at work, whatever closed terminal its
@@ -562,6 +578,36 @@ mod tests {
         assert_eq!(above(|p| p.ppid = 0), [70, 71, 72]);
     }
 
+    /// Whatever holds terminals (a multiplexer of any name, an editor with one open) is at work
+    /// as long as one of them is, and so is all it runs.
+    #[test]
+    fn nothing_with_a_terminal_above_or_under_it_is_left_behind() {
+        let closed = "500.9:3:/h/bin";
+        let left = |in_terminal: &[i32]| {
+            // A server, its pane's shell, an agent there and the agent's detached server; another
+            // child of the server; and one that has nothing to do with it.
+            let table = [
+                keyed(70, 1, closed),
+                keyed(71, 70, closed),
+                keyed(72, 71, closed),
+                keyed(73, 72, closed),
+                process(74, 70),
+                keyed(80, 1, closed),
+            ]
+            .map(|p| Sample {
+                terminal: in_terminal.contains(&p.pid),
+                ..p
+            });
+            found(&table).2
+        };
+        assert_eq!(left(&[]), [70, 71, 72, 73, 74, 80]);
+        assert_eq!(left(&[70]), [80]);
+        assert_eq!(left(&[71, 72]), [80]);
+        assert_eq!(left(&[73]), [80]);
+        assert_eq!(left(&[74]), [80]);
+        assert_eq!(left(&[80]), [70, 71, 72, 73, 74]);
+    }
+
     #[test]
     fn what_a_process_started_is_all_that_is_under_it() {
         let table = [
@@ -575,6 +621,16 @@ mod tests {
         // Once each, though the parents go round; itself never.
         assert_eq!(pids(&found.below(40)), [41, 42, 43]);
         assert_eq!(found.below(44), Vec::<&Sample>::new());
+
+        // An agent first, wherever it is; the others stay as they were.
+        let mut table = [40, 41, 42, 43].map(|pid| process(pid, 40));
+        let order = |table: &[Sample]| {
+            let found = Found::among(table, &HashMap::new(), &keys());
+            found.below(40).iter().map(|p| p.pid).collect::<Vec<_>>()
+        };
+        assert_eq!(order(&table), [41, 42, 43]);
+        table[3].name = "claude".into();
+        assert_eq!(order(&table), [43, 41, 42]);
     }
 
     #[test]
