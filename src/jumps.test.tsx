@@ -114,6 +114,28 @@ test("the waits are the service's, so a reloaded page has the same order", () =>
   expect(pendingAgents(s()).map((a) => a.id)).toEqual(["a", "b"]);
 });
 
+test("another question in the same state restarts its wait, as the bell's row says it", () => {
+  const asks = (id: string, asks: string, asks_since_ms: number, alert: object = {}) =>
+    state(id, "waiting_permission", 100, { asks, asks_since_ms, ...alert });
+  agent("a", 1, main.id, "waiting_permission", 100);
+  agent("b", 2, fixLogin.id, "waiting_permission", 100);
+  agent("c", 3, checkout.id, "waiting_permission", 250);
+  asks("a", "make", 200);
+  asks("b", "ls", 300);
+  // c's question has no text: it waits since its state began.
+  const order = () => pendingAgents(s()).map((a) => a.id);
+  expect(order()).toEqual(["a", "c", "b"]);
+  select(null);
+  activateTab({ id: 9, cwd: main.path });
+  expect(jump()).toBe("a");
+  // a's next dialog opens in the same state, with no alert, once the user is at c.
+  expect(jump()).toBe("c");
+  asks("a", "rm x", 400, { alert: null });
+  expect(order()).toEqual(["c", "b", "a"]);
+  // The round goes on, then the next one follows the new waits.
+  expect([jump(), jump(), jump(), jump()]).toEqual(["b", "c", "b", "a"]);
+});
+
 test("F8 visits every pending agent once before any again, though looking at one ends its wait", () => {
   agent("ask", 1, main.id, "waiting_permission");
   agent("one", 2, main.id, "waiting_you", 1);
