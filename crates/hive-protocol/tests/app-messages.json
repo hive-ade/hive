@@ -150,7 +150,8 @@
           "alert": "quiet"
         }
       }
-    ]
+    ],
+    "remind_at": 3
   },
   {
     "type": "background_finished",

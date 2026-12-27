@@ -94,6 +94,7 @@ sort! {
         | EditComment
         | ReadMention
         | AlertFor
+        | MarkAgent
         | ListScripts
         | ListSessions
         | LocateSession
@@ -473,6 +474,7 @@ fn samples() -> Vec<Control> {
                     }),
                 },
             ],
+            remind_at: Some(3),
         },
         BackgroundFinished {
             agent: s("s"),
