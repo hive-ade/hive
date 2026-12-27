@@ -8,6 +8,7 @@ import { openLocated, restore } from "./sessions";
 import { requestQuit } from "./shell/CloseAppDialog";
 import { onUninstalled } from "./shell/UninstallDialog";
 import { hostView, reattachDone, reattachStarted, useHive } from "./store";
+import { pathsAnswered } from "./terminalPaths";
 import {
   applyDriving,
   dropFiles,
@@ -55,6 +56,7 @@ export function onMessage(received: HostMessage): void {
     completionAnswered(message);
   if (message.type === "references") referencesAnswered(message);
   if (message.type === "definition") definitionAnswered(message);
+  if (message.type === "terminal_paths") pathsAnswered(message);
   // An OS notification's click (13.5) or a pending agent chosen in the menu bar icon (17.22).
   if (message.type === "notification_clicked" || message.type === "tray_clicked") {
     goToClicked(message.agent);
