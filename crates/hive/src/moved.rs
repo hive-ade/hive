@@ -330,7 +330,8 @@ struct Pair {
 }
 
 impl Pair {
-    fn new(&self) -> usize {
+    /// The added line, in its list.
+    fn added(&self) -> usize {
         self.old.wrapping_add_signed(self.apart)
     }
 }
@@ -390,7 +391,7 @@ fn runs(old: &[Line<'_>], new: &[Line<'_>], seeds: &[Pair]) -> Vec<Run> {
         if last.is_some_and(|(apart, end)| apart == seed.apart && seed.old < end) {
             continue;
         }
-        let (a, b) = (seed.old, seed.new());
+        let (a, b) = (seed.old, seed.added());
         let after = (a + 3..old.len()).zip(b + 3..new.len());
         let after = after.take_while(|&(a, b)| {
             joined(old, a - 1) && joined(new, b - 1) && old[a].id == new[b].id
@@ -418,7 +419,7 @@ fn settled(
 ) -> Vec<Block> {
     let folder = |file: usize| files[file].path.rsplit_once('/').map(|(folder, _)| folder);
     let far = |run: &Run| {
-        let (from, to) = (old[run.from.old].at, new[run.from.new()].at);
+        let (from, to) = (old[run.from.old].at, new[run.from.added()].at);
         let place = if from.file == to.file {
             0
         } else {
@@ -427,11 +428,11 @@ fn settled(
         (place, from.line.abs_diff(to.line))
     };
     // The places in the lists last: they are in the paths' and the lines' order.
-    runs.sort_by_cached_key(|run| (Reverse(run.len), far(run), run.from.old, run.from.new()));
+    runs.sort_by_cached_key(|run| (Reverse(run.len), far(run), run.from.old, run.from.added()));
     let mut taken = (vec![false; old.len()], vec![false; new.len()]);
     let mut blocks = Vec::new();
     for run in runs {
-        let (from, to) = (run.from.old, run.from.new());
+        let (from, to) = (run.from.old, run.from.added());
         let free = |i: &usize| !taken.0[from + i] && !taken.1[to + i];
         // What is left of it, in pieces.
         let left: Vec<usize> = (0..run.len).filter(free).collect();

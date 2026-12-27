@@ -82,7 +82,7 @@ fn moved(against: &Against, path: &str, most: u64, between: impl FnOnce()) -> io
         let mut taken = HashSet::new();
         // Deleted in the index and there again, a file is listed twice.
         let entries = entries.iter().filter(|entry| taken.insert(&entry.0));
-        let listed = entries.filter_map(|(path, status, _)| Some((path, status, was.get(path))));
+        let listed = entries.map(|(path, status, _)| (path, status, was.get(path)));
         let listed: Vec<_> = listed.collect();
         let paths: Vec<_> = listed
             .iter()

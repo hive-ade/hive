@@ -480,9 +480,9 @@ fn a_text_of_its_own_put_anywhere_is_found_whole() {
         put(&text, &mut made[last - 1].1);
         put(&text, &mut made[0].2);
         let files: Vec<_> = made.iter().map(|(p, o, n)| (&**p, &**o, &**n)).collect();
-        let whole = format!("z/from.rs:1 > src/0.rs:");
+        let whole = "z/from.rs:1 > src/0.rs:";
         let blocks = moved(&files);
-        let hit = blocks.iter().find(|b| b.starts_with(&whole));
+        let hit = blocks.iter().find(|b| b.starts_with(whole));
         assert!(
             hit.is_some_and(|b| b.ends_with(&format!(" x{n}"))),
             "{blocks:?}"
