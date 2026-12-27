@@ -97,7 +97,8 @@ R's form. Their files no longer set `colors.backdrop`, so the dimming is the fra
   button that deletes is checked to be the dialog's own, at 4.5:1. No button has the `danger` class but a
   pull request's Close, the one the stylesheet still knows; the themes' `--danger-hover` stays, unused:
   a theme of a user's may set it.
-- Computed styles were compared with main's, element by element, in the 351 states of the inventory: the
+- Computed styles were compared with main's, element by element, in the inventory's states in
+  Hive Dark (346 of 351; the others do not load there): the
   shared shape of the menus had taken the bell's list its 400 px and its height, and the agents' menu its
   340 px, and the rows of the palette and of the branches had lost the pointer. All are back
   (`e2e/surfaces.e2e.ts`).
