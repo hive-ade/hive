@@ -6,6 +6,7 @@ import {
   barName,
   barTime,
   clockSeconds,
+  endedIn,
   exactly,
   grown,
   grows,
@@ -20,6 +21,7 @@ import {
   totalled,
   turnLabel,
   turnTime,
+  untold,
   waits,
 } from "./timeline";
 
@@ -27,6 +29,7 @@ const S = 1000;
 const MIN = 60 * S;
 const HOUR = 60 * MIN;
 
+const ALIVE = { ended: false, inIt: false };
 let made = 0;
 const bar = (start: number, end: number | null, how: BarState = "ok", by?: string): Bar => ({
   n: ++made,
@@ -73,19 +76,18 @@ test("a turn's hour names its day when that is not today's", () => {
   expect(turnTime(at, new Date(2026, 11, 27, 1))).toBe("Dec 26, 09:05");
   const turn = { n: 1, start_ms: at, ms: 41 * MIN, prompted: true, calls: 34 };
   const today = new Date(at);
-  expect(turnLabel({ ...turn, how: "ok" }, { since: 5000, ended: false }, today)).toBe(
+  expect(turnLabel({ ...turn, how: "ok" }, { since: 5000, inIt: false }, today)).toBe(
     "09:05 · 41 min · 34 calls · finished",
   );
   // Only the one that goes on grows.
   const running = { ...turn, how: "running" as const, calls: 1 };
-  expect(turnLabel(running, { since: 5000, ended: false }, today)).toBe(
+  expect(turnLabel(running, { since: 5000, inIt: false }, today)).toBe(
     "09:05 · 41 min 5 s · 1 call · going on",
   );
-  // Its agent ended in it: it goes on no more. One that was over is as it was.
-  expect(turnLabel(running, { since: 0, ended: true }, today)).toBe(
+  // Its agent ended in it: it goes on no more.
+  expect(turnLabel(running, { since: 0, inIt: true }, today)).toBe(
     "09:05 · 41 min · 1 call · until the agent ended",
   );
-  expect(turnLabel({ ...turn, how: "ok" }, { since: 0, ended: true }, today)).toContain("finished");
 });
 
 test("an axis has at most five marks past its start, a round step apart", () => {
@@ -123,7 +125,12 @@ test("a bar says what it is, when, for how long and how it went", () => {
   const from = new Date(2026, 11, 26, 9, 0, 0).getTime();
   const say = (of: Lane) => {
     const one = of.bars[0] as Bar;
-    return [barName(of, one), barTime(one, from), barLasted(of, one, 65 * S), how(of, one)];
+    return [
+      barName(of, one),
+      barTime(of, one, from),
+      barLasted(of, one, 65 * S),
+      how(of, one, ALIVE),
+    ];
   };
   expect(say(lane([bar(5 * S, 8 * S, "failed")]))).toEqual([
     "Bash",
@@ -147,7 +154,7 @@ test("a bar says what it is, when, for how long and how it went", () => {
     "Bash",
     "asked at 09:00:05",
     "—",
-    "asked for your permission, not known to run yet",
+    "asked for your permission, not known to run",
   ]);
   expect(say(lane([bar(5 * S, null, "running", "Explore")], "permission", null))).toEqual([
     "Waiting: permission (Explore)",
@@ -169,17 +176,55 @@ test("a bar says what it is, when, for how long and how it went", () => {
 });
 
 test("a wait and a run that cannot be told apart are said as the bounds they are", () => {
-  const say = (of: Lane, one: Bar) => [barLasted(of, one, 65 * S), how(of, one)];
+  const say = (of: Lane, one: Bar) => [barLasted(of, one, 65 * S), how(of, one, ALIVE)];
   const unsure = (end: number | null, how: BarState) => ({ ...bar(5 * S, end, how), unsure: true });
   const [bash, permission] = [lane([]), lane([], "permission", null)];
   expect(say(permission, unsure(null, "running"))).toEqual(["up to 1 min", "no answer known yet"]);
   expect(say(permission, unsure(7 * S, "ok"))).toEqual(["up to 2 s", "answered, not known when"]);
-  expect(say(bash, unsure(null, "running"))).toEqual(["at least 1 min", "running"]);
-  expect(say(bash, unsure(7 * S, "failed"))).toEqual(["at least 2 s", "failed"]);
+  // The agent did something else beside it: no bound at all.
+  const lost = [bar(5 * S, null, "unfinished"), bar(5 * S, 7 * S, "unfinished")] as const;
+  for (const one of lost) {
+    expect(say(permission, one)).toEqual(["—", "not known when it was answered"]);
+    expect(barTime(permission, one, 0)).toStartWith("since ");
+  }
+  expect(untold([bash, lane([lost[0]], "permission", null)])).toBe(true);
+  expect(untold([lane([lost[1]]), lane([bar(0, 1)], "permission", null)])).toBe(false);
+  // A command that did not say how long it ran: its end is all there is.
+  const over = { ...bar(7 * S, 7 * S, "failed"), unsure: true };
+  expect(say(bash, over)).toEqual(["—", "failed"]);
+  expect(barTime(bash, over, 0)).toStartWith("ended at ");
+  expect(known(lane([over]))).toBe(false);
+  expect(known(lane([{ ...over, how: "ok" }], "permission", null))).toBe(true);
   const total = { ms: MIN, running: true, unsure: true };
   expect(totalled(total, S, "permission")).toBe("up to 1 min 1 s");
   expect(totalled(total, S, "tool")).toBe("at least 1 min 1 s");
   expect(totalled({ ...total, running: false, unsure: false }, S, "permission")).toBe("1 min");
+});
+
+test("what the agent's end cut short says so, and only that", () => {
+  const [bash, permission] = [lane([]), lane([], "permission", null)];
+  const open = bar(0, null, "running");
+  const cut = bar(0, 5, "interrupted");
+  const said = (ended: boolean, inIt: boolean) =>
+    [how(bash, open, { ended, inIt }), how(permission, open, { ended, inIt })].concat(
+      how(permission, cut, { ended, inIt }),
+      how(permission, { ...cut, by: "Explore" }, { ended, inIt }),
+      how(bash, cut, { ended, inIt }),
+    );
+  const [agent, its] = ["until the agent ended", "until its turn ended"];
+  expect(said(false, false)).toEqual(["running", "no answer known yet", its, its, "interrupted"]);
+  expect(said(true, false)).toEqual([agent, agent, its, its, "interrupted"]);
+  expect(said(true, true)).toEqual([agent, agent, agent, its, "interrupted"]);
+  const turn = (n: number, how: BarState) => ({
+    ...{ n, start_ms: 0, ms: 1, prompted: true, calls: 0 },
+    how,
+  });
+  const [last, first] = [turn(9, "unfinished"), turn(1, "unfinished")];
+  expect(endedIn([last, first], last, true)).toBe(true);
+  expect(endedIn([last, first], last, false)).toBe(false);
+  expect(endedIn([last, first], first, true)).toBe(false);
+  expect(endedIn([turn(9, "ok")], turn(9, "ok"), true)).toBe(false);
+  expect(endedIn([turn(9, "running")], turn(9, "running"), true)).toBe(true);
 });
 
 test("a lane's total is known when the end of something in it is", () => {
@@ -219,7 +264,7 @@ test("a bar is found by its number wherever it is now", () => {
   expect(placeOf(lanes, undefined)).toBeUndefined();
 });
 
-test("the pointer takes the shortest bar under it, else the nearest within reach", () => {
+test("the pointer takes the bar on top under it, else the nearest within reach", () => {
   const of = lane([bar(0, 1000), bar(100, 101), bar(1200, 1201), bar(1500, null, "running")]);
   const at = (ms: number) => barAt(of, ms, 1600, { slack: 20, least: 30 });
   expect(at(100)).toBe(1);
@@ -237,12 +282,22 @@ test("the pointer takes the shortest bar under it, else the nearest within reach
   expect(at(1251)).toBeUndefined();
   expect(at(1600)).toBe(3);
   expect(at(1700)).toBeUndefined();
-  // Of two as long, or drawn so, the later: it is drawn over the other.
+  // Of two there, the later: it is drawn over the other.
   const none = { slack: 0, least: 0 };
   expect(barAt(lane([bar(0, 10), bar(0, 10)]), 5, 10, none)).toBe(1);
   expect(barAt(lane([bar(0, 5), bar(1, 9)]), 5, 10, { slack: 0, least: 20 })).toBe(1);
-  // Two as near: the shorter; out of the reach of both: none.
-  expect(barAt(lane([bar(0, 10), bar(20, 100)]), 15, 100, { slack: 5, least: 0 })).toBe(0);
+  // But a failed one is over the later ones, and a dashed one under the earlier.
+  const three = lane([
+    bar(0, 9, "failed"),
+    bar(1, 9),
+    bar(2, 9, "unfinished"),
+    bar(3, 9, "asking"),
+  ]);
+  expect(barAt(three, 5, 10, none)).toBe(0);
+  expect(barAt(lane(three.bars.slice(1)), 5, 10, none)).toBe(0);
+  expect(barAt(lane(three.bars.slice(2)), 5, 10, none)).toBe(1);
+  // Two as near: the same; out of the reach of both: none.
+  expect(barAt(lane([bar(0, 10), bar(20, 100)]), 15, 100, { slack: 5, least: 0 })).toBe(1);
   expect(barAt(lane([bar(0, 10), bar(20, 100)]), 15, 100, { slack: 4, least: 0 })).toBeUndefined();
 });
 

@@ -59,16 +59,16 @@ for (const theme of ["hive-dark", "hive-light"]) {
     // The turn that goes on: a call more comes by itself, and it grows.
     await expect(dialog(page)).toContainText("Took 4 min");
     await expect(dialog(page).locator(".timeline-plot li").first()).toContainText("7 calls");
-    // A command asked for a permission: it may run by now, and nothing tells Hive.
-    await expect(dialog(page)).toContainText(/Waited for you up to \d+ s/);
+    // A command asked for a permission, and another call came: nothing tells if it runs by now.
+    await expect(dialog(page)).toContainText("Waited for you a time not known");
     await expect(dialog(page)).toContainText("Nothing tells Hive when you allow a command");
     const waiting = dialog(page).locator(".timeline-plot li").last();
-    await expect(waiting).toContainText(/Waiting: permission.*up to \d+ s/);
+    await expect(waiting).toContainText(/Waiting: permission.*—/);
     await chart(page).focus();
     for (let i = 0; i < 2; i++) await page.keyboard.press("ArrowDown");
     await expect(line(page)).toContainText("Write · asked at");
     await page.keyboard.press("ArrowDown");
-    await expect(line(page)).toContainText(/up to \d+(\.\d)? s · no answer known yet/);
+    await expect(line(page)).toContainText("— · not known when it was answered");
     await expectNoAxeViolations(page, [".dialog.timeline"]);
     await page.screenshot({ path: `target/e2e/timeline-running-${theme}.png` });
     const before = await lefts(page);
@@ -91,6 +91,8 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await expect(line(page)).toContainText("interrupted");
     await page.keyboard.press("ArrowDown");
     await expect(line(page)).toContainText("Waiting: permission (Explore)");
+    await expect(line(page)).toContainText("up to 30 s · answered, not known when");
+    await expect(dialog(page)).toContainText("Waited for you up to 3 min 20 s");
     await expectNoAxeViolations(page, [".dialog.timeline"]);
     await page.screenshot({ path: `target/e2e/timeline-${theme}.png` });
 

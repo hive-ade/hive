@@ -16,6 +16,8 @@ import {
   barName,
   barTime,
   counted,
+  type Ended,
+  endedIn,
   FIRST,
   grown,
   grows,
@@ -33,6 +35,7 @@ import {
   totalled,
   turnHow,
   turnLabel,
+  untold,
   waits,
 } from "../timeline";
 import { transport } from "../transport";
@@ -45,7 +48,14 @@ import { useClock } from "./Sidebar";
 const at = (of: Record<string, number>) => of as CSSProperties;
 
 /** A turn, `now` ms into it, on an axis of `length` ms; it began at `from`, on the user's clock. */
-type Shown = { of: TurnLanes; from: number; now: number; length: number; since: number };
+type Shown = {
+  of: TurnLanes;
+  from: number;
+  now: number;
+  length: number;
+  since: number;
+  end: Ended;
+};
 
 const Track = ({ lane }: { lane: Lane }) => (
   <span className="timeline-track" data-waits={waits(lane.kind) || undefined}>
@@ -64,13 +74,18 @@ const Track = ({ lane }: { lane: Lane }) => (
 );
 
 /** What `bar` is, in one line: the chart's, for the pointer and the keyboard alike. */
-const told = (lane: Lane, bar: Bar, { from, now }: Shown) =>
-  [barName(lane, bar), barTime(bar, from), barLasted(lane, bar, now), how(lane, bar)].join(" · ");
+const told = (lane: Lane, bar: Bar, { from, now, end }: Shown) =>
+  [
+    barName(lane, bar),
+    barTime(lane, bar, from),
+    barLasted(lane, bar, now),
+    how(lane, bar, end),
+  ].join(" · ");
 /** The same for a screen reader: what goes on has no length, or it would be read every second. */
 const spoken = (lane: Lane, bar: Bar, shown: Shown) =>
   bar.end !== null
     ? told(lane, bar, shown)
-    : [barName(lane, bar), barTime(bar, shown.from), how(lane, bar)].join(" · ");
+    : [barName(lane, bar), barTime(lane, bar, shown.from), how(lane, bar, shown.end)].join(" · ");
 
 /**
  * The lanes on their axis. The keyboard has one stop in it, a slider over the plot that goes from
@@ -182,7 +197,7 @@ function Chart(shown: Shown) {
       <p className="timeline-line" title={line ?? undefined}>
         {line ?? <span>Point at a bar, or use the arrow keys, for its exact times</span>}
       </p>
-      <Legend lanes={lanes} unsure={of.waited.unsure} />
+      <Legend lanes={lanes} unsure={of.waited.unsure} ended={shown.end.ended} />
     </>
   );
 }
@@ -191,13 +206,14 @@ function Chart(shown: Shown) {
 const REACH_PX = 8;
 
 /** What the bars' looks mean, of those the turn has. */
-function Legend({ lanes, unsure }: { lanes: Lane[]; unsure: boolean }) {
+function Legend({ lanes, unsure, ended }: { lanes: Lane[]; unsure: boolean; ended: boolean }) {
   const all = (waiting: boolean) =>
     lanes.filter((lane) => waits(lane.kind) === waiting).flatMap((lane) => lane.bars);
   const has = new Set(all(false).map((bar) => bar.how));
   const kinds = (Object.keys(HOW) as BarState[]).filter((how) => has.has(how));
-  const asked = all(true).length > 0;
-  if (kinds.length + (asked ? 1 : 0) < 2) return null;
+  const asked = all(true).some((bar) => bar.how !== "unfinished");
+  const lost = untold(lanes);
+  if (kinds.length + Number(asked) + Number(lost) < 2) return null;
   return (
     <ul className="timeline-legend" aria-label="What the bars mean">
       {kinds.map((how) => (
@@ -205,7 +221,7 @@ function Legend({ lanes, unsure }: { lanes: Lane[]; unsure: boolean }) {
           <span className="timeline-track">
             <i data-how={how} />
           </span>
-          {LEGEND[how]}
+          {how === "running" && ended ? "until the agent ended" : LEGEND[how]}
         </li>
       ))}
       {asked && (
@@ -213,7 +229,15 @@ function Legend({ lanes, unsure }: { lanes: Lane[]; unsure: boolean }) {
           <span className="timeline-track" data-waits>
             <i data-how="ok" />
           </span>
-          {unsure ? "waiting for you, or already running" : "waiting for you"}
+          {unsure ? "waiting for you, or running" : "waiting for you"}
+        </li>
+      )}
+      {lost && (
+        <li>
+          <span className="timeline-track" data-waits>
+            <i data-how="unfinished" />
+          </span>
+          not known when you answered, in no total
         </li>
       )}
     </ul>
@@ -221,12 +245,12 @@ function Legend({ lanes, unsure }: { lanes: Lane[]; unsure: boolean }) {
 }
 const LEGEND: Record<BarState, string> = {
   ...HOW,
-  asking: "asked, not known to run yet",
+  asking: "asked, not known to run",
   unfinished: "end not reported, in no total",
 };
 
 /** The picture as a table: every bar by its start. */
-function Rows({ of, from, now }: Shown) {
+function Rows({ of, from, now, end }: Shown) {
   return (
     // biome-ignore lint/a11y/noNoninteractiveTabindex: the keyboard scrolls it.
     <section className="timeline-scroll" aria-label="Turn" tabIndex={0}>
@@ -242,12 +266,12 @@ function Rows({ of, from, now }: Shown) {
         <tbody>
           {rows(of.lanes).map(({ lane, bar }) => (
             <tr key={bar.n}>
-              <td>{barTime(bar, from)}</td>
+              <td>{barTime(lane, bar, from)}</td>
               <th scope="row" title={barName(lane, bar)}>
                 {barName(lane, bar)}
               </th>
               <td>{barLasted(lane, bar, now)}</td>
-              <td>{how(lane, bar)}</td>
+              <td>{how(lane, bar, end)}</td>
             </tr>
           ))}
         </tbody>
@@ -283,7 +307,8 @@ function Turns({ view, sent }: { view: TimelineView; sent: Timeline }) {
   const ended = view.ended !== null;
   const since = Math.max(0, (view.ended ?? clock) - view.at);
   const picked = String(view.turn ?? newest.n);
-  const label = (turn: TimelineTurn) => turnLabel(turn, { since, ended });
+  const inIt = (turn: TimelineTurn) => endedIn(turns, turn, ended);
+  const label = (turn: TimelineTurn) => turnLabel(turn, { since, inIt: inIt(turn) });
   const options = turns.map((turn) => ({ value: String(turn.n), label: label(turn) }));
   if (!options.some((o) => o.value === picked)) {
     options.push({ value: picked, label: "A turn that is no longer kept" });
@@ -291,6 +316,7 @@ function Turns({ view, sent }: { view: TimelineView; sent: Timeline }) {
   const pick = (n: string) =>
     useHive.setState({ timeline: { ...view, turn: n === String(newest.n) ? null : Number(n) } });
   const goes = grows(shown, own?.how);
+  const waited = shown !== null && (shown.waited.ms > 0 || shown.waited.running);
   const now = own ? sent.at_ms - own.start_ms + since : 0;
   const length = shown ? grown({ ms: shown.ms, running: goes }, since) : 0;
   return (
@@ -307,13 +333,16 @@ function Turns({ view, sent }: { view: TimelineView; sent: Timeline }) {
           <p className="timeline-facts">
             <span>
               Took <b>{lasted(grown({ ms: own.ms, running: own.how === "running" }, since))}</b>,{" "}
-              {turnHow(own.how, ended)}
+              {turnHow(own.how, inIt(own))}
             </span>
-            {(shown.waited.ms > 0 || shown.waited.running) && (
+            {waited ? (
               <span>
                 Waited for you {shown.waited.unsure && "up to "}
                 <b>{lasted(grown(shown.waited, since))}</b>
+                {untold(shown.lanes) && ", and a time not known"}
               </span>
+            ) : (
+              untold(shown.lanes) && <span>Waited for you a time not known</span>
             )}
           </p>
           {look === "chart" ? (
@@ -322,15 +351,23 @@ function Turns({ view, sent }: { view: TimelineView; sent: Timeline }) {
               from={own.start_ms}
               now={now}
               since={since}
+              end={{ ended, inIt: inIt(own) }}
               length={Math.max(goes ? MIN_AXIS : 1, length)}
             />
           ) : (
-            <Rows of={shown} from={own.start_ms} now={now} since={since} length={length} />
+            <Rows
+              of={shown}
+              from={own.start_ms}
+              now={now}
+              since={since}
+              length={length}
+              end={{ ended, inIt: inIt(own) }}
+            />
           )}
-          {shown.waited.unsure && (
+          {(shown.waited.unsure || untold(shown.lanes)) && (
             <p className="field-help">
-              Nothing tells Hive when you allow a command: until it ends, and sometimes after, its
-              run counts as waiting for you.
+              Nothing tells Hive when you allow a command: until it ends, and sometimes after, how
+              long you took is a guess or not known.
             </p>
           )}
           {!own.prompted && <p className="field-help">Hive saw no prompt begin this turn.</p>}

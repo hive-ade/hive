@@ -55,7 +55,7 @@ const FIRST: Omit<TurnLanes, "n"> = {
 const SECOND: Omit<TurnLanes, "n"> = {
   ms: 14 * MIN + 3 * S,
   partial: false,
-  waited: { ms: 3 * MIN + 20 * S, running: false, unsure: false },
+  waited: { ms: 3 * MIN + 20 * S, running: false, unsure: true },
   lanes: numbered(2, [
     lane("tool", "Read", 0, reads(4 * S, 9)),
     lane("tool", "Bash", 0, [
@@ -65,7 +65,7 @@ const SECOND: Omit<TurnLanes, "n"> = {
     ]),
     lane("permission", null, 0, [
       bar(3 * MIN + 10 * S, 6 * MIN),
-      bar(8 * MIN, 8 * MIN + 30 * S, "ok", "Explore"),
+      { ...bar(8 * MIN, 8 * MIN + 30 * S, "ok", "Explore"), unsure: true },
     ]),
     lane("subagent", "Explore", 0, [bar(7 * MIN, 11 * MIN + 12 * S)], 23),
     lane("compaction", null, 0, [bar(11 * MIN + 20 * S, 12 * MIN + 5 * S)]),
@@ -75,7 +75,7 @@ const SECOND: Omit<TurnLanes, "n"> = {
 
 /**
  * The turn that goes on, `ms` into it, with a call `more` than it had: a command runs while another
- * asks for a permission, or runs already.
+ * asks for a permission, or runs already; the call more leaves nobody to tell which.
  */
 function third(ms: number, more: boolean): Omit<TurnLanes, "n"> {
   const read = reads(3 * S, 6);
@@ -83,7 +83,9 @@ function third(ms: number, more: boolean): Omit<TurnLanes, "n"> {
   return {
     ms,
     partial: false,
-    waited: { ms: ms - ASKED, running: true, unsure: true },
+    waited: more
+      ? { ms: 0, running: false, unsure: false }
+      : { ms: ms - ASKED, running: true, unsure: true },
     lanes: numbered(3, [
       lane("tool", "Read", ms, read),
       lane("tool", "Bash", ms, [
@@ -92,7 +94,9 @@ function third(ms: number, more: boolean): Omit<TurnLanes, "n"> {
         bar(150 * S, null, "running"),
       ]),
       lane("tool", "Write", ms, [bar(ASKED, ASKED, "asking")]),
-      lane("permission", null, ms, [{ ...bar(ASKED, null, "running"), unsure: true }]),
+      lane("permission", null, ms, [
+        more ? bar(ASKED, null, "unfinished") : { ...bar(ASKED, null, "running"), unsure: true },
+      ]),
     ]),
   };
 }

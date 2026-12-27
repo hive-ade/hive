@@ -1016,7 +1016,11 @@ export type TimelineTurn = {
  * is a guess, as a bar's.
  */
 export type Total = { ms: number; running: boolean; unsure: boolean };
-/** One thing in a lane (37.8), in ms from the turn's start; it has no `end` while it runs. */
+/**
+ * One thing in a lane (37.8), in ms from the turn's start; it has no `end` while it goes on, or may.
+ * A dialog is `interrupted` when its turn ended with it open, and `unfinished` when nothing tells
+ * when it was answered: the agent did something else beside it.
+ */
 export type Bar = {
   /** What names it in this agent's timeline. */
   n: number;
@@ -1026,8 +1030,8 @@ export type Bar = {
   /** The subagent whose dialog or compaction it is; left out for the agent's own. */
   by?: string;
   /**
-   * No hook tells when a permission was given, so how much of it was the wait and how much the
-   * command's run is not known: a wait took this long at most, a call at least.
+   * No hook tells when a permission is given, so a wait took this long at most, its command's run
+   * in it, and a call that did not say how long it ran has no time but its end.
    */
   unsure?: boolean;
 };

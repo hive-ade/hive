@@ -1,4 +1,4 @@
-import type { Bar, BarState, Lane, Timeline, Total, TurnLanes } from "./protocol";
+import type { Bar, BarState, Lane, Timeline, TimelineTurn, Total, TurnLanes } from "./protocol";
 
 // What an agent's timeline says and where it draws (37.8). The service builds the turns, their
 // lanes and totals (`hive::timeline`, #37); here is only how a time reads and how the picture
@@ -85,9 +85,14 @@ const bounded = (said: string, unsure: boolean | undefined, kind: Lane["kind"]):
 export const totalled = (total: Total, since: number, kind: Lane["kind"]): string =>
   bounded(lasted(grown(total, since)), total.unsure, kind);
 
-/** Whether how long something in `lane` took is known, so its total says something. */
-export const known = (lane: Lane): boolean =>
-  lane.bars.some((bar) => bar.how !== "unfinished" && bar.how !== "asking");
+/** Whether how long `bar` took is known, or at most how long. */
+const timed = ({ kind }: Pick<Lane, "kind">, bar: Bar): boolean =>
+  bar.how !== "unfinished" && bar.how !== "asking" && (waits(kind) || !bar.unsure);
+/** Whether that is so of something in `lane`, so its total says something. */
+export const known = (lane: Lane): boolean => lane.bars.some((bar) => timed(lane, bar));
+/** Whether the agent waited for the user for a time nobody knows, which is in no total. */
+export const untold = (lanes: Lane[]): boolean =>
+  lanes.some((lane) => waits(lane.kind) && lane.bars.some((bar) => bar.how === "unfinished"));
 
 /** How the kinds of lanes with no name of their own read. */
 const KINDS: Record<Lane["kind"], string> = {
@@ -116,30 +121,41 @@ export function barName(lane: Pick<Lane, "kind" | "name">, bar: Bar): string {
 export const HOW: Record<BarState, string> = {
   running: "running",
   // No hook says a permission was given: it may run by now (37.6).
-  asking: "asked for your permission, not known to run yet",
+  asking: "asked for your permission, not known to run",
   ok: "done",
   failed: "failed",
   interrupted: "interrupted",
   unfinished: "its end was not reported",
 };
-export const how = (lane: Pick<Lane, "kind">, bar: Bar): string => {
+/** The agent's end: whether it came, and in the turn shown. */
+export type Ended = { ended: boolean; inIt: boolean };
+const AGENT_ENDED = "until the agent ended";
+export const how = (lane: Pick<Lane, "kind">, bar: Bar, { ended, inIt }: Ended): string => {
+  if (bar.how === "running" && ended) return AGENT_ENDED;
   if (!waits(lane.kind)) return HOW[bar.how];
   if (bar.how === "running") return "no answer known yet";
+  if (bar.how === "unfinished") return "not known when it was answered";
+  if (bar.how === "interrupted") {
+    return inIt && bar.by === undefined ? AGENT_ENDED : "until its turn ended";
+  }
   return bar.unsure ? "answered, not known when" : "answered";
 };
 
 /** How long `bar` took, `now` ms into its turn; what is known when nothing told its end. */
 export function barLasted({ kind }: Pick<Lane, "kind">, bar: Bar, now: number): string {
-  if (bar.how === "asking") return "—";
   const said = exactly(Math.max(0, (bar.end ?? now) - bar.start));
-  return bar.how === "unfinished" ? `at most ${said}` : bounded(said, bar.unsure, kind);
+  if (timed({ kind }, bar)) return bounded(said, bar.unsure, kind);
+  return bar.how === "unfinished" && !waits(kind) ? `at most ${said}` : "—";
 }
 
 /** When `bar` was, on the user's clock: "14:32:05 – 14:32:08"; its turn began at `from`. */
-export function barTime(bar: Bar, from: number): string {
+export function barTime(lane: Pick<Lane, "kind">, bar: Bar, from: number): string {
   const start = clockSeconds(from + bar.start);
   if (bar.how === "asking") return `asked at ${start}`;
-  return bar.end === null ? `since ${start}` : `${start} – ${clockSeconds(from + bar.end)}`;
+  if (bar.unsure && !waits(lane.kind)) return `ended at ${start}`;
+  return bar.end === null || (bar.how === "unfinished" && waits(lane.kind))
+    ? `since ${start}`
+    : `${start} – ${clockSeconds(from + bar.end)}`;
 }
 
 /** How a turn reads: how it ended, if it did. */
@@ -152,9 +168,12 @@ export const TURN: Record<BarState, string> = {
   unfinished: "its end was not reported",
 };
 
-/** The same, of an agent that may have `ended` in it: then it goes on no more. */
-export const turnHow = (how: BarState, ended: boolean): string =>
-  ended && how === "running" ? "until the agent ended" : TURN[how];
+/** Whether `turn` is the one its agent ended in, if it `ended`. */
+export const endedIn = (turns: TimelineTurn[], turn: TimelineTurn, ended: boolean): boolean =>
+  ended && turn.n === turns[0]?.n && (turn.how === "running" || turn.how === "unfinished");
+
+/** The same as `TURN`, of the turn the agent ended in or another. */
+export const turnHow = (how: BarState, inIt: boolean): string => (inIt ? AGENT_ENDED : TURN[how]);
 
 /** "1 call", "34 calls". */
 export const counted = (calls: number): string => (calls === 1 ? "1 call" : `${calls} calls`);
@@ -162,11 +181,11 @@ export const counted = (calls: number): string => (calls === 1 ? "1 call" : `${c
 /** A turn as the list names it: "14:32 · 41 min · 34 calls · going on". */
 export function turnLabel(
   turn: Timeline["turns"][number],
-  { since, ended }: { since: number; ended: boolean },
+  { since, inIt }: { since: number; inIt: boolean },
   now?: Date,
 ): string {
   const ms = grown({ ms: turn.ms, running: turn.how === "running" }, since);
-  const how = turnHow(turn.how, ended);
+  const how = turnHow(turn.how, inIt);
   const said = [turnTime(turn.start_ms, now), lasted(ms), counted(turn.calls), how];
   return said.join(" · ");
 }
@@ -211,10 +230,16 @@ export function moved(lanes: Lane[], at: Place, key: string): Place | undefined 
 /** The least a bar is drawn wide, in px (`--bar-min-w`). */
 export const BAR_PX = 3;
 
+/** How the bars lie on each other, as their `z-index` in the style sheet; the later is on top. */
+const layer = ({ how }: Bar): number => {
+  if (how === "unfinished" || how === "asking") return -1;
+  return how === "failed" ? 1 : 0;
+};
+
 /**
- * The bar of `lane` drawn at `ms`, `now` ms into the turn, or the nearest within `slack` ms: the
- * shortest of those there, since a longer one would hide it, and of two as long the later, drawn
- * over the other. Each is as wide as it is drawn, `least` ms or more. Undefined when there is none.
+ * The bar of `lane` drawn at `ms`, `now` ms into the turn, or the nearest within `slack` ms: of
+ * several there, the one on top. Each is as wide as it is drawn, `least` ms or more. Undefined when
+ * there is none.
  */
 export function barAt(
   lane: Lane,
@@ -223,13 +248,13 @@ export function barAt(
   { slack, least }: { slack: number; least: number },
 ): number | undefined {
   let best: number | undefined;
-  let nearest: [far: number, long: number] = [slack, Number.POSITIVE_INFINITY];
+  let nearest: [far: number, layer: number] = [slack, Number.NEGATIVE_INFINITY];
   lane.bars.forEach((bar, i) => {
     const long = Math.max(least, (bar.end ?? now) - bar.start);
     const far = Math.max(0, bar.start - ms, ms - bar.start - long);
-    if (far < nearest[0] || (far === nearest[0] && long <= nearest[1])) {
+    if (far < nearest[0] || (far === nearest[0] && layer(bar) >= nearest[1])) {
       best = i;
-      nearest = [far, long];
+      nearest = [far, layer(bar)];
     }
   });
   return best;

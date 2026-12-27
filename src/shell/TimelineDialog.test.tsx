@@ -135,6 +135,10 @@ test("what goes on grows by the second; the bars themselves are not drawn again"
   expect(text()).toContain("The agent ended");
   expect(text()).toContain("Took 8 min 6 s, until the agent ended");
   expect(text()).not.toContain("going on");
+  expect(text()).not.toContain("running");
+  act(() => slider().focus());
+  fireEvent.keyDown(slider(), { key: "End" });
+  expect(line()).toBe("Bash · since 14:38:00 · 2 min 6 s · until the agent ended");
   setSystemTime(AT + 60 * S);
   await act(() => Bun.sleep(1100));
   send({ turns: [], shown: null });
@@ -297,10 +301,43 @@ test("a wait that may be a command's run by now is never said as known", () => {
   const lanes = within(dialog()).getByRole("list", { name: "Totals" });
   expect(lanes.textContent).toBe("Write—1 callWaiting: permissionup to 1 min");
   const legend = within(dialog()).getByRole("list", { name: "What the bars mean" });
-  expect(legend.textContent).toContain("waiting for you, or already running");
+  expect(legend.textContent).toContain("waiting for you, or running");
   act(() => slider().focus());
   fireEvent.keyDown(slider(), { key: "ArrowDown" });
   expect(line()).toBe("Waiting: permission · since 14:39:00 · up to 1 min · no answer known yet");
+});
+
+test("a wait nobody knows the end of is said, with no length", () => {
+  open();
+  const lost = lane({
+    kind: "permission",
+    name: null,
+    total: { ms: 0, running: false, unsure: false },
+    bars: [bar(7 * MIN, null, "unfinished")],
+  });
+  const none = { ms: 0, running: false, unsure: false };
+  send({ shown: { ...running, waited: none, lanes: [bash, lost] } });
+  expect(text()).toContain("Waited for you a time not known");
+  expect(text()).toContain("Nothing tells Hive when you allow a command");
+  const lanes = within(dialog()).getByRole("list", { name: "Totals" });
+  expect(lanes.textContent).toContain("Waiting: permission—");
+  const legend = within(dialog()).getByRole("list", { name: "What the bars mean" });
+  expect(legend.textContent).toContain("not known when you answered, in no total");
+  expect(legend.textContent).not.toContain("waiting for you");
+  act(() => slider().focus());
+  fireEvent.keyDown(slider(), { key: "ArrowDown" });
+  expect(line()).toBe("Waiting: permission · since 14:39:00 · — · not known when it was answered");
+  const more = { ...lost, bars: [...permission.bars, ...lost.bars] };
+  send({ shown: { ...running, waited: { ...none, ms: 9 * S }, lanes: [bash, more] } });
+  expect(text()).toContain("Waited for you 9 s, and a time not known");
+  // Open when the agent ended.
+  const cut = { ...lost, bars: [bar(7 * MIN, 8 * MIN, "interrupted")] };
+  const over = turn(7, { how: "unfinished" });
+  send({ turns: [over], shown: { ...running, waited: { ...none, ms: MIN }, lanes: [cut] } });
+  act(() => apply({ type: "agent_removed", channel: 1, id: "s1" }));
+  expect(text()).toContain("Took 8 min, until the agent ended");
+  fireEvent.click(within(dialog()).getByRole("button", { name: "Table" }));
+  expect(within(dialog()).getByRole("table").textContent).toContain("until the agent ended");
 });
 
 test("a lane whose ends nobody told has no total, and a subagent says it is one", () => {

@@ -35,6 +35,9 @@ test("a fake agent's newest turn goes on, with a call more after a while, until 
   expect(got).toHaveLength(2);
   const calls = (of: Timeline | undefined) => of?.shown?.lanes[0]?.calls;
   expect([calls(first), calls(got[1]?.timeline)]).toEqual([6, 7]);
+  // The agent did something else: when the permission was given is not known any more.
+  expect(got[1]?.timeline.shown?.lanes[3]?.bars[0]).toMatchObject({ how: "unfinished", end: null });
+  expect(got[1]?.timeline.shown?.waited).toEqual(got[1]?.timeline.shown?.lanes[3]?.total as never);
   // Those it had keep their numbers.
   expect(numbers(got[1]?.timeline)).toEqual(expect.arrayContaining(numbers(first)));
   // It began when it did, whenever it is asked for.
