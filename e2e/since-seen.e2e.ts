@@ -34,16 +34,19 @@ async function changedSinceSeen(page: Page) {
 }
 
 /** Writes `line` at the end of the open file, as an agent would. */
-const addLine = (page: Page, line: string) =>
-  page.evaluate(async (line) => {
-    const [store, service] = ["/src/store.ts", "/src/transport/index.ts"];
-    const { useHive } = await import(/* @vite-ignore */ store);
-    const { transport } = await import(/* @vite-ignore */ service);
-    const { file, changes } = useHive.getState();
-    const { worktree, path, content, version } = file;
-    await transport.saveFile(worktree, path, `${content}${line}\n`, version);
-    await transport.listChanges(worktree, changes[worktree].base);
-  }, line);
+const addLine = (page: Page, line: string, listed = true) =>
+  page.evaluate(
+    async ([line, listed]) => {
+      const [store, service] = ["/src/store.ts", "/src/transport/index.ts"];
+      const { useHive } = await import(/* @vite-ignore */ store);
+      const { transport } = await import(/* @vite-ignore */ service);
+      const { file, changes } = useHive.getState();
+      const { worktree, path, content, version } = file;
+      await transport.saveFile(worktree, path, `${content}${line}\n`, version);
+      if (listed) await transport.listChanges(worktree, changes[worktree].base);
+    },
+    [line, listed] as const,
+  );
 
 for (const theme of ["hive-dark", "hive-light"]) {
   test(`diff: only what changed since a file was seen, by keyboard (${theme})`, async ({
@@ -51,6 +54,7 @@ for (const theme of ["hive-dark", "hive-light"]) {
   }) => {
     const { view, seen, since } = await changedSinceSeen(page);
     await pickTheme(page, theme);
+    const said = view.locator(".file-said");
     const added = view.locator(".cm-line.cm-changedLine");
     const whole = await added.count();
     expect(whole).toBeGreaterThan(1);
@@ -58,18 +62,16 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await since.focus();
     await page.keyboard.press("Enter");
     await expect(since).toHaveAttribute("aria-pressed", "true");
-    await expect(view.getByRole("status")).toHaveText(
-      "Compared with the file as it was when you marked it as seen.",
-    );
+    await expect(said).toHaveText("Compared with the file as it was when you marked it as seen.");
     await expect(added).toHaveText(["// added by the agent"]);
-    await expectNoAxeViolations(page, [".file-view-bar", ".file-view-body > .hint"]);
+    await expectNoAxeViolations(page, [".file-view-bar", ".file-said"]);
     await page.screenshot({ path: `target/e2e/since-seen-${theme}.png` });
     // An agent's next edit stays in it; the same key leaves it.
     await addLine(page, "// and another");
     await expect(added).toHaveText(["// added by the agent", "// and another"]);
     await since.focus();
     await page.keyboard.press("Enter");
-    await expect(view.getByRole("status")).toHaveCount(0);
+    await expect(said).toBeEmpty();
     await expect.poll(() => added.count()).toBeGreaterThan(whole);
 
     // From the palette too; marked seen again, it starts over.
@@ -82,13 +84,36 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await page.keyboard.press(" ");
     await expect(seen).toBeChecked();
     await expect(since).toHaveCount(0);
-    await expect(view.getByRole("status")).toHaveCount(0);
+    await expect(said).toBeEmpty();
     await addLine(page, "// third");
     await expect(since).toHaveAttribute("aria-pressed", "false");
     await since.click();
     await expect(added).toHaveText(["// third"]);
   });
 }
+
+test("diff: a file is marked seen only as it was shown", async ({ page }) => {
+  const { view, seen, since } = await changedSinceSeen(page);
+  const lines = view.locator(".cm-line");
+  // The agent's edit this view has not heard of yet.
+  await addLine(page, "// not shown yet", false);
+  await expect(lines.filter({ hasText: "// not shown yet" })).toHaveCount(0);
+  await seen.click();
+  await expect(view.locator(".file-said")).toContainText("so it was not marked as seen");
+  await expect(seen).not.toBeChecked();
+  await expect(lines.filter({ hasText: "// not shown yet" })).toHaveCount(1);
+  await expectNoAxeViolations(page, [".file-view-bar", ".file-said"]);
+  await page.screenshot({ path: "target/e2e/since-seen-refused.png" });
+  // With what it was seen with before, still.
+  await since.click();
+  await expect(view.locator(".cm-line.cm-changedLine")).toHaveText([
+    "// added by the agent",
+    "// not shown yet",
+  ]);
+  await seen.click();
+  await expect(seen).toBeChecked();
+  await expect(view.locator(".file-said")).toBeEmpty();
+});
 
 test("diff: since it was seen, in the smallest window", async ({ page }) => {
   const { view, since } = await changedSinceSeen(page);
@@ -100,7 +125,7 @@ test("diff: since it was seen, in the smallest window", async ({ page }) => {
   });
   await page.setViewportSize({ width: 640, height: 500 });
   await since.click();
-  await expect(view.getByRole("status")).toBeVisible();
+  await expect(view.locator(".file-said")).toContainText("Compared with the file");
   const edges = await view.evaluate((el) => el.getBoundingClientRect());
   for (const control of [since, view.getByRole("checkbox", { name: "Seen" })]) {
     const box = await control.boundingBox();

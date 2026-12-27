@@ -334,7 +334,13 @@ export interface Transport {
    * Marks `files` of the worktree at `path` as seen in its diff against `base`, or not (27.1);
    * answered by `changes`, or `error` when the marks cannot be kept.
    */
-  markSeen(path: string, base: DiffBase, files: string[], seen: boolean): Promise<void>;
+  markSeen(
+    path: string,
+    base: DiffBase,
+    files: string[],
+    seen: boolean,
+    shown?: string,
+  ): Promise<void>;
   /** The review comments of the worktree at `path` (27.3); answered by `comments`. */
   listComments(path: string): Promise<void>;
   /**

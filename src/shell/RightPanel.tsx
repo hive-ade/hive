@@ -89,7 +89,7 @@ import { dropFile, fileTabState, paneState } from "../tabs";
 import { transport } from "../transport";
 import { Select, type SelectOption } from "../ui/Select";
 import { useBlockEdit } from "../viewer/blockEdit";
-import { isDirty, isFor } from "../viewer/buffer";
+import { type EditBuffer, isDirty, isFor } from "../viewer/buffer";
 import { CodeStatusLine } from "../viewer/CodeStatus";
 import { CodeView, notice } from "../viewer/CodeView";
 import { BufferNotes, EditView, saveOpenFile } from "../viewer/EditView";
@@ -1025,9 +1025,23 @@ function BaseMenu({ changes }: { changes: Changes }) {
   );
 }
 
-/** Asks the service to mark `paths` of `changes` as seen, or not (27.1). */
-export function markSeen(changes: Changes, paths: string[], seen: boolean): void {
-  void transport.markSeen(changes.path, changes.base, paths, seen);
+/**
+ * Asks the service to mark `paths` of `changes` as seen, or not (27.1): as they are on disk now,
+ * or, for a file on view, only as it was `shown` (37.12, {@link shownVersion}).
+ */
+export function markSeen(changes: Changes, paths: string[], seen: boolean, shown?: string): void {
+  const at = shown === undefined ? [] : [shown];
+  void transport.markSeen(changes.path, changes.base, paths, seen, ...at);
+}
+
+/**
+ * The version of the text on view (37.12): its buffer's, or the last answer's; empty for a file
+ * shown as gone. Undefined when none is shown (not read yet, too large to be).
+ */
+export function shownVersion(text: FileText | null, edit: EditBuffer | null): string | undefined {
+  if (edit) return edit.version ?? "";
+  if (!text || text.error || (text.too_large && text.version === null)) return undefined;
+  return text.version ?? "";
 }
 
 /** The files of `changes` not marked seen, changed since seen included (27.1). */
@@ -1660,7 +1674,8 @@ export function closeFile(f: OpenFile): void {
 
 /**
  * Whether the open file's diff can be "Since I saw it" (37.12): it changed since it was marked
- * seen, the service has its text of then, and it is its diff that shows.
+ * seen, the service has its text of then, and it is its diff that shows. Once on, it is until it
+ * is left, though that text goes meanwhile.
  */
 export function sinceSeenOffered(s: HiveState): boolean {
   const { openFile, file } = s;
@@ -1668,7 +1683,7 @@ export function sinceSeenOffered(s: HiveState): boolean {
   const text = file && isFor(file, openFile) ? file : null;
   if (text && (notice(text) || (text.media && !isPage(text.media)))) return false;
   const changed = s.changes[openFile.worktree]?.files.find((f) => f.path === openFile.path);
-  return !!changed?.since_seen;
+  return !!changed && (!!changed.since_seen || sinceSeenShown(s));
 }
 
 /** What `read` reads as the pane of file `own` (25.1), or the store's for the open file. */
@@ -1680,6 +1695,10 @@ const SINCE_SEEN_TITLE = "Show only what changed since you marked this file as s
 const SINCE_SEEN_HINT = "Compared with the file as it was when you marked it as seen.";
 const SINCE_SEEN_GONE =
   "The file as you saw it is no longer kept: this is the whole diff. Mark it as seen to start again.";
+
+/** Why the header's "Seen" stayed off (37.12). */
+const NOT_MARKED =
+  "This file changed after it was shown, so it was not marked as seen. Mark it once you have read it as it is now.";
 
 /** A file's body until the service answers (motion.md: loading is a line of text, at once). */
 const LOADING = <div className="hint file-why">Loading…</div>;
@@ -1744,6 +1763,10 @@ export function FileView(props: {
   );
   const sinceOffered = usePane(own, sinceSeenOffered);
   const since = usePane(own, sinceSeenShown) && sinceOffered;
+  const notMarked = usePane(
+    own,
+    (s) => !!s.openFiles.find((t) => s.openFile && isFor(t, s.openFile))?.notMarked,
+  );
   const live = useHive((s) => !own || (!!s.openFile && isFor(own, s.openFile)));
   // The focus in a pair (25.1): a tab clicked in the bar brings it here, from the other pane.
   const focused = useHive((s) => !!pane && live && s.fileShown);
@@ -1788,14 +1811,20 @@ export function FileView(props: {
           </bdi>
         </span>
         {/* They count the diff with the base, not "Since I saw it" (37.12). */}
-        {file && !since && <Counts added={file.added} removed={file.removed} />}
+        {file && (!since || text?.since_seen === false) && (
+          <Counts added={file.added} removed={file.removed} />
+        )}
         {sinceOffered && (
           <button
             type="button"
             className="ghost text"
             aria-pressed={since}
             title={since ? "Show the whole diff again" : SINCE_SEEN_TITLE}
-            onClick={() => setSinceSeen(!since)}
+            onClick={() => {
+              setSinceSeen(!since);
+              // Its button goes too when the text is gone: the focus goes to the file (35.1).
+              if (!file?.since_seen) focusFile(section.current as HTMLElement);
+            }}
           >
             Since I saw it
           </button>
@@ -1901,7 +1930,7 @@ export function FileView(props: {
         >
           <TerminalIcon />
         </SendButton>
-        {file && <HeaderSeenBox worktree={worktree} file={file} />}
+        {file && <HeaderSeenBox worktree={worktree} file={file} shown={shownVersion(text, edit)} />}
       </div>
       <CommentInput worktree={worktree} path={openFile.path} />
       {/* The editable file's language server (30.2a). */}
@@ -1928,6 +1957,13 @@ export function FileView(props: {
           </button>
         </div>
       )}
+      {/* Always there, so a screen reader hears what comes into it (37.12). */}
+      <div className="file-said" role="status">
+        {file && notMarked && <div>{NOT_MARKED}</div>}
+        {since && text?.since_seen !== undefined && (
+          <div>{text.since_seen ? SINCE_SEEN_HINT : SINCE_SEEN_GONE}</div>
+        )}
+      </div>
       <div className="file-view-body">
         {edit && (asTable || (rendered && !page)) && <BufferNotes edit={edit} />}
         {asTable ? (
@@ -1979,11 +2015,6 @@ export function FileView(props: {
             ) : (
               !file && <div className="hint">No changes in this file.</div>
             )}
-            {since && text.since_seen !== undefined && (
-              <div className="hint" role="status">
-                {text.since_seen ? SINCE_SEEN_HINT : SINCE_SEEN_GONE}
-              </div>
-            )}
             <CodeView key={`${worktree}\n${openFile.path}`} text={text} diff={!!file} />
           </>
         ) : (
@@ -2020,15 +2051,20 @@ function SeenByChips({ changes }: { changes: Changes }) {
 
 /**
  * The diff header's seen box (27.1), at its right end, for a file among the changes, after the
- * other people's counts (29.17).
+ * other people's counts (29.17). It marks the file as it is `shown` (37.12).
  */
-function HeaderSeenBox({ worktree, file }: { worktree: string; file: ChangedFile }) {
+function HeaderSeenBox(props: { worktree: string; file: ChangedFile; shown?: string }) {
+  const { worktree, file, shown } = props;
   const changes = useHive((s) => s.changes[worktree]) as Changes;
   const id = useId();
   return (
     <span className="seen-label">
       <SeenByChips changes={changes} />
-      <SeenBox file={file} id={id} onChange={(seen) => markSeen(changes, [file.path], seen)} />
+      <SeenBox
+        file={file}
+        id={id}
+        onChange={(seen) => markSeen(changes, [file.path], seen, seen ? shown : undefined)}
+      />
       <label htmlFor={id}>Seen</label>
     </span>
   );

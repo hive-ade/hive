@@ -216,6 +216,11 @@ export type FileTab = OpenFile & {
    * Gone once it is no longer offered (marked seen again) or the worktree's base is picked.
    */
   sinceSeen?: boolean;
+  /**
+   * The last "Seen" of its header did not mark it: it changed after it was shown (37.12). Until
+   * it is marked.
+   */
+  notMarked?: boolean;
   /** The rendered view's scroll as it was last seen (21.3), in pixels. */
   renderedScroll?: number;
   /**
@@ -2073,8 +2078,7 @@ export const setRendered = (rendered: boolean) =>
   }));
 
 /** The open file's diff is "Since I saw it" (37.12); its text being edited keeps the base's. */
-export const sinceSeenShown = (s: HiveState) =>
-  !s.editing && !!s.openFiles.find((t) => s.openFile && isFor(t, s.openFile))?.sinceSeen;
+export const sinceSeenShown = (s: HiveState) => !!s.openFile && sinceSeenOf(s, s.openFile);
 
 /** Compares the open file with its text when it was marked seen, or with the base again (37.12). */
 export const setSinceSeen = (sinceSeen: boolean) =>
@@ -2089,6 +2093,13 @@ export const leaveSinceSeen = (files: FileTab[], leaves: (f: FileTab) => boolean
   files.some((f) => f.sinceSeen && leaves(f))
     ? files.map((f) => (f.sinceSeen && leaves(f) ? { ...f, sinceSeen: false } : f))
     : files;
+
+/** Whether file `f`'s diff is shown "Since I saw it" (37.12), in whichever pane it is. */
+export const sinceSeenOf = (s: HiveState, f: OpenFile): boolean => {
+  const tab = s.openFiles.find((t) => isFor(t, f));
+  const editing = s.openFile && isFor(f, s.openFile) ? s.editing : tab?.editing;
+  return !editing && !!tab?.sinceSeen;
+};
 
 /** A table's buffer asked of the service (25.4): after `edit`, or with none as it is. */
 export type TableAsk = OpenFile & { edit: TableEdit | null };
