@@ -295,6 +295,8 @@ test("it is bounded: the newest are kept", () => {
 test("a pull request's end learned within 30 s of the return joins the summary", () => {
   agent("a");
   away(20 * MINUTE, () => {
+    // Reopened, it ended again: one line.
+    ended(1);
     ended(1);
     finishes("a");
   });

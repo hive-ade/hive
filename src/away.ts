@@ -76,11 +76,16 @@ export function noLongerWaits(id: string): void {
   if (next !== away) useHive.setState({ away: next });
 }
 
-/** A worktree's pull request ended, as learned at `item.at`. */
+/** What names a line's pull request: two hosts may have the same worktree path. */
+export const pullKey = ({ host, offer }: Away["pulls"][number]) =>
+  `${host ?? ""}\n${offer.worktree}\n${offer.number}`;
+
+/** A worktree's pull request ended, as learned at `item.at`; one reopened may end again. */
 export function notePull(item: Alerted<{ offer: RemoveOffer }>): void {
+  const others = (pulls: Away["pulls"]) => pulls.filter((p) => pullKey(p) !== pullKey(item));
   const add = <T extends { pulls: Away["pulls"] }>(away: T): T => ({
     ...away,
-    pulls: [item, ...away.pulls].slice(0, AWAY_LIMIT),
+    pulls: [item, ...others(away.pulls)].slice(0, AWAY_LIMIT),
   });
   if (left !== null) notes = add(notes);
   if (returned === null || item.at - returned > LATE_MS) return;
