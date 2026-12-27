@@ -895,5 +895,5 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 37.16 (5) | Only the owner has the marks: a teammate sees the ordinary diff. | pending |
 | 37.16 (6) | The grey takes the place of the green or red of the lines; the gutter keeps their colours, and the added and removed counts and "seen" do not change. The same grey in the colour-blind palette. Themes may set `diff.moved` and `diff.moved-line`. | pending |
 | 37.16 (7) | Going to the other end of a block turns "Since I saw it" and the preview off for that file, at either end, since only the diff with the base marks moved lines; a line over the diff says so for "Since I saw it". A file with unsaved edits is not switched to its diff, and a line says why the lines are not shown. | pending |
-| 37.16 (8) | Tab in a diff goes from the text through the labels in view, then out; there is no key or palette entry of its own. | pending |
+| 37.16 (8) | Tab in a diff goes from the text through the labels, and the changes' buttons (37.15), in view, then out; there is no key or palette entry of its own. | pending |
 | 37.16 (9) | A label counts the lines marked under it, which may be one or two fewer than went, where the app's diff pairs a line the service's does not. | pending |
