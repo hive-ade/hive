@@ -3807,19 +3807,23 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn the_health_check_can_be_stopped_when_every_tick_is_late() {
-        // Git slower than the interval, 30 s for the service: the next tick is always due.
-        // Aborted, a task only ends where it waits; without tokio's budget, which would make it
-        // wait now and then, a loop that never does would never come back here.
+        // Git slower than the interval (30 s in the service): the next tick is always due.
         let dir = tempfile::tempdir().unwrap();
+        let root = crate::paths::canonical(dir.path()).unwrap().join("r");
+        std::fs::create_dir(&root).unwrap();
+        crate::health::tests::run(&root, &["init", "-q"]);
+        crate::health::tests::commit(&root, "a");
         let state = test_state(dir.path());
-        let ticking = watch_health(state, std::time::Duration::from_nanos(1));
-        let mut ticking = std::pin::pin!(tokio::task::unconstrained(ticking));
-        for _ in 0..3 {
-            let polled = std::future::poll_fn(|cx| {
-                std::task::Poll::Ready(ticking.as_mut().poll(cx).is_pending())
-            });
-            assert!(polled.await, "the watch ended");
-        }
+        state.projects.add(&root.display().to_string()).unwrap();
+        // Aborted, a task only ends where it waits: tokio's budget, which would make a loop that
+        // never waits by itself do so now and then, is left out.
+        let ticking = watch_health(state, std::time::Duration::from_millis(1));
+        let ticking = tokio::spawn(tokio::task::unconstrained(ticking));
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        ticking.abort();
+        // The tick going on, far below a second; a loop that never waits took 5 s to over 10.
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), ticking).await;
+        assert!(ended.expect("still running").unwrap_err().is_cancelled());
     }
 
     #[tokio::test(flavor = "multi_thread")]
