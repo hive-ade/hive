@@ -2669,6 +2669,9 @@ async fn watch_health(state: Arc<State>, interval: std::time::Duration) {
         // The worktrees as last listed: git's registry and each worktree's `HEAD` tell when
         // they change (`watch_registry`), so the tick does not list them again (19.5).
         state.refresh_health().await;
+        // Stays stoppable when every tick is already late, git taking longer than `interval`
+        // (as 31.7): else the service would not end until git was quick again.
+        tokio::task::yield_now().await;
     }
 }
 
@@ -3800,6 +3803,23 @@ mod tests {
         state.ask_user_path();
         assert!(state.asking_path.load(Ordering::SeqCst));
         assert_eq!(*state.user_path.borrow(), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_health_check_can_be_stopped_when_every_tick_is_late() {
+        // Git slower than the interval, 30 s for the service: the next tick is always due.
+        // Aborted, a task only ends where it waits; without tokio's budget, which would make it
+        // wait now and then, a loop that never does would never come back here.
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let ticking = watch_health(state, std::time::Duration::from_nanos(1));
+        let mut ticking = std::pin::pin!(tokio::task::unconstrained(ticking));
+        for _ in 0..3 {
+            let polled = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(ticking.as_mut().poll(cx).is_pending())
+            });
+            assert!(polled.await, "the watch ended");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
