@@ -520,7 +520,7 @@
         "--field-h": "28px",
         "--focus": "#e8a87c",
         "--focus-w": "2px",
-        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
+        "--font-code": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji Text\", monospace",
         "--font-mono": "\"IBM Plex Mono\", monospace",
         "--font-sans": "\"Atkinson Hyperlegible Next\", system-ui, sans-serif",
         "--fs-body": "13px",

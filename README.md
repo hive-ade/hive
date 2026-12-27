@@ -465,4 +465,4 @@ A personal project in active development (see the [releases](https://github.com/
 
 No license has been chosen yet.
 
-The emoji in the terminal and the editor are [Twemoji](https://github.com/twitter/twemoji), © Twitter, Inc and other contributors, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), in [Mozilla's font](https://github.com/mozilla/twemoji-colr), unchanged.
+The emoji in the terminal and the editor are [Twemoji](https://github.com/twitter/twemoji), © Twitter, Inc and other contributors, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), in [Mozilla's font](https://github.com/mozilla/twemoji-colr), whose variation selector Hive gives no width. The app carries its fonts' licences in its `licenses` resource folder.

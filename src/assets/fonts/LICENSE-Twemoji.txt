@@ -1,7 +1,8 @@
 Twemoji.Mozilla.ttf: Twemoji, Copyright Twitter, Inc and other contributors
 (https://github.com/twitter/twemoji), licensed under CC BY 4.0
 (https://creativecommons.org/licenses/by/4.0/). Font built by the Mozilla Foundation,
-https://github.com/mozilla/twemoji-colr v0.7.0, used unchanged. Its LICENSE.md:
+https://github.com/mozilla/twemoji-colr v0.7.0. Changed for Hive: the variation selector
+U+FE0F has no width; the pictures are unchanged. The font's LICENSE.md:
 
 ## License for the Code
 
