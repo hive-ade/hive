@@ -17,6 +17,7 @@ import type {
   BackgroundCommand,
   Doing,
   Project,
+  PromptCache,
   SharedTerminal,
   Subagent,
   Worktree,
@@ -45,6 +46,7 @@ import {
 } from "../store";
 import { openClaude, showOpenFailure, watchTerminal } from "../terminals";
 import { transport } from "../transport";
+import { cacheMinutes, cacheNote } from "../usage";
 import { HostDown } from "./Hosts";
 import {
   BranchIcon,
@@ -541,15 +543,30 @@ function Since({ since }: { since: number }) {
 }
 
 /**
+ * How long the prompt cache of an agent waiting for you still lasts, or that a large session's
+ * went cold (36.17), before you prompt it; counted on the rows' clock.
+ */
+function CacheNote({ cache, context }: { cache: PromptCache; context: number }) {
+  const minutes = useSyncExternalStore(onTick, () => cacheMinutes(cache, clock.now));
+  const note = cacheNote(cache, minutes, context);
+  return note ? (
+    <span className="state-cache" title={note.title}>
+      {note.text}
+    </span>
+  ) : null;
+}
+
+/**
  * An agent's two lines beside its cell (33.2 §5.1, approved with the tree): who it is (the title,
- * then the share of its context used), and its state (the name, what it is doing, for how long).
- * The time and the context share never shrink: the activity gives way first, then the title. The
+ * then the share of its context used), and its state (the name, what it is doing, its prompt cache
+ * while it waits for you, for how long). The time, the cache and the context share never shrink: the activity gives way first, then the title. The
  * cell names the state for screen readers; it arrives on a call (`arrive`, keyed by its parent).
  */
 function StateLines({
   state,
   doing,
   usage,
+  cache,
   title,
   quiet,
   calls,
@@ -557,6 +574,7 @@ function StateLines({
   state: AgentState;
   doing?: Doing;
   usage?: AgentUsage;
+  cache?: PromptCache;
   title: ReactNode;
   quiet?: boolean;
   calls: number;
@@ -583,6 +601,9 @@ function StateLines({
             {STATE_LABEL[state]}
           </span>
           {doing?.activity && <span className="state-activity">{doing.activity}</span>}
+          {cache && state.startsWith("waiting_") && (
+            <CacheNote cache={cache} context={usage?.context_tokens ?? 0} />
+          )}
           {doing && <Since since={doing.since_ms} />}
         </span>
       </span>
@@ -607,6 +628,7 @@ function AgentRow({
   const shown = useHive((s) => s.activeTab === agent.terminal) || picked;
   const status = useHive((s) => s.agentStates[agent.id]);
   const usage = useHive((s) => s.agentUsage[agent.id]);
+  const cache = useHive((s) => s.agentCaches[agent.id]);
   // Its cell arrives on each of the service's calls (33.23).
   const call = useHive((s) => s.agentCalls[agent.id]);
   const calls = useArrival(status?.state, call);
@@ -650,6 +672,7 @@ function AgentRow({
             state={status?.state ?? "idle"}
             doing={status}
             usage={usage}
+            cache={cache}
             title={name}
             quiet={muted(status)}
             calls={calls}
