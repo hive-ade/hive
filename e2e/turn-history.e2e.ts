@@ -71,6 +71,9 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await expect(dialog.getByRole("region", { name: "Left as they are" })).toContainText(
       "assets/hero.psd",
     );
+    await expect(dialog.getByRole("status")).toHaveText(
+      "This changes 1 file, and 2 that differ or may differ stay:",
+    );
     await expect(dialog.getByRole("button", { name: /^Cancel/ })).toBeFocused();
     await expectNoAxeViolations(page, [".restore"]);
     await page.screenshot({ path: `target/e2e/restore-${theme}.png` });

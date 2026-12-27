@@ -88,20 +88,35 @@ function ClosedTabs() {
   );
 }
 
-/** The last restore (37.13), until it is undone or dismissed; one that stopped says why. */
+/**
+ * The last restore (37.13), until it is undone or dismissed; one that stopped says why, and so
+ * does an undo that could not be done or stopped, which can be tried again.
+ */
 function LastRestore() {
   const last = useHive((s) => s.undoRestore);
   if (!last) return null;
+  const { undoing } = last;
+  const wrong = undoing
+    ? null
+    : (last.failed ?? (last.error && `The restore stopped: ${last.error}`));
   return (
-    <div className="toast" data-kind={last.error ? "error" : undefined}>
+    <div className="toast" data-kind={wrong ? "error" : undefined}>
       <span className="toast-text">
-        {last.error ? (
-          <Words kind="error" text={`The restore stopped: ${last.error}`} detail={last.error} />
+        {wrong ? (
+          <Words kind="error" text={wrong} detail={wrong} />
+        ) : undoing ? (
+          "Undoing the restore…"
         ) : (
           `Restored ${filesText(last.files)}`
         )}
       </span>
-      <button type="button" className="toast-action" onClick={undoLastRestore}>
+      {/* Not disabled: it would lose the keyboard's focus. */}
+      <button
+        type="button"
+        className="toast-action"
+        aria-disabled={undoing}
+        onClick={undoLastRestore}
+      >
         Undo
       </button>
       <button type="button" className="toast-close" aria-label="Dismiss" onClick={dismissRestored}>

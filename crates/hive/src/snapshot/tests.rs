@@ -301,7 +301,8 @@ fn a_session_keeps_its_last_ten_turns_and_pruning_drops_the_others() {
     }
     let refs = store.git(&args(&["for-each-ref", "--format=%(refname)"]), &[]);
     let refs = String::from_utf8(refs.unwrap()).unwrap();
-    assert_eq!(refs.lines().count(), 10);
+    // Each with what it proves.
+    assert_eq!(refs.lines().count(), if cfg!(unix) { 20 } else { 10 });
     assert!(!refs.contains("refs/turns/s/1\n"));
 }
 
@@ -387,9 +388,9 @@ fn a_restarted_service_finds_the_turns_and_an_ended_session_leaves_them_to_the_h
     };
     let again = Snapshots::new(snapshots.root.clone());
     assert_eq!(again.turns(&root, &id(&root)), [b.clone(), a]);
-    again.end("a");
+    again.end("a", 0);
     assert_eq!(again.turns(&root, &id(&root)), [b]);
-    again.end("b");
+    again.end("b", 0);
     assert_eq!(again.turns(&root, &id(&root)), []);
     let sessions = |snapshots: &Snapshots| {
         let turns = snapshots.history(&root, &id(&root)).unwrap();
@@ -410,7 +411,7 @@ fn a_restarted_service_finds_the_turns_and_an_ended_session_leaves_them_to_the_h
     assert_eq!(std::fs::read_dir(&snapshots.root).unwrap().count(), 0);
     // Nothing to end without the folder.
     let none = Snapshots::new(snapshots.root.join("none"));
-    none.end("a");
+    none.end("a", 0);
     none.sweep(0);
 }
 
@@ -500,7 +501,7 @@ fn a_record_hive_could_not_have_written_is_not_trusted() {
     // Turns edited by hand: a session that fits no ref, a tree that is no id.
     let mut record = store.read();
     record.turns.push(Turn {
-        converted: Some("--output=x".into()),
+        proof: Some("--output=x".into()),
         ..first.clone()
     });
     let odd = |session: &str, tree: &str| Turn {
@@ -517,7 +518,10 @@ fn a_record_hive_could_not_have_written_is_not_trusted() {
     std::fs::write(store.record(), "not json").unwrap();
     let again = take(&snapshots, &root, "s", 2);
     assert_eq!((again.n, store.read().turns.len()), (1, 1));
-    let refs = store.git(&args(&["for-each-ref", "--format=%(refname)"]), &[]);
+    let refs = store.git(
+        &args(&["for-each-ref", "--format=%(refname)", "refs/turns"]),
+        &[],
+    );
     assert_eq!(
         String::from_utf8(refs.unwrap()).unwrap(),
         "refs/turns/s/1\n"
@@ -568,7 +572,7 @@ fn turns_are_kept_per_session_and_by_age() {
         prompt: None,
         files: None,
         ended: false,
-        converted: None,
+        proof: None,
     };
     let mut turns: Vec<Turn> = (1..=12).map(|n| turn("a", n, n, "/w")).collect();
     turns.push(turn("b", 1, 5, "/w"));
@@ -581,32 +585,80 @@ fn turns_are_kept_per_session_and_by_age() {
             .collect::<Vec<_>>()
     };
     let a = |ns: &[u64]| ns.iter().map(|&n| ("a".to_owned(), n)).collect::<Vec<_>>();
-    let mut kept = a(&[12, 11, 10, 9, 8, 7, 6, 5]);
-    kept.insert(8, ("b".into(), 1));
-    kept.extend(a(&[4, 3]));
+    // The last of each session first.
+    let mut kept = a(&[12]);
+    kept.push(("b".into(), 1));
+    kept.extend(a(&[11, 10, 9, 8, 7, 6, 5, 4, 3]));
     assert_eq!(n(&turns), kept);
     // `c`'s worktree is gone; `a` 2 and 1 are past ten, and over the age at `AGE_MS + 3`.
     assert_eq!(
         n(&dropped),
         [("c".into(), 1), ("a".into(), 2), ("a".into(), 1)]
     );
-    // Whatever their sessions, a worktree keeps so many, and the store too (37.13).
-    let many = |worktrees: u64, each: u64| -> Vec<Turn> {
-        let of = |w: u64| (1..=each).map(move |n| (w, n));
-        let all = (0..worktrees).flat_map(of);
-        all.map(|(w, n)| turn(&format!("{w}-{n}"), n, n, &format!("/w{w}")))
-            .collect()
+}
+
+#[test]
+fn a_cap_drops_ended_sessions_turns_first_and_never_the_last_of_one_that_goes_on() {
+    let turn = |session: String, n: u64, started_ms: u64, worktree: u64, ended: bool| Turn {
+        session,
+        n,
+        tree: "t".into(),
+        worktree: format!("/w{worktree}"),
+        started_ms,
+        late: false,
+        prompt: None,
+        files: None,
+        ended,
+        proof: None,
     };
-    let mut turns = many(2, 51);
-    let dropped = trim(&mut turns, 60, |_| true);
-    let first = |turns: &[Turn]| turns.iter().all(|t| t.n == 1);
-    assert_eq!(
-        (turns.len(), dropped.len(), first(&dropped)),
-        (100, 2, true)
-    );
-    let mut turns = many(21, 50);
-    let dropped = trim(&mut turns, 60, |_| true);
-    assert_eq!((turns.len(), dropped.len()), (1000, 50));
+    let trimmed = |turns: &mut Vec<Turn>| trim(turns, 1000, |_| true);
+    // An agent that waits since long ago, and others with 60 turns in 6 sessions since.
+    let others = |ended: bool| {
+        let each = move |s: u64| (1..=10).map(move |n| (s, n));
+        let all = (0..6).flat_map(each);
+        all.map(move |(s, n)| turn(format!("s{s}"), n, 100 + s * 10 + n, 0, ended))
+    };
+    for ended in [false, true] {
+        let mut turns = vec![
+            turn("idle".into(), 1, 1, 0, false),
+            turn("idle".into(), 2, 2, 0, false),
+        ];
+        turns.extend(others(ended));
+        let dropped = trimmed(&mut turns);
+        assert_eq!((turns.len(), dropped.len()), (WORKTREE_KEEP, 12));
+        let has = |n: u64| turns.iter().any(|t| (&t.session[..], t.n) == ("idle", n));
+        // Its earlier turn stays too when only ended sessions' are in its way.
+        assert_eq!((has(1), has(2)), (ended, true));
+        // Of the others, the oldest went.
+        let mut left = turns.iter().filter(|t| t.session != "idle");
+        assert!(left.all(|t| t.started_ms > 110 || !ended && t.n == 10));
+    }
+    // More agents than the cap: each keeps its last.
+    let mut turns: Vec<Turn> = (0..60)
+        .map(|s| turn(format!("s{s}"), 1, s, 0, false))
+        .collect();
+    assert_eq!(trimmed(&mut turns), []);
+    turns.iter_mut().for_each(|t| t.ended = true);
+    assert_eq!(trimmed(&mut turns).len(), 10);
+    // Each worktree its own; the store so many in all, whatever they are.
+    let many = |sessions: u64, ended: bool| -> Vec<Turn> {
+        let one = |s: u64| turn(format!("s{s}"), 1, s, s % 40, ended);
+        (0..sessions).map(one).collect()
+    };
+    for ended in [false, true] {
+        let mut turns = many(1000, ended);
+        assert_eq!(trimmed(&mut turns), []);
+        let mut turns = many(1001, ended);
+        let dropped = trimmed(&mut turns);
+        assert_eq!((turns.len(), &dropped[0].session[..]), (1000, "s0"));
+    }
+    // One too old takes no other's place.
+    let mut turns: Vec<Turn> = (0..60)
+        .map(|n| turn("old".into(), n, 0, 0, false))
+        .chain([turn("new".into(), 1, AGE_MS + 1, 0, true)])
+        .collect();
+    let dropped = trim(&mut turns, AGE_MS + 1, |_| true);
+    assert_eq!((turns.len(), dropped.len()), (1, 60));
 }
 
 #[test]
@@ -656,10 +708,24 @@ fn a_turn_keeps_its_prompt_and_the_files_changed_until_the_next() {
 }
 
 #[test]
+fn a_turn_dropped_before_its_listing_says_which_it_was() {
+    let (_tmp, root, snapshots) = repo();
+    let path = id(&root);
+    take(&snapshots, &root, "s", 1);
+    let past = snapshots.past(&root, &path, "s", None).unwrap();
+    let last = snapshots.since(&root, &path, "s").unwrap();
+    snapshots.forget(&[path]);
+    for (since, why) in [(past, NOT_KEPT), (last, NO_SNAPSHOT)] {
+        let err = since.list().unwrap_err();
+        assert_eq!((dropped(&err), err.to_string().as_str()), (true, why));
+    }
+}
+
+#[test]
 fn a_turn_of_an_older_hive_reads_as_one_that_tells_less() {
     let old = r#"{"session":"s","n":1,"tree":"t","worktree":"/w","started_ms":1,"late":false}"#;
     let turn: Turn = serde_json::from_str(old).unwrap();
-    let told = (turn.prompt, turn.files, turn.ended, turn.converted);
+    let told = (turn.prompt, turn.files, turn.ended, turn.proof);
     assert_eq!(told, (None, None, false, None));
 }
 
@@ -733,7 +799,10 @@ fn a_record_that_cannot_be_opened_resets_the_store() {
         std::os::unix::fs::symlink(store.record(), store.record()).unwrap();
         assert_eq!(take(&snapshots, &root, "s", 4).n, 1);
         // The old refs went with the old store.
-        let refs = store.git(&args(&["for-each-ref", "--format=%(refname)"]), &[]);
+        let refs = store.git(
+            &args(&["for-each-ref", "--format=%(refname)", "refs/turns"]),
+            &[],
+        );
         assert_eq!(
             String::from_utf8(refs.unwrap()).unwrap(),
             "refs/turns/s/1\n"

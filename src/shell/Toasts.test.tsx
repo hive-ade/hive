@@ -56,15 +56,31 @@ test("a confirmation dismissed early leaves no timer behind; the newest 3 show",
   expect(texts()).toEqual(["2", "3", "4"]);
 });
 
-test("the last restore offers its undo until it is dismissed; one that stopped says why", () => {
+test("the last restore offers its undo until it is done or dismissed, saying what went wrong", () => {
   const undo = spyOn(transport, "undoRestore").mockResolvedValue();
   render(<Toasts />);
-  const last = { host: null, path: "/w", save: 4, files: 3, error: null };
+  const last = {
+    host: null,
+    path: "/w",
+    save: 4,
+    files: 3,
+    error: null,
+    undoing: false,
+    failed: null,
+  };
+  const button = () => screen.getByRole("button", { name: "Undo" });
+  const wrong = () => document.querySelector(".toast")?.getAttribute("data-kind");
   act(() => useHive.setState({ undoRestore: last }));
-  expect(texts()).toEqual(["Restored 3 files"]);
-  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect([texts(), wrong()]).toEqual([["Restored 3 files"], null]);
+  expect(button().getAttribute("aria-disabled")).toBe("false");
+  fireEvent.click(button());
+  fireEvent.click(button());
   expect(undo.mock.calls).toEqual([["/w", 4, null]]);
-  expect(texts()).toEqual([]);
+  expect(texts()).toEqual(["Undoing the restore…"]);
+  expect(button().getAttribute("aria-disabled")).toBe("true");
+  const failed = "Cannot undo the restore: an agent works";
+  act(() => useHive.setState({ undoRestore: { ...last, error: "disk full", failed } }));
+  expect([texts(), wrong()]).toEqual([[failed], "error"]);
   act(() => useHive.setState({ undoRestore: { ...last, error: "disk full" } }));
   expect(texts()).toEqual(["The restore stopped: disk full"]);
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));

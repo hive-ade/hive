@@ -37,6 +37,7 @@ const plan = (over: Partial<RestorePlan> = {}) =>
     }),
   );
 const submit = () => screen.getByRole("button", { name: /^Restor/ }) as HTMLButtonElement;
+const said = () => screen.getByRole("status").textContent;
 const text = () => screen.getByRole("dialog").textContent ?? "";
 
 test("everything the restore changes, and what it leaves with why, is listed before it runs", () => {
@@ -44,7 +45,7 @@ test("everything the restore changes, and what it leaves with why, is listed bef
   expect(planned.mock.calls).toEqual([["/w", FROM, null]]);
   expect(screen.getByRole("heading", { level: 2 }).textContent).toContain("Restore the worktree?");
   expect(text()).toContain("Its files go back to what they were when that turn started.");
-  expect(text()).toContain("Looking at what changes…");
+  expect(said()).toBe("Looking at what changes…");
   expect(submit().disabled).toBe(true);
   // Destructive: it opens on Cancel.
   expect(document.activeElement?.textContent).toBe("Cancel");
@@ -64,7 +65,8 @@ test("everything the restore changes, and what it leaves with why, is listed bef
   expect(list("Deleted")).toEqual(["new.ts"]);
   expect(list("Brought back")).toEqual(["old.ts"]);
   expect(list("Left as they are")).toEqual(["big.binit is too large"]);
-  expect(text()).toContain("files git ignores are not touched");
+  expect(text()).toContain("Files git ignores, and repositories inside this one, are neither");
+  expect(said()).toBe("This changes 3 files, and 1 that differ or may differ stay:");
   expect(submit().textContent).toContain("Restore 3 files");
   fireEvent.click(submit());
   expect(restored.mock.calls).toEqual([["/w", FROM, null, "t"]]);
@@ -83,17 +85,35 @@ test("a refused restore says why and lists what changes again", () => {
   expect(screen.getByRole("alert").textContent).toBe("the worktree changed");
   expect(planned).toHaveBeenCalledTimes(2);
   expect(submit().disabled).toBe(true);
+  // The new list is refused for the same: it is said once.
+  plan({ file: "a.ts", error: "the worktree changed" });
+  expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual(["the worktree changed"]);
+  plan({ file: "a.ts", error: "an agent works" });
+  expect(screen.getAllByRole("alert").length).toBe(2);
+});
+
+test("a turn whose files were kept late says that its first edit may stay", () => {
+  open();
+  expect(text()).not.toContain("begun to edit");
+  const turn = { session: "s", n: 1, title: "t", prompt: null, started_ms: 1, files: null };
+  const turns = [{ ...turn, late: true }];
+  act(() => apply({ type: "turns", path: "/w", turns, saves: [], error: null }));
+  expect(text()).toContain("this turn had begun to edit: its first edit may be in them");
 });
 
 test("a plan that failed, is empty or can restore nothing says so; closing forgets it", () => {
   open();
   plan({ error: "a merge is in progress" });
   expect(screen.getByRole("alert").textContent).toBe("a merge is in progress");
+  expect(said()).toBe("");
   expect([submit().disabled, submit().textContent?.startsWith("Restore")]).toEqual([true, true]);
   plan();
-  expect(text()).toContain("Nothing changed since.");
+  // Never that nothing changed: it does not look at everything.
+  expect(said()).toBe("There is no file to restore.");
+  plan({ files: [{ path: "x", change: "write" }] });
+  expect(said()).toBe("This changes 1 file:");
   plan({ kept: [{ path: "x", why: "w" }] });
-  expect(text()).toContain("None of them can be restored.");
+  expect(said()).toBe("Nothing here can be restored: these stay as they are.");
   fireEvent.click(screen.getByRole("button", { name: /Cancel/ }));
   expect([useHive.getState().modal, useHive.getState().restoreAsked]).toEqual([null, null]);
 });

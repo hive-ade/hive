@@ -1057,6 +1057,7 @@
       {
         "id": 7,
         "made_ms": 7,
+        "undo": false,
         "files": {
           "paths": [
             "a.rs"

@@ -61,7 +61,7 @@ export const MOCK_KEPT = [
   },
   {
     path: "scripts/setup.bat",
-    why: "git had not stored its exact bytes (line endings, an encoding or Git LFS)",
+    why: "Hive did not keep its exact bytes (git converts it or does not look at it, or it changed as the turn started)",
   },
 ];
 
@@ -113,7 +113,12 @@ export function mockTurns(
   /** Changes the worktree's files to `after`, what they were being kept. */
   function apply(path: string, goes: ChangedFile[], after: ChangedFile[], undone: boolean) {
     lastSave += 60_000;
-    const save = { id: lastSave, made_ms: lastSave, files: files(...goes.map((f) => f.path)) };
+    const save = {
+      id: lastSave,
+      made_ms: lastSave,
+      undo: undone,
+      files: files(...goes.map((f) => f.path)),
+    };
     saves.set(path, [{ save, before: changed[path] ?? [] }, ...kept(path)]);
     changed[path] = after;
     later({ type: "restored", path, files: goes.length, save: save.id, undone, error: null });

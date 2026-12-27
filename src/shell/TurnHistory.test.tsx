@@ -29,7 +29,7 @@ const TURNS = [
   turn(1, "Add a button", { files: { paths: ["b.ts"], total: 1 } }),
 ];
 const SAVES: SavedFiles[] = [
-  { id: 7, made_ms: 1_700_000_000_000, files: { paths: ["c.ts"], total: 1 } },
+  { id: 7, made_ms: 1_700_000_000_000, undo: false, files: { paths: ["c.ts"], total: 1 } },
 ];
 
 function open() {
@@ -63,6 +63,14 @@ test("lists each turn with its prompt, agent and files, then what restores repla
     "claude-3 · 1 file: b.ts",
     "1 file: c.ts",
   ]);
+});
+
+test("what an undo replaced is told apart from what a restore did", () => {
+  open();
+  const undo = { id: 8, made_ms: 1_700_000_100_000, undo: true, files: { paths: [], total: 0 } };
+  listed([], [undo, ...SAVES]);
+  const names = ["What an undo replaced", "What a restore replaced"];
+  expect(texts(".turn-row .picker-name")).toEqual(names);
 });
 
 test("the filter takes the prompt, the agent and the files; none and an error are said", () => {

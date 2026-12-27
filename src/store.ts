@@ -508,13 +508,19 @@ export type RestoreAsked = {
   /** Why the last one was refused: nothing changed, and the plan is asked for again. */
   refused: string | null;
 };
-/** A restore done, or stopped half way (`error`), that Undo takes back (37.13). */
+/**
+ * A restore done, or stopped half way (`error`), that Undo takes back (37.13): offered until it
+ * has, or is dismissed. `undoing` while the service undoes it; `failed` says why the last try did
+ * not, or stopped.
+ */
 export type UndoRestore = {
   host: string | null;
   path: string;
   save: number;
   files: number;
   error: string | null;
+  undoing: boolean;
+  failed: string | null;
 };
 /** What the note dialog edits (36.12). */
 export type NoteDialog = { target: NoteTarget; host: string | null; name: string };

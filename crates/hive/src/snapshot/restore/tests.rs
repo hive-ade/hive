@@ -5,6 +5,8 @@ use super::super::{AGE_MS, Turn};
 use super::*;
 use crate::health::tests::{commit, run};
 
+mod safety;
+
 const NOW: u64 = 10_000;
 
 /// A repository with turns in Hive's store, restored as the service does.
@@ -219,8 +221,8 @@ fn a_worktree_goes_back_to_a_turn_and_an_undo_brings_it_forward_again() {
         Path::new("kept")
     );
     // The undo can be undone too, and each is listed, the latest first.
-    let ids: Vec<u64> = s.saves().iter().map(|save| save.id).collect();
-    assert_eq!(ids, [NOW + 1, NOW]);
+    let saves = s.saves().into_iter().map(|save| (save.id, save.undo));
+    assert_eq!(saves.collect::<Vec<_>>(), [(NOW + 1, true), (NOW, false)]);
     assert_eq!(s.saves()[1].files.total, 7);
     assert_eq!(s.saves()[1].files.paths[0], "added/deep/file");
     assert_eq!(s.undo(undone.save).unwrap(), done(7, NOW + 2));
@@ -287,7 +289,7 @@ fn a_file_git_does_not_keep_byte_for_byte_is_left_and_named() {
     s.write("raw.bin", "a\r\n\0b\r\n");
     s.write("unix.txt", "a\nb\n");
     let taken = s.take("s");
-    assert!(!taken.converted.as_deref().unwrap().is_empty());
+    assert!(taken.proof.is_some());
     let changed = [
         "dos.txt", "run.bat", "v.id", "wide.u16", "raw.bin", "unix.txt",
     ];
@@ -296,9 +298,8 @@ fn a_file_git_does_not_keep_byte_for_byte_is_left_and_named() {
     }
     let (list, kept) = s.plan("s");
     assert_eq!(list, named(&[("raw.bin", Write), ("unix.txt", Write)]));
-    let exact = "git had not stored its exact bytes (line endings, an encoding or Git LFS)";
     let names = ["dos.txt", "run.bat", "v.id", "wide.u16"];
-    let expected: Vec<_> = names.iter().flat_map(|name| why(name, exact)).collect();
+    let expected: Vec<_> = names.iter().flat_map(|name| why(name, INEXACT)).collect();
     assert_eq!(kept, expected);
     let first = s.restore(&turn("s"), None);
     assert_eq!(s.read("raw.bin"), b"a\r\n\0b\r\n");
@@ -320,29 +321,37 @@ fn a_file_git_does_not_keep_byte_for_byte_is_left_and_named() {
     assert_eq!(s.read("unix.txt"), b"a\r\nb\r\n");
 }
 
+/// What git would make of a file now does not matter: its bytes then are known.
 #[test]
-fn a_file_git_may_store_in_another_encoding_is_left() {
+fn an_exact_file_comes_back_exact_whatever_git_converts_now() {
     let s = setup();
     s.write("f.txt", "1\n");
     s.take("s");
     s.write("f.txt", "2\n");
-    s.write(".gitattributes", "f.txt working-tree-encoding=ISO-8859-1\n");
+    let attributes = "* text eol=crlf\nf.txt working-tree-encoding=ISO-8859-1\n";
+    s.write(".gitattributes", attributes);
     let (list, kept) = s.plan("s");
-    assert_eq!(list, named(&[(".gitattributes", Delete)]));
-    assert_eq!(kept, why("f.txt", "git stores it in another encoding"));
+    let expected = [(".gitattributes", Delete), ("f.txt", Write)];
+    assert_eq!((list, kept), (named(&expected), vec![]));
+    s.restore(&turn("s"), None);
+    assert_eq!(s.read("f.txt"), b"1\n");
 }
 
 #[test]
-fn a_turn_that_did_not_note_its_exact_files_is_not_restored() {
+fn a_turn_that_proves_nothing_only_names_what_differs() {
     let s = setup();
     s.write("a", "1");
+    s.write("b", "1");
+    s.write("c", "1");
     s.take("s");
     s.write("a", "2");
+    s.remove("b");
+    s.write("new", "2");
     let mut record = s.store().read();
-    record.turns[0].converted = None;
+    record.turns[0].proof = None;
     s.store().write(&record).unwrap();
-    let refused = s.try_plan(&turn("s"), None).unwrap_err();
-    assert_eq!(refused.to_string(), LISTED);
+    let left = [why("a", INEXACT), why("b", INEXACT), why("new", UNSEEN)];
+    assert_eq!(s.plan("s"), (vec![], left.concat()));
     // Nor one that is no longer kept, of any session, nor a restore's that is not.
     let other = RestoreFrom::Turn {
         session: "s".into(),
@@ -450,7 +459,7 @@ fn a_restore_that_stops_half_way_says_so_and_its_undo_puts_back_what_it_changed(
     let there = || (s.gone("0new"), s.read("a"), s.read("locked/b"), s.read("z"));
     let (one, two) = (b"1".to_vec(), b"22".to_vec());
     assert_eq!(there(), (true, one, two.clone(), two.clone()));
-    assert_eq!(s.saves()[0].files.total, 4);
+    assert_eq!(s.saves()[0].files.total, 2);
     assert_eq!(s.undo(NOW).unwrap(), done(2, NOW + 1));
     assert_eq!(there(), (false, two.clone(), two.clone(), two));
     // One that stops at its first file changed nothing, so it leaves nothing to undo.
@@ -567,6 +576,7 @@ fn an_ignored_file_is_never_touched() {
     s.write("sub/.gitignore", "*.tmp\n");
     s.write("place", "1");
     s.write("gone.txt", "1");
+    s.write("sub/work.tmp", "w");
     s.take("s");
     s.remove("gone.txt");
     // New, then both ignored and tracked.
@@ -576,21 +586,24 @@ fn an_ignored_file_is_never_touched() {
     // Ignored since, though the turn has it; ignored then, no longer.
     s.write("later", "2");
     s.remove("sub/.gitignore");
-    s.write("sub/work.tmp", "w");
+    s.write("sub/new.tmp", "n");
     s.write(".gitignore", "ignored/\n*.log*\nlater\nplace\ngone.txt\n");
     s.remove("place");
     s.write("place/in", "i");
     let (list, kept) = s.plan("s");
     let expected = [
+        // It would have been ignored then, and was not there.
+        ("sub/new.tmp", Delete),
         (".gitignore", Write),
         // Not there: nothing of it can be lost.
         ("gone.txt", BringBack),
         ("sub/.gitignore", BringBack),
     ];
     assert_eq!(list, named(&expected));
-    let names = ["forced.log2", "later", "sub/work.tmp"];
+    let names = ["forced.log2", "later", "place"];
     let mut expected: Vec<_> = names.iter().flat_map(|n| why(n, IGNORED)).collect();
-    expected.insert(2, ("place".into(), IGNORED.into()));
+    // Not known to be new.
+    expected.extend(why("sub/work.tmp", UNSEEN));
     assert_eq!(kept, expected);
     let first = s.restore(&turn("s"), None);
     assert_eq!(
@@ -724,29 +737,15 @@ fn a_file_too_large_or_hidden_from_git_is_left_and_named() {
     let (list, kept) = s.plan("s");
     assert_eq!(list, named(&[("both", Write)]));
     assert_eq!(kept, why("large", TOO_LARGE));
-    // Hidden, or assumed unchanged, git does not see it change; the snapshot's index alone may.
-    let held = s.store();
-    let index = held.index(&id(&s.root));
-    let blob = held
-        .git(&args(&["hash-object", "-w", "--stdin"]), b"other")
-        .unwrap();
-    let blob = String::from_utf8(blob).unwrap();
-    let info = format!("100644,{},hidden", blob.trim());
-    held.work(
-        &s.root,
-        &index,
-        &args(&["update-index", "--cacheinfo", &info]),
-    )
-    .unwrap();
-    held.work(
-        &s.root,
-        &index,
-        &args(&["update-index", "--skip-worktree", "hidden"]),
-    )
-    .unwrap();
-    let (_, kept) = s.plan("s");
-    let hidden = why("hidden", "git was told not to look at its changes");
-    assert_eq!(kept, [hidden, why("large", TOO_LARGE)].concat());
+    run(&s.root, &["add", "both"]);
+    // Hidden, or assumed unchanged, git does not see it change; Hive does, and leaves it.
+    s.write("hidden", "2");
+    run(&s.root, &["update-index", "--assume-unchanged", "both"]);
+    let (list, kept) = s.plan("s");
+    assert_eq!(list, vec![]);
+    let hidden = |path| why(path, "git was told not to look at its changes");
+    let expected = [hidden("both"), hidden("hidden"), why("large", TOO_LARGE)];
+    assert_eq!(kept, expected.concat());
 }
 
 #[test]
@@ -756,7 +755,11 @@ fn a_blob_that_is_gone_or_too_large_is_named_never_deleted() {
     s.write("large", "");
     let large = std::fs::File::create(s.root.join("large")).unwrap();
     large.set_len(FILE_LIMIT + 1).unwrap();
+    // As large as one may be.
+    let most = std::fs::File::create(s.root.join("most")).unwrap();
+    most.set_len(FILE_LIMIT).unwrap();
     let taken = s.take("s");
+    s.write("most", "now small");
     s.write("lost", "new");
     s.write("large", "now small");
     let ls = args(&["ls-tree", &taken.tree, "lost"]);
@@ -764,7 +767,7 @@ fn a_blob_that_is_gone_or_too_large_is_named_never_deleted() {
     let oid = out.split([' ', '\t']).nth(2).unwrap().to_owned();
     std::fs::remove_file(s.store().objects().join(&oid[..2]).join(&oid[2..])).unwrap();
     let (list, kept) = s.plan("s");
-    assert_eq!(list, vec![]);
+    assert_eq!(list, named(&[("most", Write)]));
     let lost = why("lost", "its content is no longer kept");
     assert_eq!(kept, [why("large", TOO_LARGE), lost].concat());
     assert_eq!(s.read("lost"), b"new");
@@ -825,7 +828,9 @@ fn names_that_differ_only_in_case_do_not_overwrite_each_other() {
     s.write("same", "1");
     s.take("s");
     let insensitive = s.root.join("NAME").exists();
-    run(&s.root, &["config", "core.ignorecase", "true"]);
+    // The disk itself is asked, not git's configuration.
+    let said = if insensitive { "false" } else { "true" };
+    run(&s.root, &["config", "core.ignorecase", said]);
     // The turn has both `same` and `SAME`: only one fits.
     let store = s.store();
     let tree = store.read().turns[0].tree.clone();
@@ -844,9 +849,15 @@ fn names_that_differ_only_in_case_do_not_overwrite_each_other() {
     store.write(&record).unwrap();
     s.remove("same");
     let (list, kept) = s.plan("s");
-    assert_eq!(list, vec![]);
     let twice = "another file's name differs from its own only in case";
-    assert_eq!(kept, [why("SAME", twice), why("same", twice)].concat());
+    let both = named(&[("SAME", BringBack), ("same", BringBack)]);
+    let left = [why("SAME", twice), why("same", twice)].concat();
+    let expected = if insensitive {
+        (vec![], left)
+    } else {
+        (both, vec![])
+    };
+    assert_eq!((list, kept), expected);
     s.write("same", "1");
     // A file whose name changed case: its new name goes and its old one comes back, though on a
     // file system that ignores case they are one file.
@@ -873,6 +884,7 @@ fn names_that_differ_only_in_case_do_not_overwrite_each_other() {
             (paths, kept.len()),
             (vec!["name".to_owned(), "Name".into()], 0)
         );
+        assert_eq!(held.cased(), insensitive);
         // The new name staying, it is another file in the way there.
         let alone = held.steps(vec![back], &mut kept)?;
         assert_eq!(alone.is_empty(), insensitive);
@@ -945,10 +957,10 @@ fn safety_copies_have_their_own_bounds_and_push_no_turn_out() {
     // An empty folder, a restore that never began.
     let (_, empty) = saves::create(&s.saves_dir(), &id, 1).unwrap();
     assert_eq!(mode(&empty), 0o700);
-    s.snapshots.sweep(NOW + AGE_MS);
+    s.snapshots.sweep(last + AGE_MS);
     assert!(!empty.exists());
     assert_eq!(s.snapshots.saves(at).unwrap().len(), 1);
-    s.snapshots.sweep(NOW + AGE_MS + 1);
+    s.snapshots.sweep(last + AGE_MS + 1);
     assert_eq!(s.snapshots.saves(at).unwrap(), vec![]);
     assert!(!s.saves_dir().exists());
 }
@@ -978,9 +990,12 @@ fn what_restores_replaced_follows_its_worktree() {
     assert_eq!(kept(&id), (0, 1));
     s.take("s");
     assert_eq!(kept(&id), (1, 1));
-    // Of a worktree that is gone, they go at the sweep.
+    // Of a worktree that is not there (its drive is not mounted, say), what restores replaced
+    // stays; the turns go, as before.
     s.snapshots.rename(&id, &to);
     s.snapshots.sweep(NOW);
+    assert_eq!(kept(&to), (0, 1));
+    s.snapshots.forget(std::slice::from_ref(&to));
     assert_eq!(kept(&to), (0, 0));
     s.take("s");
     s.write("a", "3");
@@ -1009,26 +1024,32 @@ fn a_file_swapped_after_it_was_looked_at_is_not_touched() {
         link: true,
     };
     let copy = s.tmp.path().join("copy");
+    disk.still("d/a", &seen).unwrap();
+    // Changed, or gone, once it was copied.
+    let mut other = seen.clone();
+    other.size = 9;
+    assert!(disk.still("d/a", &other).is_err());
+    assert!(disk.still("d/b", &seen).is_err());
     // Nothing is written over a file that is there, nor left beside it.
-    assert!(disk.put("d/a", None, &file, &saved).is_err());
-    assert!(disk.put("d/a", None, &link, &saved).is_err());
+    assert!(disk.put("d/a", None, (&file, &saved), 1).is_err());
+    assert!(disk.put("d/a", None, (&link, &saved), 1).is_err());
     s.write("d/a", "22");
     let changed = |done: io::Result<()>| {
         assert_eq!(done.unwrap_err().to_string(), "it changed meanwhile");
     };
-    changed(disk.put("d/a", Some(&seen), &file, &saved));
-    changed(disk.put("d/a", Some(&seen), &link, &saved));
+    changed(disk.put("d/a", Some(&seen), (&file, &saved), 1));
+    changed(disk.put("d/a", Some(&seen), (&link, &saved), 1));
     changed(disk.remove("d/a", &seen));
     changed(disk.copy("d/a", &seen, &copy));
     s.remove("d/a");
-    changed(disk.put("d/a", Some(&seen), &file, &saved));
+    changed(disk.put("d/a", Some(&seen), (&file, &saved), 1));
     changed(disk.remove("d/a", &seen));
     std::fs::remove_dir(s.root.join("d")).unwrap();
-    changed(disk.put("d/a", Some(&seen), &file, &saved));
+    changed(disk.put("d/a", Some(&seen), (&file, &saved), 1));
     changed(disk.copy("d/a", &seen, &copy));
     // Its folder is a link now.
     symlink(s.tmp.path(), s.root.join("d")).unwrap();
-    let refused = disk.put("d/a", None, &file, &saved).unwrap_err();
+    let refused = disk.put("d/a", None, (&file, &saved), 1).unwrap_err();
     assert_eq!(refused.to_string(), "d is in the way");
     assert_eq!(disk.look("d/a").unwrap(), Look::Blocked("d".into()));
     // Names git never gives.
@@ -1086,7 +1107,7 @@ fn what_the_disk_refuses_is_an_error_and_a_copy_that_cannot_go_stays() {
     // A folder it may not make.
     let read = s.root.join("read");
     chmod(&read, 0o500);
-    let put = disk.put("read/new/a", None, &file, &saved);
+    let put = disk.put("read/new/a", None, (&file, &saved), 1);
     assert_eq!(put.map_err(error), Err(denied));
     let kept = read.join("save");
     chmod(&read, 0o700);
@@ -1140,4 +1161,37 @@ fn a_linked_worktree_is_restored_alone() {
     let restored = s.snapshots.restore(at, what, &token, NOW, &nobody).unwrap();
     assert_eq!(restored, done(1, NOW));
     assert_eq!(std::fs::read(linked.join("f")).unwrap(), b"1");
+}
+
+#[test]
+fn a_new_file_takes_its_name_only_where_nothing_is_with_hard_links_or_without() {
+    use super::super::disk::{claim, placed_new};
+    use nix::errno::Errno;
+    let tmp = tempfile::tempdir().unwrap();
+    let path = |name: &str| tmp.path().join(name);
+    let folder = std::fs::File::open(tmp.path()).unwrap().into();
+    std::fs::write(path("temp"), "new").unwrap();
+    std::fs::write(path("there"), "theirs").unwrap();
+    // Nothing is written over, nor taken away.
+    let refused = claim(&folder, "temp", "there").unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(path("there")).unwrap(), b"theirs");
+    claim(&folder, "temp", "name").unwrap();
+    assert_eq!(std::fs::read(path("name")).unwrap(), b"new");
+    assert!(!path("temp").exists());
+    // Without what it was to put there, the name is free again.
+    assert!(claim(&folder, "temp", "other").is_err());
+    assert!(!path("other").exists());
+    // Only a disk without hard links needs it.
+    let claimed = |linked| {
+        let mut asked = false;
+        let placed = placed_new(linked, || {
+            asked = true;
+            Ok(())
+        });
+        (placed.is_ok(), asked)
+    };
+    assert_eq!(claimed(Ok(())), (true, false));
+    assert_eq!(claimed(Err(Errno::EEXIST)), (false, false));
+    assert_eq!(claimed(Err(Errno::ENOTSUP)), (true, true));
 }

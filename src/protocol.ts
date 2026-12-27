@@ -1027,7 +1027,8 @@ export type PastTurn = {
 };
 
 /** Mirrors `hive_protocol::SavedFiles`: what one restore replaced, which can come back (37.13). */
-export type SavedFiles = { id: number; made_ms: number; files: TurnFiles };
+/** `undo`: it was the undo of another restore. */
+export type SavedFiles = { id: number; made_ms: number; undo: boolean; files: TurnFiles };
 
 /** A worktree's turns kept and what its restores replaced, each the latest first (37.13). */
 export type Turns = {

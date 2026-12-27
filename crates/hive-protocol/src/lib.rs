@@ -3476,6 +3476,8 @@ pub struct PastTurn {
 pub struct SavedFiles {
     pub id: u64,
     pub made_ms: u64,
+    /// It was the undo of another restore.
+    pub undo: bool,
     pub files: TurnFiles,
 }
 
@@ -6178,11 +6180,12 @@ mod tests {
                     saves: vec![SavedFiles {
                         id: 7,
                         made_ms: 6,
+                        undo: true,
                         files,
                     }],
                     error: None,
                 },
-                r#"{"type":"turns","path":"/r","turns":[{"session":"s","n":2,"title":"claude","prompt":"fix it","started_ms":5,"late":false,"files":{"paths":["a"],"total":1}}],"saves":[{"id":7,"made_ms":6,"files":{"paths":["a"],"total":1}}],"error":null}"#,
+                r#"{"type":"turns","path":"/r","turns":[{"session":"s","n":2,"title":"claude","prompt":"fix it","started_ms":5,"late":false,"files":{"paths":["a"],"total":1}}],"saves":[{"id":7,"made_ms":6,"undo":true,"files":{"paths":["a"],"total":1}}],"error":null}"#,
             ),
             (
                 Control::PlanRestore {

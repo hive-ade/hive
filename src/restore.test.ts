@@ -6,7 +6,9 @@ import {
   changedText,
   compareWith,
   confirmRestore,
+  dismissRestored,
   filesText,
+  isLate,
   momentText,
   openTurnHistory,
   restoreFrom,
@@ -38,7 +40,7 @@ const TURN: PastTurn = {
 const TURNS: Turns = {
   path: "/w",
   turns: [TURN],
-  saves: [{ id: 7, made_ms: 1_700_000_500_000, files: { paths: ["a.ts"], total: 1 } }],
+  saves: [{ id: 7, made_ms: 1_700_000_500_000, undo: false, files: { paths: ["a.ts"], total: 1 } }],
   error: null,
 };
 const plan = (over: Partial<RestorePlan> = {}): RestorePlan => ({
@@ -95,12 +97,21 @@ test("the history names the turn a base is of, and the moment a restore goes bac
   expect(momentText(s(), "/w", { save: { id: 7 } })).toBe(
     `before the restore of ${turnTime(1_700_000_500_000)}`,
   );
+  const saves = TURNS.saves.map((save) => ({ ...save, undo: true }));
+  apply({ type: "turns", ...TURNS, saves });
+  expect(momentText(s(), "/w", { save: { id: 7 } })).toBe(
+    `before the undo of ${turnTime(1_700_000_500_000)}`,
+  );
+  expect([isLate(s(), "/w", FROM), isLate(s(), "/w", { save: { id: 7 } })]).toEqual([false, false]);
+  apply({ type: "turns", ...TURNS, turns: [{ ...TURN, late: true }] });
+  expect(isLate(s(), "/w", FROM)).toBe(true);
   // The last turn of a session, as the Diff's own list has it.
   const last = { turn: { session: "s1", n: null } };
   expect(momentText(s(), "/w", last)).toBe("when that turn started");
   const turns = [{ session: "s1", title: "tests", started_ms: 60_000, late: false }];
   useHive.setState({ changes: { "/w": { turns } as unknown as Changes } });
   expect(momentText(s(), "/w", last)).toBe(`when a turn of tests started, ${turnTime(60_000)}`);
+  expect(isLate(s(), "/w", last)).toBe(false);
 });
 
 test("the history opens for its worktree; a turn picked is what the Diff compares with", () => {
@@ -152,7 +163,17 @@ test("a restore runs once, only with the plan shown, and a refusal asks for a ne
   expect(s().restoreAsked).toBeNull();
 });
 
-test("a restore done closes the dialog and offers its undo, which undoes it once", () => {
+const LAST = {
+  host: null,
+  path: "/w",
+  save: 9,
+  files: 2,
+  error: null,
+  undoing: false,
+  failed: null,
+};
+
+test("a restore done closes the dialog and offers its undo until it has undone it", async () => {
   const undo = spyOn(transport, "undoRestore").mockResolvedValue();
   undoLastRestore();
   expect(undo).not.toHaveBeenCalled();
@@ -163,17 +184,66 @@ test("a restore done closes the dialog and offers its undo, which undoes it once
   }));
   apply(done);
   expect([s().modal, s().restoreAsked]).toEqual([null, null]);
-  const last = { host: null, path: "/w", save: 9, files: 2, error: null };
-  expect(s().undoRestore).toEqual(last);
+  expect(s().undoRestore).toEqual(LAST);
+  undoLastRestore();
+  // Once, however often it is pressed.
   undoLastRestore();
   expect(undo.mock.calls).toEqual([["/w", 9, null]]);
-  expect(s().undoRestore).toBeNull();
-  apply({ ...done, save: 10, undone: true });
+  expect(s().undoRestore).toEqual({ ...LAST, undoing: true });
+  // Refused, or stopped half way: the same restore is offered again, saying why.
+  apply({ ...done, files: 0, save: null, undone: true, error: "an agent works" });
+  const failed = "Cannot undo the restore: an agent works";
+  expect(s().undoRestore).toEqual({ ...LAST, failed });
+  undoLastRestore();
+  expect(s().undoRestore).toEqual({ ...LAST, undoing: true });
+  apply({ ...done, files: 1, save: 10, undone: true, error: "disk full" });
+  expect(s().undoRestore).toEqual({ ...LAST, failed: "The undo stopped: disk full" });
+  undo.mockRejectedValueOnce("no service");
+  undoLastRestore();
+  await tick();
+  expect(s().undoRestore).toEqual({ ...LAST, failed: "Cannot undo the restore: no service" });
+  expect(s().notices).toEqual([]);
+  undoLastRestore();
+  apply({ ...done, save: 11, undone: true });
   expect(s().notices.map((n) => n.text)).toEqual(["Undid the restore of 2 files"]);
   expect(s().undoRestore).toBeNull();
-  // One that stopped half way, a restore or an undo, can still be undone.
-  apply({ ...done, files: 1, save: 11, undone: true, error: "disk full" });
-  expect(s().undoRestore).toEqual({ ...last, save: 11, files: 1, error: "disk full" });
+});
+
+test("an undo of another restore, or one dismissed meanwhile, leaves the offer as it is", async () => {
+  spyOn(transport, "undoRestore").mockRejectedValue("no service");
+  const texts = () => s().notices.map((n) => n.text);
+  const stopped = { ...done, files: 1, save: 10, undone: true, error: "disk full" };
+  useHive.setState({ undoRestore: LAST });
+  apply({ ...done, save: 11, undone: true });
+  useHive.setState({ undoRestore: { ...LAST, undoing: true } });
+  apply({ ...stopped, path: "/x" });
+  apply({ ...stopped, host: "h" });
+  expect(s().undoRestore).toEqual({ ...LAST, undoing: true });
+  expect(texts()[0]).toBe("Undid the restore of 2 files");
+  expect(texts().slice(1)).toContain("The undo stopped: disk full");
+  useHive.setState({ undoRestore: LAST });
+  undoLastRestore();
+  dismissRestored();
+  await tick();
+  expect(s().undoRestore).toBeNull();
+});
+
+test("what a lost connection left unanswered can be asked again", () => {
+  const welcome = { type: "welcome", version: "1", distro: null, warning: null } as const;
+  const undoing = { ...LAST, undoing: true };
+  useHive.setState({ undoRestore: undoing });
+  apply({ ...welcome, host: "h" } as never);
+  expect(s().undoRestore).toEqual(undoing);
+  apply(welcome as never);
+  expect(s().undoRestore).toEqual(LAST);
+  const asked = { path: "/w", from: FROM, file: null, plan: plan(), busy: false, refused: null };
+  useHive.setState({ restoreAsked: asked });
+  apply(welcome as never);
+  expect(s().restoreAsked).toEqual(asked);
+  useHive.setState({ restoreAsked: { ...asked, busy: true } });
+  apply(welcome as never);
+  const refused = expect.stringContaining("The connection was lost");
+  expect(s().restoreAsked).toEqual({ ...asked, plan: null, refused });
 });
 
 test("a restore that changed nothing says why, though no dialog asks about it any more", () => {

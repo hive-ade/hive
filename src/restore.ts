@@ -1,12 +1,5 @@
 import type { DiffBase, PastTurn, RestoreFrom, TurnFiles } from "./protocol";
-import {
-  type HiveState,
-  openModal,
-  setDiffBase,
-  showFailure,
-  showPanelView,
-  useHive,
-} from "./store";
+import { type HiveState, openModal, setDiffBase, showPanelView, useHive } from "./store";
 import { transport } from "./transport";
 import { dayClock } from "./usage";
 
@@ -42,18 +35,29 @@ export function restoreFrom(base: DiffBase): RestoreFrom | null {
   return "past_turn" in base ? { turn: { ...base.past_turn } } : null;
 }
 
+/** The turn `asked`, a session's last one without `n`, as the Diff or the history lists it. */
+const turnOf = (
+  s: HiveState,
+  path: string,
+  { session, n }: { session: string; n: number | null },
+) =>
+  n === null
+    ? s.changes[path]?.turns?.find((t) => t.session === session)
+    : s.turns[path]?.turns.find((t) => t.session === session && t.n === n);
+
+/** Whether the files `from` puts back were kept only after the turn had begun to edit. */
+export const isLate = (s: HiveState, path: string, from: RestoreFrom): boolean =>
+  "turn" in from && turnOf(s, path, from.turn)?.late === true;
+
 /** The moment `from` puts the files of the worktree `path` back to, said after "as they were ". */
 export function momentText(s: HiveState, path: string, from: RestoreFrom): string {
   const listed = s.turns[path];
   if ("save" in from) {
     const save = listed?.saves.find((x) => x.id === from.save.id);
-    return save ? `before the restore of ${turnTime(save.made_ms)}` : "before that restore";
+    const what = save?.undo ? "undo" : "restore";
+    return save ? `before the ${what} of ${turnTime(save.made_ms)}` : "before that restore";
   }
-  const { session, n } = from.turn;
-  const turn =
-    n === null
-      ? s.changes[path]?.turns?.find((t) => t.session === session)
-      : listed?.turns.find((t) => t.session === session && t.n === n);
+  const turn = turnOf(s, path, from.turn);
   return turn
     ? `when a turn of ${turn.title} started, ${turnTime(turn.started_ms)}`
     : "when that turn started";
@@ -88,10 +92,16 @@ export function confirmRestore(): void {
 
 export const dismissRestored = () => useHive.setState({ undoRestore: null });
 
-/** Undo: what the last restore replaced comes back. */
+/** Undo: what the last restore replaced comes back. It stays offered until it has. */
 export function undoLastRestore(): void {
   const { undoRestore: last } = useHive.getState();
-  if (!last) return;
-  dismissRestored();
-  showFailure(transport.undoRestore(last.path, last.save, last.host), "Cannot undo the restore");
+  if (!last || last.undoing) return;
+  const undoing = { ...last, undoing: true, failed: null };
+  useHive.setState({ undoRestore: undoing });
+  transport.undoRestore(last.path, last.save, last.host).catch((error: unknown) => {
+    // Unless it was dismissed, or another restore is offered, meanwhile.
+    if (useHive.getState().undoRestore !== undoing) return;
+    const failed = `Cannot undo the restore: ${error}`;
+    useHive.setState({ undoRestore: { ...undoing, undoing: false, failed } });
+  });
 }

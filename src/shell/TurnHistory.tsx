@@ -85,7 +85,9 @@ function History({ path }: { path: string }) {
             <PickerRow key={save.id} i={turns.length + i} className="turn-row">
               <span className="picker-project">{turnTime(save.made_ms)}</span>
               <span className="turn-what">
-                <span className="picker-name">What a restore replaced</span>
+                <span className="picker-name">
+                  What {save.undo ? "an undo" : "a restore"} replaced
+                </span>
                 <span className="picker-path">{changedText(save.files)}</span>
               </span>
             </PickerRow>

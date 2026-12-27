@@ -184,7 +184,9 @@ impl State {
                 None
             }
             (EventKind::SessionEnded { .. }, _) => Some(tokio::spawn(async move {
-                let _ = tokio::task::spawn_blocking(move || snapshots.end(&id)).await;
+                let _ =
+                    tokio::task::spawn_blocking(move || snapshots.end(&id, crate::hook::now_ms()))
+                        .await;
                 state.rewatch(None).await;
             })),
             _ => None,

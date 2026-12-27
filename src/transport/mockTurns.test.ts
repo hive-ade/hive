@@ -61,7 +61,9 @@ test("a restore changes what its plan listed, and its undo brings that back", as
   expect(changed["/w"]?.map((f) => f.path)).toEqual(["a", "b", "c"]);
   expect(resent).toEqual(["/w", "/w"]);
   await listTurns("/w");
-  expect(last()).toMatchObject({ saves: [{ files: { paths: ["b"], total: 1 } }, {}] });
+  expect(last()).toMatchObject({
+    saves: [{ undo: true, files: { paths: ["b"], total: 1 } }, { undo: false }],
+  });
   // What a restore replaced is itself a place to restore from.
   await restore("/w", FROM, "b", (await plan(FROM, "b")).token);
   const again = last();

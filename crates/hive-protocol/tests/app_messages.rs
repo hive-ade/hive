@@ -1027,6 +1027,7 @@ fn samples() -> Vec<Control> {
             saves: vec![SavedFiles {
                 id: 7,
                 made_ms: 7,
+                undo: false,
                 files: TurnFiles {
                     paths: vec![s("a.rs")],
                     total: 1,

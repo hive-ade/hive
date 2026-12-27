@@ -6131,6 +6131,12 @@ input[type="checkbox"]:focus-visible {
   background: var(--hover);
 }
 
+/* The undo runs (37.13): it keeps the keyboard's focus, so it is not `disabled`. */
+.toast-action[aria-disabled="true"] {
+  color: var(--text-4);
+  cursor: default;
+}
+
 /* The sidebar's Files: search by name or contents */
 .files-search {
   flex: none;

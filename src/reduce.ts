@@ -213,6 +213,13 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
           warning: m.warning,
         },
         serviceLostAt: null,
+        // What it was asked before may never be answered (37.13): it can be asked again.
+        ...(s.undoRestore?.undoing && s.undoRestore.host === (m.host ?? null)
+          ? { undoRestore: { ...s.undoRestore, undoing: false } }
+          : {}),
+        ...(s.restoreAsked?.busy
+          ? { restoreAsked: { ...s.restoreAsked, plan: null, busy: false, refused: LOST_RESTORE } }
+          : {}),
       };
     case "app_mode":
       // First on every connect (12.5.4): a new connection is on its way, once there is a mode.
@@ -1200,24 +1207,40 @@ const plans = (asked: RestoreAsked, plan: RestorePlan) =>
 
 const inFiles = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
 
-/** A restore, or an undo, ended (37.13): whatever it changed can be undone, though it stopped. */
+const LOST_RESTORE =
+  "The connection was lost meanwhile: what it changed, if anything, is in the turn history";
+
+/** An undo ended (37.13). It is offered again unless it is whole: another try goes on. */
+function undone(s: HiveState, m: Extract<HostMessage, { type: "restored" }>): Partial<HiveState> {
+  const { path, files, save, error } = m;
+  const offer = s.undoRestore;
+  const of = offer?.undoing && offer.path === path && offer.host === (m.host ?? null);
+  if (save !== null && !error) {
+    const notice = withNotice(s, "info", `Undid the restore of ${inFiles(files)}`);
+    return { ...notice, ...(of ? { undoRestore: null } : {}) };
+  }
+  const why = error ?? "nothing changed";
+  const failed = save === null ? `Cannot undo the restore: ${why}` : `The undo stopped: ${why}`;
+  if (of) return { undoRestore: { ...offer, undoing: false, failed } };
+  return withNotice(s, "error", failed, why);
+}
+
+/** A restore ended (37.13): whatever it changed can be undone, though it stopped. */
 function restored(s: HiveState, m: Extract<HostMessage, { type: "restored" }>): Partial<HiveState> {
+  if (m.undone) return undone(s, m);
   const { path, files, save, error } = m;
   const asked = s.restoreAsked?.path === path && s.restoreAsked.busy ? s.restoreAsked : null;
   if (save === null) {
     const why = error ?? "nothing changed";
     // Nothing changed: the dialog says why, and looks again.
-    if (asked && !m.undone) {
+    if (asked) {
       return { restoreAsked: { ...asked, plan: null, busy: false, refused: why } };
     }
-    const what = m.undone ? "Cannot undo the restore" : "Cannot restore";
-    return withNotice(s, "error", `${what}: ${why}`, why);
+    return withNotice(s, "error", `Cannot restore: ${why}`, why);
   }
   const done = asked && s.modal === "restore" ? { restoreAsked: null, modal: null } : {};
-  if (m.undone && !error) {
-    return { ...done, ...withNotice(s, "info", `Undid the restore of ${inFiles(files)}`) };
-  }
-  return { ...done, undoRestore: { host: m.host ?? null, path, save, files, error } };
+  const offer = { host: m.host ?? null, path, save, files, error, undoing: false, failed: null };
+  return { ...done, undoRestore: offer };
 }
 
 /** Closes the file dialog when the answer is for its worktree. */

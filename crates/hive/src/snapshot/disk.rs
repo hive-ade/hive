@@ -9,7 +9,6 @@ use std::io;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use nix::errno::Errno;
 use nix::fcntl::{self, AtFlags, OFlag, openat, renameat};
@@ -164,10 +163,10 @@ impl Disk {
     /// The regular file at `path`, `seen` there, opened for reading.
     fn file(&self, path: &str, seen: &Seen) -> io::Result<File> {
         let flags = OFlag::O_RDONLY
-            | OFlag::O_CLOEXEC
-            | OFlag::O_NOFOLLOW
+            .union(OFlag::O_CLOEXEC)
+            .union(OFlag::O_NOFOLLOW)
             // A FIFO put there meanwhile opens at once, then is not what was seen.
-            | OFlag::O_NONBLOCK;
+            .union(OFlag::O_NONBLOCK);
         let file = openat(self.there(path)?, split(path).0, flags, Mode::empty())?;
         same(&Seen::of(&fstat(&file)?), seen)?;
         Ok(File::from(file))
@@ -186,7 +185,7 @@ impl Disk {
     }
 
     /// Fails unless what is at `path` is still what was `seen` there.
-    fn still(&self, path: &str, seen: &Seen) -> io::Result<()> {
+    pub fn still(&self, path: &str, seen: &Seen) -> io::Result<()> {
         match self.look(path)? {
             Look::There(now) => same(&now, seen),
             _ => Err(io::Error::other(CHANGED)),
@@ -216,23 +215,22 @@ impl Disk {
     }
 
     /// Puts at `path` what `kept` tells, whose bytes are in `saved`, in one step: over what was
-    /// `seen` there, unless it changed since, else over nothing at all.
+    /// `seen` there, unless it changed since, else over nothing at all. It is written beside it
+    /// first, as [`temp`] names it for the restore `id`.
     pub fn put(
         &self,
         path: &str,
         seen: Option<&Seen>,
-        kept: &Kept,
-        saved: &Path,
+        (kept, saved): (&Kept, &Path),
+        id: u64,
     ) -> io::Result<()> {
-        static PUTS: AtomicU64 = AtomicU64::new(0);
         let folder = match self.parent(path, seen.is_none())? {
             Parent::Open(fd) => fd,
             Parent::Blocked(by) => return Err(io::Error::other(format!("{by} is in the way"))),
             Parent::Missing => return Err(io::Error::other(CHANGED)),
         };
         let name = split(path).0;
-        let n = PUTS.fetch_add(1, Ordering::Relaxed);
-        let temp = format!(".hive-restore-{}-{n}.tmp", std::process::id());
+        let temp = temp(id);
         if kept.link {
             let target = std::fs::read(saved)?;
             let target = OsStr::from_bytes(&target);
@@ -248,8 +246,8 @@ impl Disk {
             }
             let Some(seen) = seen else {
                 // Unlike a rename, fails when there is something there.
-                linkat(&folder, temp.as_str(), &folder, name, AtFlags::empty())?;
-                return Ok(());
+                let linked = linkat(&folder, temp.as_str(), &folder, name, AtFlags::empty());
+                return placed_new(linked, || claim(&folder, &temp, name));
             };
             // ponytail: a writer between this check and the rename is lost, as in `file::save`.
             let now = stat(&folder, name)?.ok_or_else(|| io::Error::other(CHANGED))?;
@@ -261,11 +259,22 @@ impl Disk {
         placed
     }
 
+    /// Removes what [`Disk::put`] left beside `path` when it was stopped for good.
+    pub fn clear(&self, path: &str, id: u64) -> io::Result<()> {
+        let folder = self.there(path)?;
+        let flag = UnlinkatFlags::NoRemoveDir;
+        Ok(unlinkat(&folder, temp(id).as_str(), flag)?)
+    }
+
     /// Deletes the file or link `seen` at `path`, unless it changed since, then the folders over
     /// it that this leaves empty, as git does.
     pub fn remove(&self, path: &str, seen: &Seen) -> io::Result<()> {
-        self.still(path, seen)?;
-        unlinkat(self.there(path)?, split(path).0, UnlinkatFlags::NoRemoveDir)?;
+        let (folder, name) = (self.there(path)?, split(path).0);
+        // ponytail: what is written between this check and the next line is lost, as in `put`: no
+        // system call deletes a file only if it is still the same.
+        let now = stat(&folder, name)?.ok_or_else(|| io::Error::other(CHANGED))?;
+        same(&now, seen)?;
+        unlinkat(&folder, name, UnlinkatFlags::NoRemoveDir)?;
         let mut folder = path;
         while let Some((over, _)) = folder.rsplit_once('/') {
             // One that still holds something is not removed; the file is deleted all the same.
@@ -283,12 +292,45 @@ impl Disk {
     }
 }
 
+/// The name of the file the restore `id` writes beside each it puts in place.
+fn temp(id: u64) -> String {
+    format!(".hive-restore-{id}.tmp")
+}
+
+/// Whether `linked` put a new file in place; where the disk has no hard links (exFAT, some
+/// network volumes), `claim` does.
+pub(super) fn placed_new(
+    linked: nix::Result<()>,
+    claim: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    match linked {
+        Err(Errno::EEXIST) => Err(Errno::EEXIST.into()),
+        Err(_) => claim(),
+        Ok(()) => Ok(()),
+    }
+}
+
+/// Renames `temp` in `folder` to `name`, where nothing is: an empty file, made only if so, takes
+/// the name first.
+pub(super) fn claim(folder: &OwnedFd, temp: &str, name: &str) -> io::Result<()> {
+    drop(openat(folder, name, CREATE, OWNER_ONLY)?);
+    renameat(folder, temp, folder, name).map_err(|err| {
+        let _ = unlinkat(folder, name, UnlinkatFlags::NoRemoveDir);
+        err.into()
+    })
+}
+
+/// A new file, never one that is there.
+const CREATE: OFlag = OFlag::O_WRONLY
+    .union(OFlag::O_CREAT)
+    .union(OFlag::O_EXCL)
+    .union(OFlag::O_CLOEXEC);
+const OWNER_ONLY: Mode = Mode::S_IRUSR.union(Mode::S_IWUSR);
+
 /// Writes `saved`'s bytes into the new file `temp` of `folder`, with `kept`'s permissions once
 /// they are there.
 fn written(folder: &OwnedFd, temp: &str, kept: &Kept, saved: &Path) -> io::Result<()> {
-    let flags = OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_CLOEXEC;
-    let mode = Mode::from_bits_truncate(0o600);
-    let mut file = File::from(openat(folder, temp, flags, mode)?);
+    let mut file = File::from(openat(folder, temp, CREATE, OWNER_ONLY)?);
     io::copy(&mut File::open(saved)?, &mut file)?;
     crate::mode::set(&file, kept.perm)?;
     Ok(fsync(&file)?)
