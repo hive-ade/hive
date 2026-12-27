@@ -141,6 +141,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         // checks who drives, opened or watches the terminal.
         Control::Resize { .. }
         | Control::CloseTerminal
+        | Control::HoldTerminal
         | Control::AttachTerminal { .. }
         | Control::HandOver { .. }
         | Control::TakeBack
@@ -305,6 +306,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::VersionMismatch { .. }
         | Control::TerminalOpened { .. }
         | Control::TerminalExited { .. }
+        | Control::TerminalHeld { .. }
         | Control::TerminalsKept { .. }
         | Control::TerminalReset { .. }
         | Control::Driving { .. }
@@ -494,8 +496,8 @@ tables! {
         Projects: Projects;
         Status: WorktreeStatus;
         Terminal:
-            TerminalOpened | TerminalExited | TerminalReset | Driving | DriveAsked | Badge
-            | UnhookedAgent
+            TerminalOpened | TerminalExited | TerminalHeld | TerminalReset | Driving | DriveAsked
+            | Badge | UnhookedAgent
             | TerminalProgress | CommandFinished | AgentDetected | AgentTitle | AgentUsage
             | AgentRemoved
             // Their `pending`, `notify` and `alert` already the session's own (29.16).
@@ -517,7 +519,7 @@ tables! {
         SessionFiles: SessionFiles;
         Terminals: Terminals;
         Never:
-            Hello | Bye | OpenTerminal | Resize | CloseTerminal | Ack | AttachTerminal | HandOver
+            Hello | Bye | OpenTerminal | Resize | CloseTerminal | HoldTerminal | Ack | AttachTerminal | HandOver
             | TakeBack | AskToDrive | Hook
             | StatuslineUsage | ListProjects | AddProject | RemoveProject | InitGit | CreateProject
             | CreateDir | CreateSpace | UpdateSpace | DeleteSpace | SelectSpace | ListClaudeLogins

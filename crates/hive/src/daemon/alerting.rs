@@ -59,10 +59,12 @@ impl State {
         }
     }
 
-    /// The sessions that get the messages of `agent`'s terminal: the only ones it alerts.
+    /// The sessions that get the messages of `agent`'s terminal: the only ones it alerts; none
+    /// while that terminal, closed, is held for its Undo (36.20).
     fn sent_to(&self, agent: &Agent, sessions: &[Arc<Session>]) -> Vec<Arc<Session>> {
         let taken = self.held_terminals(sessions);
-        let gets = |s: &&Arc<Session>| s.channel_for(agent.channel, &taken).is_some();
+        let held = self.holds.has(agent.channel);
+        let gets = |s: &&Arc<Session>| !held && s.channel_for(agent.channel, &taken).is_some();
         sessions.iter().filter(gets).cloned().collect()
     }
 
@@ -137,13 +139,15 @@ impl State {
         }
     }
 
-    /// Every live agent of `agents` for `hive agents` ([`State::listed_agent`]).
+    /// Every live agent of `agents` for `hive agents` ([`State::listed_agent`]), but those of a
+    /// closed terminal held for its Undo (36.20).
     pub(super) fn listed_agents(
         &self,
         agents: &std::collections::HashMap<String, Agent>,
     ) -> Vec<ListedAgent> {
         let listed = |(id, agent): (&String, &Agent)| self.listed_agent(id, agent);
-        agents.iter().map(listed).collect()
+        let shown = agents.iter().filter(|(_, a)| !self.holds.has(a.channel));
+        shown.map(listed).collect()
     }
 
     /// `session`'s `view` (29.15's presence): when whom it follows changed, it is sent the

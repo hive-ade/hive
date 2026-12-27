@@ -26,7 +26,7 @@ pub(crate) async fn app(env: &Env, keep_secs: Option<u64>, app_id: Option<&str>)
 }
 
 /// [`app`], with the `terminals_kept` (26.16) the service sent first, if any.
-async fn kept_app(
+pub(crate) async fn kept_app(
     env: &Env,
     keep_secs: Option<u64>,
     app_id: Option<&str>,

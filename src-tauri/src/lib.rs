@@ -889,6 +889,8 @@ struct Term {
     /// The shared service's terminal it watches (29.14a), read-only: told again to a reloaded
     /// UI, whose tab stays read-only.
     watched: Option<u32>,
+    /// Its tab closed and it is held for its Undo (36.20): a reloaded UI is not told of it.
+    held: bool,
 }
 
 impl Term {
@@ -911,6 +913,7 @@ impl Term {
             received: 0,
             unacked: 0,
             watched: None,
+            held: false,
         }
     }
 }
@@ -1201,7 +1204,7 @@ impl Link {
     /// Tells a reloaded UI each terminal this link keeps (`terminal_kept`), in id order: all a
     /// remote's link replays (26.17), since the UI takes nothing else of a remote's yet.
     fn replay_terminals(&self) {
-        let mut kept: Vec<_> = self.terminals.values().collect();
+        let mut kept: Vec<_> = self.terminals.values().filter(|t| !t.held).collect();
         kept.sort_by_key(|term| term.ui);
         for term in kept {
             let (id, cwd, worktree, account) = (term.ui, &term.cwd, &term.worktree, &term.account);
@@ -2121,6 +2124,29 @@ impl Hive {
             .get(&channel)
             .map_or(Control::CloseTerminal, Term::ending);
         link.send(channel, &ending)
+    }
+
+    /// Terminal `id`'s tab closed, with Undo (36.20): the service holds it for some seconds
+    /// (`terminal_held`), its output still going to its screen.
+    pub fn hold_terminal(&self, id: u32) -> Result<(), String> {
+        self.held(id, true, |_| Control::HoldTerminal)
+    }
+
+    /// Takes the held terminal `id` back (36.20) as a restarted app takes its terminals:
+    /// `attach_terminal` after what the UI received.
+    pub fn undo_close(&self, id: u32) -> Result<(), String> {
+        self.held(id, false, |term| Control::AttachTerminal {
+            from: term.received,
+        })
+    }
+
+    fn held(&self, id: u32, held: bool, ask: fn(&Term) -> Control) -> Result<(), String> {
+        let (host, channel) = self.terminal(id);
+        let mut link = host.link();
+        let term = link.terminals.get_mut(&channel).ok_or("no such terminal")?;
+        term.held = held;
+        let message = ask(term);
+        link.send(channel, &message)
     }
 
     /// Stops watching terminal `id` (29.14a): the service sends nothing more of it, and its
@@ -3604,6 +3630,7 @@ const REMOTE_TO_UI: &[&str] = &[
     "terminal_opened",
     "resume_session_failed",
     "terminal_exited",
+    "terminal_held",
     "error",
     "badge",
     "command_finished",
@@ -3962,6 +3989,18 @@ pub mod commands {
         on_data: Channel<InvokeResponseBody>,
     ) -> Result<(), String> {
         hive.attach_terminal(id, on_data)
+    }
+
+    /// Closes terminal `id`'s tab, its terminal held for its Undo (36.20).
+    #[tauri::command]
+    pub fn hold_terminal(hive: State<'_, Hive>, id: u32) -> Result<(), String> {
+        hive.hold_terminal(id)
+    }
+
+    /// Takes the held terminal `id` back.
+    #[tauri::command]
+    pub fn undo_close(hive: State<'_, Hive>, id: u32) -> Result<(), String> {
+        hive.undo_close(id)
     }
 
     #[tauri::command]

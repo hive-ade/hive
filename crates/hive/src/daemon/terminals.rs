@@ -18,14 +18,16 @@ pub(super) type Refusal<'a> = dyn Fn(String) -> Control + Sync + 'a;
 impl State {
     /// Whether `session` may watch the terminal `terminal` (29.14a): one open, not its own; a
     /// teammate's only in the shared scope, in a worktree it was sent. One rule for the list
-    /// and the watch.
+    /// and the watch. Never a closed one held for its Undo (36.20).
     pub(super) fn lists(&self, session: &Session, terminal: &SharedTerminal) -> bool {
         let shared = || {
             let worktree = terminal.worktree.as_deref();
             self.in_scope().contains(&terminal.id)
                 && worktree.is_some_and(|w| session.sees_worktree(w))
         };
-        !session.channels().maps(terminal.id) && (session.owner() || shared())
+        !session.channels().maps(terminal.id)
+            && !self.holds.has(terminal.id)
+            && (session.owner() || shared())
     }
 
     /// The terminals `session` may watch, in id order.
@@ -98,10 +100,7 @@ impl State {
         *self.in_scope() = now.clone();
         for id in was.difference(&now) {
             for session in self.apps.all().iter().filter(|s| !s.owner()) {
-                if let Some(channel) = session.spectating.channel_of(*id) {
-                    self.unwatch_terminal(session, channel);
-                    self.reply(session, channel, &Control::TerminalExited { code: None });
-                }
+                self.watch_over(session, *id);
             }
             // A teammate driving it, connected or dropped, no longer may: back to its opener.
             self.give_back_guest(*id);
@@ -191,6 +190,14 @@ impl State {
         };
         if let Some((_, output)) = self.inputs().get(&terminal) {
             output.unwatch(session.id);
+        }
+    }
+
+    /// `session`'s watch of `terminal`, if it has one, ends, told that the terminal did.
+    pub(super) fn watch_over(&self, session: &Session, terminal: u32) {
+        if let Some(channel) = session.spectating.channel_of(terminal) {
+            self.unwatch_terminal(session, channel);
+            self.reply(session, channel, &Control::TerminalExited { code: None });
         }
     }
 
@@ -286,7 +293,7 @@ impl State {
     pub(super) fn terminals_kept(&self) -> Option<Control> {
         let places: Vec<KeptTerminal> = self.kept().values().cloned().collect();
         let places: Vec<KeptTerminal> = (places.into_iter())
-            .filter(|place| !self.taken(place.channel, None))
+            .filter(|place| !self.taken(place.channel, None) && !self.holds.has(place.channel))
             .collect();
         let inputs = self.inputs();
         let mut terminals: Vec<KeptTerminal> = (places.into_iter())
@@ -304,8 +311,11 @@ impl State {
     /// sends its output to the session's queue, on that channel, after what it wrote from offset
     /// `from` on ([`terminal::Output::reattach`]). One that ended meanwhile answers
     /// `terminal_exited` (its exit went to no app); one that is not kept, or that another
-    /// session has, an error.
+    /// session has, an error. One held since its tab closed is taken back (36.20).
     pub(super) async fn attach(&self, session: &Session, channel: u32, from: u64) {
+        if self.undo_close(session, channel).await {
+            return;
+        }
         // A watched terminal is its driver's to attach (29.14a): never a watcher's, nor on a
         // channel whose watch's output its queue still holds.
         if session.spectating.holds(channel) {
@@ -591,7 +601,10 @@ impl State {
             return;
         };
         let state = self.clone();
+        // One held for its Undo (36.20): its time is over.
+        let held = self.holds.over(&[id]);
         tokio::spawn(async move {
+            state.end_held(held).await;
             let terminal = state.terminals.lock().await.get(&id).map(|t| t.session);
             if let Some(session) = terminal {
                 terminal::end_sessions(&[session]).await;
@@ -648,7 +661,9 @@ pub(super) async fn watch_terminals(
             // Only the terminals' processes, read on a blocking thread.
             let list = || watch::claude_sessions(&scan.in_sessions(&sessions));
             let running = tokio::task::block_in_place(list);
+            // Not of one held for its Undo (36.20): told once it is taken back.
             let unhooked: Vec<u32> = (state.terminals.lock().await.iter_mut())
+                .filter(|(channel, _)| !state.holds.has(**channel))
                 .filter_map(|(channel, t)| {
                     let session = t.session;
                     t.watch
@@ -711,14 +726,20 @@ async fn pump(
         // Its agent's session no longer runs.
         state.sessions_poke.notify_one();
     }
-    state
-        .to_app(channel, &Control::TerminalExited { code })
-        .await;
-    state.forget_terminal(channel);
-    state.terminals_changed().await;
+    // One held for its Undo (36.20) says so once it is taken back, or over.
+    if !state.holds.exited(channel, code) {
+        state.exit(channel, code).await;
+    }
 }
 
 impl State {
+    /// The terminal `id` ended with `code`: its app is told, and it is forgotten.
+    pub(super) async fn exit(&self, id: u32, code: Option<i32>) {
+        self.to_app(id, &Control::TerminalExited { code }).await;
+        self.forget_terminal(id);
+        self.terminals_changed().await;
+    }
+
     /// The terminal `id` ended: no session knows it any more, nor watches it, and it is no
     /// longer listed; its id is never given again (29.14a).
     fn forget_terminal(&self, id: u32) {
@@ -887,6 +908,45 @@ mod tests {
         let hooked = scan.listings();
         tokio::time::sleep(EVERY * 10).await;
         assert!(scan.listings() <= hooked + 1);
+        task.abort();
+    }
+
+    /// The warning of a `claude` without hooks waits while its closed terminal is held (36.20).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_unhooked_claude_in_a_held_terminal_is_told_once_it_is_taken_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(dir.path());
+        let (_app, mut told, _) = super::super::test_app(&state, None);
+        let output = open(&state).await;
+        // A `claude` seen for a while without an event.
+        let long_ago = Instant::now()
+            .checked_sub(watch::UNHOOKED_AFTER + Duration::from_secs(1))
+            .unwrap();
+        let ticked = state
+            .terminals
+            .lock()
+            .await
+            .get_mut(&1)
+            .unwrap()
+            .watch
+            .tick(true, long_ago);
+        assert!(!ticked);
+        state.holds.keep(1);
+        let scan = Counting {
+            claude: true,
+            ..Counting::default()
+        };
+        let task = tokio::spawn(watch_terminals(state.clone(), scan.clone(), EVERY));
+        scan.until(5).await;
+        assert!(told.try_recv().is_err());
+        state.holds.give(1);
+        output.touch();
+        let warned = tokio::time::timeout(Duration::from_secs(5), told.recv()).await;
+        let frame = warned.unwrap().unwrap();
+        assert_eq!(
+            (frame.channel, frame.to_control().unwrap()),
+            (1, Control::UnhookedAgent)
+        );
         task.abort();
     }
 

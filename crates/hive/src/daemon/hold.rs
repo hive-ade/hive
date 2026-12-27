@@ -1,0 +1,695 @@
+//! A closed terminal held for a while, so its tab's close can be undone (36.20). Its processes
+//! run on and its output still goes to its app, which acknowledges it (9.19's flow control, so
+//! a flood waits as for an open tab); every list, count and alert is without it. Undo is the
+//! app's `attach_terminal`, as for a terminal a dropped connection left (26.16). It ends as a
+//! closed one once [`HOLD`] is over, when its session holds more than [`MAX_HELD`], when that
+//! session ends (quit, drop, takeover), or when its worktree goes.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use hive_protocol::Control;
+
+use super::{Session, State};
+use crate::procs;
+
+/// How long a closed terminal is held.
+pub(super) const HOLD: Duration = Duration::from_secs(8);
+
+/// The most terminals one session holds at once: past it, the oldest ends. Per session, so a
+/// teammate's closes never end the owner's.
+pub(super) const MAX_HELD: usize = 10;
+
+struct Held {
+    terminal: u32,
+    session: u64,
+    until: Instant,
+    /// Its time is over: it is ending, and can no longer be taken back.
+    ending: bool,
+    /// Its shell exited by itself meanwhile, with this code: told once it is taken back or over.
+    exited: Option<Option<i32>>,
+}
+
+/// A held terminal that is over: to end, or, `exited` by itself with that code, to tell so.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Over {
+    terminal: u32,
+    exited: Option<Option<i32>>,
+}
+
+/// A held terminal taken back.
+#[derive(Debug, PartialEq, Eq)]
+enum Undone {
+    Running,
+    /// Its shell exited meanwhile, with this code.
+    Exited(Option<i32>),
+}
+
+/// The terminals held, in the order they were closed.
+#[derive(Default)]
+pub(super) struct Holds(Mutex<Vec<Held>>);
+
+impl Holds {
+    fn lock(&self) -> MutexGuard<'_, Vec<Held>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether `terminal` is held, or ending after it was: out of every list, and silent.
+    pub(super) fn has(&self, terminal: u32) -> bool {
+        self.lock().iter().any(|h| h.terminal == terminal)
+    }
+
+    /// Those held or ending.
+    fn all(&self) -> Vec<u32> {
+        self.lock().iter().map(|h| h.terminal).collect()
+    }
+
+    /// Holds `terminal` for `session` from `now` (one held already keeps its time): the oldest
+    /// of the session's past [`MAX_HELD`], now over. `None` when it is ending.
+    fn hold(&self, terminal: u32, session: u64, now: Instant) -> Option<Vec<Over>> {
+        let mut held = self.lock();
+        match held.iter().find(|h| h.terminal == terminal) {
+            Some(held) if held.ending => return None,
+            Some(_) => return Some(Vec::new()),
+            None => held.push(Held {
+                terminal,
+                session,
+                until: now + HOLD,
+                ending: false,
+                exited: None,
+            }),
+        }
+        let mine = held.iter().filter(|h| h.session == session && !h.ending);
+        let mine: Vec<u32> = mine.map(|h| h.terminal).collect();
+        let past = mine.len().saturating_sub(MAX_HELD);
+        Some(end(&mut held, |h| mine[..past].contains(&h.terminal)))
+    }
+
+    /// Takes `terminal` back; `None` when it is not held any more.
+    fn undo(&self, terminal: u32) -> Option<Undone> {
+        let mut held = self.lock();
+        let at = held
+            .iter()
+            .position(|h| h.terminal == terminal && !h.ending)?;
+        Some(
+            held.remove(at)
+                .exited
+                .map_or(Undone::Running, Undone::Exited),
+        )
+    }
+
+    /// `terminal`'s shell exited with `code`: true when it is held, which keeps the code for
+    /// its Undo; else it is held no more.
+    pub(super) fn exited(&self, terminal: u32, code: Option<i32>) -> bool {
+        let mut held = self.lock();
+        let waiting = held
+            .iter_mut()
+            .find(|h| h.terminal == terminal && !h.ending);
+        let waits = waiting.map(|h| h.exited = Some(code)).is_some();
+        held.retain(|h| waits || h.terminal != terminal);
+        waits
+    }
+
+    /// Those whose time is over at `now`.
+    fn due(&self, now: Instant) -> Vec<Over> {
+        end(&mut self.lock(), |h| h.until <= now)
+    }
+
+    /// Those of `session`, which ended: over now.
+    pub(super) fn left(&self, session: u64) -> Vec<Over> {
+        end(&mut self.lock(), |h| h.session == session)
+    }
+
+    /// Those of `terminals`: over now.
+    pub(super) fn over(&self, terminals: &[u32]) -> Vec<Over> {
+        end(&mut self.lock(), |h| terminals.contains(&h.terminal))
+    }
+}
+
+#[cfg(test)]
+impl Holds {
+    /// Holds `terminal`, for other modules' tests.
+    pub(super) fn keep(&self, terminal: u32) {
+        self.hold(terminal, 0, Instant::now());
+    }
+
+    /// Takes `terminal` back.
+    pub(super) fn give(&self, terminal: u32) {
+        self.undo(terminal);
+    }
+}
+
+/// Those of `held` that `are` over: ending from now on, or forgotten when their shell exited
+/// already.
+fn end(held: &mut Vec<Held>, are: impl Fn(&Held) -> bool) -> Vec<Over> {
+    let mut over = Vec::new();
+    for held in held.iter_mut().filter(|h| !h.ending && are(h)) {
+        held.ending = true;
+        over.push(Over {
+            terminal: held.terminal,
+            exited: held.exited,
+        });
+    }
+    held.retain(|h| !h.ending || h.exited.is_none());
+    over
+}
+
+impl State {
+    /// `session`'s `hold_terminal` on its `channel`: its terminal is held for [`HOLD`], and it
+    /// is told so (`terminal_held`); false for one that is not open, not its own (one it only
+    /// watches is its opener's to close) or ending already.
+    pub(super) async fn hold_terminal(self: &Arc<Self>, session: &Session, channel: u32) {
+        let own = |terminal: &u32| session.channels().maps(*terminal);
+        let held = match session.terminal_of(channel).filter(own) {
+            Some(terminal) => self.hold(session, terminal, Instant::now()).await,
+            None => false,
+        };
+        self.reply(session, channel, &Control::TerminalHeld { held });
+    }
+
+    async fn hold(self: &Arc<Self>, session: &Session, terminal: u32, now: Instant) -> bool {
+        let terminals = self.terminals.lock().await;
+        if !terminals.contains_key(&terminal) {
+            return false;
+        }
+        let agents = self.agents.lock().await;
+        if !self.holds.has(terminal) {
+            // Driven by another app (29.14b): its output comes back here first.
+            if !self.drives(session, terminal) {
+                self.give_back_now(terminal);
+            }
+            for (id, _) in agents.iter().filter(|(_, a)| a.channel == terminal) {
+                let id = id.clone();
+                self.to_app(terminal, &Control::AgentRemoved { id }).await;
+            }
+        }
+        let Some(past) = self.holds.hold(terminal, session.id, now) else {
+            return false;
+        };
+        drop(terminals);
+        for session in self.apps.all() {
+            self.watch_over(&session, terminal);
+        }
+        self.owned_changed(&agents).await;
+        drop(agents);
+        self.terminals_changed().await;
+        let state = self.clone();
+        tokio::spawn(async move {
+            state.end_held(past).await;
+            tokio::time::sleep_until((now + HOLD).into()).await;
+            state.end_held(state.holds.due(now + HOLD)).await;
+        });
+        true
+    }
+
+    /// `session`'s `attach_terminal` on its `channel`, when it names a held terminal: taken
+    /// back, its agents told again (without an alert), its exit if its shell ended meanwhile.
+    /// False when it names none. For one ending already nothing is done: its exit follows.
+    pub(super) async fn undo_close(&self, session: &Session, channel: u32) -> bool {
+        let held = |t: &u32| session.channels().maps(*t) && self.holds.has(*t);
+        let Some(terminal) = session.terminal_of(channel).filter(held) else {
+            return false;
+        };
+        let agents = self.agents.lock().await;
+        match self.holds.undo(terminal) {
+            Some(Undone::Running) => {
+                for (id, agent) in agents.iter().filter(|(_, a)| a.channel == terminal) {
+                    self.announce(id, agent).await;
+                }
+                self.owned_changed(&agents).await;
+                drop(agents);
+                self.terminals_changed().await;
+            }
+            Some(Undone::Exited(code)) => self.exit(terminal, code).await,
+            None => {}
+        }
+        true
+    }
+
+    /// Ends the terminals `over`, each told first that it can no longer be taken back; the exit
+    /// of one still running is reported by its pump.
+    pub(super) async fn end_held(&self, over: Vec<Over>) {
+        let mut running = Vec::new();
+        for Over { terminal, exited } in over {
+            for session in self.apps.all() {
+                if let Some(channel) = session.channels().channel(terminal, false) {
+                    self.reply(&session, channel, &Control::TerminalHeld { held: false });
+                }
+            }
+            match exited {
+                Some(code) => self.exit(terminal, code).await,
+                None => running.push(terminal),
+            }
+        }
+        if !running.is_empty() {
+            self.end_terminals(&running).await;
+        }
+    }
+
+    /// Ends the held terminals of the worktrees `going` (opened in one, or with a process in
+    /// one) and waits for them: a closed tab never keeps its worktree from being removed or
+    /// renamed.
+    pub(super) async fn end_held_in(&self, going: &[String]) {
+        let held = self.holds.all();
+        if held.is_empty() {
+            return;
+        }
+        let inside: HashSet<i32> = tokio::task::block_in_place(|| {
+            let inside = |path: &String| procs::inside(procs::Source::System, Path::new(path));
+            going.iter().flat_map(inside).map(|p| p.session).collect()
+        });
+        let terminals = self.terminals.lock().await;
+        let opened = |terminal: &u32| {
+            let listed = self.listed().get(terminal).cloned();
+            listed
+                .and_then(|t| t.worktree)
+                .is_some_and(|w| going.contains(&w))
+        };
+        let works = |terminal: &u32| {
+            let session = terminals.get(terminal).map(|t| t.session);
+            session.is_some_and(|session| inside.contains(&session))
+        };
+        let there = held.into_iter().filter(|t| opened(t) || works(t));
+        let there: Vec<u32> = there.collect();
+        drop(terminals);
+        self.end_held(self.holds.over(&there)).await;
+        // One that was ending already is waited for too.
+        self.end_terminals(&there).await;
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::super::{test_app, test_guest, test_state, test_state_with};
+    use super::*;
+    use crate::states::Agent;
+    use crate::{terminal, watch};
+    use hive_protocol::multiplayer::SharedTerminal;
+    use hive_protocol::{Frame, ShareRole};
+    use tokio::sync::mpsc;
+
+    fn over(terminal: u32, exited: Option<Option<i32>>) -> Over {
+        Over { terminal, exited }
+    }
+
+    #[test]
+    fn a_held_terminal_is_over_once_its_time_is_and_not_before() {
+        let holds = Holds::default();
+        let now = Instant::now();
+        assert!(!holds.has(1));
+        assert_eq!(holds.hold(1, 7, now), Some(vec![]));
+        assert!(holds.has(1) && !holds.has(2));
+        // Closed again: it keeps its time.
+        let later = now + Duration::from_secs(1);
+        assert_eq!(holds.hold(1, 7, later), Some(vec![]));
+        assert_eq!(holds.due(now + HOLD - Duration::from_millis(1)), []);
+        assert_eq!(holds.due(now + HOLD), [over(1, None)]);
+        // Ending: told once, never taken back nor held again, silent until its shell exits.
+        assert_eq!(holds.due(now + HOLD), []);
+        assert_eq!(holds.undo(1), None);
+        assert_eq!(holds.hold(1, 7, later), None);
+        assert!(holds.has(1));
+        assert!(!holds.exited(1, Some(0)));
+        assert!(!holds.has(1));
+    }
+
+    #[test]
+    fn a_terminal_taken_back_is_held_no_more_and_one_closed_again_has_its_whole_time() {
+        let holds = Holds::default();
+        let now = Instant::now();
+        holds.hold(1, 7, now);
+        holds.hold(2, 7, now);
+        assert_eq!(holds.undo(1), Some(Undone::Running));
+        assert!(!holds.has(1) && holds.has(2));
+        assert_eq!(holds.undo(1), None);
+        holds.hold(1, 7, now + Duration::from_secs(4));
+        assert_eq!(holds.due(now + HOLD), [over(2, None)]);
+        // A shell that exits in an open tab is no concern of the others'.
+        assert!(!holds.exited(3, None));
+        assert_eq!(holds.all(), [2, 1]);
+    }
+
+    #[test]
+    fn a_shell_that_exits_while_held_keeps_its_code_for_the_undo_or_the_end() {
+        let holds = Holds::default();
+        let now = Instant::now();
+        for id in [1, 2, 3] {
+            holds.hold(id, 7, now);
+        }
+        assert!(holds.exited(1, Some(3)));
+        assert!(holds.exited(2, None));
+        assert_eq!(holds.undo(1), Some(Undone::Exited(Some(3))));
+        // The exited one is forgotten at once; the running one waits for its exit.
+        assert_eq!(holds.due(now + HOLD), [over(2, Some(None)), over(3, None)]);
+        assert_eq!(holds.all(), [3]);
+    }
+
+    #[test]
+    fn past_the_cap_the_oldest_of_that_session_ends() {
+        let holds = Holds::default();
+        let now = Instant::now();
+        holds.hold(100, 8, now);
+        for id in 1..=MAX_HELD as u32 {
+            assert_eq!(holds.hold(id, 7, now), Some(vec![]));
+        }
+        assert_eq!(holds.hold(50, 7, now), Some(vec![over(1, None)]));
+        // Those ending are not counted, nor another session's.
+        assert_eq!(holds.hold(51, 7, now), Some(vec![over(2, None)]));
+        assert_eq!(holds.hold(101, 8, now), Some(vec![]));
+        assert_eq!(holds.left(8), [over(100, None), over(101, None)]);
+        assert_eq!(holds.over(&[3, 50, 99]), [over(3, None), over(50, None)]);
+    }
+
+    /// The owner's app on a test service with the terminal 5 on its channel 5: `sleep`, leading
+    /// its own session in the folder `cwd`, listed in the worktree `worktree`, its agent `s`
+    /// working.
+    async fn opened(
+        state: &Arc<State>,
+        session: &Session,
+        (cwd, worktree): (&Path, &str),
+    ) -> tokio::task::JoinHandle<()> {
+        let (pty, pts) = terminal::open_pty().unwrap();
+        let sleep = pty_process::Command::new("sleep").arg("60");
+        let mut child = sleep.current_dir(cwd).spawn(pts).unwrap();
+        let terminal = terminal::Terminal {
+            session: i32::try_from(child.id().unwrap()).unwrap(),
+            watch: watch::Watch::default(),
+            last_output: terminal::LastOutput::new(),
+            claude_dir: None,
+        };
+        state.terminals.lock().await.insert(5, terminal);
+        let output = terminal::Output::new(5, session.terminal.clone(), true);
+        state.inputs().insert(5, (terminal::typing().0, output));
+        session.channels().map(5, 5);
+        let entry = SharedTerminal {
+            id: 5,
+            opener: "alice".into(),
+            opener_name: "Alice".into(),
+            driver: "alice".into(),
+            driver_name: "Alice".into(),
+            cwd: cwd.display().to_string(),
+            worktree: Some(worktree.into()),
+            cols: 80,
+            rows: 24,
+            account: "Default".into(),
+        };
+        state.listed().insert(5, entry);
+        state.opened_by(5, session);
+        let place = hive_protocol::KeptTerminal {
+            channel: 5,
+            cwd: "/r".into(),
+            worktree: None,
+            account: String::new(),
+            offset: 0,
+        };
+        state.kept().insert(5, place);
+        let mut agent = Agent::working(5, Instant::now());
+        agent.cwd = Some("/r".into());
+        agent.title = Some("fix the login".into());
+        state.agents.lock().await.insert("s".into(), agent);
+        // Reaped as its pump does.
+        tokio::spawn(async move {
+            let _ = child.wait().await;
+            drop(pty);
+        })
+    }
+
+    async fn ended(shell: tokio::task::JoinHandle<()>) {
+        let ended = tokio::time::timeout(Duration::from_secs(10), shell).await;
+        assert!(ended.is_ok(), "still running");
+    }
+
+    /// The types of the messages `rx` has, by channel.
+    fn told(rx: &mut mpsc::UnboundedReceiver<Frame>) -> Vec<(u32, Control)> {
+        let mut told = Vec::new();
+        while let Ok(frame) = rx.try_recv() {
+            told.push((frame.channel, frame.to_control().unwrap()));
+        }
+        told
+    }
+
+    const HELD: (u32, Control) = (5, Control::TerminalHeld { held: true });
+    const NOT_HELD: (u32, Control) = (5, Control::TerminalHeld { held: false });
+
+    fn removed() -> (u32, Control) {
+        (5, Control::AgentRemoved { id: "s".into() })
+    }
+
+    /// 36.20: held, a terminal is in no list, its agents count for nothing and say nothing, its
+    /// watchers are told it ended; Undo tells them all again, without an alert.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_held_terminal_is_silent_until_it_is_taken_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = crate::power::tests::Calls::default();
+        let state = test_state_with(dir.path(), calls.power());
+        let (alice, mut to_alice, _out) = test_app(&state, None);
+        let (other, mut to_other, _other_out) = test_app(&state, None);
+        let _shell = opened(&state, &alice, (dir.path(), "/r")).await;
+        // A `claude` in it is working, in the worktree of a subagent.
+        state.owned_changed(&*state.agents.lock().await).await;
+        assert_eq!(calls.taken(), [true]);
+        state.watch_terminal(&other, 9, (5, 0));
+        assert_eq!(state.terminals_for(&other).len(), 1);
+        told(&mut to_alice);
+        told(&mut to_other);
+
+        state.hold_terminal(&alice, 5).await;
+        assert_eq!(told(&mut to_alice), [removed(), HELD]);
+        assert_eq!(
+            told(&mut to_other),
+            [
+                (9, Control::AgentRemoved { id: "s".into() }),
+                (9, Control::TerminalExited { code: None })
+            ]
+        );
+        assert_eq!(calls.taken(), [true, false]);
+        assert!(state.terminals_for(&other).is_empty());
+        state.watch_terminal(&other, 9, (5, 0));
+        let not_open = Control::Error {
+            message: "terminal 5 is not open".into(),
+        };
+        assert_eq!(told(&mut to_other), [(9, not_open)]);
+        // Nothing of its agents, whoever asks; only its badge goes on, for its tab.
+        {
+            let agents = state.agents.lock().await;
+            assert!(state.listed_agents(&agents).is_empty());
+            state.agent_out(&agents["s"], &agents["s"].message("s"), None);
+        }
+        state.snapshot().await;
+        state.snapshot_for(&alice).await;
+        state.save_open().await;
+        let saved = std::fs::read_to_string(dir.path().join("open-sessions.json")).unwrap();
+        assert!(!saved.contains("/r"), "{saved}");
+        state.to_app(5, &Control::UnhookedAgent).await;
+        let badge = Control::Badge { text: "7".into() };
+        state.to_app(5, &badge).await;
+        let mut heard = told(&mut to_alice);
+        heard.retain(|(_, m)| !matches!(m, Control::SubagentWorktrees { .. }));
+        assert_eq!(heard, [(5, badge)]);
+        told(&mut to_other);
+
+        // Closed again: held already.
+        state.hold_terminal(&alice, 5).await;
+        assert_eq!(told(&mut to_alice), [HELD]);
+        // Only its own app takes it back.
+        state.attach(&other, 5, 0).await;
+        let not_kept = Control::Error {
+            message: "terminal 5 is not kept".into(),
+        };
+        assert_eq!(told(&mut to_other), [(5, not_kept)]);
+        assert!(state.holds.has(5));
+        state.attach(&alice, 5, 0).await;
+        assert!(!state.holds.has(5));
+        let back = told(&mut to_alice);
+        assert!(
+            matches!(
+                &back[..],
+                [
+                    (5, Control::AgentDetected { .. }),
+                    (
+                        5,
+                        Control::AgentState {
+                            notify: false,
+                            alert: None,
+                            ..
+                        }
+                    ),
+                    (5, Control::AgentTitle { .. })
+                ]
+            ),
+            "{back:?}"
+        );
+        assert_eq!(calls.taken(), [true, false, true]);
+        assert_eq!(state.terminals_for(&other).len(), 1);
+        state.save_open().await;
+        let saved = std::fs::read_to_string(dir.path().join("open-sessions.json")).unwrap();
+        assert!(saved.contains("/r"), "{saved}");
+        // Nothing is left to take back: an ordinary attach, which it needs none of.
+        state.attach(&alice, 5, 0).await;
+        assert_eq!(told(&mut to_alice), []);
+    }
+
+    /// What is not an open terminal of the session's own is not held.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_an_open_terminal_of_its_own_is_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let (alice, mut to_alice, _out) = test_app(&state, None);
+        let (other, mut to_other, _other_out) = test_app(&state, None);
+        let shell = opened(&state, &alice, (dir.path(), "/r")).await;
+        for session in [&other, &alice] {
+            state.hold_terminal(session, 6).await;
+        }
+        // Another app of the owner's cannot close it either.
+        state.hold_terminal(&other, 5).await;
+        let refused = (6, Control::TerminalHeld { held: false });
+        assert_eq!(told(&mut to_other), [refused.clone(), NOT_HELD]);
+        assert_eq!(told(&mut to_alice), [refused]);
+        assert!(!state.holds.has(5) && !state.holds.has(6));
+        // One that exited meanwhile, its exit on its way.
+        let gone = state.terminals.lock().await.remove(&5).unwrap();
+        state.hold_terminal(&alice, 5).await;
+        assert_eq!(told(&mut to_alice), [NOT_HELD]);
+        // One ending already.
+        state.terminals.lock().await.insert(5, gone);
+        state.hold_terminal(&alice, 5).await;
+        assert_eq!(told(&mut to_alice), [removed(), HELD]);
+        state.close(&alice, 5);
+        ended(shell).await;
+        state.hold_terminal(&alice, 5).await;
+        assert_eq!(told(&mut to_alice), [NOT_HELD, NOT_HELD]);
+        // Taking it back then does nothing: its exit follows.
+        state.attach(&alice, 5, 0).await;
+        assert_eq!(told(&mut to_alice), []);
+        assert!(!state.holds.exited(5, None));
+    }
+
+    /// A held terminal whose shell exits by itself: Undo tells its exit, and so does its end.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_shell_that_exited_while_held_is_told_once_taken_back_or_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let (alice, mut to_alice, _out) = test_app(&state, None);
+        let exit = |code| (5, Control::TerminalExited { code });
+        for undone in [true, false] {
+            let shell = opened(&state, &alice, (dir.path(), "/r")).await;
+            state.hold_terminal(&alice, 5).await;
+            state.terminals.lock().await.remove(&5);
+            state.agents.lock().await.clear();
+            assert!(state.holds.exited(5, Some(3)));
+            assert_eq!(told(&mut to_alice), [removed(), HELD]);
+            if undone {
+                state.attach(&alice, 5, 0).await;
+                assert_eq!(told(&mut to_alice), [exit(Some(3))]);
+            } else {
+                let due = state.holds.due(Instant::now() + HOLD);
+                state.end_held(due).await;
+                assert_eq!(told(&mut to_alice), [NOT_HELD, exit(Some(3))]);
+            }
+            assert!(!alice.channels().maps(5) && !state.holds.has(5));
+            assert!(state.listed().is_empty());
+            shell.abort();
+        }
+    }
+
+    /// One another app drives (29.14b) comes back to its opener, whose app acknowledges it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_terminal_another_app_drives_is_its_openers_again_once_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let (alice, _to_alice, _out) = test_app(&state, None);
+        let (other, _to_other, _other_out) = test_app(&state, None);
+        let _shell = opened(&state, &alice, (dir.path(), "/r")).await;
+        state.watch_terminal(&other, 9, (5, 0));
+        state.set_driver_now(5, &other).unwrap();
+        assert!(!state.drives(&alice, 5));
+        state.hold_terminal(&alice, 5).await;
+        assert!(state.drives(&alice, 5) && state.holds.has(5));
+        assert_eq!(other.spectating.channel_of(5), None);
+    }
+
+    /// The session's end (quit, drop, takeover) ends what it holds, without waiting for it; an
+    /// app back meanwhile is not offered it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_that_ends_takes_its_held_terminals_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let (alice, mut to_alice, _out) = test_app(&state, Some(Duration::from_secs(60)));
+        let (other, _to_other, _other_out) = test_app(&state, Some(Duration::from_secs(60)));
+        let shell = opened(&state, &alice, (dir.path(), "/r")).await;
+        state.hold_terminal(&alice, 5).await;
+        // Another's end is no end of it.
+        state
+            .unseat(&other, super::super::app::Ended::Dropped)
+            .await;
+        assert_eq!(state.holds.due(Instant::now()), []);
+        state
+            .unseat(&alice, super::super::app::Ended::Dropped)
+            .await;
+        assert_eq!(state.holds.undo(5), None);
+        assert_eq!(state.terminals_kept(), None);
+        ended(shell).await;
+        assert_eq!(told(&mut to_alice)[..2], [removed(), HELD]);
+    }
+
+    /// The worktree it was opened in, or one its shell is in, goes: it ends first, waited for.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_held_terminals_of_a_worktree_that_goes_end_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = crate::paths::canonical(dir.path()).unwrap();
+        let (a, b) = (root.join("a"), root.join("b"));
+        for folder in [&a, &b] {
+            std::fs::create_dir(folder).unwrap();
+        }
+        let path = |folder: &Path| folder.display().to_string();
+        let state = test_state(dir.path());
+        let (alice, _to_alice, _out) = test_app(&state, None);
+        for going in [&a, &b] {
+            // Its shell in `a`, listed in `b`.
+            let shell = opened(&state, &alice, (&a, &path(&b))).await;
+            state.end_held_in(&[path(going)]).await;
+            assert!(!shell.is_finished(), "an open tab's stays");
+            state.hold_terminal(&alice, 5).await;
+            state.end_held_in(&[path(&root.join("c"))]).await;
+            assert!(!shell.is_finished(), "elsewhere");
+            state.end_held_in(&[path(going)]).await;
+            ended(shell).await;
+            assert_eq!(state.holds.undo(5), None);
+            assert!(!state.holds.exited(5, None));
+        }
+    }
+
+    /// A teammate holds and takes back only their own (29.13b).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_teammate_holds_and_takes_back_their_own_terminal_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let (alice, _to_alice, _out) = test_app(&state, None);
+        let (bob, mut to_bob, _bob_out) = test_guest(&state, ShareRole::Collaborator, None);
+        let shell = opened(&state, &alice, (dir.path(), "/r")).await;
+        state.hold_terminal(&bob, 5).await;
+        assert!(!state.holds.has(5));
+        state.hold_terminal(&alice, 5).await;
+        state.attach(&bob, 5, 0).await;
+        assert!(state.holds.has(5));
+        told(&mut to_bob);
+        shell.abort();
+        // His own.
+        alice.channels().unmap(5);
+        state.holds.exited(5, None);
+        state.holds.exited(5, None);
+        state.holds.undo(5);
+        let _shell = opened(&state, &bob, (dir.path(), "/r")).await;
+        state.hold_terminal(&bob, 5).await;
+        assert!(state.holds.has(5));
+        assert_eq!(told(&mut to_bob).last(), Some(&HELD));
+        state.snapshot_for(&bob).await;
+        assert_eq!(told(&mut to_bob), []);
+        state.attach(&bob, 5, 0).await;
+        assert!(!state.holds.has(5));
+        state.snapshot_for(&bob).await;
+        assert!(!told(&mut to_bob).is_empty());
+    }
+}

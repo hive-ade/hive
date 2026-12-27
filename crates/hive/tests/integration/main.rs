@@ -45,6 +45,9 @@ mod folders;
 mod groups;
 #[cfg(unix)]
 #[cfg(test)]
+mod hold;
+#[cfg(unix)]
+#[cfg(test)]
 mod hook;
 #[cfg(unix)]
 #[cfg(test)]
