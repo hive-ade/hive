@@ -15,13 +15,16 @@ use serde_json::Value;
 
 use crate::adapter::clip;
 use crate::fingerprint::{Fingerprint, Key};
-use crate::stuck::{REPEATS, WINDOW, repeats, runs};
+use crate::stuck::{REPEATS, WINDOW, edits, repeats, runs};
 
 /// The spans kept per agent, its subagents' included: about 2000 calls with their turns and waits.
-/// Past it the oldest one that ended goes, else the oldest that is no turn.
+/// Past it the oldest one that ended goes, else the oldest that is no turn. An ended turn of the
+/// agent's own goes after the calls in it that ended; one still open then, and a subagent's calls,
+/// may have no turn ahead of them.
 pub const SPANS: usize = 2500;
 
-/// The agents with a record; past it the quietest one's is emptied ([`trim`]).
+/// The agents with a record; past it the quietest one's is emptied, those with a call open last
+/// ([`trim`]).
 pub const RECORDS: usize = 64;
 
 /// Longest subagent id kept, as `states` keeps them.
@@ -88,6 +91,8 @@ pub struct Call {
     /// It waited for the user (a permission, an MCP server's form): it did not run all along, and
     /// nothing says since when it does.
     pub asked: bool,
+    /// When it asked for a permission.
+    permission: Option<At>,
     /// Which call it is, once its start came.
     print: Option<Fingerprint>,
     /// The same one again counts as repeating ([`repeats`]).
@@ -105,7 +110,9 @@ pub enum What {
     },
     Call(Call),
     Compaction,
-    /// A dialog open for the user: the state it showed.
+    /// A dialog open for the user: the state it showed. No hook says that a permission was given,
+    /// so until its call ends the wait goes on; then it ends when that call began to run
+    /// ([`Span::ran`]), or, when its hook does not say how long it ran, stays as long as it showed.
     Waiting(AgentState),
 }
 
@@ -123,6 +130,18 @@ pub struct Span {
 }
 
 impl Span {
+    /// When an ended call began to run, past its permission; `None` when its hook did not say how
+    /// long it ran. From [`Span::start`] to here it waited.
+    pub fn ran(&self) -> Option<At> {
+        let (call, end) = (self.call()?, self.end?);
+        Some(end.at.before(call.duration_ms? * 1_000_000))
+    }
+
+    /// Whether `at` falls in it.
+    fn during(&self, at: At) -> bool {
+        self.start.sent_ns <= at.sent_ns && (self.end).is_none_or(|end| at.sent_ns < end.at.sent_ns)
+    }
+
     pub fn turn(&self) -> bool {
         matches!(self.what, What::Turn { .. })
     }
@@ -196,10 +215,23 @@ impl Spans {
         self.of_mut(who).rev().find(|span| span.turn())
     }
 
+    /// What goes before the ended span at `index`: when that is a turn of the agent's own, the first
+    /// thing in it that ended, so that the last turn stays while a long one's calls make room.
+    fn before(&self, index: usize) -> usize {
+        let own = |span: &Span| span.turn() && span.who.is_none();
+        if !own(&self.spans[index]) {
+            return index;
+        }
+        let rest = self.spans.iter().enumerate().skip(index + 1);
+        let mut its = rest.take_while(|(_, span)| !own(span));
+        let ended = its.find(|(_, span)| span.end.is_some());
+        ended.map_or(index, |(index, _)| index)
+    }
+
     fn push(&mut self, who: Option<&str>, what: What, start: At, end: Option<End>) {
         if self.spans.len() == SPANS {
             let first = |goes: fn(&Span) -> bool| self.spans.iter().position(goes);
-            let ended = first(|span| span.end.is_some());
+            let ended = first(|span| span.end.is_some()).map(|index| self.before(index));
             // With none, a call: the turn under way is what tells of the others.
             let goes = ended.or_else(|| first(|span| !span.turn()));
             if let Some(gone) = self.spans.remove(goes.unwrap_or(0)) {
@@ -250,7 +282,7 @@ impl Spans {
                 self.finished(who, tool, raw, at, outcome);
             }
             EventKind::PermissionRequested { tool: Some(tool) } => {
-                self.asked(who, tool, raw.get("tool_input"));
+                self.asked(who, tool, raw.get("tool_input"), at);
             }
             // It names its server, not its call.
             EventKind::ElicitationRequested => {
@@ -336,6 +368,7 @@ impl Spans {
             id,
             duration_ms: None,
             asked: false,
+            permission: None,
             print,
             counts,
         };
@@ -364,6 +397,9 @@ impl Spans {
                 span.end = end;
                 if let What::Call(call) = &mut span.what {
                     call.duration_ms = duration_ms;
+                    if let Some(asked) = call.permission {
+                        self.permitted(who, asked);
+                    }
                 }
             }
             return;
@@ -373,6 +409,7 @@ impl Spans {
             id,
             duration_ms,
             asked: false,
+            permission: None,
             print: None,
             counts: false,
         };
@@ -382,7 +419,7 @@ impl Spans {
 
     /// A call asks for a permission. The event has no id: it is the open call with this input,
     /// else the last open one of the tool.
-    fn asked(&mut self, who: Option<&str>, tool: &str, input: Option<&Value>) {
+    fn asked(&mut self, who: Option<&str>, tool: &str, input: Option<&Value>, at: At) {
         let print = Some(self.key.of(tool, input));
         let tool = clip(tool, MAX_NAME);
         let open = self.of_mut(who).filter_map(Span::open_call);
@@ -391,6 +428,38 @@ impl Spans {
             .max_by_key(|call| call.print == print);
         if let Some(call) = call {
             call.asked = true;
+            call.permission = Some(at);
+        }
+    }
+
+    /// A call that asked for a permission at `asked` ended: the wait it asked in ends when the last
+    /// of the calls that did so began to run. Not while one of them has not ended, or did not say
+    /// how long it ran.
+    fn permitted(&mut self, who: Option<&str>, asked: At) {
+        let permission = What::Waiting(AgentState::WaitingPermission);
+        let its = |span: &Span| {
+            span.who.as_deref() == who && span.what == permission && span.during(asked)
+        };
+        let Some(index) = self.spans.iter().rposition(its) else {
+            return;
+        };
+        let wait = &self.spans[index];
+        let asked = |call: &Call| call.permission.is_some_and(|at| wait.during(at));
+        let calls = self.of(who).filter(|span| span.call().is_some_and(asked));
+        let Some(ran) = calls.map(Span::ran).collect::<Option<Vec<At>>>() else {
+            return;
+        };
+        let given = ran.into_iter().fold(wait.start, |last, ran| {
+            if ran.sent_ns > last.sent_ns {
+                ran
+            } else {
+                last
+            }
+        });
+        let wait = &mut self.spans[index];
+        if (wait.end).is_none_or(|end| end.at.sent_ns > given.sent_ns) {
+            let outcome = Outcome::Ok;
+            wait.end = Some(End { at: given, outcome });
         }
     }
 
@@ -479,8 +548,10 @@ impl Spans {
     /// Why `who` looks stuck, if it does, in its open turn:
     /// - **long**: a call that did not wait for the user is open, and no call of the turn began or
     ///   ended within `long`: a refused call sends no end, so it stays open while the agent goes
-    ///   on. The last one begun, when several are open.
-    /// - **repeating**: one call was made [`REPEATS`] times or more in the last [`WINDOW`].
+    ///   on. The last one begun, when several are open; none while one of them is a wait (a
+    ///   subagent), which may be all that goes on.
+    /// - **repeating**: one call was made [`REPEATS`] times or more in the last [`WINDOW`]. A
+    ///   command counts since the last file edit that worked: to edit and test again is no loop.
     pub fn stuck(&self, who: Option<&str>, long: Duration, now: Instant) -> Option<Stuck> {
         // Newest first, back to where the turn began.
         let mut calls = Vec::new();
@@ -501,8 +572,9 @@ impl Spans {
         let still = calls.iter().all(|(span, _)| {
             ago(span.start) >= long && span.end.is_none_or(|end| ago(end.at) >= long)
         });
-        let open = calls.iter().find(|(span, _)| span.end.is_none());
-        let running = open.filter(|(_, call)| still && !call.asked && runs(&call.tool));
+        let mut open = (calls.iter()).filter(|(span, _)| span.end.is_none());
+        let waits = open.clone().any(|(_, call)| !runs(&call.tool));
+        let running = (open.next()).filter(|(_, call)| still && !waits && !call.asked);
         if let Some((span, call)) = running {
             return Some(Stuck::Long {
                 tool: call.tool.clone(),
@@ -510,10 +582,18 @@ impl Spans {
             });
         }
 
+        let edited = calls.iter().filter(|(_, call)| edits(&call.tool));
+        let edited = edited.filter_map(|(span, _)| span.end);
+        let edited = edited.filter(|end| end.outcome == Outcome::Ok);
+        let edited = edited.map(|end| end.at.sent_ns).max();
+        let since = |span: &Span, call: &Call| {
+            call.counts && (edits(&call.tool) || Some(span.start.sent_ns) > edited)
+        };
+
         let mut counts: HashMap<Option<Fingerprint>, u32> = HashMap::new();
         let mut most = (0, "");
         let recent = calls.iter().filter(|(span, _)| ago(span.start) < WINDOW);
-        for (_, call) in recent.filter(|(_, call)| call.counts) {
+        for (_, call) in recent.filter(|(span, call)| since(span, call)) {
             let times = counts.entry(call.print).or_default();
             *times += 1;
             if *times > most.0 {
@@ -529,12 +609,17 @@ impl Spans {
     }
 }
 
-/// Empties the records past [`RECORDS`], those whose last event is the oldest first.
+/// Empties the records past [`RECORDS`], and gives their memory back: those with no call open
+/// first, the ones whose last event is the oldest first.
 pub fn trim<'a>(records: impl Iterator<Item = &'a mut Spans>) {
     let mut kept: Vec<&mut Spans> = records.filter(|r| !r.spans.is_empty()).collect();
-    kept.sort_by_key(|record| std::cmp::Reverse(record.last.map(|last| last.now)));
+    let runs = |span: &Span| span.end.is_none() && span.call().is_some();
+    kept.sort_by_key(|record| {
+        let last = record.last.map(|last| last.now);
+        std::cmp::Reverse((record.iter().any(runs), last))
+    });
     for record in kept.into_iter().skip(RECORDS) {
-        record.spans.clear();
+        record.spans = VecDeque::new();
         let sent_ns = record.last.map(|last| last.sent_ns);
         record.lost = Lost {
             turns: true,

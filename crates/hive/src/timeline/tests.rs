@@ -383,20 +383,21 @@ fn what_the_bounds_dropped_is_said() {
         (told.turns.len(), told.earlier, told.shown.unwrap().partial)
     };
     assert_eq!(said(&fed), (2, false, false));
-    // The first turn goes, and its call, left behind, is of no turn.
+    // The first turn's call goes, then that turn, then the calls of the one under way.
     fed.begin(8000, "Edit", "x");
-    assert_eq!(said(&fed), (1, true, false));
-    assert_eq!(fed.lanes(9000).len(), 2);
+    assert_eq!(said(&fed), (2, false, false));
+    let first = timeline(&fed.spans, Some(1), WALL + 9000).shown.unwrap();
+    assert_eq!((first.partial, first.lanes.len()), (true, 0));
     fed.begin(8001, "Edit", "y");
     assert_eq!(said(&fed), (1, true, false));
-    // Then the turn's own calls.
     fed.begin(8002, "Edit", "z");
     assert_eq!(said(&fed), (1, true, true));
     assert_eq!(fed.at(9000).turns[0].calls, SPANS as u32 - 1);
-    // The next turn is whole.
+    // It is still there, less its first calls, once it ended and the next, whole, began.
     fed.hook(8003, "Stop", json!({}));
     fed.hook(8004, "UserPromptSubmit", json!({}));
-    assert_eq!(said(&fed), (1, true, false));
+    assert_eq!(said(&fed), (2, true, false));
+    assert_eq!(fed.at(9000).turns[1].calls, SPANS as u32 - 2);
     // A first turn that lost calls has none before it.
     let mut long = Fed::asked();
     for n in 0..SPANS as u64 {

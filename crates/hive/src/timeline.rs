@@ -255,9 +255,9 @@ fn bar(span: &Span, next: Option<u64>, waits: &[Wait], clock: Clock) -> Bar {
     match &span.what {
         // It ended with its turn, if not before: that is an answer too.
         What::Waiting(_) if end.is_some() => state = BarState::Ok,
-        What::Call(call) => match (call.duration_ms, end) {
-            (Some(ran), Some(end)) => start = start.max(end.saturating_sub(ran)),
-            _ if call.asked => {
+        What::Call(call) => match span.ran() {
+            Some(ran) => start = start.max(clock.since(ran.ms)),
+            None if call.asked => {
                 let begun = start;
                 for &(from, to) in waits {
                     let during = to.is_none_or(|to| to > begun) && end.is_none_or(|end| from < end);
@@ -268,7 +268,7 @@ fn bar(span: &Span, next: Option<u64>, waits: &[Wait], clock: Clock) -> Bar {
                     }
                 }
             }
-            _ => {}
+            None => {}
         },
         _ => {}
     }

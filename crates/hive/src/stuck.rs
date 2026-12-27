@@ -39,12 +39,18 @@ const LEADING: &[&str] = &[
 
 /// Whether the same call again and again is worth a sign: a shell command that does more than
 /// read or poll, or a change to a file. Any other tool may read (Hive cannot tell for an MCP
-/// server's), so it is left out.
+/// server's), so it is left out, and so is a call without its input (a payload too large to
+/// forward): nothing tells it from another one.
 pub fn repeats(tool: &str, input: Option<&Value>) -> bool {
-    match tool {
-        "Edit" | "MultiEdit" | "NotebookEdit" | "Write" => true,
-        _ => shell(tool, input).is_some_and(|command| !looks(command)),
+    match shell(tool, input) {
+        Some(command) => !looks(command),
+        None => edits(tool) && input.is_some(),
     }
+}
+
+/// Whether `tool` changes a file.
+pub fn edits(tool: &str) -> bool {
+    matches!(tool, "Edit" | "MultiEdit" | "NotebookEdit" | "Write")
 }
 
 /// Whether a long call of `tool` is a command still running: not a wait for a subagent, for the
@@ -127,7 +133,9 @@ mod tests {
         }
         assert!(repeats("PowerShell", Some(&json!({"command": "make"}))));
         for tool in ["Edit", "MultiEdit", "NotebookEdit", "Write"] {
-            assert!(repeats(tool, None), "{tool}");
+            assert!(repeats(tool, Some(&json!({"file_path": "/a"}))), "{tool}");
+            // Too large to forward: two different ones would read as the same.
+            assert!(!repeats(tool, None), "{tool}");
         }
     }
 

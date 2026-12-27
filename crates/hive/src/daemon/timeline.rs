@@ -83,8 +83,11 @@ mod tests {
     use super::*;
     use crate::adapter::{Adapter, ClaudeCode};
 
-    /// The timelines `queue` got: whose, their turns' numbers, and the one shown with its calls.
-    fn got(queue: &mut UnboundedReceiver<Frame>) -> Vec<(String, Vec<u64>, Option<(u64, u32)>)> {
+    /// A timeline: whose, its turns' numbers, and the one shown with its calls.
+    type Got = (String, Vec<u64>, Option<(u64, u32)>);
+
+    /// The timelines `queue` got.
+    fn got(queue: &mut UnboundedReceiver<Frame>) -> Vec<Got> {
         let mut got = Vec::new();
         while let Ok(frame) = queue.try_recv() {
             if let Ok(Control::Timeline { id, timeline }) = frame.to_control() {

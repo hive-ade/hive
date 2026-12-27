@@ -263,6 +263,9 @@ fn an_interrupt_ends_the_turn_and_a_silence_only_until_it_speaks_again() {
     fed.spans.cut(None, Unfinished, WALL + 20_000, fed.now(20));
     fed.hook(21, "Stop", json!({}));
     assert_eq!(fed.told(None)[0], turn("-", 0, Some((21, Fine))));
+    // An event stamped as it ended is not late: it goes on without a prompt.
+    fed.bash(21, "c", "make");
+    assert_eq!(fed.told(None).last(), Some(&span("Bash", 21, None)));
     // Interrupted, it is over whatever comes.
     fed.hook(30, "UserPromptSubmit", json!({}));
     fed.spans.cut(None, Interrupted, WALL + 31_000, fed.now(31));
@@ -316,6 +319,9 @@ fn a_subagent_has_spans_of_its_own_with_its_name() {
         fed.hook(10, name, json!({"teammate_name": "ana"}));
     }
     assert_eq!(fed.told(None)[1..], [turn("-", 9, None)]);
+    let mut fed = Fed::new();
+    fed.hook(0, "SubagentStart", json!({"agent_type": "Explore"}));
+    assert_eq!(fed.told(None), []);
     // An id too long is not kept.
     let long = "x".repeat(MAX_ID + 1);
     fed.hook(11, "PreToolUse", by(&long, bash("z", "make")));
@@ -385,9 +391,129 @@ fn a_permission_is_of_the_open_call_it_asks_for() {
     // With an input the start did not have, the last of its tool.
     fed.hook(4, "PermissionRequest", ask("changed"));
     assert_eq!(asked(&fed), [false, true, false, true]);
+    // One that ended asks nothing more.
+    fed.done(5, "a");
+    fed.done(5, "c");
+    let before = fed.call("c").permission;
+    fed.bash(5, "d", "four");
+    fed.done(5, "d");
+    fed.hook(6, "PermissionRequest", ask("four"));
+    assert!(!fed.call("d").asked);
+    assert_eq!(fed.call("c").permission, before);
+    assert!(fed.call("b").asked);
     fed.hook(5, "PermissionRequest", json!({"tool_name": "Edit"}));
     fed.hook(5, "PermissionRequest", by("s", ask("two")));
-    assert_eq!(asked(&fed), [false, true, false, true]);
+    assert_eq!(asked(&fed), [false, true, true, true]);
+}
+
+/// The end of a Bash call that ran for `secs`.
+fn ran(id: &str, secs: u64) -> Value {
+    let mut end = bash(id, "");
+    end["duration_ms"] = json!(secs * 1000);
+    end
+}
+
+/// The dialogs shown at `secs`: a permission's, or none.
+fn dialog(fed: &mut Fed, secs: u64, shown: bool) {
+    let own = [(None, AgentState::WaitingPermission)];
+    let now = fed.now(secs);
+    let shown = if shown { &own[..] } else { &[] };
+    fed.spans.waits(shown, WALL + secs * 1000, now);
+}
+
+/// The permission waits' `(start, end)`, in seconds.
+fn permissions(fed: &Fed) -> Vec<(u64, Option<(u64, Outcome)>)> {
+    let told = fed.told(None).into_iter();
+    let waits = told.filter(|(what, ..)| what == "WaitingPermission");
+    waits.map(|(_, start, end)| (start, end)).collect()
+}
+
+#[test]
+fn a_permissions_wait_ends_when_its_call_began_to_run() {
+    let ask = |command: &str| json!({"tool_name": "Bash", "tool_input": {"command": command}});
+    let asking = || {
+        let mut fed = Fed::new();
+        fed.bash(1, "a", "make");
+        fed.hook(1, "PermissionRequest", ask("make"));
+        dialog(&mut fed, 1, true);
+        fed
+    };
+    // One minute to approve it, thirteen to run.
+    let mut fed = asking();
+    assert_eq!(permissions(&fed), [(1, None)]);
+    fed.hook(841, "PostToolUse", ran("a", 780));
+    dialog(&mut fed, 841, false);
+    assert_eq!(permissions(&fed), [(1, Some((61, Fine)))]);
+    let calls = |fed: &Fed| -> Vec<_> { fed.spans.iter().filter_map(Span::ran).collect() };
+    assert_eq!(calls(&fed), [fed.at(61, 61)]);
+    // How long it ran not said: as long as it showed. So with a refusal, which has no end.
+    let mut fed = asking();
+    fed.done(841, "a");
+    dialog(&mut fed, 841, false);
+    assert_eq!(permissions(&fed), [(1, Some((841, Fine)))]);
+    assert_eq!(calls(&fed), []);
+    // It cannot have run before it asked.
+    let mut fed = asking();
+    fed.hook(9, "PostToolUse", ran("a", 100));
+    assert_eq!(permissions(&fed), [(1, Some((1, Fine)))]);
+    let mut fed = asking();
+    fed.late(5, 7, "PostToolUse", ran("a", 4));
+    assert_eq!(permissions(&fed), [(1, Some((1, Fine)))]);
+    // The wait that had ended before it ran stays as it was.
+    let mut fed = asking();
+    fed.hook(5, "PreToolUse", bash("b", "ls"));
+    dialog(&mut fed, 5, false);
+    fed.late(7, 9, "PostToolUse", ran("a", 2));
+    assert_eq!(permissions(&fed), [(1, Some((5, Fine)))]);
+    // Another's call, and one that did not ask, are not in it.
+    let mut fed = asking();
+    fed.hook(2, "PreToolUse", by("s", bash("s", "make")));
+    fed.hook(2, "PermissionRequest", by("s", ask("make")));
+    fed.hook(3, "PostToolUse", by("s", ran("s", 1)));
+    fed.bash(3, "b", "ls");
+    fed.hook(4, "PostToolUse", ran("b", 1));
+    assert_eq!(permissions(&fed), [(1, None)]);
+    fed.hook(9, "PostToolUse", ran("a", 5));
+    assert_eq!(permissions(&fed), [(1, Some((4, Fine)))]);
+}
+
+#[test]
+fn a_wait_for_several_permissions_ends_with_the_last_one_given() {
+    let ask = |command: &str| json!({"tool_name": "Bash", "tool_input": {"command": command}});
+    let two = |then: u64| {
+        let mut fed = Fed::new();
+        fed.bash(1, "a", "make");
+        fed.bash(1, "b", "test");
+        fed.hook(1, "PermissionRequest", ask("make"));
+        dialog(&mut fed, 1, true);
+        fed.hook(then, "PermissionRequest", ask("test"));
+        dialog(&mut fed, then, true);
+        fed
+    };
+    // Whichever ends first.
+    let mut fed = two(2);
+    fed.hook(20, "PostToolUse", ran("b", 10));
+    assert_eq!(permissions(&fed), [(1, None)]);
+    fed.hook(30, "PostToolUse", ran("a", 26));
+    assert_eq!(permissions(&fed), [(1, Some((10, Fine)))]);
+    let mut fed = two(2);
+    fed.hook(20, "PostToolUse", ran("a", 16));
+    assert_eq!(permissions(&fed), [(1, None)]);
+    fed.hook(30, "PostToolUse", ran("b", 20));
+    assert_eq!(permissions(&fed), [(1, Some((10, Fine)))]);
+    // A dialog that opened as the other left is another wait: its call holds nothing back.
+    let mut fed = Fed::new();
+    fed.bash(1, "a", "make");
+    fed.hook(1, "PermissionRequest", ask("make"));
+    dialog(&mut fed, 1, true);
+    fed.bash(5, "b", "test");
+    dialog(&mut fed, 5, false);
+    fed.hook(5, "PermissionRequest", ask("test"));
+    dialog(&mut fed, 5, true);
+    fed.hook(9, "PostToolUse", ran("a", 6));
+    assert_eq!(permissions(&fed), [(1, Some((3, Fine))), (5, None)]);
+    fed.hook(9, "PostToolUse", ran("b", 1));
+    assert_eq!(permissions(&fed)[1], (5, Some((8, Fine))));
 }
 
 #[test]
@@ -404,8 +530,9 @@ fn a_compaction_is_a_span_in_any_order() {
     fed.late(6, 10, "PreCompact", json!({}));
     let second = span("compaction", 6, Some((9, Fine)));
     assert_eq!(fed.told(None), [first, second]);
-    fed.hook(20, "PreCompact", json!({}));
-    assert_eq!(fed.told(None)[2], span("compaction", 20, None));
+    // One stamped as the last one ended is the next.
+    fed.hook(9, "PreCompact", json!({}));
+    assert_eq!(fed.told(None)[2], span("compaction", 9, None));
 }
 
 #[test]
@@ -471,6 +598,33 @@ fn the_oldest_span_that_ended_goes_past_the_bound() {
     assert_eq!(fed.spans.iter().next().unwrap().who.as_deref(), Some("1"));
     assert_eq!(fed.spans.iter().count(), SPANS);
     assert_eq!(fed.spans.lost(), lost(false, 0));
+    // A turn that ended stays until the last thing in it that ended is gone.
+    let mut fed = Fed::new();
+    fed.hook(0, "UserPromptSubmit", json!({}));
+    for id in ["a", "b"] {
+        fed.bash(1, id, "ls");
+        fed.done(1, id);
+    }
+    fed.hook(2, "Stop", json!({}));
+    fed.hook(3, "UserPromptSubmit", json!({}));
+    for n in 0..SPANS as u64 - 4 {
+        fed.bash(4, &n.to_string(), "ls");
+        fed.done(4, &n.to_string());
+    }
+    let mut kept = Vec::new();
+    for n in 5..9 {
+        kept.push(
+            (fed.told(None)[..3])
+                .iter()
+                .map(|told| told.1)
+                .collect::<Vec<_>>(),
+        );
+        fed.bash(n, &format!("new {n}"), "ls");
+    }
+    assert_eq!(
+        kept,
+        [vec![0, 1, 1], vec![0, 1, 3], vec![0, 3, 4], vec![3, 4, 4]]
+    );
     // The agent's own, and a span's number is never given again.
     let mut fed = Fed::new();
     assert_eq!(fed.spans.lost(), Lost::default());
@@ -492,18 +646,22 @@ fn the_quietest_records_past_the_bound_are_emptied() {
         let secs = if n < 2 { 1000 } else { n as u64 };
         fed.hook(secs, "UserPromptSubmit", json!({}));
     }
+    // The third, quiet too, has a call open: it is spared.
+    records[2].bash(3, "a", "make");
     // One with nothing is not counted.
     records.push(Fed::new());
     trim(records.iter_mut().map(|fed| &mut fed.spans));
     let empty = |fed: &Fed| fed.spans.iter().next().is_none();
     let emptied: Vec<usize> = (0..records.len()).filter(|&n| empty(&records[n])).collect();
-    assert_eq!(emptied, [2, 3, RECORDS + 2]);
+    assert_eq!(emptied, [3, 4, RECORDS + 2]);
     let lost = Lost {
         turns: true,
-        sent_ns: Some(SENT + 2_000_000_000),
+        sent_ns: Some(SENT + 3_000_000_000),
     };
-    assert_eq!(records[2].spans.lost(), lost);
+    assert_eq!(records[3].spans.lost(), lost);
     assert_eq!(records[0].spans.lost(), Lost::default());
+    // Their memory is given back.
+    assert_eq!(records[3].spans.spans.capacity(), 0);
     trim(records.iter_mut().map(|fed| &mut fed.spans));
     assert_eq!(records.iter().filter(|fed| empty(fed)).count(), 3);
 }
@@ -557,6 +715,75 @@ fn the_most_repeated_call_is_the_one_told() {
     let (times, secs) = (6, 180);
     let edits = Stuck::Repeating { tool, times, secs };
     assert_eq!(fed.stuck(6), Some(edits));
+    // Of two repeated as often, the one whose calls are the newer.
+    fed.bash(7, "7", "make");
+    assert_eq!(fed.stuck(7), repeating(6));
+}
+
+#[test]
+fn an_edit_that_worked_between_two_runs_of_a_command_is_ordinary_work() {
+    let edit = |id: &str, text: &str| {
+        let input = json!({"file_path": "/a", "new_string": text});
+        json!({"tool_name": "Edit", "tool_use_id": id, "tool_input": input})
+    };
+    let runs = |fed: &mut Fed, from: u64, times: u64| {
+        for n in from..from + times {
+            fed.bash(n, &n.to_string(), "make test");
+            fed.done(n, &n.to_string());
+        }
+    };
+    let mut fed = Fed::new();
+    for n in 0..6 {
+        fed.hook(n * 10, "PreToolUse", edit(&format!("e{n}"), &n.to_string()));
+        fed.hook(n * 10 + 1, "PostToolUse", edit(&format!("e{n}"), ""));
+        runs(&mut fed, n * 10 + 2, 1);
+    }
+    assert_eq!(fed.stuck(60), None);
+    // Since the last edit: four more make five.
+    runs(&mut fed, 60, 3);
+    assert_eq!(fed.stuck(63), None);
+    runs(&mut fed, 63, 1);
+    assert_eq!(fed.stuck(64), repeating(5));
+    // One that failed changed nothing.
+    fed.hook(65, "PreToolUse", edit("no", "x"));
+    assert_eq!(fed.stuck(65), repeating(5));
+    fed.hook(66, "PostToolUseFailure", edit("no", "x"));
+    assert_eq!(fed.stuck(66), repeating(5));
+    // Nor does a subagent's.
+    fed.hook(67, "PreToolUse", by("s", edit("s", "x")));
+    fed.hook(67, "PostToolUse", by("s", edit("s", "x")));
+    assert_eq!(fed.stuck(67), repeating(5));
+    fed.hook(62, "PreToolUse", edit("yes", "y"));
+    fed.hook(62, "PostToolUse", edit("yes", "y"));
+    assert_eq!(fed.stuck(67), None);
+    // The runs stamped as it ended are not after it.
+    let mut fed = Fed::new();
+    fed.hook(1, "PreToolUse", edit("e", "x"));
+    fed.hook(2, "PostToolUse", edit("e", "x"));
+    for id in ["a", "b", "c", "d", "e2"] {
+        fed.bash(2, id, "make test");
+    }
+    assert_eq!(fed.stuck(3), None);
+    // The same edit again and again is one, however well it goes.
+    let mut fed = Fed::new();
+    for n in 0..5 {
+        let id = n.to_string();
+        fed.hook(n, "PreToolUse", edit(&id, "same"));
+        fed.hook(n, "PostToolUse", edit(&id, "same"));
+    }
+    let (tool, times, secs) = ("Edit".into(), 5, 180);
+    assert_eq!(fed.stuck(5), Some(Stuck::Repeating { tool, times, secs }));
+}
+
+#[test]
+fn calls_too_large_to_forward_never_repeat() {
+    let mut fed = Fed::new();
+    for n in 0..6 {
+        let call = json!({"hive_error": "too large", "tool_name": "Write"});
+        fed.hook(n, "PreToolUse", call.clone());
+        fed.hook(n, "PostToolUse", call);
+    }
+    assert_eq!(fed.stuck(6), None);
 }
 
 #[test]
@@ -647,6 +874,18 @@ fn a_wait_is_never_a_long_command() {
         fed.hook(0, "PreToolUse", json!({ "tool_name": tool }));
         assert_eq!(fed.stuck(2 * MINS_20), None, "{tool}");
     }
+    // A quiet subagent is what goes on, not the command refused beside it.
+    let mut fed = Fed::new();
+    fed.hook(
+        0,
+        "PreToolUse",
+        json!({"tool_name": "Agent", "tool_use_id": "s"}),
+    );
+    fed.bash(1, "refused", "make");
+    assert_eq!(fed.stuck(2 * MINS_20), None);
+    let gone = json!({"tool_name": "Agent", "tool_use_id": "s"});
+    fed.hook(2, "PostToolUse", gone);
+    assert_eq!(fed.stuck(2 * MINS_20), long("Bash", 1));
     // Nothing says when a permission was given, so when the command began to run.
     let mut fed = Fed::new();
     fed.bash(0, "a", "make");
@@ -673,6 +912,8 @@ fn a_wait_is_never_a_long_command() {
 fn a_duration_is_a_number_that_can_be() {
     let of = |ms: Value| duration(&json!({ "duration_ms": ms }));
     assert_eq!(of(json!(0)), Some(0));
+    // A week.
+    assert_eq!(MAX_DURATION_MS, 604_800_000);
     assert_eq!(of(json!(MAX_DURATION_MS)), Some(MAX_DURATION_MS));
     for odd in [
         json!(MAX_DURATION_MS + 1),
