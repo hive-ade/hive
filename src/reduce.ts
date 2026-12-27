@@ -318,7 +318,9 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return patchTerminal(s, m.channel, { badge: m.text });
     case "agent_detected": {
       const { type: _, channel, ...agent } = m;
-      return { agents: { ...s.agents, [m.id]: { ...agent, terminal: channel } } };
+      // A session detected again has no cache until its own `agent_cache` (36.17).
+      const { [m.id]: __, ...agentCaches } = s.agentCaches;
+      return { agents: { ...s.agents, [m.id]: { ...agent, terminal: channel } }, agentCaches };
     }
     case "agent_removed": {
       const { [m.id]: _, ...agents } = s.agents;
@@ -327,6 +329,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const { [m.id]: ____, ...agentUsage } = s.agentUsage;
       const { [m.id]: _____, ...pendingSeen } = s.pendingSeen;
       const { [m.id]: ______, ...agentCalls } = s.agentCalls;
+      const { [m.id]: _______, ...agentCaches } = s.agentCaches;
       // A selected agent (the inbox, the palette) that ends, e.g. on `/clear` (20.3), leaves the
       // place it showed selected, so its terminal stays shown.
       const selection = s.selection === m.id ? tabsPlace(s) : s.selection;
@@ -337,6 +340,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         agentStates,
         agentTitles,
         agentUsage,
+        agentCaches,
         pendingSeen,
         agentCalls,
         selection,
@@ -354,6 +358,10 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "agent_usage": {
       const { type: _, id, ...usage } = m;
       return { agentUsage: { ...s.agentUsage, [id]: usage } };
+    }
+    case "agent_cache": {
+      const { [m.id]: _, ...others } = s.agentCaches;
+      return { agentCaches: m.cache ? { ...others, [m.id]: m.cache } : others };
     }
     case "subagent_worktrees":
       return { subagentWorktrees: m.worktrees };

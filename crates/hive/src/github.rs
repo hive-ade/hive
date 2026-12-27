@@ -14,6 +14,7 @@
 //!   service's turn, once GitHub was asked and the branch fetched (R32.2.5).
 
 use std::collections::HashMap;
+use std::fmt;
 use std::path::Path;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -77,6 +78,37 @@ impl Repo {
     }
 }
 
+/// Why a list has nothing from GitHub: the one lasting fact the app tells apart (36.5), or a
+/// failure in its own words.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NoRepo {
+    /// No remote of the repository is on this host.
+    NoRemote(String),
+    Failed(String),
+}
+
+impl fmt::Display for NoRepo {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::NoRemote(host) => write!(f, "No remote of this repository is on {host}"),
+            Self::Failed(message) => f.write_str(message),
+        }
+    }
+}
+
+impl From<String> for NoRepo {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+/// For the requests that only show the reason.
+impl From<NoRepo> for String {
+    fn from(why: NoRepo) -> Self {
+        why.to_string()
+    }
+}
+
 /// A followed project's GitHub repository, looked up once for one request (R32.2.6): the
 /// project, its space's `gh` (which asks the account's token at most once), and the remote
 /// naming the repository.
@@ -107,11 +139,11 @@ pub(crate) fn located<'a>(
     id: &str,
 ) -> Result<Located<'a>, String> {
     let project = projects.followed(id).map_err(|err| err.to_string())?;
-    locate(gh, project, projects.space_env(id))
+    Ok(locate(gh, project, projects.space_env(id))?)
 }
 
 /// `project`'s GitHub repository for its space's `env`.
-pub(crate) fn locate(gh: &Gh, project: Project, env: SpaceEnv) -> Result<Located<'_>, String> {
+pub(crate) fn locate(gh: &Gh, project: Project, env: SpaceEnv) -> Result<Located<'_>, NoRepo> {
     let (remote, repo) = remote(Path::new(&project.path), host(&env))?;
     Ok(Located {
         project,
@@ -260,18 +292,19 @@ fn list(
     (id, force): (String, bool),
     at: Option<&Located>,
 ) -> Option<Control> {
-    let failed = |error: String, fetched_ms: u64| Control::Pulls {
+    let failed = |why: NoRepo, fetched_ms: u64| Control::Pulls {
         project: id.clone(),
         repo: None,
         mine: Vec::new(),
         review: Vec::new(),
         fetched_ms,
-        error: Some(error),
+        no_remote: matches!(why, NoRepo::NoRemote(_)),
+        error: Some(why.into()),
     };
     // As it is now: after a checkout, with its new worktree.
     let project = match projects.followed(&id) {
         Ok(project) => project,
-        Err(err) => return Some(failed(err.to_string(), 0)),
+        Err(err) => return Some(failed(err.to_string().into(), 0)),
     };
     let env = match at {
         Some(at) => at.gh.env().clone(),
@@ -281,9 +314,9 @@ fn list(
     lists.get(&key, Ask::of(force, at.is_some()), || {
         let worktrees = project.worktrees.clone();
         let fetched = match at {
-            Some(at) => fetch(at, &worktrees),
+            Some(at) => fetch(at, &worktrees).map_err(NoRepo::from),
             // The remote is looked up only to fetch: a cached answer runs no git (19.8).
-            None => locate(gh, project, env).and_then(|at| fetch(&at, &worktrees)),
+            None => locate(gh, project, env).and_then(|at| Ok(fetch(&at, &worktrees)?)),
         };
         match fetched {
             Ok((repo, mine, review)) => Control::Pulls {
@@ -293,8 +326,9 @@ fn list(
                 review,
                 fetched_ms: now_ms(),
                 error: None,
+                no_remote: false,
             },
-            Err(error) => failed(error, now_ms()),
+            Err(why) => failed(why, now_ms()),
         }
     })
 }
@@ -452,7 +486,7 @@ fn create<'a>(
         return fail("The base branch is not a branch name");
     }
     let env = projects.space_env(&id);
-    let at = locate(gh, project, env).map_err(|err| (id.clone(), err))?;
+    let at = locate(gh, project, env).map_err(|err| (id.clone(), err.into()))?;
     if let Some(push) = &form.push {
         // The pull request's head is the local branch's name: its upstream ref must be that
         // very branch (`push` then checks it is still the one confirmed).
@@ -508,13 +542,19 @@ pub(crate) fn run(
 
 /// The GitHub repository of the project at `root`, from its remotes on `host`, and that
 /// remote's name. Git's own message when it cannot read the remotes (R32.2.19).
-pub(crate) fn remote(root: &Path, host: &str) -> Result<(String, Repo), String> {
+pub(crate) fn remote(root: &Path, host: &str) -> Result<(String, Repo), NoRepo> {
     let args = ["config", "--get-regexp", r"^remote\..*\.(url|gh-resolved)$"];
     // Exit 1: no remote at all.
     let out = git::output(root, &args, &[0, 1]);
     let out = out.map_err(|err| multiline(&err.to_string(), ERROR_LIMIT))?;
-    pick_remote(&String::from_utf8_lossy(&out), host)
-        .ok_or_else(|| format!("No remote of this repository is on {host}"))
+    if let Some(found) = pick_remote(&String::from_utf8_lossy(&out), host) {
+        return Ok(found);
+    }
+    // `git config` also exits 1 in a folder git does not take as a repository (another user's,
+    // no `HEAD`): this fails there, with the reason.
+    let usable = git::output(root, &["rev-parse", "--git-dir"], &[0]);
+    usable.map_err(|err| multiline(&err.to_string(), ERROR_LIMIT))?;
+    Err(NoRepo::NoRemote(host.to_owned()))
 }
 
 /// The remote `gh` takes as the base repository, and that repository, from
