@@ -801,6 +801,26 @@ button.presence-chip:focus-visible {
   color: var(--text);
 }
 
+/* Agents that stopped together (36.11): one row, whose own rows open under it, set in by the width
+   of its state cell. */
+.inbox-group {
+  width: 100%;
+  font-weight: 500;
+}
+
+.inbox-group > .inbox-since {
+  margin-left: auto;
+}
+
+.inbox-group-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.inbox .inbox-group-rows > [role="menuitem"] {
+  padding-left: var(--space-8);
+}
+
 .inbox-since {
   flex: none;
   min-width: 22px;

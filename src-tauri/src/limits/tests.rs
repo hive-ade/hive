@@ -150,6 +150,26 @@ fn what_a_remote_s_agent_asks_is_shown_without_control_or_invisible_characters()
 }
 
 #[test]
+fn why_a_remote_s_agent_stopped_is_read_as_its_type_and_its_account_cleaned() {
+    let stopped = |stop: Value| {
+        typed(
+            json!({"type": "agent_state", "id": "a", "state": "error", "urgency": 5,
+            "pending": true, "interrupted": false, "alert": null, "notify": false,
+            "subagents": [], "activity": null, "since_ms": 1, "stop": stop}),
+        )
+    };
+    let named = json!({"reason": "rate_limit", "group": 1, "account": "W\u{202E}o\u{1b}rk"});
+    let read = stopped(named).unwrap();
+    assert_eq!(
+        read["stop"],
+        json!({"reason": "rate_limit", "group": 1, "account": "Wo rk"})
+    );
+    let plain = json!({"reason": "server_error", "group": 2});
+    assert_eq!(stopped(plain.clone()).unwrap()["stop"], plain);
+    assert!(stopped(json!({"reason": "<b>", "group": 1})).is_err());
+}
+
+#[test]
 fn a_remote_s_queue_holds_so_many_frames_and_bytes_the_local_one_any() {
     let queue = Queue::new(true);
     for _ in 0..QUEUE_FRAMES {

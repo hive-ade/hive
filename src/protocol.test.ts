@@ -107,6 +107,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
     kept: true,
     remind_at: true,
     quiet: true,
+    stop: true,
   },
   background_finished: {
     channel: true,

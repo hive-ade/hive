@@ -35,6 +35,8 @@ import type {
   Silence,
   Space,
   SpaceEnv,
+  Stop,
+  StopReason,
   Subagent,
   TableEdit,
   TableText,
@@ -1644,6 +1646,15 @@ export function createMockTransport(
   const states = new Map<string, AgentState>();
   /** Each agent's background commands (28.8), as the service lists them. */
   const backgrounds = new Map<string, BackgroundCommand[]>();
+  /** The agents stopped by each reason (36.11): one group each, whatever the time between them. */
+  const stops = new Map<StopReason, string[]>();
+  /** As the service says it: the first alerts, the others are quiet. */
+  const stopOf = (id: string, reason: StopReason) => {
+    const agents = [...(stops.get(reason) ?? []).filter((other) => other !== id), id];
+    stops.set(reason, agents);
+    const stop: Stop = { reason, group: [...stops.keys()].indexOf(reason) + 1, account: "Work" };
+    return agents.length > 1 ? { stop, notify: false, quiet: true } : { stop };
+  };
   const setState = (
     id: string,
     state: AgentState,
@@ -1655,8 +1666,9 @@ export function createMockTransport(
     const status = agentStatus(state, activity, Date.now(), alert);
     const background = backgrounds.get(id) ?? [];
     const listed = background.length ? { background } : {};
-    const asked = asks ? { asks, asks_since_ms: Date.now() } : {};
-    later({ type: "agent_state", id, ...status, subagents: [], ...asked, ...listed });
+    const asked = asks && state !== "error" ? { asks, asks_since_ms: Date.now() } : {};
+    const stopped = state === "error" && asks ? stopOf(id, asks as StopReason) : {};
+    later({ type: "agent_state", id, ...status, subagents: [], ...asked, ...listed, ...stopped });
     // An update waiting for the agents mid-turn looks again (33.17).
     setTimeout(updates.changed, 0);
   };
@@ -2983,7 +2995,8 @@ export function createMockTransport(
           detect(id, terminal, `${terminal.agent}-clear`);
         }
         // `state <state> [what it asks]` then moves it there, as a hook would (the inbox's
-        // alerts, 6.5; the bell's question, 36.10).
+        // alerts, 6.5; the bell's question, 36.10); `state error <reason>` stops it with the others
+        // of that reason (36.11).
         const [word, to, ...asks] = line.split(" ");
         const next = to as AgentState;
         if (terminal.agent && word === "state" && URGENCY.includes(next)) {

@@ -9,8 +9,9 @@ import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useShortcut } from "../keymap";
 import { goToMention, mentionText, spaceName } from "../notify";
-import type { Agent } from "../protocol";
+import type { Agent, AgentStatus } from "../protocol";
 import { goToAgent } from "../shortcuts";
+import { stopRows, stopText, useHeldOrder } from "../stops";
 import {
   activateTab,
   everyHost,
@@ -35,6 +36,7 @@ import { LayoutSlot } from "./LayoutSlot";
 import { TitlePresence } from "./Presence";
 import { menuAt, useElapsed } from "./Sidebar";
 import { STATE_LABEL, StateCell, useArrival } from "./StateCell";
+import { StopGroup } from "./StopGroup";
 import { UpdateSlot } from "./UpdateSlot";
 import { ContextMenu } from "./WorktreeMenu";
 
@@ -171,7 +173,8 @@ function readMentions(): void {
  * The bell's dropdown, a menu (arrows move, Enter goes to the agent, Esc closes it): the pending
  * agents first, each with what it asks (36.10; read here, answered in its terminal; → or a right
  * click: that agent's menu, 36.9), then the mentions of the user
- * (29.17), then the alerts raised, the newest first.
+ * (29.17), then the alerts raised, the newest first. Agents that stopped together are one row,
+ * among the pending and among the alerts, which opens to their own (36.11).
  */
 function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void }) {
   const pending = useHive(useShallow(pendingAgents));
@@ -185,6 +188,9 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
   const titles = useHive(useShallow((s) => everyHost(s).agentTitles));
   // Each item names its agent's space when there are several (6.14).
   const spaces = useHive(useShallow((s) => pending.map((a) => spaceName(s, a.id))));
+  // While the list is open its rows keep their places (36.11), whatever the order becomes.
+  const order = useHeldOrder(pending.map((a) => ({ id: a.id, stop: states[a.id]?.stop })));
+  const rows = order.flatMap((id) => pending.find((a) => a.id === id) ?? []);
   // Placed once: a new position would move the focus back to the first item on every tick.
   const [at] = useState(() => {
     const box = bell.getBoundingClientRect();
@@ -211,6 +217,53 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
   const [opened] = useState(() => useHive.getState().callSeq);
   // Not items, so read with the menu: what is pending and the key, or that there is nothing.
   const id = useId();
+  const pendingRow = (a: Agent) => {
+    const status = states[a.id];
+    const call = calls[a.id] ?? 0;
+    return (
+      <PendingRow
+        key={a.id}
+        title={titles[a.id] ?? "Claude"}
+        space={spaces[pending.indexOf(a)]}
+        status={status}
+        cell={<StateCell key={call} state={status?.state ?? "idle"} arrive={call > opened} />}
+        onGo={go(a)}
+        onActions={(at) => actions(a, at)}
+      />
+    );
+  };
+  const agentItem = (item: Extract<InboxItem, { agent: unknown }>) => {
+    // A usage alert (17.23) is about no agent: choosing it only closes the inbox.
+    const usage = item.agent === null;
+    const agent = usage ? undefined : agents[item.agent];
+    return (
+      <button
+        key={item.id}
+        type="button"
+        role="menuitem"
+        disabled={!(agent || usage)}
+        title={agent || usage ? undefined : "This agent has ended"}
+        onClick={go(agent)}
+      >
+        {item.state === null ? (
+          <GaugeIcon
+            className="usage-alert-icon"
+            size={14}
+            weight="bold"
+            role="img"
+            aria-label="Usage"
+          />
+        ) : (
+          <StateCell state={item.state} />
+        )}
+        <span className="label">{item.text}</span>
+        <span className="inbox-meta">
+          {item.space && `${item.space} · `}
+          <Ago at={item.at} />
+        </span>
+      </button>
+    );
+  };
   const empty = pending.length === 0 && mentions.length === 0 && inbox.length === 0;
   return (
     <ContextMenu
@@ -230,44 +283,24 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
           </span>
         )}
       </div>
-      {pending.map((a, i) => {
-        const status = states[a.id];
-        const state = status?.state ?? "idle";
-        const call = calls[a.id] ?? 0;
+      {stopRows(rows, (a) => {
+        const stop = states[a.id]?.stop;
+        return stop ? { agent: a.id, stop } : null;
+      }).map((row) => {
+        if ("item" in row) return pendingRow(row.item);
+        const status = row.items.map((a) => states[a.id]);
+        const since = Math.min(...status.map((s) => s?.since_ms ?? Number.POSITIVE_INFINITY));
+        // One told to wait for you since (36.11) is still stopped: the group is as its worst.
+        const failed = status.some((s) => s?.state === "error");
         return (
-          <button
-            key={a.id}
-            type="button"
-            role="menuitem"
-            className="inbox-pending"
-            aria-haspopup="menu"
-            aria-keyshortcuts="ArrowRight"
-            onClick={go(a)}
-            onContextMenu={(e) => actions(a, menuAt(e))}
-            onKeyDown={(e) => {
-              if (e.key !== "ArrowRight") return;
-              e.preventDefault();
-              const row = e.currentTarget.getBoundingClientRect();
-              actions(a, { x: row.left + 24, y: row.bottom });
-            }}
+          <StopGroup
+            key={row.key}
+            text={stopText(row.agents, row.stop)}
+            state={failed ? "error" : "waiting_you"}
+            time={<Since at={since} />}
           >
-            <StateCell key={call} state={state} arrive={call > opened} />
-            <span className="inbox-lines">
-              <span className="inbox-line">
-                <span className="label">{titles[a.id] ?? "Claude"}</span>
-                <span className="inbox-meta">
-                  {[spaces[i], STATE_LABEL[state]].filter(Boolean).join(" · ")}
-                </span>
-                {status && <Since at={status.asks_since_ms ?? status.since_ms} />}
-              </span>
-              {/* The tooltip is the line's, not the row's: a screen reader reads it once. */}
-              {status?.asks && (
-                <span className="inbox-asks" title={status.asks}>
-                  {status.asks}
-                </span>
-              )}
-            </span>
-          </button>
+            {row.items.map(pendingRow)}
+          </StopGroup>
         );
       })}
       {pending.length > 0 && mentions.length > 0 && <hr />}
@@ -291,7 +324,28 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
         </button>
       ))}
       {pending.length + mentions.length > 0 && inbox.length > 0 && <hr />}
-      {inbox.map((item) => {
+      {stopRows(inbox, (item) =>
+        "agent" in item && item.agent !== null && item.stop
+          ? { agent: item.agent, stop: item.stop }
+          : null,
+      ).map((row) => {
+        if ("key" in row) {
+          return (
+            <StopGroup
+              key={row.key}
+              text={stopText(row.agents, row.stop)}
+              state="error"
+              time={
+                <span className="inbox-meta">
+                  <Ago at={row.items[0]?.at ?? 0} />
+                </span>
+              }
+            >
+              {row.items.map((item) => ("agent" in item ? agentItem(item) : null))}
+            </StopGroup>
+          );
+        }
+        const { item } = row;
         if ("offer" in item) return <OfferItem key={item.id} item={item} onClose={onClose} />;
         if ("summary" in item) {
           return (
@@ -336,36 +390,7 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
             </button>
           );
         }
-        // A usage alert (17.23) is about no agent: choosing it only closes the inbox.
-        const usage = item.agent === null;
-        const agent = usage ? undefined : agents[item.agent];
-        return (
-          <button
-            key={item.id}
-            type="button"
-            role="menuitem"
-            disabled={!(agent || usage)}
-            title={agent || usage ? undefined : "This agent has ended"}
-            onClick={go(agent)}
-          >
-            {item.state === null ? (
-              <GaugeIcon
-                className="usage-alert-icon"
-                size={14}
-                weight="bold"
-                role="img"
-                aria-label="Usage"
-              />
-            ) : (
-              <StateCell state={item.state} />
-            )}
-            <span className="label">{item.text}</span>
-            <span className="inbox-meta">
-              {item.space && `${item.space} · `}
-              <Ago at={item.at} />
-            </span>
-          </button>
-        );
+        return agentItem(item);
       })}
       {empty && (
         <p className="menu-note" id={`${id}-note`}>
@@ -391,6 +416,55 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
         </>
       )}
     </ContextMenu>
+  );
+}
+
+/**
+ * A pending agent in the bell: its name, how long it has waited and what it asks (36.10). Choosing
+ * it goes to the agent (`onGo`); → or a right click opens its menu at a place (`onActions`, 36.9).
+ */
+function PendingRow(props: {
+  title: string;
+  space: string | undefined;
+  status: AgentStatus | undefined;
+  cell: ReactNode;
+  onGo: () => void;
+  onActions: (at: { x: number; y: number }) => void;
+}) {
+  const { status, onActions } = props;
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      className="inbox-pending"
+      aria-haspopup="menu"
+      aria-keyshortcuts="ArrowRight"
+      onClick={props.onGo}
+      onContextMenu={(e) => onActions(menuAt(e))}
+      onKeyDown={(e) => {
+        if (e.key !== "ArrowRight") return;
+        e.preventDefault();
+        const row = e.currentTarget.getBoundingClientRect();
+        onActions({ x: row.left + 24, y: row.bottom });
+      }}
+    >
+      {props.cell}
+      <span className="inbox-lines">
+        <span className="inbox-line">
+          <span className="label">{props.title}</span>
+          <span className="inbox-meta">
+            {[props.space, STATE_LABEL[status?.state ?? "idle"]].filter(Boolean).join(" · ")}
+          </span>
+          {status && <Since at={status.asks_since_ms ?? status.since_ms} />}
+        </span>
+        {/* The tooltip is the line's, not the row's: a screen reader reads it once. */}
+        {status?.asks && (
+          <span className="inbox-asks" title={status.asks}>
+            {status.asks}
+          </span>
+        )}
+      </span>
+    </button>
   );
 }
 

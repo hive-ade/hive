@@ -274,10 +274,15 @@ pub(crate) fn typed(message: Value) -> Result<Value, String> {
     let shown = crate::remote::shown_name;
     match &mut control {
         // What a dialog asks (36.10) is a line of an agent's own text: cleaned again here.
-        Control::AgentState { asks, .. } => {
+        // So is the name of the account that stopped it (36.11).
+        Control::AgentState { asks, stop, .. } => {
             *asks = asks
                 .take()
                 .map(|asks| crate::remote::shown_text(&asks, TEXT));
+            if let Some(stop) = stop {
+                let account = stop.account.take();
+                stop.account = account.map(|name| crate::remote::shown_text(&name, TEXT));
+            }
         }
         Control::Presence { people } => {
             people.retain(|person| hive_protocol::check_login(&person.name).is_ok());

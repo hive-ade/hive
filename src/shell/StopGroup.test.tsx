@@ -1,0 +1,178 @@
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { asMac } from "../../test/mac";
+import { App } from "../App";
+import { notify } from "../notify";
+import type { AgentState, HostMessage, Stop } from "../protocol";
+import { apply } from "../reduce";
+import { initialState, pendingAgents, useHive } from "../store";
+import { transport } from "../transport";
+import { agentStatus } from "../transport/mock";
+
+// 36.11: the agents that stopped together are one row of the bell, which opens to their own.
+
+afterEach(() => {
+  cleanup();
+  useHive.setState(initialState, true);
+});
+
+const LIMIT: Stop = { reason: "rate_limit", group: 7, account: "Work" };
+const bell = () => document.querySelector(".pending-bell") as HTMLButtonElement;
+const menu = () => screen.getByRole("menu", { name: "Notifications" });
+const items = () => screen.getAllByRole("menuitem");
+const texts = () => items().map((i) => i.textContent);
+const press = (key: string) => fireEvent.keyDown(document.activeElement as Element, { key });
+const focused = () => document.activeElement as HTMLElement;
+
+/** The agent `id` in `state`, for `secs`, as the service says it. */
+const says = (id: string, state: AgentState, secs: number, extra: object = {}) =>
+  act(() => {
+    const status = agentStatus(state, null, Date.now() - secs * 1000 - 500);
+    const message = { type: "agent_state", id, ...status, subagents: [], ...extra } as HostMessage;
+    apply(message);
+    notify(message);
+  });
+
+/** Agents a, b, c and d, named after themselves: b waits, a and c stopped together. */
+function open() {
+  render(<App />);
+  act(() => {
+    apply({ type: "welcome", version: "0.1.0", distro: null });
+    for (const [i, id] of ["a", "b", "c", "d"].entries()) {
+      const channel = i + 1;
+      apply({ type: "agent_detected", channel, id, project: null, worktree: null, cwd: null });
+      apply({ type: "agent_title", channel, id, title: id });
+    }
+  });
+  says("a", "error", 40, { stop: LIMIT });
+  says("b", "waiting_you", 30);
+  says("c", "error", 20, { stop: LIMIT });
+}
+
+test("agents that stopped together are one row, which opens to them and goes to one", () => {
+  open();
+  // The count, the bell and its head count agents, never rows.
+  expect(bell().querySelector(".pending-count")?.textContent).toBe("3");
+  fireEvent.click(bell());
+  expect(menu().querySelector(".inbox-head")?.textContent).toContain("3 pending");
+  expect(texts()).toEqual(["2 agents stopped: Work's limit40s", "bwaiting for you30s"]);
+  const row = items()[0] as HTMLElement;
+  expect(row.getAttribute("aria-expanded")).toBe("false");
+  expect(row.querySelector(".state-icon")?.getAttribute("aria-label")).toBe("error");
+  fireEvent.click(row);
+  expect(row.getAttribute("aria-expanded")).toBe("true");
+  const group = screen.getByRole("group", { name: "2 agents stopped: Work's limit" });
+  expect(group.id).toBe(row.getAttribute("aria-controls") as string);
+  expect(texts()).toEqual([
+    "2 agents stopped: Work's limit40s",
+    "aerror40s",
+    "cerror20s",
+    "bwaiting for you30s",
+  ]);
+  fireEvent.click(row);
+  expect(screen.queryByRole("group")).toBeNull();
+  fireEvent.click(row);
+  fireEvent.click(items()[2] as HTMLElement);
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(useHive.getState().selection).toBe("c");
+});
+
+test("the group's row opens, and is left, with the arrows", () => {
+  open();
+  fireEvent.click(bell());
+  const [row] = items();
+  expect(focused()).toBe(row as HTMLElement);
+  press("ArrowRight");
+  expect(texts()).toHaveLength(4);
+  expect(focused()).toBe(row as HTMLElement);
+  press("ArrowRight");
+  expect(focused().textContent).toBe("aerror40s");
+  press("ArrowDown");
+  expect(focused().textContent).toBe("cerror20s");
+  // ← from one of them closes it and goes back to its row; there, it changes nothing more.
+  press("ArrowLeft");
+  expect([focused(), texts().length]).toEqual([row as HTMLElement, 2]);
+  press("ArrowLeft");
+  expect(texts()).toHaveLength(2);
+  // → on one of its agents opens that agent's menu, as on any other row (36.9).
+  press("ArrowRight");
+  press("ArrowRight");
+  press("ArrowRight");
+  expect(screen.getByRole("menu").getAttribute("aria-label")).toBe("Agent a");
+});
+
+test("one answered leaves the group, one alone is a plain row, the focus still in the list", () => {
+  open();
+  says("d", "error", 10, { stop: LIMIT });
+  fireEvent.click(bell());
+  expect(texts()[0]).toBe("3 agents stopped: Work's limit40s");
+  press("ArrowRight");
+  press("ArrowRight");
+  says("a", "working", 0);
+  expect(texts()).toEqual([
+    "2 agents stopped: Work's limit20s",
+    "cerror20s",
+    "derror10s",
+    "bwaiting for you30s",
+  ]);
+  // Its row held the focus: the list takes it, and the arrows go on from there.
+  expect(focused()).toBe(menu());
+  press("ArrowDown");
+  expect(focused()).toBe(items()[0] as HTMLElement);
+  says("c", "working", 0);
+  expect(screen.queryByRole("group")).toBeNull();
+  expect(texts()).toEqual(["derror10s", "bwaiting for you30s"]);
+  expect(focused()).toBe(menu());
+});
+
+test("one that Claude Code's idle notice made wait is still in its group", () => {
+  open();
+  says("a", "waiting_you", 1, { stop: LIMIT });
+  fireEvent.click(bell());
+  const icon = () => items()[0]?.querySelector(".state-icon")?.getAttribute("aria-label");
+  expect(texts()[0]).toBe("2 agents stopped: Work's limit20s");
+  expect(icon()).toBe("error");
+  says("c", "waiting_you", 1, { stop: LIMIT });
+  expect(icon()).toBe("waiting for you");
+});
+
+test("the open list keeps its rows' places; opened again, they are in the order they have", () => {
+  open();
+  says("a", "working", 0);
+  fireEvent.click(bell());
+  expect(texts()).toEqual(["bwaiting for you30s", "cerror20s"]);
+  says("a", "waiting_you", 5);
+  expect(texts()).toEqual(["bwaiting for you30s", "cerror20s", "awaiting for you5s"]);
+  fireEvent.click(bell());
+  fireEvent.click(bell());
+  expect(texts()).toHaveLength(3);
+  expect(texts()).toEqual(
+    pendingAgents(useHive.getState()).map((a) => expect.stringMatching(a.id)),
+  );
+  expect(texts()[0]).toBe("awaiting for you5s");
+});
+
+test("the alerts of a group are one row of the log, and one tone and notification", () => {
+  // On macOS the app plays the tone.
+  asMac();
+  const plays = spyOn(transport, "playTone").mockResolvedValue();
+  const shows = spyOn(transport, "showNotification").mockResolvedValue();
+  open();
+  const alert = { alert: "action" as const };
+  says("a", "error", 0, { ...alert, stop: LIMIT, notify: true });
+  says("c", "error", 0, { ...alert, stop: LIMIT, notify: false, quiet: true });
+  says("b", "error", 0, { ...alert, notify: true });
+  expect(shows.mock.calls.map(([title]) => title)).toEqual(["a failed", "b failed"]);
+  // B's is within the first one's half second.
+  expect(plays).toHaveBeenCalledTimes(1);
+  plays.mockRestore();
+  shows.mockRestore();
+  for (const id of ["a", "b", "c"]) says(id, "working", 0);
+  fireEvent.click(bell());
+  // The log says what happened, whoever works again since.
+  expect(texts()).toEqual(["b failed0s ago", "2 agents stopped: Work's limit0s ago"]);
+  fireEvent.click(items()[1] as HTMLElement);
+  expect(texts().slice(2)).toEqual(["c failed0s ago", "a failed0s ago"]);
+  fireEvent.click(items()[3] as HTMLElement);
+  expect(useHive.getState().selection).toBe("a");
+});

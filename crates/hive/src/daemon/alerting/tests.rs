@@ -8,7 +8,7 @@ use std::time::Instant;
 use hive_protocol::multiplayer::{Following, SharedTerminal};
 use hive_protocol::{
     AgentState, Alert, BackgroundAlert, BackgroundKind, BackgroundStatus, Control, Frame, Guest,
-    ShareRole, Sharing,
+    ShareRole, Sharing, Silence, Stop, StopReason,
 };
 use tokio::sync::mpsc;
 
@@ -452,8 +452,9 @@ fn only_an_agents_state_and_background_commands_alert() {
         kept: false,
         remind_at: None,
         quiet: false,
+        joins: false,
     };
-    assert_eq!(as_alerted(&removed, none, false), Some(removed));
+    assert_eq!(as_alerted(&removed, none, false, None), Some(removed));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -585,4 +586,373 @@ async fn a_teammate_with_the_owners_login_driving_is_alerted_as_the_teammate() {
     state.agent_out(&agent, &message, None);
     assert_eq!(got(&mut owner, 5), [ALERTED]);
     assert_eq!(got(&mut twin, 3), [QUIET]);
+}
+
+/// A moment (ms since the epoch), given by hand: no test here reads a clock or waits.
+const AT: u64 = 1_000_000;
+
+/// The agents of a service that stop, each known by its terminal's channel.
+struct Stops {
+    state: Arc<State>,
+    agents: std::collections::BTreeMap<u32, Agent>,
+}
+
+impl Stops {
+    /// The agent of the terminal `channel`, at work on the account `dir`.
+    fn works(&mut self, channel: u32, dir: Option<&str>) {
+        let mut agent = Agent::working(channel, Instant::now());
+        agent.claude_dir = dir.map(str::to_owned);
+        self.agents.insert(channel, agent);
+    }
+
+    /// The hook `name` with `extra` of the agent of `channel`, at `at` on the wall clock.
+    fn hook(&mut self, channel: u32, at: u64, name: &str, extra: serde_json::Value) {
+        let agent = self.agents.get_mut(&channel).unwrap();
+        let event = ClaudeCode.translate(name, Some(channel.to_string()), extra);
+        let now = Instant::now();
+        agent.clock(now, at);
+        let changed = agent.apply(&channel.to_string(), &event, at, now, &|_| None);
+        self.state.agent_changed(agent, &changed.unwrap());
+    }
+
+    /// The turn of the agent of `channel` fails with `error`, at `at`.
+    fn fails(&mut self, channel: u32, at: u64, error: &str) {
+        let error = serde_json::json!({ "error": error });
+        self.hook(channel, at, "StopFailure", error);
+    }
+
+    /// It works again.
+    fn answered(&mut self, channel: u32, at: u64) {
+        self.hook(channel, at, "UserPromptSubmit", serde_json::json!({}));
+    }
+
+    /// Claude Code's notice that it is idle.
+    fn idle(&mut self, channel: u32, at: u64) {
+        let kind = serde_json::json!({"notification_type": "idle_prompt"});
+        self.hook(channel, at, "Notification", kind);
+    }
+}
+
+/// How an alert reached an app: `Loud` with a tone and a notification, `Quiet` the bell's item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Heard {
+    Loud,
+    Quiet,
+}
+use Heard::{Loud, Quiet};
+
+/// The alerts `app` was sent since the last look: the agent, how, and its group. All pending.
+fn heard(app: &mut App) -> Vec<(u32, Heard, Option<u64>)> {
+    let mut out = Vec::new();
+    while let Ok(frame) = app.sent.try_recv() {
+        if let Control::AgentState {
+            id,
+            pending,
+            alert: Some(_),
+            notify,
+            quiet,
+            stop,
+            ..
+        } = frame.to_control().unwrap()
+        {
+            assert!(pending && notify != quiet, "{id}");
+            let how = if quiet { Quiet } else { Loud };
+            out.push((id.parse().unwrap(), how, stop.map(|stop| stop.group)));
+        }
+    }
+    out
+}
+
+/// [`service`], every terminal of 1 to 4 the owner's own.
+fn stops(dir: &std::path::Path) -> (Stops, App, App, App) {
+    let (state, owner, bob, carol) = service(dir);
+    let mut stops = Stops {
+        state,
+        agents: Default::default(),
+    };
+    for channel in 1..=4 {
+        listed(&stops.state, channel, &me(&stops.state));
+        owner.session.channels().map(channel, channel);
+        stops.works(channel, None);
+    }
+    (stops, owner, bob, carol)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_stopped_by_one_cause_alert_once_and_are_one_group() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut stops, mut owner, _bob, _carol) = stops(tmp.path());
+    // Each within a minute of the last; the first alerts at once, before any other comes.
+    stops.fails(1, AT, "rate_limit");
+    assert_eq!(heard(&mut owner), [(1, Loud, Some(AT))]);
+    stops.fails(2, AT + 59_999, "rate_limit");
+    stops.fails(3, AT + 2 * 59_999, "rate_limit");
+    assert_eq!(
+        heard(&mut owner),
+        [(2, Quiet, Some(AT)), (3, Quiet, Some(AT))]
+    );
+    // A minute after the last: another one.
+    let late = AT + 2 * 59_999 + 60_000;
+    stops.fails(4, late, "rate_limit");
+    assert_eq!(heard(&mut owner), [(4, Loud, Some(late))]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_account_or_reason_and_a_failure_of_its_own_alert_apart() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut stops, mut owner, _bob, _carol) = stops(tmp.path());
+    stops.works(2, Some("/work"));
+    stops.fails(1, AT, "rate_limit");
+    stops.fails(2, AT, "rate_limit");
+    stops.fails(3, AT, "server_error");
+    // Its own request's: no group, and it alerts as ever.
+    stops.fails(4, AT, "invalid_request");
+    assert_eq!(
+        heard(&mut owner),
+        [
+            (1, Loud, Some(AT)),
+            (2, Loud, Some(AT + 1)),
+            (3, Loud, Some(AT + 2)),
+            (4, Loud, None)
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_a_permission_a_finish_and_a_reminder_alert_inside_a_burst() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut stops, mut owner, _bob, _carol) = stops(tmp.path());
+    stops.fails(1, AT, "rate_limit");
+    stops.fails(2, AT, "rate_limit");
+    heard(&mut owner);
+    let none = serde_json::json!({});
+    stops.hook(3, AT, "PermissionRequest", none.clone());
+    stops.hook(4, AT, "Stop", none.clone());
+    assert_eq!(heard(&mut owner), [(3, Loud, None), (4, Loud, None)]);
+    let question = serde_json::json!({"tool_name": "AskUserQuestion"});
+    stops.answered(2, AT);
+    stops.hook(2, AT, "PreToolUse", question);
+    assert_eq!(heard(&mut owner), [(2, Loud, None)]);
+    // A reminder of a stopped one comes, and says nothing of the burst.
+    stops.answered(4, AT);
+    stops.fails(4, AT, "rate_limit");
+    assert_eq!(heard(&mut owner), [(4, Quiet, Some(AT))]);
+    let agent = &stops.agents[&4];
+    (stops.state).agent_to(agent, &agent.reminder("4"), &|_| true, true);
+    assert_eq!(heard(&mut owner), [(4, Loud, Some(AT))]);
+    stops.works(3, None);
+    stops.fails(3, AT, "rate_limit");
+    assert_eq!(heard(&mut owner), [(3, Quiet, Some(AT))]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_works_leaves_the_group_and_one_alone_alerts_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut stops, mut owner, _bob, _carol) = stops(tmp.path());
+    let group = |stops: &Stops, channel| {
+        let agent = &stops.agents[&channel];
+        (stops.state.stop_for(agent, &owner_of(&stops.state))).map(|stop| stop.group)
+    };
+    // Alone, it fails again: as ever.
+    stops.fails(1, AT, "server_error");
+    stops.answered(1, AT + 1);
+    assert_eq!(group(&stops, 1), None);
+    stops.fails(1, AT + 2, "server_error");
+    assert_eq!(
+        heard(&mut owner),
+        [(1, Loud, Some(AT)), (1, Loud, Some(AT))]
+    );
+    stops.fails(2, AT + 3, "server_error");
+    assert_eq!(group(&stops, 2), Some(AT));
+    stops.answered(2, AT + 4);
+    assert_eq!((group(&stops, 1), group(&stops, 2)), (Some(AT), None));
+}
+
+/// The owner's first session.
+fn owner_of(state: &State) -> Arc<Session> {
+    state.apps.all().into_iter().find(|s| s.owner()).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_idle_notices_of_a_group_say_nothing_new_and_one_alone_says_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut stops, mut owner, _bob, _carol) = stops(tmp.path());
+    stops.fails(1, AT, "rate_limit");
+    stops.fails(2, AT + 1, "rate_limit");
+    stops.fails(3, AT + 1, "billing_error");
+    heard(&mut owner);
+    let later = AT + 70_000;
+    for channel in 1..=3 {
+        stops.idle(channel, later);
+    }
+    let alone = Some(AT + 1);
+    assert_eq!(
+        heard(&mut owner),
+        [(1, Quiet, Some(AT)), (2, Quiet, Some(AT)), (3, Loud, alone)]
+    );
+    // Neither begins a burst of its own.
+    stops.fails(4, later, "rate_limit");
+    assert_eq!(heard(&mut owner), [(4, Loud, Some(later))]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_burst_is_each_persons_and_each_apps_own() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut stops, mut owner, mut bob, mut carol) = stops(tmp.path());
+    // Terminal 1 is bob's alone, 2 the owner's and bob is alerted for it; 3 the owner's alone.
+    listed(&stops.state, 1, "bob");
+    owner.session.channels().unmap(1);
+    bob.session.channels().map(5, 1);
+    bob.session.spectating.start(6, (2, None));
+    bob.session.alert_for(true);
+    stops.fails(1, AT, "rate_limit");
+    assert_eq!(heard(&mut bob), [(1, Loud, Some(AT))]);
+    stops.fails(2, AT, "rate_limit");
+    // Bob's second is quiet for him, and the owner's first is not.
+    assert_eq!(heard(&mut bob), [(2, Quiet, Some(AT))]);
+    assert_eq!(heard(&mut owner), [(2, Loud, Some(AT + 1))]);
+    // Another app of the owner's, connected since: its first alert, in the group it is in.
+    let mut laptop = seat(&stops.state, None, "laptop");
+    laptop.session.spectating.start(7, (3, None));
+    laptop.session.alert_for(true);
+    stops.fails(3, AT, "rate_limit");
+    assert_eq!(heard(&mut owner), [(3, Quiet, Some(AT + 1))]);
+    assert_eq!(heard(&mut laptop), [(3, Loud, Some(AT + 1))]);
+    assert_eq!((heard(&mut bob), heard(&mut carol)), (vec![], vec![]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_in_view_does_not_take_the_notification_of_the_others() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut stops, mut owner, _bob, _carol) = stops(tmp.path());
+    let desk = HashSet::from([stops.state.app_key(&owner.session)]);
+    (stops.agents.get_mut(&1).unwrap()).viewed_by(desk.clone());
+    let said = |app: &mut App| {
+        let mut out = Vec::new();
+        while let Ok(frame) = app.sent.try_recv() {
+            if let Control::AgentState { notify, quiet, .. } = frame.to_control().unwrap() {
+                out.push((notify, quiet));
+            }
+        }
+        out
+    };
+    stops.fails(1, AT, "rate_limit");
+    assert_eq!(said(&mut owner), [(false, false)]);
+    stops.fails(2, AT, "rate_limit");
+    assert_eq!(said(&mut owner), [(true, false)]);
+    // Once it was shown, one in view is quiet too.
+    (stops.agents.get_mut(&3).unwrap()).viewed_by(desk);
+    stops.fails(3, AT, "rate_limit");
+    assert_eq!(said(&mut owner), [(false, true)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_silenced_space_begins_and_joins_no_burst() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut stops, mut owner, mut bob, _carol) = stops(tmp.path());
+    let project = repo(tmp.path(), "shared");
+    stops.state.projects.add(&project).unwrap();
+    // The agents 1 and 3 are of the silenced space, which bob is told of 1 of.
+    for channel in [1, 3] {
+        stops.agents.get_mut(&channel).unwrap().project = Some(project.clone());
+    }
+    bob.session.spectating.start(6, (1, None));
+    bob.session.alert_for(true);
+    let space = crate::spaces::DEFAULT_ID;
+    let all = Silence {
+        until_ms: None,
+        except_actions: false,
+    };
+    let at = crate::hook::now_ms();
+    let set = (stops.state).silence_space(&owner.session, space, Some(all), at);
+    set.await.unwrap();
+    stops.fails(1, AT, "rate_limit");
+    assert_eq!(heard(&mut owner), [(1, Quiet, None)]);
+    assert_eq!(heard(&mut bob), [(1, Loud, Some(AT))]);
+    // The first out of it alerts; one in it does not lengthen that burst.
+    stops.fails(2, AT, "rate_limit");
+    stops.fails(3, AT + 59_999, "rate_limit");
+    stops.fails(4, AT + 60_000, "rate_limit");
+    assert_eq!(
+        heard(&mut owner),
+        [
+            (2, Loud, Some(AT + 1)),
+            (3, Quiet, None),
+            (4, Loud, Some(AT + 60_000))
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_group_formed_with_no_app_connected_is_there_for_the_next_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut stops, owner, _bob, _carol) = stops(tmp.path());
+    stops.state.apps.lock().clear();
+    stops.fails(1, AT, "rate_limit");
+    stops.fails(2, AT + 1, "rate_limit");
+    drop(owner);
+    let mut again = seat(&stops.state, None, "desk");
+    let mut told = Vec::new();
+    for (channel, agent) in stops.agents.iter().filter(|(c, _)| **c < 3) {
+        let message = agent.message(&channel.to_string());
+        stops.state.agent_out(agent, &message, None);
+    }
+    while let Ok(frame) = again.sent.try_recv() {
+        if let Control::AgentState {
+            alert, quiet, stop, ..
+        } = frame.to_control().unwrap()
+        {
+            told.push((alert, quiet, stop.unwrap().group));
+        }
+    }
+    assert_eq!(told, [(None, false, AT), (None, false, AT)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_owner_is_told_the_accounts_name_and_only_with_several() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut stops, _owner, bob, _carol) = stops(tmp.path());
+    bob.session.spectating.start(6, (2, None));
+    bob.session.alert_for(true);
+    let why = |stops: &Stops, session: &Session| stops.state.stop_for(&stops.agents[&2], session);
+    let owner = owner_of(&stops.state);
+    let stop = |account: Option<&str>| {
+        Some(Stop {
+            reason: StopReason::RateLimit,
+            group: AT,
+            account: account.map(str::to_owned),
+        })
+    };
+    let work = crate::paths::canonical(tmp.path()).unwrap().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let work = work.display().to_string();
+    stops.fails(2, AT, "rate_limit");
+    assert_eq!(why(&stops, &owner), stop(None));
+    let mut settings = stops.state.settings.get().0;
+    settings.claude.accounts = vec![hive_protocol::Account {
+        name: "Work".into(),
+        config_dir: work.clone(),
+        hive_folder: false,
+    }];
+    stops.state.settings.set(settings).unwrap();
+    assert_eq!(why(&stops, &owner), stop(Some("Default")));
+    stops.works(2, Some(&work));
+    stops.fails(2, AT, "rate_limit");
+    assert_eq!(why(&stops, &owner).unwrap().account.unwrap(), "Work");
+    let his = why(&stops, &bob.session).unwrap();
+    assert_eq!((his.reason, his.account), (StopReason::RateLimit, None));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_an_agents_recipients_are_told_why_it_stopped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut stops, mut owner, mut bob, _carol) = stops(tmp.path());
+    bob.session.spectating.start(6, (2, None));
+    stops.fails(2, AT, "rate_limit");
+    assert!(raw(&mut owner).contains("rate_limit"));
+    let sent = raw(&mut bob);
+    assert!(
+        sent.contains("\"error\"") && !sent.contains("stop"),
+        "{sent}"
+    );
 }

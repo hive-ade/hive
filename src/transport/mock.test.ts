@@ -826,6 +826,22 @@ test("an agent is kept pending, reminded of and left alone again, as the service
   expect(messages.at(-1)).toEqual({ type: "error", message: "That agent is no longer running" });
 });
 
+test("agents stopped by one reason are one group, the first alone alerting (36.11)", async () => {
+  const { transport, messages } = await connected();
+  const stop = async (reason: string) => {
+    const id = await transport.openTerminal("/tmp", 80, 24, () => {});
+    await transport.writeTerminal(id, `claude\rstate error ${reason}\r`);
+    await tick();
+    const m = messages.flatMap((m) => (m.type === "agent_state" ? [m] : [])).at(-1);
+    return [m?.stop, m?.notify, m?.quiet, m?.asks];
+  };
+  const limit = { reason: "rate_limit", group: 1, account: "Work" } as const;
+  expect(await stop("rate_limit")).toEqual([limit, true, undefined, undefined]);
+  expect(await stop("rate_limit")).toEqual([limit, false, true, undefined]);
+  const server = { reason: "server_error", group: 2, account: "Work" } as const;
+  expect(await stop("server_error")).toEqual([server, true, undefined, undefined]);
+});
+
 test("a silenced space's agents alert quietly, but one asking for an action (36.15)", async () => {
   const messages: ServiceMessage[] = [];
   const transport = createMockTransport();

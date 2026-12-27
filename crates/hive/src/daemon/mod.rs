@@ -654,6 +654,8 @@ struct State {
     reminders: crate::reminders::Reminders,
     /// The spaces the owner silenced (36.15), across restarts.
     silences: crate::silences::Silences,
+    /// The agents that stop together for one cause (36.11).
+    bursts: std::sync::Mutex<crate::bursts::Bursts>,
     restore: Restore,
     /// The worktree statuses the apps have, so only changes are sent.
     sent: std::sync::Mutex<health::Sent>,
@@ -830,6 +832,7 @@ impl State {
                 crate::hook::now_ms(),
                 |space| spaces.contains(space),
             ),
+            bursts: Default::default(),
             restore,
             sent: Default::default(),
             owned: Default::default(),

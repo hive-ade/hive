@@ -31,7 +31,8 @@ import { isMac } from "./window";
 // Presentation of the alerts the service decided (hive.md item 5, 2.4, 13.4, #37): a tone and
 // an inbox item for each `agent_state` with an `alert`, and an OS notification when the service
 // says `notify` (the agent is not in view of the focused window). One it calls `quiet` (its space
-// is silenced, 36.15) is the inbox item alone. Nothing here computes a state or a transition.
+// is silenced, 36.15, or another agent stopped by the same cause alerted just before, 36.11) is
+// the inbox item alone. Nothing here computes a state or a transition.
 
 /** What an alert says after the agent's name; "finished" when it finished. */
 const ALERT_TEXT: Partial<Record<AgentState, string>> = {
@@ -174,7 +175,9 @@ export function notify(
   const { id, state } = message;
   const text = alertText(s, message);
   const host = message.host === undefined ? {} : { host: message.host };
-  addToInbox({ agent: id, state, at: wall, text: text.title, space: spaceName(s, id), ...host });
+  const stop = message.stop ? { stop: message.stop } : {};
+  const space = spaceName(s, id);
+  addToInbox({ agent: id, state, at: wall, text: text.title, space, ...stop, ...host });
   if (message.quiet) return;
   toneAt(s, now);
   if (message.notify) void transport.showNotification(text.title, text.body, id);
