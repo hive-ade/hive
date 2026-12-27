@@ -137,13 +137,13 @@ test("a bar says what it is, when, for how long and how it went", () => {
     "Bash",
     "asked at 09:00:05",
     "—",
-    "not started: it waits for your permission",
+    "asked for your permission, not known to run yet",
   ]);
   expect(say(lane([bar(5 * S, null, "running", "Explore")], "permission", null))).toEqual([
     "Waiting: permission (Explore)",
     "since 09:00:05",
     "1 min",
-    "still open",
+    "no answer known yet",
   ]);
   expect(say(lane([bar(5 * S, 6 * S)], "plan", null))).toEqual([
     "Waiting: plan",

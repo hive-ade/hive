@@ -211,7 +211,7 @@ function Legend({ lanes }: { lanes: Lane[] }) {
 }
 const LEGEND: Record<BarState, string> = {
   ...HOW,
-  asking: "not started",
+  asking: "asked, not known to run yet",
   unfinished: "end not reported, in no total",
 };
 

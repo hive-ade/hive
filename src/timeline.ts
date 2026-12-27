@@ -107,7 +107,8 @@ export function barName(lane: Pick<Lane, "kind" | "name">, bar: Bar): string {
 /** How a bar reads: what it is, and why it looks so. */
 export const HOW: Record<BarState, string> = {
   running: "running",
-  asking: "not started: it waits for your permission",
+  // No hook says a permission was given: it may run by now (37.6).
+  asking: "asked for your permission, not known to run yet",
   ok: "done",
   failed: "failed",
   interrupted: "interrupted",
@@ -115,7 +116,7 @@ export const HOW: Record<BarState, string> = {
 };
 export const how = (lane: Pick<Lane, "kind">, bar: Bar): string => {
   if (!waits(lane.kind)) return HOW[bar.how];
-  return bar.how === "running" ? "still open" : "answered";
+  return bar.how === "running" ? "no answer known yet" : "answered";
 };
 
 /** How long `bar` took, `now` ms into its turn; what is known when nothing told its end. */

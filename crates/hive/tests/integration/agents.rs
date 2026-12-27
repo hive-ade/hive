@@ -3,7 +3,8 @@ use std::process::Stdio;
 
 use hive_protocol::AgentState::{self, *};
 use hive_protocol::{
-    AgentMark, Alert, Control, Effort, OpenSession, Role, SessionTarget, Stuck, SubagentState,
+    AgentMark, Alert, BarState, Control, Effort, LaneKind, OpenSession, Role, SessionTarget, Stuck,
+    SubagentState,
 };
 use serde_json::{Value, json};
 
@@ -2143,6 +2144,57 @@ async fn an_agent_that_repeats_a_command_is_sent_as_looking_stuck() {
         shown.contains("Build") && !shown.contains("stuck"),
         "{shown}"
     );
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// 37.8: the app that asked for an agent's timeline gets it again with each call, with the tools'
+/// names and nothing else of them, until it lets it go.
+#[tokio::test]
+async fn an_agents_timeline_is_sent_while_an_app_shows_it() {
+    let repo = Repo::new();
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    app.open_terminal(1, &repo.root).await;
+    let cwd = repo.root.display().to_string();
+    let start = json!({"session_id": "s", "cwd": cwd});
+    hook(&repo, &mut app, "1", "SessionStart", start).await;
+    let prompt = json!({"session_id": "s", "prompt": "MARKER"});
+    hook(&repo, &mut app, "1", "UserPromptSubmit", prompt).await;
+    let watch = Control::WatchTimeline {
+        id: "s".into(),
+        turn: None,
+    };
+    app.send(0, watch).await;
+    let call = json!({"session_id": "s", "tool_name": "Bash", "tool_use_id": "a",
+                      "tool_input": {"command": "MARKER"}, "duration_ms": 0});
+    let mut seen = hook(&repo, &mut app, "1", "PreToolUse", call.clone()).await;
+    seen.extend(hook(&repo, &mut app, "1", "PostToolUse", call.clone()).await);
+    // The answer had the turn alone; the tick after the call's end has it.
+    let mut lanes = Vec::new();
+    while !matches!(&lanes[..], [(LaneKind::Tool, Some(tool), 1, BarState::Ok)] if tool == "Bash") {
+        let (channel, message) = match seen.is_empty() {
+            true => app.control().await,
+            false => seen.remove(0),
+        };
+        let Control::Timeline { id, timeline } = message else {
+            continue;
+        };
+        assert!(!serde_json::to_string(&timeline).unwrap().contains("MARKER"));
+        assert_eq!((channel, id.as_str(), timeline.turns.len()), (0, "s", 1));
+        let shown = timeline.shown.unwrap();
+        assert_eq!(shown.n, timeline.turns[0].n);
+        let lane = shown.lanes.into_iter();
+        lanes = lane
+            .map(|lane| (lane.kind, lane.name, lane.calls, lane.bars[0].how))
+            .collect();
+    }
+    app.send(0, Control::UnwatchTimeline).await;
+    hook(&repo, &mut app, "1", "PreToolUse", call).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    let later = settled(&mut app).await;
+    let told = |(_, message): &(u32, Control)| matches!(message, Control::Timeline { .. });
+    assert!(!later.iter().any(told), "{later:?}");
     drop(app);
     assert!(daemon.wait_exit().success());
 }
