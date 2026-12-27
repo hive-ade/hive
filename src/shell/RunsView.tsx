@@ -24,7 +24,7 @@ import { transport } from "../transport";
 import { Select } from "../ui/Select";
 import { ExternalIcon, RefreshIcon } from "./icons";
 import { openLink } from "./Markdown";
-import { Meta, PanelHead } from "./panelParts";
+import { ListError, Meta, PanelHead } from "./panelParts";
 import { useKept, viewKey } from "./panelPlace";
 import { Scroller } from "./Scroller";
 
@@ -114,11 +114,7 @@ function RunList(props: {
           </button>
         )}
       </div>
-      {list?.error && (
-        <p className="panel-error" role="alert">
-          {list.error}
-        </p>
-      )}
+      <ListError list={list} />
       {!list && <div className="hint">Loading…</div>}
       {list && !list.error && list.runs.length === 0 && <div className="hint">No runs</div>}
       <ul>

@@ -67,6 +67,8 @@ export type Pulls = {
   review: PullSummary[];
   fetched_ms: number;
   error: string | null;
+  /** No remote is on the space's GitHub host: a lasting fact, not a failure (36.5). */
+  no_remote?: boolean;
 };
 /** The pull request whose details show, with them once they arrive. */
 export type OpenPull = {
