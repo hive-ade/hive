@@ -100,6 +100,8 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
     notify: true,
     subagents: true,
     activity: true,
+    asks: true,
+    asks_since_ms: true,
     since_ms: true,
     background: true,
     kept: true,

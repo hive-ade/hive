@@ -1630,13 +1630,19 @@ export function createMockTransport(
   const states = new Map<string, AgentState>();
   /** Each agent's background commands (28.8), as the service lists them. */
   const backgrounds = new Map<string, BackgroundCommand[]>();
-  const setState = (id: string, state: AgentState, activity: string | null = null) => {
+  const setState = (
+    id: string,
+    state: AgentState,
+    activity: string | null = null,
+    asks?: string,
+  ) => {
     const alert = mockAlert(states.get(id), state);
     states.set(id, state);
     const status = agentStatus(state, activity, Date.now(), alert);
     const background = backgrounds.get(id) ?? [];
     const listed = background.length ? { background } : {};
-    later({ type: "agent_state", id, ...status, subagents: [], ...listed });
+    const asked = asks ? { asks, asks_since_ms: Date.now() } : {};
+    later({ type: "agent_state", id, ...status, subagents: [], ...asked, ...listed });
     // An update waiting for the agents mid-turn looks again (33.17).
     setTimeout(updates.changed, 0);
   };
@@ -2945,10 +2951,12 @@ export function createMockTransport(
           print(id, "\x1b[2J\x1b[3J\x1b[H");
           detect(id, terminal, `${terminal.agent}-clear`);
         }
-        // `state <state>` then moves it there, as a hook would (the inbox's alerts, 6.5).
-        const next = line.slice(6) as AgentState;
-        if (terminal.agent && line.startsWith("state ") && URGENCY.includes(next)) {
-          setState(terminal.agent, next);
+        // `state <state> [what it asks]` then moves it there, as a hook would (the inbox's
+        // alerts, 6.5; the bell's question, 36.10).
+        const [word, to, ...asks] = line.split(" ");
+        const next = to as AgentState;
+        if (terminal.agent && word === "state" && URGENCY.includes(next)) {
+          setState(terminal.agent, next, null, asks.join(" "));
         }
         if (terminal.agent && line.startsWith("bg-")) backgroundMarks(id, terminal.agent, line);
         // `title <name>` names its session, as Claude Code's own title would (`agent_title`).
