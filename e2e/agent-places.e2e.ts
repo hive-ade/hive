@@ -116,7 +116,8 @@ test("a pointer resting where the switcher opens picks nothing; one that moves d
   await rows.nth(1).hover();
   await expect(rows.nth(1)).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Escape");
-  await expect(switcher).toHaveCount(0);
+  // Unmounted, not only hidden: a shortcut pressed before that is lost.
+  await expect(page.locator("dialog.palette")).toHaveCount(0);
   // Opened again under the same pointer: the previous agent is picked, and stays.
   await page.keyboard.press(SWITCH);
   await expect(rows.nth(1)).toBeVisible();
