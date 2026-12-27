@@ -439,6 +439,14 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             },
             Viewer,
         ),
+        (
+            Control::GetMoved {
+                worktree: w(),
+                path: p(),
+                base: DiffBase::Head,
+            },
+            Owner,
+        ),
         (Control::ListSessionFiles { id: "s".into() }, Viewer),
         (Control::GetResumeCard { id: "s".into() }, Owner),
         (
@@ -887,6 +895,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "LineAuthor",
     "SessionFiles",
     "ResumeCard",
+    "Moved",
     "Notes",
     "NoteFailed",
     "SearchResults",

@@ -721,6 +721,8 @@ struct State {
     ending: tokio::sync::Notify,
     /// The worktrees' snapshots at each agent turn (27.2).
     snapshots: Arc<crate::snapshot::Snapshots>,
+    /// Held while a `get_moved` is worked out (37.16): one at a time.
+    moved_busy: std::sync::Mutex<()>,
     /// Sharing with teammates (29.12): its settings, the shared socket and who is connected.
     #[cfg(unix)]
     share: share::Share,
@@ -871,6 +873,7 @@ impl State {
             uninstalling: Default::default(),
             ending: Default::default(),
             snapshots: Arc::new(crate::snapshot::Snapshots::new(bin_dir_snapshots)),
+            moved_busy: Default::default(),
             // Never shared but by `run` (a remote Linux service); in tests, Hive's folder is
             // the test's.
             #[cfg(unix)]

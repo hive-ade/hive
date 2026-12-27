@@ -28,6 +28,8 @@ use std::ops::Range;
 
 use crate::anchor;
 
+pub mod read;
+
 /// The most files looked at.
 pub const FILES: usize = 200;
 /// The most lines of them, both sides together.

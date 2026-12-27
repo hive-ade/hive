@@ -52,12 +52,15 @@ async fn sides(
             error,
             media,
             external,
+            base_version,
         } => {
             assert_eq!((w.as_str(), p.as_str(), binary), (worktree, path, false));
             assert!(!external, "{path}");
             assert_eq!(media, None, "{path}");
             let expected = content.as_deref().map(|c| version(c.as_bytes()));
             assert!(too_large || v == expected, "{path}: {v:?}");
+            let expected = base.as_deref().map(|b| version(b.as_bytes()));
+            assert!(too_large || base_version == expected, "{path}");
             (content, base, too_large, error)
         }
         other => panic!("expected a file, got {other:?}"),

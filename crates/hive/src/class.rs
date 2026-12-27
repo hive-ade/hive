@@ -505,23 +505,7 @@ fn head(path: &Path) -> Vec<u8> {
 /// from two runs of git's for all of them, the first for their sizes. One that is missing, or
 /// past [`HEADS`], is left out; one gone between the two is an error.
 fn heads(base: &Base, blobs: &[(usize, &str)]) -> io::Result<Vec<(usize, Vec<u8>)>> {
-    if blobs.is_empty() {
-        return Ok(Vec::new());
-    }
-    let batch = |option: &str, ids: Vec<&str>, most: u64| {
-        let most = most + LINE * ids.len() as u64;
-        let input = ids.join("\n") + "\n";
-        let args = ["cat-file", option];
-        run((base.git)()?, &args, input.as_bytes(), most, TIME_LIMIT)
-    };
-    let ids = blobs.iter().map(|(_, id)| *id).collect();
-    let sizes = batch("--batch-check=%(objectsize)", ids, 0)?;
-    let sizes = String::from_utf8_lossy(&sizes);
-    let mut sized: Vec<(usize, usize, &str)> = sizes
-        .lines()
-        .zip(blobs)
-        .filter_map(|(size, (i, id))| Some((size.parse().ok()?, *i, *id)))
-        .collect();
+    let mut sized = sizes(base, blobs)?;
     sized.sort_unstable();
     let mut left = HEADS;
     sized.retain(|(size, ..)| match left.checked_sub(*size as u64) {
@@ -531,8 +515,43 @@ fn heads(base: &Base, blobs: &[(usize, &str)]) -> io::Result<Vec<(usize, Vec<u8>
         }
         None => false,
     });
+    contents(base, &sized, HEAD)
+}
+
+/// A blob of the side compared with: its size, the number it is given with and its id.
+pub(crate) type Sized<'a> = (usize, usize, &'a str);
+
+/// Runs `git cat-file <option>` for `ids`, of the side `base`, what it says of them being `most`
+/// bytes.
+fn cat(base: &Base, option: &str, ids: Vec<&str>, most: u64) -> io::Result<Vec<u8>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let most = most + LINE * ids.len() as u64;
+    let input = ids.join("\n") + "\n";
+    let args = ["cat-file", option];
+    run((base.git)()?, &args, input.as_bytes(), most, TIME_LIMIT)
+}
+
+/// The size of each of `blobs`, of the side `base`, but those that are missing.
+pub(crate) fn sizes<'a>(base: &Base, blobs: &[(usize, &'a str)]) -> io::Result<Vec<Sized<'a>>> {
+    let ids = blobs.iter().map(|(_, id)| *id).collect();
+    let sizes = cat(base, "--batch-check=%(objectsize)", ids, 0)?;
+    let sizes = String::from_utf8_lossy(&sizes);
+    let sized = sizes.lines().zip(blobs);
+    let sized = sized.filter_map(|(size, (i, id))| Some((size.parse().ok()?, *i, *id)));
+    Ok(sized.collect())
+}
+
+/// What each of the blobs `sized` ([`sizes`]) holds, its first `keep` bytes, with its number.
+pub(crate) fn contents(
+    base: &Base,
+    sized: &[Sized<'_>],
+    keep: usize,
+) -> io::Result<Vec<(usize, Vec<u8>)>> {
     let ids = sized.iter().map(|(.., id)| *id).collect();
-    let out = batch("--batch=%(objectsize)", ids, HEADS)?;
+    let most = sized.iter().map(|(size, ..)| *size as u64).sum();
+    let out = cat(base, "--batch=%(objectsize)", ids, most)?;
     let mut rest = &out[..];
     let read = sized.iter().map(|(size, i, _)| {
         // Its size on a line, its bytes, and a line's end.
@@ -542,7 +561,7 @@ fn heads(base: &Base, blobs: &[(usize, &str)]) -> io::Result<Vec<(usize, Vec<u8>
             .and_then(|body| body.split_at_checked(*size))
             .ok_or_else(|| io::Error::other("git cat-file printed another object"))?;
         rest = after.strip_prefix(b"\n").unwrap_or(after);
-        Ok((*i, bytes[..bytes.len().min(HEAD)].to_vec()))
+        Ok((*i, bytes[..bytes.len().min(keep)].to_vec()))
     });
     read.collect()
 }

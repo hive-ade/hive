@@ -243,6 +243,8 @@ pub(super) fn rule(request: &Control) -> Rule {
         // The owner's prompts and notes (36.12).
         | Control::GetResumeCard { .. }
         | Control::SetNote { .. }
+        // It reads every changed file (37.16): the owner's machine works it out for its owner.
+        | Control::GetMoved { .. }
         | Control::ListDirs { .. }
         | Control::OpenInEditor { .. }
         | Control::GetSettings
@@ -397,6 +399,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::MoveSessionFailed { .. }
         | Control::ResumeSessionFailed { .. }
         | Control::LineAuthor { .. }
+        | Control::Moved { .. }
         | Control::SessionFiles { .. }
         | Control::ResumeCard { .. }
         | Control::Notes { .. }
@@ -555,6 +558,8 @@ tables! {
             | ListSessionFiles
             // The owner's prompts and notes (36.12).
             | GetResumeCard | ResumeCard | SetNote | Notes | NoteFailed
+            // Asked by the owner alone (37.16).
+            | GetMoved | Moved
             | SearchFiles | ListDirs | OpenFile | ReadFile | OpenTable | EditTable | SaveFile
             | CreateFile | RenameFile | MoveFile | CreateFolder | DeleteFile | OpenInEditor
             | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing

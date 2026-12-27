@@ -2583,6 +2583,16 @@ impl Host {
         self.link().send(0, &ask)
     }
 
+    /// The lines of a file's diff that moved (37.16). The answer arrives as `moved`.
+    pub fn get_moved(&self, worktree: String, path: String, base: DiffBase) -> Result<(), String> {
+        let ask = Control::GetMoved {
+            worktree,
+            path,
+            base,
+        };
+        self.link().send(0, &ask)
+    }
+
     /// The files a session changed (27.5). The answer arrives as `session_files`.
     pub fn list_session_files(&self, id: String) -> Result<(), String> {
         self.link().send(0, &Control::ListSessionFiles { id })
@@ -4306,6 +4316,17 @@ pub mod commands {
     ) -> Result<(), String> {
         hive.on(host.as_deref())?
             .who_wrote(worktree, path, line, side, base)
+    }
+
+    #[tauri::command]
+    pub fn get_moved(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        worktree: String,
+        path: String,
+        base: DiffBase,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.get_moved(worktree, path, base)
     }
 
     #[tauri::command]

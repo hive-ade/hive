@@ -24,7 +24,8 @@ use crate::adapter::{self, Adapter, ClaudeCode};
 use crate::projects::Projects;
 use crate::terminal::Input;
 use crate::{
-    changes, comments, dirs, file, procs, review, table, table_edit, theme, uninstall, worktree,
+    changes, comments, dirs, file, moved, procs, review, table, table_edit, theme, uninstall,
+    worktree,
 };
 
 /// Longest `hive badge` label, in characters.
@@ -1489,6 +1490,17 @@ pub(super) async fn app_frame(
             let snapshots = state.snapshots.clone();
             state.projects(session, move |projects| {
                 file::answer::open(projects, &snapshots, worktree, path, &base)
+            })
+        }
+        Ok(Control::GetMoved {
+            worktree,
+            path,
+            base,
+        }) => {
+            let reading = state.clone();
+            state.projects(session, move |projects| {
+                let (snapshots, busy) = (&reading.snapshots, &reading.moved_busy);
+                moved::read::answer(projects, snapshots, busy, (worktree, path), &base)
             })
         }
         Ok(Control::ReadFile {
