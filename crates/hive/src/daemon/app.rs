@@ -626,6 +626,12 @@ pub(super) async fn app_frame(
             state.viewed(session, viewed).await;
         }
         Ok(Control::AlertFor { every }) => state.alert_for(session, every).await,
+        Ok(Control::MarkAgent { id, mark }) => {
+            let asked = state.mark_agent(session, &id, mark, crate::hook::now_ms());
+            if let Err(message) = asked.await {
+                state.reply(session, 0, &Control::Error { message });
+            }
+        }
         // A reloaded UI asks for the settings again (`replay`): the themes follow them.
         Ok(Control::GetSettings) => {
             state.send_settings(session).await;
@@ -2453,6 +2459,7 @@ mod tests {
             activity: None,
             since_ms: 0,
             background: vec![],
+            remind_at: None,
         };
         // Each agent's state; the named one's name too, and only after its state.
         let named = Control::AgentTitle {

@@ -21,7 +21,11 @@ impl State {
     /// for you in one is seen now (15.6), not at its next event.
     pub(super) async fn view(&self) {
         for (id, agent) in self.agents.lock().await.iter_mut() {
-            if let Some(message) = agent.watch(id, self.watchers(agent.channel)) {
+            // A reminder that came is seen as a new waiting for you is (36.9).
+            let looked = agent.looked_at(&self.viewing(agent.channel));
+            let watched = agent.watch(id, self.watchers(agent.channel));
+            self.keep_marks(id, agent);
+            if let Some(message) = watched.or_else(|| looked.then(|| agent.message(id))) {
                 self.agent_out(agent, &message, None);
             }
         }
@@ -100,6 +104,7 @@ impl State {
         if let Some(state) = agent.apply(id, event, sent_ns, now, &place) {
             self.agent_out(agent, &state, None);
         }
+        self.keep_marks(id, agent);
         // After the state that lists them as ended (28.8).
         for finished in agent.finished(id) {
             self.agent_out(agent, &finished, None);
@@ -124,6 +129,7 @@ impl State {
         self.plugin_agent_changed(id, agent, Some(before));
         if event.subagent.is_none() && matches!(event.kind, EventKind::SessionEnded { .. }) {
             agents.remove(id);
+            self.forget_marks(id);
             let id = id.clone();
             self.to_app(channel, &Control::AgentRemoved { id }).await;
         }
@@ -203,6 +209,8 @@ impl State {
         // Read on the next tick: what the transcript already holds is not news (interrupts).
         agent.usage.due = true;
         agent.claude_dir = claude_dir;
+        // A resumed session's (36.9).
+        agent.restore(self.reminders.of(&id));
         let state = agent.message(&id);
         self.to_app(channel, &agent.detected(&id)).await;
         self.agent_out(&agent, &state, None);
@@ -345,6 +353,7 @@ impl State {
             }
         }
         self.expire_background(&mut agents, now).await;
+        self.remind(&mut agents, clock.1);
         self.power_changed(&agents);
     }
 

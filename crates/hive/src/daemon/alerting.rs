@@ -16,6 +16,7 @@ use hive_protocol::{BackgroundAlert, Control, ListedAgent};
 
 use super::{Session, State};
 use crate::alerts::{self, Alarm, Alerted, Person};
+use crate::reminders::Mark;
 use crate::states::Agent;
 
 /// The id `hive agents` is counted by among the sessions: no session has it.
@@ -35,6 +36,8 @@ impl State {
     /// Forgets what the apps of people no longer on the Sharing list saw (its sessions are
     /// closed): an agent remembers only the owner's and the listed people's.
     pub(super) async fn forget_unlisted(&self) {
+        let listed = |login: &str| self.on_list(login);
+        self.reminders.forget_people(&listed);
         let owner = self.owner_login();
         let keep = |key: &str| {
             let login = key.split('\n').next().unwrap_or_default();
@@ -42,6 +45,7 @@ impl State {
         };
         for agent in self.agents.lock().await.values_mut() {
             agent.forget_seen(&keep);
+            agent.forget_people(&listed);
         }
     }
 
@@ -60,7 +64,7 @@ impl State {
     }
 
     /// The sessions that get the messages of `agent`'s terminal: the only ones it alerts.
-    fn sent_to(&self, agent: &Agent, sessions: &[Arc<Session>]) -> Vec<Arc<Session>> {
+    pub(super) fn sent_to(&self, agent: &Agent, sessions: &[Arc<Session>]) -> Vec<Arc<Session>> {
         let taken = self.held_terminals(sessions);
         let gets = |s: &&Arc<Session>| s.channel_for(agent.channel, &taken).is_some();
         sessions.iter().filter(gets).cloned().collect()
@@ -91,6 +95,7 @@ impl State {
                 every: s.every(),
                 seen: agent.seen_by(key),
                 watched: agent.watchers.contains(key),
+                mark: agent.marks().get(&s.person()).copied(),
             })
             .collect();
         // `hive agents` runs on the owner's socket: the owner, looking at nothing.
@@ -101,6 +106,7 @@ impl State {
             every: false,
             seen: false,
             watched: false,
+            mark: None,
         }));
         let driver = driver
             .as_ref()
@@ -113,15 +119,30 @@ impl State {
     /// session that gets its terminal's messages (or only to the session `only`), each with its
     /// own alerts.
     pub(super) fn agent_out(&self, agent: &Agent, message: &Control, only: Option<u64>) {
+        let to = |session: &Session| only.is_none_or(|id| id == session.id);
+        self.agent_to(agent, message, &to, false);
+    }
+
+    /// [`State::agent_out`] to the sessions `to` takes. `reminds`: `message` is a reminder that
+    /// came (36.9), which alerts them whoever drives the agent.
+    pub(super) fn agent_to(
+        &self,
+        agent: &Agent,
+        message: &Control,
+        to: &dyn Fn(&Session) -> bool,
+        reminds: bool,
+    ) {
         let sessions = self.apps.all();
         let scope = self.scope(&sessions);
         let taken = self.held_terminals(&sessions);
         let sent = self.sent_to(agent, &sessions);
         let alerted = self.alerted(agent, alarm(message), &sent, false);
-        for (session, alerted) in sent.iter().zip(alerted) {
-            let shown =
-                as_alerted(message, alerted).filter(|_| only.is_none_or(|id| id == session.id));
-            if let Some(shown) = shown {
+        for (session, mut alerted) in sent.iter().zip(alerted).filter(|(s, _)| to(s)) {
+            if reminds {
+                alerted.recipient = true;
+                alerted.notify = !agent.watchers.contains(&self.app_key(session));
+            }
+            if let Some(shown) = as_alerted(message, alerted) {
                 session.deliver(agent.channel, &shown, (scope.as_ref(), &taken));
             }
         }
@@ -171,7 +192,8 @@ impl State {
 
     /// The agent `id` for `hive agents` (28.10), on the owner's socket: pending only when the
     /// owner is one of its recipients (29.16), as themself or through one of their apps, and no
-    /// app of the owner's saw it (a teammate's view never makes it seen for the owner).
+    /// app of the owner's saw it (a teammate's view never makes it seen for the owner); or as
+    /// the owner asked (36.9).
     pub(super) fn listed_agent(&self, id: &str, agent: &Agent) -> ListedAgent {
         let mut listed = agent.listed(id);
         let sessions = self.apps.all();
@@ -181,7 +203,11 @@ impl State {
         let to_owner = owners.zip(&alerted).any(|(owner, a)| owner && a.recipient);
         let mine = format!("{}\n", self.owner_login());
         let seen = agent.seen_where(&|key| key.starts_with(&mine));
-        listed.pending = listed.state.pending() && to_owner && !seen;
+        listed.pending = match agent.marks().get(&None) {
+            Some(Mark::Kept | Mark::Due) => true,
+            Some(Mark::Remind { .. }) => false,
+            None => listed.state.pending() && to_owner && !seen,
+        };
         listed
     }
 }
@@ -210,11 +236,15 @@ fn as_alerted(message: &Control, alerted: Alerted) -> Option<Control> {
             pending,
             notify,
             alert,
+            remind_at,
             ..
         } => {
+            // Reminded of later (36.9), its state alerts nobody meanwhile.
+            let now = alerted.remind_at.is_none();
             *pending = alerted.pending;
-            *notify = alerted.notify;
-            *alert = alert.filter(|_| alerted.recipient);
+            *notify = alerted.notify && now;
+            *alert = alert.filter(|_| alerted.recipient && now);
+            *remind_at = alerted.remind_at;
         }
         Control::BackgroundFinished { notify, .. } => {
             if !alerted.recipient {

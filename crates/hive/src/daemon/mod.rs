@@ -16,6 +16,7 @@ mod code;
 mod drive;
 mod plugins;
 mod presence;
+mod reminding;
 mod roles;
 mod session;
 #[cfg(unix)]
@@ -474,6 +475,8 @@ async fn serve(
         tokio::task::block_in_place(|| state.provenance.flush());
     }
     let uninstall = state.uninstalling().clone();
+    // The sessions that end with the service keep their reminders (36.9).
+    state.reminders.end();
     // Before the terminals end (and their sessions with them): what to resume next time;
     // nothing when Hive is being uninstalled.
     if uninstall.is_none() {
@@ -646,6 +649,8 @@ struct State {
     /// Held from listing a person's mentions to queuing them (29.17): two sends never pass each
     /// other, so an app's last list is the newest.
     mentions_sent: std::sync::Mutex<()>,
+    /// What each person asked of the agents that wait for them (36.9), across restarts.
+    reminders: crate::reminders::Reminders,
     restore: Restore,
     /// The worktree statuses the apps have, so only changes are sent.
     sent: std::sync::Mutex<health::Sent>,
@@ -811,6 +816,10 @@ impl State {
             comments: crate::comments::Comments::new(restore.file.with_file_name("comments.json")),
             mentions: crate::mentions::Mentions::load(restore.file.with_file_name("mentions.json")),
             mentions_sent: std::sync::Mutex::default(),
+            reminders: crate::reminders::Reminders::load(
+                restore.file.with_file_name("reminders.json"),
+                crate::hook::now_ms(),
+            ),
             restore,
             sent: Default::default(),
             owned: Default::default(),
