@@ -443,13 +443,17 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const left = { ...next, ...leaveSpace(s) };
       return { ...spaces, spacePlaces: left.spacePlaces, ...selected(left, spacePlace(left)) };
     }
-    case "silences":
-      // The answer to the silence dialog's request, too (36.15).
-      return {
-        silences: m.spaces,
-        spaceError: null,
-        modal: s.modal === "silence-space" ? null : s.modal,
-      };
+    case "silences": {
+      // The answer to the silence dialog's request closes it (36.15); one of another change (a
+      // silence that ends, another app's) leaves it open.
+      const { id, silence } = s.silencing ?? {};
+      const now = id === undefined ? undefined : m.spaces[id];
+      const answered =
+        now?.until_ms === silence?.until_ms && now?.except_actions === silence?.except_actions;
+      if (!s.silencing || !answered) return { silences: m.spaces };
+      const modal = s.modal === "silence-space" ? null : s.modal;
+      return { silences: m.spaces, silencing: null, spaceError: null, modal };
+    }
     case "space_failed":
       return { spaceError: m.message };
     case "notice":

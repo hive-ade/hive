@@ -777,6 +777,8 @@ export type HiveState = {
   silences: Record<string, Silence>;
   /** Why the last space request was refused. */
   spaceError: string | null;
+  /** What the silence dialog asked for (36.15): it closes on the `silences` that says so. */
+  silencing: { id: string; silence: Silence } | null;
   /**
    * The last `gh_accounts` answer (9.30) of each gh config folder (24.13), by folder ("": `gh`'s
    * own config), for the space dialog and the settings; a folder is missing until asked.
@@ -1028,6 +1030,7 @@ export const initialState: HiveState = {
   currentSpace: null,
   silences: {},
   spaceError: null,
+  silencing: null,
   ghAccounts: {},
   ghIdentity: null,
   claudeLogins: null,
@@ -1769,6 +1772,7 @@ export const openModal = (
     projectCreated: null,
     newDir: null,
     spaceError: null,
+    silencing: null,
     worktreeDialog: initialState.worktreeDialog,
   });
 export const openMenu = (menu: WorktreeMenu | null) => useHive.setState({ menu });
