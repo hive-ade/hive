@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useShownViews } from "./pluginViews";
 import { AddProjectDialog } from "./shell/AddProjectDialog";
+import { AgentMenu } from "./shell/AgentMenu";
 import { CloseAppDialog, confirmClose } from "./shell/CloseAppDialog";
 import { ConfirmDialog } from "./shell/ConfirmDialog";
 import { ConnectionBlock } from "./shell/ConnectionBlock";
@@ -94,6 +95,7 @@ export function App() {
         {modal === "plugin-install" && !blocked && <PluginInstallDialog />}
         {!blocked && <WorktreeMenu />}
         {!blocked && <ProjectMenu />}
+        {!blocked && <AgentMenu />}
         {!blocked && <SessionMenu />}
         {!blocked && <FileMenu />}
         {!blocked && <LineMenu />}

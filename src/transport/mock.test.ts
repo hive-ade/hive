@@ -2,6 +2,7 @@ import { expect, jest, test } from "bun:test";
 import { pluginInfo } from "../../test/plugins";
 import type {
   AccountInstructions,
+  AgentMark,
   AgentState,
   Dirs,
   Project,
@@ -781,6 +782,39 @@ test("typed stand-ins send a terminal's progress, long command and notification"
     { type: "terminal_notification", channel: id, title: "make", body: "done", notify: true },
     { type: "terminal_notification", channel: id, title: "bare", body: "", notify: true },
   ]);
+});
+
+test("an agent is kept pending, reminded of and left alone again, as the service does (36.9)", async () => {
+  const { transport, messages, id } = await opened();
+  await transport.writeTerminal(id, "claude\r");
+  await tick();
+  const agent = `mock-session-${id}`;
+  const last = () => {
+    const m = messages.at(-1);
+    return m?.type === "agent_state" && [m.state, m.pending, m.remind_at, m.alert, m.notify];
+  };
+  const mark = async (mark: AgentMark) => {
+    await transport.markAgent(agent, mark, null);
+    await tick();
+  };
+  const [state] = last() || [];
+  await mark({ kind: "keep" });
+  expect(last()).toEqual([state, true, undefined, null, false]);
+  const later = Date.now() + 60_000;
+  await mark({ kind: "remind", at_ms: later });
+  expect(last()).toEqual([state, false, later, null, false]);
+  await mark({ kind: "clear" });
+  expect(last()).toEqual([state, agentStatus(state as AgentState).pending, undefined, null, false]);
+  // One that comes alerts; one replaced meanwhile never comes.
+  await mark({ kind: "remind", at_ms: Date.now() + 30 });
+  await mark({ kind: "remind", at_ms: Date.now() + 60 });
+  const before = messages.length;
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  expect(last()).toEqual([state, true, undefined, "waiting", true]);
+  expect(messages.length).toBe(before + 1);
+  await transport.markAgent("gone", { kind: "keep" }, null);
+  await tick();
+  expect(messages.at(-1)).toEqual({ type: "error", message: "That agent is no longer running" });
 });
 
 test("typed stand-ins start and end an agent's background commands (28.8)", async () => {

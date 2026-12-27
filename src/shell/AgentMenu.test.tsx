@@ -1,0 +1,154 @@
+import { afterEach, beforeEach, expect, type Mock, spyOn, test } from "bun:test";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { App } from "../App";
+import type { AgentStatus } from "../protocol";
+import { apply } from "../reduce";
+import { initialState, useHive } from "../store";
+import { transport } from "../transport";
+import { agentStatus, MOCK_REPOS } from "../transport/mock";
+
+let sent: Mock<typeof transport.markAgent>;
+beforeEach(() => {
+  sent = spyOn(transport, "markAgent").mockResolvedValue();
+});
+afterEach(() => {
+  cleanup();
+  sent.mockRestore();
+  useHive.setState(initialState, true);
+});
+
+const [shop] = MOCK_REPOS as [(typeof MOCK_REPOS)[0]];
+const NOTE = "Not waiting for you: nothing to be reminded of";
+
+const says = (status: Partial<AgentStatus>) =>
+  act(() =>
+    apply({
+      type: "agent_state",
+      id: "s1",
+      ...agentStatus("waiting_you"),
+      subagents: [],
+      ...status,
+    }),
+  );
+
+/** The app with the agent "fix login" in terminal 1, in shop's main worktree. */
+function open(status: Partial<AgentStatus> = {}) {
+  render(<App />);
+  act(() => {
+    apply({ type: "welcome", version: "0.1.0", distro: null });
+    apply({ type: "projects", projects: [shop] });
+    useHive.setState({ tabs: [{ id: 1, cwd: shop.path }], activeTab: 1, selection: shop.id });
+    const place = { project: shop.id, worktree: shop.path, cwd: shop.path };
+    apply({ type: "agent_detected", channel: 1, id: "s1", ...place });
+    apply({ type: "agent_title", channel: 1, id: "s1", title: "fix login" });
+  });
+  says(status);
+}
+
+const row = () => document.querySelector(".tree-row.agent .row-main") as HTMLElement;
+const tab = () => screen.getByRole("tab", { name: /fix login/ });
+const bell = () => document.querySelector(".pending-bell") as HTMLElement;
+const menu = () => screen.getByRole("menu", { name: "Agent fix login" });
+const items = (of = menu()) =>
+  within(of)
+    .getAllByRole("menuitem")
+    .map((item) => item.textContent);
+const REMIND = ["Remind me in 30 min", "Remind me in 1 h", "Remind me tomorrow"];
+
+test("a seen agent's row has its menu: kept pending, by its keys, the focus back on the row", () => {
+  open({ pending: false });
+  row().focus();
+  fireEvent.contextMenu(row());
+  expect(items()).toEqual(["Keep pending", ...REMIND]);
+  const [keep, half] = within(menu()).getAllByRole("menuitem");
+  expect(document.activeElement).toBe(keep as HTMLElement);
+  fireEvent.keyDown(menu(), { key: "ArrowDown" });
+  expect(document.activeElement).toBe(half as HTMLElement);
+  fireEvent.keyDown(menu(), { key: "ArrowUp" });
+  fireEvent.click(keep as HTMLElement);
+  expect(sent.mock.calls).toEqual([["s1", { kind: "keep" }, null]]);
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(document.activeElement).toBe(row());
+});
+
+test("a pending agent is not offered to be kept; its reminder goes with the time chosen", () => {
+  open();
+  fireEvent.contextMenu(row());
+  expect(items()).toEqual(REMIND);
+  const before = Date.now();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Remind me in 30 min" }));
+  const [id, mark, host] = sent.mock.calls[0] ?? [];
+  expect([id, mark?.kind, host]).toEqual(["s1", "remind", null]);
+  const at = (mark as { at_ms: number }).at_ms - before - 30 * 60_000;
+  expect(at).toBeGreaterThanOrEqual(0);
+  expect(at).toBeLessThan(5000);
+});
+
+test("while reminded, the row and the tab are muted with the time, and the menu cancels it", () => {
+  open({ state: "waiting_permission" });
+  expect(bell().textContent).toBe("1");
+  const at = new Date();
+  at.setHours(23, 59, 0, 0);
+  says({ state: "waiting_permission", pending: false, remind_at: at.getTime() });
+  expect(bell().textContent).toBe("");
+  const label = "waiting for permission, reminder at 23:59";
+  expect(screen.getAllByRole("img", { name: label })).toHaveLength(2);
+  expect(row().querySelector(".label")?.getAttribute("data-muted")).toBe("true");
+  expect(row().closest(".tree-row")?.getAttribute("title")).toContain("\nReminder at 23:59");
+  expect(tab().closest("[title]")?.getAttribute("title")).toContain("Reminder");
+  fireEvent.contextMenu(row());
+  expect(items()).toEqual(["Keep pending", ...REMIND, "Cancel reminderat 23:59"]);
+  fireEvent.click(screen.getByRole("menuitem", { name: /Cancel reminder/ }));
+  expect(sent.mock.calls).toEqual([["s1", { kind: "clear" }, null]]);
+});
+
+test("the menu of an agent at work says there is nothing, and one that ends closes it", () => {
+  open({ ...agentStatus("working") });
+  fireEvent.contextMenu(row());
+  expect(within(menu()).queryAllByRole("menuitem")).toEqual([]);
+  const said = document.getElementById(menu().getAttribute("aria-describedby") ?? "");
+  expect(said?.textContent).toBe(NOTE);
+  expect(document.activeElement).toBe(menu());
+  // It waits meanwhile: the menu offers it.
+  says({});
+  expect(items()).toEqual(REMIND);
+  expect(menu().getAttribute("aria-describedby")).toBeNull();
+  act(() => apply({ type: "agent_removed", channel: 1, id: "s1" }));
+  expect(screen.queryByRole("menu")).toBeNull();
+});
+
+test("the tab's menu has them first, only while its agent waits", () => {
+  open({ pending: false });
+  const tabMenu = () => {
+    fireEvent.contextMenu(tab());
+    return screen.getByRole("menu", { name: "Terminal" });
+  };
+  expect(items(tabMenu()).slice(0, 5)).toEqual(["Keep pending", ...REMIND, "Split right"]);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Keep pending" }));
+  expect(sent.mock.calls).toEqual([["s1", { kind: "keep" }, null]]);
+  expect(screen.queryByRole("menu")).toBeNull();
+  says({ ...agentStatus("working") });
+  expect(items(tabMenu())[0]).toBe("Split right");
+});
+
+test("a row of the bell's list opens its agent's menu with the right arrow or a right click", () => {
+  open();
+  const listed = () => {
+    fireEvent.click(bell());
+    return within(screen.getByRole("menu", { name: "Notifications" })).getByRole("menuitem");
+  };
+  bell().focus();
+  const item = listed();
+  // Another key is the list's own.
+  fireEvent.keyDown(item, { key: "ArrowDown" });
+  expect(screen.queryByRole("menu", { name: "Agent fix login" })).toBeNull();
+  fireEvent.keyDown(item, { key: "ArrowRight" });
+  expect(screen.queryByRole("menu", { name: "Notifications" })).toBeNull();
+  expect(items()).toEqual(REMIND);
+  expect(menu().contains(document.activeElement)).toBe(true);
+  fireEvent.keyDown(menu(), { key: "Escape" });
+  expect(document.activeElement).toBe(bell());
+  fireEvent.contextMenu(listed(), { clientX: 5, clientY: 6 });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Remind me tomorrow" }));
+  expect(sent.mock.calls[0]?.[1].kind).toBe("remind");
+});

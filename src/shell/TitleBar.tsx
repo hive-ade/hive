@@ -19,6 +19,7 @@ import {
   hostView,
   type InboxItem,
   markInboxRead,
+  openAgentMenu,
   openModal,
   pendingAgents,
   type RemoveOffer,
@@ -32,7 +33,7 @@ import { isMac, titleBarDoubleClick, watchFullscreen, windowAction } from "../wi
 import { ICON, MaximizeIcon, MinimizeIcon, TerminalIcon, WindowCloseIcon } from "./icons";
 import { LayoutSlot } from "./LayoutSlot";
 import { TitlePresence } from "./Presence";
-import { useElapsed } from "./Sidebar";
+import { menuAt, useElapsed } from "./Sidebar";
 import { STATE_LABEL, StateCell, useArrival } from "./StateCell";
 import { UpdateSlot } from "./UpdateSlot";
 import { ContextMenu } from "./WorktreeMenu";
@@ -168,7 +169,8 @@ function readMentions(): void {
 
 /**
  * The bell's dropdown, a menu (arrows move, Enter goes to the agent, Esc closes it): the pending
- * agents first, then the mentions of the user (29.17), then the alerts raised, the newest first.
+ * agents first (→ or a right click: that agent's menu, 36.9), then the mentions of the user
+ * (29.17), then the alerts raised, the newest first.
  */
 function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void }) {
   const pending = useHive(useShallow(pendingAgents));
@@ -190,6 +192,12 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
   const go = (agent: Agent | undefined) => () => {
     onClose();
     if (agent) goToAgent(agent);
+  };
+  // Keep it pending or be reminded of it (36.9): the agent's own menu takes the list's place, and
+  // gives the focus back to the bell.
+  const actions = (agent: Agent, at: { x: number; y: number }) => {
+    onClose();
+    openAgentMenu({ agent: agent.id, ...at });
   };
   // On a shared Hive (29.16): alerted for every shared agent, or only for my agents.
   const shared = useHive((s) =>
@@ -231,7 +239,16 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
             type="button"
             role="menuitem"
             className="inbox-pending"
+            aria-haspopup="menu"
+            aria-keyshortcuts="ArrowRight"
             onClick={go(a)}
+            onContextMenu={(e) => actions(a, menuAt(e))}
+            onKeyDown={(e) => {
+              if (e.key !== "ArrowRight") return;
+              e.preventDefault();
+              const row = e.currentTarget.getBoundingClientRect();
+              actions(a, { x: row.left + 24, y: row.bottom });
+            }}
           >
             <StateCell key={call} state={state} arrive={call > opened} />
             <span className="label">{titles[a.id] ?? "Claude"}</span>
