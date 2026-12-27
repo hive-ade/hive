@@ -419,6 +419,31 @@ fn reap(child: Child) {
 /// [`ran`], stopped as soon as `enough` says what it printed so far is enough (asked after
 /// each read, and every [`POLL`] while it prints nothing): its output is then cut there
 /// ([`Ran::cut`]).
+pub fn ran_until(
+    command: Command,
+    program: &str,
+    args: &[&OsStr],
+    input: &[u8],
+    keep: Stdout,
+    time: Duration,
+    enough: &mut dyn FnMut(&[u8]) -> bool,
+) -> io::Result<Ran> {
+    let watch = Watch {
+        every: POLL,
+        enough: &mut |_, out| enough(out),
+    };
+    ran_watched(command, program, args, input, keep, time, watch)
+}
+
+/// What looks at a running command ([`ran_watched`]).
+pub struct Watch<'a> {
+    /// How long it may go unlooked at.
+    pub every: Duration,
+    /// Whether to stop it, by its pid (still its own, even once it exited) and its output so far.
+    pub enough: &'a mut dyn FnMut(u32, &[u8]) -> bool,
+}
+
+/// [`ran_until`], stopped by `watch`.
 ///
 /// Every wait is bounded: by `time` until the command exits or is stopped, then by one
 /// [`OUTPUT_GRACE`] for its output to end, given again for each read that still comes after
@@ -428,14 +453,14 @@ fn reap(child: Child) {
 /// with it. It is reaped only after that, so its pid names its group until the last kill. One
 /// still running a grace after it was killed (a read stuck on a hung network drive) is left to
 /// a thread that waits for it.
-pub fn ran_until(
+pub fn ran_watched(
     mut command: Command,
     program: &str,
     args: &[&OsStr],
     input: &[u8],
     keep: Stdout,
     time: Duration,
-    enough: &mut dyn FnMut(&[u8]) -> bool,
+    watch: Watch<'_>,
 ) -> io::Result<Ran> {
     // Its own process group, so stopping it ends its children too.
     #[cfg(unix)]
@@ -447,6 +472,7 @@ pub fn ran_until(
         .spawn()
         .map_err(|err| io::Error::new(err.kind(), format!("cannot run {program}: {err}")))?;
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+    let pid = child.id();
     // Killed only before it is reaped: until then its pid, even once it exited, names its
     // group and no other.
     #[cfg(unix)]
@@ -492,7 +518,7 @@ pub fn ran_until(
             }
             Some(Stop::Expired)
         } else {
-            let said = said.recv_timeout(left.min(POLL));
+            let said = said.recv_timeout(left.min(watch.every));
             // Output still coming after the exit (read late on a busy machine, or from what it
             // left running) gets a grace again: it ends at a pause, not in the middle.
             if exited && stop.is_none() && matches!(said, Ok(Said::Out(_) | Said::Err(_))) {
@@ -519,14 +545,14 @@ pub fn ran_until(
                 Err(RecvTimeoutError::Disconnected) if exited => break,
                 // No thread started: asked again a poll later, not at once.
                 Err(RecvTimeoutError::Disconnected) => {
-                    std::thread::sleep(left.min(POLL));
+                    std::thread::sleep(left.min(watch.every));
                     None
                 }
                 Err(RecvTimeoutError::Timeout) => None,
             }
         };
         if stop.is_none()
-            && let Some(halt) = halt.or_else(|| enough(&kept.out).then_some(Stop::Cut))
+            && let Some(halt) = halt.or_else(|| (watch.enough)(pid, &kept.out).then_some(Stop::Cut))
         {
             stop = Some(halt);
             kill();
@@ -834,7 +860,7 @@ pub(crate) mod fake {
     /// A fake that does `act` with the calls naming `word`.
     pub fn on(word: &str, act: Act) -> Fake {
         let dir = tempfile::tempdir().unwrap();
-        let at = dir.path().display();
+        let at = dir.path().display().to_string();
         let real = real();
         let real = real.display();
         let what = match act {
@@ -845,6 +871,17 @@ pub(crate) mod fake {
             ),
             Act::Stall => format!("'{real}' \"$@\"; echo $$ >> '{at}/hung'; exec sleep 30"),
         };
+        doing(dir, word, &what)
+    }
+
+    /// A fake that runs the shell command `what` before git, in the calls naming `word`.
+    pub fn before(word: &str, what: &str) -> Fake {
+        doing(tempfile::tempdir().unwrap(), word, what)
+    }
+
+    fn doing(dir: tempfile::TempDir, word: &str, what: &str) -> Fake {
+        let real = real();
+        let real = real.display();
         let script = format!(
             "#!/bin/sh\nfor arg; do\n  if [ \"$arg\" = '{word}' ]; then\n    {what}\n  fi\ndone\n\
              exec '{real}' \"$@\"\n"
