@@ -1,4 +1,12 @@
-import { type CSSProperties, Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useShallow } from "zustand/react/shallow";
 import { version as appVersion } from "../../package.json";
 import {
@@ -133,8 +141,17 @@ useHive.subscribe((s, before) => {
   if (before.settingsPending && !s.settingsPending && queued.length > 0) send();
 });
 
+/** The fields whose text waits for the typing to pause, by id, each with what saves it now. */
+const waiting = new Map<string, () => void>();
+
+/** Saves what was typed and not saved yet (37.21: the window is about to close). */
+export function saveTyped(): void {
+  for (const save of [...waiting.values()]) save();
+}
+
 /**
- * A text (or number) field saved once typing pauses. It keeps what was typed while the
+ * A text (or number) field saved once typing pauses, or as it goes away (37.21: Settings closed,
+ * another section shown), and never twice for the same text. It keeps what was typed while the
  * service refuses it (the reason shows at the top) and follows the stored value when it changes,
  * except while focused: the service's answer never overwrites the text being typed (22.4).
  */
@@ -152,14 +169,29 @@ function Typed(props: {
 }) {
   const { value, onSave } = props;
   const [draft, setDraft] = useState(value);
+  /** The text saved last, until it is the stored one or another is typed. */
+  const sent = useRef<string | null>(null);
+  // A layout effect: its cleanup runs before the one below takes the text away.
+  useLayoutEffect(() => () => waiting.get(props.id)?.(), [props.id]);
   useEffect(() => {
     if (document.activeElement?.id !== props.id) setDraft(value);
   }, [value, props.id]);
   useEffect(() => {
-    if (draft === value) return;
-    const later = setTimeout(() => onSave(draft), SAVE_DELAY_MS);
-    return () => clearTimeout(later);
-  }, [draft, value, onSave]);
+    if (draft === value || draft !== sent.current) sent.current = null;
+    if (draft === value || draft === sent.current) return;
+    const save = () => {
+      stop();
+      sent.current = draft;
+      onSave(draft);
+    };
+    const later = setTimeout(save, SAVE_DELAY_MS);
+    const stop = () => {
+      clearTimeout(later);
+      waiting.delete(props.id);
+    };
+    waiting.set(props.id, save);
+    return stop;
+  }, [draft, value, onSave, props.id]);
   if (props.type === "multiline") {
     return (
       <textarea
@@ -1490,8 +1522,11 @@ function ScriptFields({ id }: { id: string }) {
       s.run = run;
     });
   };
-  const editRow = (key: number, change: Partial<RunScript>) =>
+  const editRow = (key: number, change: Partial<RunScript>) => {
+    // A row just removed is not saved again for what was typed in it (37.21).
+    if (!shown.current.some((r) => r.key === key)) return;
     edit((rows) => rows.map((r) => (r.key === key ? { ...r, ...change } : r)));
+  };
   const [name, setName] = useState("");
   const [command, setCommand] = useState("");
   const add = () => {
@@ -2484,7 +2519,7 @@ function Content({ section, query }: { section: Section; query: string }) {
 
 /**
  * Ctrl+, (6.2): the service's settings by section, or every field matching the search. Each
- * change is sent at once (text and numbers once typing pauses) as the whole settings; the
+ * change is sent at once (text and numbers once typing pauses, or on closing) as the whole settings; the
  * service's refusal shows at the top. Terminals and the theme follow the stored settings.
  */
 export function SettingsDialog() {

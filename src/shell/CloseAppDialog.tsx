@@ -6,6 +6,7 @@ import { transport } from "../transport";
 import { CANCEL, Dialog } from "../ui/Dialog";
 import { type EditBuffer, isDirty, isFor } from "../viewer/buffer";
 import { closeWindow } from "../window";
+import { saveTyped } from "./SettingsDialog";
 
 const AT_RISK = new Set<AgentState>([
   "working",
@@ -98,9 +99,11 @@ export function followUnsaved(
 /**
  * The close guard: asks when agents would end with the app, or run on a remote host (26.18),
  * unless the `confirm_close` setting is off; and when open files have unsaved edits (33.18),
- * whatever the setting, which is about the agents. True keeps the window open.
+ * whatever the setting, which is about the agents. True keeps the window open. What was just typed
+ * in Settings is saved first (37.21).
  */
 export function confirmClose(): boolean {
+  saveTyped();
   const s = useHive.getState();
   const agents = agentsAtRisk(s).length > 0 || remoteAgents(s).length > 0;
   const asks = (s.settings.agents.confirm_close && agents) || unsavedFiles(s).length > 0;
