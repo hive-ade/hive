@@ -131,20 +131,36 @@ fn asks(kind: &EventKind, payload: &Value) -> Option<String> {
         _ if !permission => None,
         "Bash" => (input(payload, "command").and_then(first_line)).or_else(|| first_line(tool)),
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "Read" => {
-            let file = file(payload).map(|short| format!(" {short}"));
-            Some(clip(
-                &(tool.to_owned() + &file.unwrap_or_default()),
-                MAX_ASKS,
-            ))
+            let Some(file) = file(payload) else {
+                return first_line(tool);
+            };
+            let words = tool.chars().chain([' ']).chain(file.chars());
+            Some(clipped(words.map(spaced), MAX_ASKS))
         }
         _ => first_line(tool),
     }
 }
 
-/// The first line of `text` with something to show, made fit to ([`clip`]).
+/// The first line of `text` with something to show, made fit to ([`clip`]); it ends in "…" when
+/// it is cut, or when another such line follows it.
 fn first_line(text: &str) -> Option<String> {
-    let mut lines = text.lines().map(|line| clip(line, MAX_ASKS));
-    lines.find(|line| !line.is_empty())
+    let mut lines = text.lines();
+    let mut first = (lines.by_ref())
+        .map(|line| clipped(line.chars().map(spaced), MAX_ASKS))
+        .find(|line| !line.is_empty())?;
+    let shows = |line: &str| line.chars().any(|c| !invisible(c) && !c.is_whitespace());
+    if !first.ends_with('…') && lines.any(shows) {
+        if first.chars().count() == MAX_ASKS {
+            first.pop();
+        }
+        first.push('…');
+    }
+    Some(first)
+}
+
+/// A tab or a carriage return as the space it stands for, so the words beside it stay apart.
+fn spaced(c: char) -> char {
+    if matches!(c, '\t' | '\r') { ' ' } else { c }
 }
 
 /// The text `name` of a tool call's `tool_input`, when it is not blank.
@@ -190,12 +206,20 @@ pub fn invisible(c: char) -> bool {
 /// Untrusted text made fit to show: control and invisible characters dropped, trimmed, and cut at `max`
 /// characters (the last one becomes "…" when cut).
 pub fn clip(text: &str, max: usize) -> String {
-    let clean: String = text.chars().filter(|&c| !invisible(c)).collect();
-    let mut chars = clean.trim().chars();
+    clipped(text.chars(), max)
+}
+
+/// [`clip`] of `text`'s characters, only the ones kept copied: a payload's line may be megabytes.
+fn clipped(text: impl Iterator<Item = char>, max: usize) -> String {
+    let mut chars = text
+        .filter(|&c| !invisible(c))
+        .skip_while(|c| c.is_whitespace());
     let mut out: String = chars.by_ref().take(max).collect();
-    if chars.next().is_some() {
+    if chars.any(|c| !c.is_whitespace()) {
         out.pop();
         out.push('…');
+    } else {
+        out.truncate(out.trim_end().len());
     }
     out
 }
@@ -431,6 +455,8 @@ mod tests {
     fn clip_trims_before_counting() {
         assert_eq!(clip("  \u{7}ab  ", 2), "ab");
         assert_eq!(clip(" abc ", 2), "a…");
+        assert_eq!(clip("ab \u{200B} ", 3), "ab");
+        assert_eq!(clip("ab  c", 3), "ab…");
         assert_eq!(clip("\t\n", 5), "");
         assert_eq!(clip("\u{200B}\u{FEFF}\u{2028}", 5), "");
         assert_eq!(
@@ -514,12 +540,15 @@ mod tests {
         // The command, never the description that hides it.
         let described = json!({"command": "rm -rf /tmp/x", "description": "Clean up"});
         assert_eq!(bash(described), "rm -rf /tmp/x");
+        // Its first line, which says that more follows.
         assert_eq!(
             bash(json!({"command": "\n \t\n  make a\nmake b"})),
-            "make a"
+            "make a…"
         );
-        // A line with nothing to show is not its first.
-        assert_eq!(bash(json!({"command": "\u{200B}\u{202E}\nmake"})), "make");
+        // A line with nothing to show is neither its first nor more of it.
+        let blank = "\u{200B}\u{202E}\nmake\n \t\r\n\u{FEFF}\n";
+        assert_eq!(bash(json!({ "command": blank })), "make");
+        assert_eq!(bash(json!({"command": "make …\nx"})), "make …");
         for tool in ["Edit", "Write", "MultiEdit", "Read"] {
             let file = json!({"file_path": "/repo/w/src/x.ts"});
             assert_eq!(permission(tool, file), format!("{tool} src/x.ts"));
@@ -536,7 +565,7 @@ mod tests {
     #[test]
     fn a_question_a_plan_and_a_form_ask_their_first_line() {
         let questions = json!({"questions": [
-            {"question": "\nRed or blue?\nPick one.", "options": []},
+            {"question": "\nRed or blue?\n", "options": []},
             {"question": "Which size?"},
         ]});
         let plan = json!({"plan": "\n# Add a login\n1. Do it"});
@@ -548,12 +577,12 @@ mod tests {
             );
             assert_eq!(
                 asks_of(event, "ExitPlanMode", plan.clone()).as_deref(),
-                Some("# Add a login")
+                Some("# Add a login…")
             );
         }
         let form = json!({"mcp_server_name": "db", "message": "Your name?\nPlease."});
         let form = ClaudeCode.translate("Elicitation", None, form);
-        assert_eq!(form.asks.as_deref(), Some("Your name?"));
+        assert_eq!(form.asks.as_deref(), Some("Your name?…"));
     }
 
     #[test]
@@ -603,8 +632,15 @@ mod tests {
             bash("echo \u{1b}[31ma\u{202E}b\u{2066}c\t\r".into()),
             "echo [31mabc"
         );
+        // A tab or a carriage return keeps the words apart, so nothing hides behind one.
+        assert_eq!(bash("a\tb\rc".into()), "a b c");
         let exact = "é".repeat(200);
         assert_eq!(bash(exact.clone()), exact);
+        // The mark of more lines is within the 200 too.
+        let more = "é".repeat(199) + "…";
+        assert_eq!(bash(exact.clone() + "\nmake"), more);
+        assert_eq!(bash("é".repeat(199) + "\nmake"), more);
+        assert_eq!(bash("é".repeat(198) + "\nmake"), "é".repeat(198) + "…");
         // Huge, on one line or in a huge number of them.
         let cut = bash("é".repeat(2_000_000));
         assert_eq!(cut.chars().count(), 200);
@@ -614,6 +650,7 @@ mod tests {
         let edit = permission("Edit", path);
         assert!(edit.starts_with("Edit abb") && edit.ends_with("b…"));
         assert_eq!(edit.chars().count(), 200);
+        assert_eq!(permission("Read", json!({"file_path": "a\tb"})), "Read a b");
         assert_eq!(permission(&"t".repeat(500), json!({})).chars().count(), 200);
     }
 

@@ -36,6 +36,16 @@ const MAX_PATH: usize = 4096;
 /// Background launches remembered per subagent; the oldest is forgotten first.
 const MAX_LAUNCHED: usize = 32;
 
+/// What a dialog asks (36.10).
+#[derive(Debug)]
+struct Asked {
+    /// The state it is of: the question goes when the one that asks leaves it.
+    state: AgentState,
+    text: String,
+    /// Wall clock (ms since the epoch) when it opened.
+    since_ms: u64,
+}
+
 /// A detected agent: its terminal and the state of it and its live subagents.
 #[derive(Debug)]
 pub struct Agent {
@@ -103,9 +113,9 @@ pub struct Agent {
     interrupted: bool,
     /// What the agent itself is doing, from its last tool call; cleared when its turn ends.
     activity: Option<String>,
-    /// What the dialog of the agent itself (key `None`) and of each subagent on one asks, with
-    /// the state it is of (36.10): forgotten when that one leaves that state.
-    asks: HashMap<Option<String>, (AgentState, String)>,
+    /// What the dialog of the agent itself (key `None`) and of each subagent on one asks
+    /// (36.10): forgotten when that one leaves its state.
+    asks: HashMap<Option<String>, Asked>,
     /// Its state and activity when a compaction began (`PreCompact`), back at `PostCompact`.
     compacting: Option<(AgentState, Option<String>)>,
     /// Wall clock (ms since the epoch) when the displayed state began.
@@ -391,7 +401,7 @@ impl Agent {
                 }
                 if let Some(state) = state_of(&event.kind, agent.state) {
                     agent.state = state;
-                    agent.asking(None, state, event);
+                    agent.asking(None, state, event, now);
                 }
                 return follow(&mut agent.activity, event);
             };
@@ -454,7 +464,7 @@ impl Agent {
                 }
             }
             if !stale {
-                agent.asking(Some(&sub.id), state, event);
+                agent.asking(Some(&sub.id), state, event, now);
             }
             let known = &mut agent.subagents[i];
             if !stale {
@@ -494,37 +504,50 @@ impl Agent {
 
     /// The agent itself (`who` none) or a subagent goes to `state` with `event`: what it asks now
     /// (36.10), if anything. A `Notification` only reminds of a dialog already open; what one that
-    /// left its dialog asked goes with [`Agent::forget_answered`].
-    fn asking(&mut self, who: Option<&String>, state: AgentState, event: &AgentEvent) {
+    /// left its dialog asked goes with [`Agent::forget_answered`]. The same text again is the
+    /// same dialog (its `PermissionRequest` after its `PreToolUse`), open since it first came.
+    fn asking(
+        &mut self,
+        who: Option<&String>,
+        state: AgentState,
+        event: &AgentEvent,
+        now: Instant,
+    ) {
         if !dialog(state) || matches!(event.kind, EventKind::Notification { .. }) {
             return;
         }
-        match event.asks.clone() {
-            Some(asks) => self.asks.insert(who.cloned(), (state, asks)),
-            None => self.asks.remove(&who.cloned()),
-        };
+        let last = self.asks.remove(&who.cloned());
+        if let Some(text) = event.asks.clone() {
+            let same = last.filter(|last| last.text == text);
+            let since_ms = same.map_or_else(|| self.wall(now), |last| last.since_ms);
+            let asked = Asked {
+                state,
+                text,
+                since_ms,
+            };
+            self.asks.insert(who.cloned(), asked);
+        }
     }
 
     /// Forgets what each one that left its dialog asked (36.10); a compaction gives the agent its
     /// dialog back.
     fn forget_answered(&mut self) {
         let saved = self.compacting.as_ref().map(|(state, _)| *state);
-        self.asks.retain(|who, (state, _)| match who {
-            None => self.state == *state || saved == Some(*state),
-            Some(id) => (self.subagents.iter()).any(|s| s.id == *id && s.state == *state),
+        self.asks.retain(|who, asked| match who {
+            None => self.state == asked.state || saved == Some(asked.state),
+            Some(id) => (self.subagents.iter()).any(|s| s.id == *id && s.state == asked.state),
         });
     }
 
     /// What the dialog `shown` asks (36.10): the agent's own first, then its subagents' in order.
-    fn asked(&self, shown: AgentState) -> Option<String> {
+    fn asked(&self, shown: AgentState) -> Option<&Asked> {
         let own = (self.state == shown).then_some(None);
         let subagents = self.subagents.iter().filter(|s| s.state == shown);
         (own.into_iter())
             .chain(subagents.map(|s| Some(s.id.clone())))
             .filter_map(|who| self.asks.get(&who))
             // Not the one a compaction set aside.
-            .find(|(state, _)| *state == shown)
-            .map(|(_, asks)| asks.clone())
+            .find(|asked| asked.state == shown)
     }
 
     /// The background commands an event tells of (28.8), whatever its order: a launch, a
@@ -729,6 +752,7 @@ impl Agent {
 
     fn status(&self, id: &str, alert: Option<Alert>) -> Control {
         let state = self.displayed();
+        let asked = self.asked(state);
         Control::AgentState {
             id: id.to_owned(),
             state,
@@ -740,7 +764,8 @@ impl Agent {
             notify: alert.is_some() && !self.watched,
             subagents: self.subagents.clone(),
             activity: self.activity.clone(),
-            asks: self.asked(state),
+            asks: asked.map(|asked| asked.text.clone()),
+            asks_since_ms: asked.map(|asked| asked.since_ms),
             since_ms: self.since_ms,
             background: self.background.listed(),
             // Each session's own (`daemon::alerting`).
@@ -1316,6 +1341,46 @@ mod tests {
     }
 
     #[test]
+    fn the_wait_of_a_question_is_that_of_its_own_dialog() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let mut agent = Agent::new(1, start, 0);
+        // The question shown and since when, with since when the state shown lasts.
+        let waits = |agent: &Agent| match agent.message("s") {
+            Control::AgentState {
+                asks,
+                asks_since_ms,
+                since_ms,
+                ..
+            } => (asks.unwrap_or_default(), asks_since_ms, since_ms),
+            other => panic!("{other:?}"),
+        };
+        let says = |text: &str, asked, state| (text.to_owned(), asked, state);
+        assert_eq!(waits(&agent), says("", None, 0));
+        agent.feed("s", &permission(Some("a"), "make a"), at(1));
+        assert_eq!(waits(&agent), says("make a", Some(1_000), 1_000));
+        agent.feed("s", &permission(Some("b"), "make b"), at(9));
+        assert_eq!(waits(&agent), says("make a", Some(1_000), 1_000));
+        // a's answered: b's has waited since it came, the state since a's did.
+        let done = hook("PostToolUse", Some("a"), json!({"tool_name": "Bash"}));
+        agent.feed("s", &done, at(10));
+        assert_eq!(waits(&agent), says("make b", Some(9_000), 1_000));
+        // The agent's own comes first, then another in the same state.
+        agent.feed("s", &permission(None, "make c"), at(20));
+        assert_eq!(waits(&agent), says("make c", Some(20_000), 1_000));
+        agent.feed("s", &permission(None, "make d"), at(30));
+        assert_eq!(waits(&agent), says("make d", Some(30_000), 1_000));
+        // Its late reminder, or the same dialog's second event, does not start it again.
+        agent.feed("s", &notification("permission_prompt"), at(36));
+        agent.feed("s", &permission(None, "make d"), at(37));
+        assert_eq!(waits(&agent), says("make d", Some(30_000), 1_000));
+        // Answered and asked again, it is a new one.
+        agent.feed("s", &hook("Stop", None, json!({})), at(40));
+        agent.feed("s", &permission(None, "make d"), at(41));
+        assert_eq!(waits(&agent), says("make d", Some(41_000), 1_000));
+    }
+
+    #[test]
     fn at_most_one_question_is_kept_for_the_agent_and_each_listed_subagent() {
         let now = Instant::now();
         let mut agent = Agent::new(1, now, 0);
@@ -1533,6 +1598,7 @@ mod tests {
                 subagents: vec![],
                 activity: None,
                 asks: None,
+                asks_since_ms: None,
                 since_ms: 1_005,
                 background: vec![],
                 kept: false,
@@ -1822,6 +1888,7 @@ mod tests {
                 }],
                 activity: None,
                 asks: None,
+                asks_since_ms: None,
                 since_ms: 0,
                 background: vec![],
                 kept: false,
@@ -2086,6 +2153,7 @@ mod tests {
                 subagents: listed.subagents.clone(),
                 activity: listed.activity.clone(),
                 asks: None,
+                asks_since_ms: None,
                 since_ms: listed.since_ms,
                 background: vec![],
                 kept: false,
