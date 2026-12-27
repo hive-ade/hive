@@ -100,7 +100,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         // Its own mentions (29.17): the person comes from the session.
         | Control::ReadMention { .. }
         // What its own app is alerted for (29.16).
-        | Control::AlertFor { .. } => see(Vec::new()),
+        | Control::AlertFor { .. }
+        // Its own person's reminders (36.9), of an agent it is sent (`State::mark_agent`).
+        | Control::MarkAgent { .. } => see(Vec::new()),
         Control::SelectSpace { id } => see(vec![Space(id.clone())]),
         // Watch a terminal of a shared space, read-only (29.14a).
         Control::WatchTerminal { terminal, .. } => see(vec![Place::Terminal(*terminal)]),
@@ -528,6 +530,7 @@ tables! {
             | PlanBringBack | BringBack | DiscardReview | WatchWorktree | UnwatchWorktree
             | ExpandIgnored | View | ListChanges | ListCommits | MarkSeen | ListComments
             | AddComment | ResolveComment | DeleteComment | EditComment | ReadMention | AlertFor
+            | MarkAgent
             | ListScripts
             | ListSessions
             | LocateSession | DeleteSession | MoveSession | ResumeSession | WhoWrote

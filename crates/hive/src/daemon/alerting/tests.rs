@@ -373,6 +373,7 @@ fn only_an_agents_state_and_background_commands_alert() {
         recipient: false,
         pending: false,
         notify: false,
+        remind_at: None,
     };
     assert_eq!(as_alerted(&removed, none), Some(removed));
 }

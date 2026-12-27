@@ -2,7 +2,7 @@ use std::io::Write;
 use std::process::Stdio;
 
 use hive_protocol::AgentState::{self, *};
-use hive_protocol::{Alert, Control, OpenSession, Role, SessionTarget, SubagentState};
+use hive_protocol::{AgentMark, Alert, Control, OpenSession, Role, SessionTarget, SubagentState};
 use serde_json::{Value, json};
 
 use crate::common::Conn;
@@ -77,6 +77,7 @@ fn state(id: &str, state: AgentState, subagents: Vec<SubagentState>) -> Control 
         activity: None,
         since_ms: 0,
         background: vec![],
+        remind_at: None,
     }
 }
 
@@ -891,6 +892,7 @@ async fn an_agent_finishing_in_view_of_the_focused_window_is_not_pending() {
             activity: None,
             since_ms: 0,
             background: vec![],
+            remind_at: None,
         };
         vec![(1, message)]
     };
@@ -955,6 +957,7 @@ async fn looking_at_an_agent_waiting_for_you_makes_it_not_pending_until_its_next
             activity: None,
             since_ms: 0,
             background: vec![],
+            remind_at: None,
         };
         vec![(1, message)]
     };
@@ -1305,6 +1308,83 @@ async fn sessions_running_when_the_app_closes_are_sent_to_the_next_app() {
     assert!(daemon.wait_exit().success());
     // Nothing ran this time: the next app resumes nothing.
     assert!(!kept.exists());
+}
+
+/// The `pending`, `alert` and `remind_at` of an `agent_state`.
+fn asked_of(message: &Control) -> (bool, Option<Alert>, Option<u64>) {
+    let Control::AgentState {
+        pending,
+        alert,
+        remind_at,
+        ..
+    } = message
+    else {
+        panic!("{message:?}")
+    };
+    (*pending, *alert, *remind_at)
+}
+
+#[tokio::test]
+async fn a_reminder_due_while_the_service_was_down_alerts_once_when_its_session_is_resumed() {
+    let repo = Repo::new();
+    let root = repo.root.display().to_string();
+    let start = json!({"session_id": "a", "cwd": root});
+    let mark = |mark| Control::MarkAgent {
+        id: "a".into(),
+        mark,
+    };
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    app.open_terminal(1, &repo.root).await;
+    hook(&repo, &mut app, "1", "SessionStart", start.clone()).await;
+    let stop = json!({"session_id": "a"});
+    hook(&repo, &mut app, "1", "Stop", stop).await;
+    // Kept pending, then reminded of instead.
+    app.send(0, mark(AgentMark::Keep)).await;
+    assert_eq!(asked_of(&next_state(&mut app).await), (true, None, None));
+    let at_ms = hive::hook::now_ms() + 2000;
+    app.send(0, mark(AgentMark::Remind { at_ms })).await;
+    let reminded = (false, None, Some(at_ms));
+    assert_eq!(asked_of(&next_state(&mut app).await), reminded);
+    // The service ends with its app, before the time: the session ends with it, not the reminder.
+    drop(app);
+    assert!(daemon.wait_exit().success());
+    let file = repo.env.path("data/hive/reminders.json");
+    let kept = std::fs::read_to_string(&file).unwrap();
+    assert!(kept.contains(&at_ms.to_string()), "{kept}");
+    while hive::hook::now_ms() < at_ms {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    let (_, restore) = app.control().await;
+    assert!(
+        matches!(restore, Control::RestoreSessions { .. }),
+        "{restore:?}"
+    );
+    app.open_terminal(1, &repo.root).await;
+    let sent = hook(&repo, &mut app, "1", "SessionStart", start).await;
+    let mut states: Vec<_> = (sent.iter())
+        .filter(|(_, m)| matches!(m, Control::AgentState { .. }))
+        .map(|(_, m)| asked_of(m))
+        .collect();
+    // As it was, then the alert, on the terminals' next tick.
+    if states.len() == 1 {
+        states.push(asked_of(&next_state(&mut app).await));
+    }
+    assert_eq!(states, [reminded, (true, Some(Alert::Waiting), None)]);
+    // Its session ends: nothing is left of it.
+    let end = json!({"session_id": "a", "reason": "prompt_input_exit"});
+    hook(&repo, &mut app, "1", "SessionEnd", end).await;
+    let kept = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(kept, r#"{"marks":[]}"#);
+    // An agent that does not run cannot be kept.
+    app.send(0, mark(AgentMark::Keep)).await;
+    let (_, refused) = app.control().await;
+    assert!(matches!(refused, Control::Error { .. }), "{refused:?}");
+    drop(app);
+    assert!(daemon.wait_exit().success());
 }
 
 #[tokio::test]

@@ -15,7 +15,7 @@
 use super::testing::*;
 use super::*;
 use hive_protocol::multiplayer::ViewTab;
-use hive_protocol::{DiffBase, Person, ShareRole};
+use hive_protocol::{AgentMark, DiffBase, Person, ShareRole};
 
 /// Sharing on for the `default` space, with `bob` (this process's user).
 fn sharing_with(state: &Arc<State>, bob: Person) {
@@ -220,6 +220,16 @@ fn floods(shared_repo: &str) -> Vec<(&'static str, Vec<Frame>)> {
                 control(&Control::AlertFor { every: true }),
                 control(&Control::AlertFor { every: false }),
             ],
+        ),
+        (
+            "reminders",
+            [
+                ("x".repeat(10_000), AgentMark::Keep),
+                ("s".into(), AgentMark::Remind { at_ms: u64::MAX }),
+                ("s".into(), AgentMark::Clear),
+            ]
+            .map(|(id, mark)| control(&Control::MarkAgent { id, mark }))
+            .into(),
         ),
         (
             "watches",

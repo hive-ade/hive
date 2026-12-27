@@ -50,6 +50,7 @@ pub mod projects;
 pub mod provenance;
 pub mod query;
 pub mod registry;
+pub mod reminders;
 pub mod review;
 pub mod ring;
 pub mod scripts;

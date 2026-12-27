@@ -11,10 +11,14 @@
 //! - A driver who is not connected: the owner's sessions instead (and the others above).
 //! - An agent with no terminal (the owner's own `claude`, known by its hooks only): the owner's
 //!   sessions only.
+//! - What a person asked of the agent (36.9) wins over all of it, for them alone: kept pending or
+//!   a reminder that came, it is pending; reminded of later, it is not.
 //! - Everyone else gets `pending: false`, `notify: false`: the state dot and the sidebar's
 //!   propagated state, no sound, no notification, no bell count (#5).
 //!
 //! Pure: the daemon gives it the sessions as they are when the agent's state is sent.
+
+use crate::reminders::Mark;
 
 /// Who a session is: the owner (their own apps) or a teammate, by login.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +59,8 @@ pub struct Session<'a, S> {
     pub seen: bool,
     /// The agent's terminal is in this session's view of a focused window (5.6, 13.4).
     pub watched: bool,
+    /// What its person asked of the agent (36.9).
+    pub mark: Option<Mark>,
 }
 
 /// What one session is sent for the agent.
@@ -65,6 +71,9 @@ pub struct Alerted {
     pub recipient: bool,
     pub pending: bool,
     pub notify: bool,
+    /// Its person's reminder of the agent (36.9): its state neither counts nor alerts until
+    /// then.
+    pub remind_at: Option<u64>,
 }
 
 /// The agent's `pending` and `notify` for each of `sessions`, in their order. `driver` is its
@@ -89,8 +98,17 @@ pub fn targets<S: Copy>(
             let to = recipient(s);
             let alerted = Alerted {
                 recipient: to,
-                pending: to && alarm.pending && !s.seen,
+                // What they asked for themself holds whoever drives it.
+                pending: match s.mark {
+                    Some(Mark::Kept | Mark::Due) => true,
+                    Some(Mark::Remind { .. }) => false,
+                    None => to && alarm.pending && !s.seen,
+                },
                 notify: to && alarm.alert && !s.watched,
+                remind_at: match s.mark {
+                    Some(Mark::Remind { at_ms }) => Some(at_ms),
+                    _ => None,
+                },
             };
             (s.id, alerted)
         })
@@ -113,6 +131,7 @@ mod tests {
             every: false,
             seen: false,
             watched: false,
+            mark: None,
         }
     }
 
@@ -126,11 +145,13 @@ mod tests {
             recipient: true,
             pending: true,
             notify: true,
+            remind_at: None,
         };
         let none = Alerted {
             recipient: false,
             pending: false,
             notify: false,
+            remind_at: None,
         };
         let sent = targets(alarm, driver, sessions);
         assert_eq!(sent.len(), sessions.len());
@@ -256,5 +277,38 @@ mod tests {
         let to = targets(Alarm::default(), Some(ALICE), &sessions);
         let to: Vec<bool> = to.iter().map(|(_, a)| a.recipient).collect();
         assert_eq!(to, [true, true, true, false]);
+    }
+
+    #[test]
+    fn what_a_person_asked_of_the_agent_wins_for_them_whoever_drives_it() {
+        let marked = |person, mark| Session {
+            mark: Some(mark),
+            seen: true,
+            ..session(1, person)
+        };
+        let sent = |s, pending| {
+            let alarm = Alarm {
+                pending,
+                alert: false,
+            };
+            let sent = targets(alarm, Some(ALICE), &[s, session(2, ALICE)]);
+            // Alice's other app is as it was.
+            assert_eq!(sent[1].1.pending, pending);
+            (sent[0].1.pending, sent[0].1.remind_at)
+        };
+        for person in [ALICE, BOB] {
+            for pending in [true, false] {
+                assert_eq!(sent(marked(person, Mark::Kept), pending), (true, None));
+                assert_eq!(sent(marked(person, Mark::Due), pending), (true, None));
+                let remind = marked(person, Mark::Remind { at_ms: 7 });
+                assert_eq!(sent(remind, pending), (false, Some(7)));
+            }
+        }
+        // Not seen yet, and reminded of: not pending.
+        let unseen = Session {
+            mark: Some(Mark::Remind { at_ms: 7 }),
+            ..session(1, ALICE)
+        };
+        assert_eq!(sent(unseen, true), (false, Some(7)));
     }
 }
