@@ -183,6 +183,14 @@
     "output_tokens": 2
   },
   {
+    "type": "agent_cache",
+    "id": "s",
+    "cache": {
+      "expires_at": 1738429200,
+      "recache_tokens": 45000
+    }
+  },
+  {
     "type": "session_usage",
     "usage": {
       "used_percentage": 42,
@@ -408,7 +416,8 @@
     "mine": [],
     "review": [],
     "fetched_ms": 0,
-    "error": null
+    "error": "m",
+    "no_remote": true
   },
   {
     "type": "pull",
@@ -443,7 +452,8 @@
     "branch": null,
     "runs": [],
     "fetched_ms": 0,
-    "error": null
+    "error": "m",
+    "no_remote": true
   },
   {
     "type": "run",

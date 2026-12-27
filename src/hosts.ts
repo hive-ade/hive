@@ -27,6 +27,7 @@ export const REMOTE_TYPES = [
   "agent_state",
   "background_finished",
   "agent_usage",
+  "agent_cache",
   "subagent_worktrees",
   "session_usage",
   "spaces",
@@ -143,6 +144,7 @@ const AGENT_TYPES: readonly ServiceMessage["type"][] = [
   "agent_title",
   "agent_state",
   "agent_usage",
+  "agent_cache",
 ];
 
 /**

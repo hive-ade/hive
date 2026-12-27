@@ -14,12 +14,12 @@ import {
   resume,
   sessionName,
   sessionTokens,
-  tokens,
 } from "./sessions";
 import { initialState, showHost, useHive } from "./store";
 import { closeTerminal, onResumed, RESUME_ENDED } from "./terminals";
 import { transport } from "./transport";
 import { MOCK_SESSIONS } from "./transport/mock";
+import { tokens } from "./usage";
 
 afterEach(() => {
   clearMocks();

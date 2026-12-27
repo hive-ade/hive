@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 bytes = "1.12.1"
-calamine = { version = "0.39", default-features = false }
+calamine = { version = "0.41", default-features = false }
 clap = { version = "4.6.7", features = ["derive"] }
 csv = "1.4.0"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
@@ -38,9 +38,9 @@ libc = "0.2.189"
 libproc = "0.15.0"
 
 [target."cfg(unix)".dependencies]
-nix = { version = "0.31.3", features = ["signal", "user", "process", "fs", "time", "dir", "resource", "term"] }
+nix = { version = "0.32.0", features = ["signal", "user", "process", "fs", "time", "dir", "resource", "term"] }
 pty-process = { version = "0.5.3", features = ["async"] }
 
 [target."cfg(windows)".dependencies]
 sysinfo = { version = "0.40.1", default-features = false, features = ["system"] }
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Performance", "Win32_System_Threading"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Performance", "Win32_System_Threading"] }
