@@ -4,38 +4,52 @@ Which worktrees of a repository would conflict with each other, or with the main
 
 ## How
 
-1. **Each worktree is read as a commit.** Clean, it is its `HEAD`. With uncommitted work, the worktree as it is now (staged, unstaged and untracked, never ignored) is written as a tree by the turn snapshots' own code (`snapshot::Store`: Hive's index, Hive's object store, filters and hooks off, `docs/spike/diff-bases.md`), and a commit of that tree on top of `HEAD` with a fixed author and date, so the same work is always the same commit. No ref names it.
-2. **Where it left the main branch:** `git merge-base` of the two commits and `git diff-tree --name-only --no-renames` from there. The main branch is the main worktree with its own uncommitted work; in a jj repository whose main worktree is detached, its trunk (28.26), and then the main worktree is a side as the others.
-3. **The planner** (`suspects`, `plan`, pure) picks the pairs that may conflict: a side against the main branch when both moved; two sides when they changed a file in common, or one's file is a folder of the other's. Every other pair cannot conflict on a file's text.
-4. **The merge:** `git merge-tree --write-tree --name-only --no-messages -z <commit> <commit>` (git 2.38 or later). By its documentation exit 0 is clean, 1 conflicts, anything else an error; the output is the merged tree's id, then each file in conflict, NUL-ended. Git also exits with 1, printing nothing, for a commit it cannot read, so a 1 counts only with a tree. A conflict may name no file (two renames of one folder).
-5. **What is told:** per worktree, the others it conflicts with, the main branch first, with the files of each. A file only one of two worktrees changed, which conflicts because the other already has the main branch's change of it, is told of the main branch only.
+1. **Each worktree is read as a commit.** Clean, it is its `HEAD`. With uncommitted work, the worktree as it is now (staged, unstaged and untracked, never ignored) is written into Hive's object store through a copy of its index: `git status` lists the files, their sizes are summed (past the bound nothing is written), `git update-index` takes those files and `git write-tree` gives the tree, filters and hooks off. A commit of that tree on top of `HEAD` with a fixed author and date follows, so the same work is always the same commit. No ref names it. A repository inside the worktree that it does not follow (another worktree in `.claude/worktrees/`, a clone, one without a commit) is none of its files, and no git runs in a submodule.
+2. **Where it left the main branch:** `git merge-base --all` of the two `HEAD`s, then `git diff-tree --raw --no-renames` and the files' sizes (`git cat-file --batch-check`) from there. The main branch is the main worktree with its own uncommitted work; in a jj repository whose main worktree is detached, its trunk (28.26), and then the main worktree is a side as the others.
+3. **The pairs that may conflict** (`conflicts::diff`, pure): both changed a file (a renamed file is its old name deleted, so an edit of that one counts); a file of one is a folder of the other's; one added a file in a folder the other deleted files from while adding others (it may have renamed it); or the main branch renamed what one of them changed. Every other pair cannot conflict and is not merged.
+4. **What the merge would read is weighed first:** the sizes of the files both changed, before and after, and of those only added or deleted, which git compares to find the renamed ones. Past the bounds the merge is not begun.
+5. **The merge:** `git merge-tree --write-tree --name-only --no-messages -z <commit> <commit>` (git 2.38 or later). By its documentation exit 0 is clean, 1 conflicts, anything else an error; the output is the merged tree's id, then each file in conflict, NUL-ended. Git also exits with 1, printing nothing, for a commit it cannot read, so a 1 counts only with a tree. A conflict may name no file (two renames of one folder).
+6. **What is told:** per worktree, the others it conflicts with, the main branch first, with the files of each. A file is told of the main branch only when that is certain: the two left the main branch at different commits, only one of them changed it, that one conflicts with the main branch on it, and nothing the two share was renamed or deleted. In doubt it is told of both.
 
-What git writes for a merge goes to a folder thrown away after each run. Results are kept in memory by the two **commits**, not only their trees: the same two trees merge differently from another base.
+What git writes for a merge goes to a folder thrown away after each run. Answers are kept in memory by pair of worktrees, with the two **commits** they are of, not only their trees: the same two trees merge differently from another base.
 
 ## When
 
 - Something changed: a worktree's status (`daemon::State::health_changed`: the 30 s check, the watched worktree, git's registry) or an agent's `Edit`/`Write` hook. The files already uncommitted are looked at too (size and time, no git), since the same counts may hide another edit. A run with no change starts no git.
-- 2 s after it, off the runtime's workers, one run at a time for the whole service, only for the current space and only while the window is visible (D18.11). A run is followed by a rest of nine times what it took, 5 s at least: never more than a tenth of the time.
-- A repository with no worktree but the main one starts no git. A git older than 2.38, a folder project, a repository git cannot read: nothing is said and nothing logged.
+- 2 s after it, off the runtime's workers, one repository at a time, only for the current space and only while the window is visible (D18.11; a run under way when it is hidden ends within its 20 s). Each repository then rests nine times what **its** run took, 5 s at least: never more than a tenth of the time, and a heavy one makes no other wait for its rest. A worktree that is gone is told of no more at once, whatever the rest.
+- A repository with no worktree but the main one starts no git.
+- The radar does not look at the power source: the service has no way to tell it (`power.rs` only keeps the Mac awake).
+
+## Whose turn it is
+
+A run reads the main worktree first, then the worktrees read longest ago, for 10 s at most; the rest of its 20 s is for the merges, those answered longest ago first. So what a run left out begins the next one. A pair's last conflict stays, marked `old` ("before the last change"), until the pair is merged again; a pair that was clean before a change is "still to be compared", not clean. What the end of a run cuts stores nothing and is done again; only what had a whole run for itself and was still cut is a failure, tried again at the next change.
 
 ## Bounds
 
 | Bound | Value | Past it |
 |---|---|---|
-| A run, per repository | 20 s | goes on in the next one |
-| A git call of the radar | 10 s (a snapshot's own: 60 s) | that worktree or pair is "not compared" until it changes |
-| Worktrees of a repository | 60, the main one always | "not compared" |
+| A run, per repository | 20 s, 10 s of it for reading worktrees; then what the merges wrote is deleted (2 s at most here) | goes on in the next one |
+| A git call | 10 s, and never past the run | not compared: `failed`, until one of the two changes |
+| A git call's output | 16 MiB | not compared: `many` |
+| Worktrees of a repository | 60, the main one always | not compared: `many` |
 | Pairs merged in a run | 500 | go on in the next one |
+| A file a merge reads | 1 MiB | not compared: `size` |
+| All the files a merge reads | 32 MiB | not compared: `size` |
+| What a worktree holds uncommitted | 32 MiB, 128 MiB in a repository | not compared: `size`; nothing is written |
+| Files a side changed, its own commits | 5000 each | not compared: `many` |
+| Names kept in memory, every repository's | 32 MiB, 100 bytes more counted for each | a conflict is told with the number of its files; a side, not compared: `many` |
 | Files named per pair | 100 | a count of the rest |
-| A repository's report | 1 MiB | "not compared" |
-| A repository's store | 256 MiB of objects | deleted, and the repository left alone for 10 min |
+| A repository's report | 1 MiB | files are only counted, then not compared: `many` |
+| A repository's store | 256 MiB of objects after a run | deleted; what was in it is read again, its answers told as old ones |
+| Commits shared by two others, kept | 8192 | asked again |
 
-A pair left out is never told as free of conflicts: `unchecked` counts it, and the list says "Not compared with 3 other worktrees". The app takes at most 200 others per worktree and 200 files of each from a remote host (`limits::CONFLICTS`).
+What a bound left out is never told as free of conflicts: `unchecked` says how many others and why, and so do the list and the row's tooltip ("Not compared with 3 other worktrees: git failed or took too long"). So does a git older than 2.38, and a repository git cannot read. Two histories that cross (each merged the other) are not compared either: git would first merge their shared commits together, whose sizes were not weighed. The app takes at most 200 others per worktree and 200 files of each from a remote host (`limits::CONFLICTS`).
 
 The store (`<data>/radar/<project>/`) is a cache with no record: deleted when the service starts, when its project leaves the current space, and past its bound.
 
 ## Safety
 
+- It runs unasked in the service that owns every terminal, on repositories others wrote: every size is known before a git call that reads by it, and no work in the service grows with the square of the files. The repository's own files that are copied (its index, its `shallow`) must be regular files of a bounded size: a FIFO is an error, never waited on.
 - Nothing of the user's is written: a test compares every file of the worktrees, the index, the refs and the repository's object folder byte for byte before and after.
 - The merge runs **in Hive's bare store**, whose alternate is the repository's object folder, with the user's and the system's configuration off: the repository's configuration is never read, so its `merge.<name>.driver`, hooks and `core.fsmonitor` cannot run (checked with a driver that runs when the same command is given in the repository). `GIT_ATTR_SOURCE` still gives the merge the worktree's `.gitattributes`, so the built-in `merge=union`, `ours` and `binary` count.
 - Only commit ids are arguments; a worktree's path is a working directory or an environment entry. File and branch names are only read, NUL-ended, and shown without control or bidirectional characters. Nothing is logged.
@@ -45,20 +59,38 @@ The store (`<data>/radar/<project>/`) is a cache with no record: deleted when th
 
 - A file merged by a custom driver (`merge=<name>`) is merged as text, so it may be told when the driver would have solved it.
 - Files kept by a filter (git-lfs) are read as they are on disk, as the snapshots read them.
-- A folder renamed on one side while the other adds a file in it is seen only if the two share another file.
 - A submodule both sides moved to different commits is told, even when one commit contains the other: Hive's store has no submodule to look into.
+- A file larger than 1 MiB that both sides changed is not compared, a lockfile or a generated one included: the whole pair is not.
+- What the main branch brought one of two worktrees and has since taken back is not told of the two, unless they share another changed file.
 - Worktrees without a commit, or sharing none with the main branch, are not compared, and that is not told.
 
 ## Measured
 
-2026-12-27, Apple Silicon Mac with 24 GB, git 2.54.0, debug build at `nice 10`, with other agents building (load average 30 to 50, so times are high; CPU is the steadier number). A generated repository: 20 000 files (23 MiB packed), 300 commits, 30 worktrees leaving `main` at different commits, each with 11 files committed and 10 uncommitted. One file is changed by all, the worst case for the planner: 434 of the 465 pairs are merged.
+2026-12-27, Apple Silicon Mac with 24 GB, git 2.54.0, debug build at `nice 10`, with other agents building (load average 12 to 30, so times are high; CPU is the steadier number). A generated repository: 20 000 files, 30 worktrees leaving `main` at different commits, each with 11 files committed and 11 uncommitted. Two files are changed by all, the worst case for the planner: the 435 pairs of two worktrees are all merged; the main branch's 30 cannot conflict. The clock between runs is simulated: each run starts when the last one's rest ends.
 
 | Run | Time | CPU | Store after |
 |---|---|---|---|
-| First, 30 worktrees read and every pair merged | 46 s, in 3 runs | 42 s | 649 KiB |
-| Nothing changed (30 worktrees looked at) | 4 ms | 2 ms | 649 KiB |
-| One worktree edited (1 snapshot, 29 or 30 merges) | 1.4 to 2.3 s, 1.7 s typical | 1.5 s | + 3 KiB |
-| One worktree committed | 1.4 s | 1.4 s | same |
-| The main branch moved | 2.1 s | 1.9 s | same |
+| First, 30 worktrees read and every pair merged | 33 s, in 2 runs, the second 3 min 22 s after the first | 43 s | 127 KiB |
+| Nothing changed (30 worktrees looked at) | 22 ms | 20 ms | 127 KiB |
+| One worktree edited (1 worktree read, 29 merges) | 1.6 to 1.8 s | 1.5 to 2.0 s | + 4 KiB |
+| The main branch moved | 1.3 s | 1.4 s | same |
 
-So the first complete answer in such a repository comes after the rests between the runs, some minutes on a loaded machine. An agent that edits without stopping costs at most a tenth of one core's time, and the store some 3 KiB an edit. When the merges' objects were kept in the store it was 110 KiB an edit: that is why they are thrown away.
+**All 30 change all the time**, 24 minutes of simulated clock, 8 runs of 20 s: every one of the 465 pairs had its answer by the fourth run, 10 minutes in, and from then on none waited more than 811 s, four runs, for its next one. 116 to 172 pairs are answered a run. The conflicts of all 435 pairs were told after every run, from both sides, those not merged again yet as `old`. The store grew to 854 KiB.
+
+**Peak memory** in all of that: 22 MB for the process with the radar (the test's, which is not the whole service), 24 MB for the largest git. With 30 worktrees that all changed the same 4000 files, 17 MB of names kept: 44 MB and 29 MB.
+
+That last case is the slowest one: each merge then has 4000 files in conflict and takes some 7 s, so a run answers 2 to 7 pairs, and the 435 would take hours at a tenth of the time. Until then they are told as still to be compared.
+
+**Git's memory at the bound**, by `git merge-tree` alone on files made for it:
+
+| Files both changed | Peak memory of git |
+|---|---|
+| 1 MiB, lines of one letter | 110 MB |
+| 1 MiB, random lines | 46 MB |
+| 1 MiB, the worst short lines found | 211 to 249 MB |
+| 2 MiB, the same | 418 to 492 MB |
+| 16 of 1 MiB | 79 MB |
+| 64 of 1 MiB, all renamed | 181 MB |
+| 256 of 256 KiB, all renamed | 202 MB, 67 s: stopped at 10 s |
+
+So a merge takes 250 MB at worst, one at a time, for 10 s at most. Without the bound, one file of 64 MiB took 7 GB (the security review's measurement).
