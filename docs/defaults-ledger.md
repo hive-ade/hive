@@ -832,3 +832,7 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 36.1 | The palette, the worktree and commit pickers and New worktree's branches are one listbox each, named from their field; every picker opens in a dialog's place and width, with one foot (navigate, its action, close). | pending |
 | 36.1 | A number outside a setting's bounds, or a fraction, is marked in its field and not saved, as before; nothing is written under it, since the bounds are in its help. | pending |
 | 36.1 | The styled tooltip (Q9 item 10, on probation) is not built: tooltips stay the system's (`title`). | pending |
+| 37.20 | A design, open until the human answers its §14: the Plugins window replaces the Settings section and the install dialog for listed plugins; a plugin's page is the question, and its button names what it allows. | pending |
+| 37.20 | A program's download (`get`) is accepted only from Hive's signed list and Hive's own plugins, never from a folder or Git install; its hosts are fixed in the code (`docs/spike/plugins-languages.md` §6.1). | pending |
+| 37.20 | Servers that need Node (pyright, YAML, CSS, Prisma, Bash) are not offered; who has one on the `PATH` keeps it, and those languages keep highlighting. | pending |
+| 37.20 | In a project on a TypeScript below 7 the errors are hidden, with a line that says so; `code.servers` and `code.diagnostics_off` stay, `code.off` becomes the plugin's switch. | pending |
