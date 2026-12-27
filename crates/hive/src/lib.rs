@@ -52,6 +52,7 @@ pub mod query;
 pub mod registry;
 pub mod review;
 pub mod ring;
+pub mod running;
 pub mod scripts;
 pub mod search;
 pub mod seen;

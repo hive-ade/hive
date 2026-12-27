@@ -46,7 +46,7 @@ import {
 } from "../store";
 import { openClaude, showOpenFailure, watchTerminal } from "../terminals";
 import { transport } from "../transport";
-import { cacheMinutes, cacheNote } from "../usage";
+import { cacheMinutes, cacheNote, runsWith } from "../usage";
 import { HostDown } from "./Hosts";
 import {
   BranchIcon,
@@ -659,7 +659,10 @@ function AgentRow({
       <div
         ref={row}
         className="tree-row agent"
-        title={[agent.cwd, account, cache?.title].filter(Boolean).join("\n") || undefined}
+        title={
+          [agent.cwd, account, runsWith(usage), cache?.title].filter(Boolean).join("\n") ||
+          undefined
+        }
         data-selected={shown}
         {...drag}
       >
@@ -713,12 +716,16 @@ function AgentRow({
 /**
  * A live subagent (9.35): one quiet line under its agent with its state's cell, its teammate
  * name or else its type, what it is doing and the time in its state. Nothing to click, select or focus. Its own worktree has
- * no row (the service's `subagent_worktrees`); its path is the line's tooltip.
+ * no row (the service's `subagent_worktrees`); its path is in the line's tooltip, with the model
+ * and the effort it runs with (36.18).
  */
 function SubagentLine({ sub }: { sub: Subagent }) {
   const time = useElapsed(sub.since_ms);
   return (
-    <li className="subagent-line" title={sub.worktree ?? undefined}>
+    <li
+      className="subagent-line"
+      title={[sub.worktree, runsWith(sub)].filter(Boolean).join("\n") || undefined}
+    >
       <StateCell state={sub.state} />
       <span className="subagent-type">{sub.teammate_name ?? sub.agent_type ?? "subagent"}</span>
       {sub.activity && <span className="subagent-activity">{sub.activity}</span>}

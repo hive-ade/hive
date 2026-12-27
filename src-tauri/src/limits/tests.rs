@@ -290,6 +290,16 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
     check(&mut state).unwrap();
     assert_eq!(state["background"][0]["command"], clipped);
     assert_eq!(state["background"][0]["description"], clipped);
+    // The model of an agent and of its subagents (36.18).
+    let mut usage = json!({"type": "agent_usage", "model": long, "effort": "high"});
+    check(&mut usage).unwrap();
+    assert_eq!(
+        (&usage["model"], &usage["effort"]),
+        (&json!(clipped), &json!("high"))
+    );
+    let mut subagents = json!({"type": "agent_state", "subagents": [{"model": long}]});
+    check(&mut subagents).unwrap();
+    assert_eq!(subagents["subagents"][0]["model"], clipped);
     let mut ended = json!({"type": "background_finished", "command": long, "description": long});
     check(&mut ended).unwrap();
     assert_eq!(

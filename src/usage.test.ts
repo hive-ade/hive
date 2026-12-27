@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { cacheMinutes, cacheNote, clock, dayClock, usageAlertText, usageLines } from "./usage";
+import {
+  cacheMinutes,
+  cacheNote,
+  clock,
+  dayClock,
+  runsWith,
+  usageAlertText,
+  usageLines,
+} from "./usage";
 
 /** Unix seconds of a local date (2026-09-28 is a Monday). */
 const at = (day: number, hour: number, minute = 0) =>
@@ -9,6 +17,15 @@ test("times read in local time, the week's with its day", () => {
   expect(clock(new Date(2026, 8, 28, 9, 5))).toBe("09:05");
   expect(dayClock(at(28, 14, 30))).toBe("Mon 14:30");
   expect(dayClock(at(4, 23, 59))).toBe("Fri 23:59");
+});
+
+test("what an agent runs with, either alone, nothing when not known (36.18)", () => {
+  const model = "claude-opus-5-5";
+  expect(runsWith({ model, effort: "high" })).toBe("Model: claude-opus-5-5 · Effort: high");
+  expect(runsWith({ model })).toBe("Model: claude-opus-5-5");
+  expect(runsWith({ effort: "xhigh" })).toBe("Effort: xhigh");
+  expect(runsWith({})).toBeNull();
+  expect(runsWith(undefined)).toBeNull();
 });
 
 test("the tooltip adds each window's pace only when the service forecasts a limit (17.23)", () => {
