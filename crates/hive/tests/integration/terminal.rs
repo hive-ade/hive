@@ -514,7 +514,11 @@ async fn zsh_marks_its_commands_unless_the_user_config_does() {
 }
 
 /// Bytes of terminal `channel`'s output read until at least `enough` came, or none for 1 s.
-async fn read_output(app: &mut crate::common::Conn, channel: u32, enough: usize) -> usize {
+pub(crate) async fn read_output(
+    app: &mut crate::common::Conn,
+    channel: u32,
+    enough: usize,
+) -> usize {
     let mut bytes = 0;
     while bytes < enough {
         let quiet = Duration::from_secs(1);

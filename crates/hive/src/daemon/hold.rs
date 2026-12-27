@@ -66,25 +66,28 @@ impl Holds {
         self.lock().iter().map(|h| h.terminal).collect()
     }
 
-    /// Holds `terminal` for `session` from `now` (one held already keeps its time): the oldest
-    /// of the session's past [`MAX_HELD`], now over. `None` when it is ending.
-    fn hold(&self, terminal: u32, session: u64, now: Instant) -> Option<Vec<Over>> {
+    /// Whether `terminal`, held, is ending: `None` when it is not held.
+    fn ending(&self, terminal: u32) -> Option<bool> {
+        let held = self.lock();
+        let held = held.iter().find(|h| h.terminal == terminal);
+        held.map(|h| h.ending)
+    }
+
+    /// Holds `terminal`, which is not, for `session` from `now`: the oldest of the session's
+    /// past [`MAX_HELD`], now over.
+    fn hold(&self, terminal: u32, session: u64, now: Instant) -> Vec<Over> {
         let mut held = self.lock();
-        match held.iter().find(|h| h.terminal == terminal) {
-            Some(held) if held.ending => return None,
-            Some(_) => return Some(Vec::new()),
-            None => held.push(Held {
-                terminal,
-                session,
-                until: now + HOLD,
-                ending: false,
-                exited: None,
-            }),
-        }
+        held.push(Held {
+            terminal,
+            session,
+            until: now + HOLD,
+            ending: false,
+            exited: None,
+        });
         let mine = held.iter().filter(|h| h.session == session && !h.ending);
         let mine: Vec<u32> = mine.map(|h| h.terminal).collect();
         let past = mine.len().saturating_sub(MAX_HELD);
-        Some(end(&mut held, |h| mine[..past].contains(&h.terminal)))
+        end(&mut held, |h| mine[..past].contains(&h.terminal))
     }
 
     /// Takes `terminal` back; `None` when it is not held any more.
@@ -125,6 +128,16 @@ impl Holds {
     /// Those of `terminals`: over now.
     pub(super) fn over(&self, terminals: &[u32]) -> Vec<Over> {
         end(&mut self.lock(), |h| terminals.contains(&h.terminal))
+    }
+
+    /// Those of `terminals`: over now, and which of `terminals` are ending, these and those that
+    /// were already. One taken back meanwhile is in neither.
+    fn ended(&self, terminals: &[u32]) -> (Vec<Over>, Vec<u32>) {
+        let mut held = self.lock();
+        let over = end(&mut held, |h| terminals.contains(&h.terminal));
+        let ending = held.iter().filter(|h| h.ending).map(|h| h.terminal);
+        let ending = ending.filter(|t| terminals.contains(t)).collect();
+        (over, ending)
     }
 }
 
@@ -174,33 +187,35 @@ impl State {
         if !terminals.contains_key(&terminal) {
             return false;
         }
+        // Only taken back under this lock: one held already keeps its time.
         let agents = self.agents.lock().await;
-        if !self.holds.has(terminal) {
-            // Driven by another app (29.14b): its output comes back here first.
-            if !self.drives(session, terminal) {
-                self.give_back_now(terminal);
-            }
-            for (id, _) in agents.iter().filter(|(_, a)| a.channel == terminal) {
-                let id = id.clone();
-                self.to_app(terminal, &Control::AgentRemoved { id }).await;
-            }
+        if let Some(ending) = self.holds.ending(terminal) {
+            return !ending;
         }
-        let Some(past) = self.holds.hold(terminal, session.id, now) else {
-            return false;
-        };
-        drop(terminals);
-        for session in self.apps.all() {
-            self.watch_over(&session, terminal);
+        for (id, _) in agents.iter().filter(|(_, a)| a.channel == terminal) {
+            let id = id.clone();
+            self.to_app(terminal, &Control::AgentRemoved { id }).await;
         }
-        self.owned_changed(&agents).await;
-        drop(agents);
-        self.terminals_changed().await;
+        let past = self.holds.hold(terminal, session.id, now);
+        // Timed in a task of its own, whatever becomes of the session's.
         let state = self.clone();
         tokio::spawn(async move {
             state.end_held(past).await;
             tokio::time::sleep_until((now + HOLD).into()).await;
             state.end_held(state.holds.due(now + HOLD)).await;
         });
+        drop(terminals);
+        for session in self.apps.all() {
+            self.watch_over(&session, terminal);
+        }
+        // Driven by another app (29.14b): its output comes back here, once nobody watches it and
+        // so can take it back.
+        if !self.drives(session, terminal) {
+            self.give_back_now(terminal);
+        }
+        self.owned_changed(&agents).await;
+        drop(agents);
+        self.terminals_changed().await;
         true
     }
 
@@ -248,13 +263,18 @@ impl State {
         }
     }
 
-    /// Ends the held terminals of the worktrees `going` (opened in one, or with a process in
-    /// one) and waits for them: a closed tab never keeps its worktree from being removed or
-    /// renamed.
-    pub(super) async fn end_held_in(&self, going: &[String]) {
+    /// Ends the held terminals of the worktrees `going` and waits for them: a closed tab never
+    /// keeps its worktree from being removed or renamed.
+    pub(super) async fn end_held_in(self: &Arc<Self>, going: &[String]) {
+        let there = self.held_in(going).await;
+        self.end_now(&there).await;
+    }
+
+    /// The held terminals opened in one of the worktrees `going`, or with a process in one.
+    async fn held_in(&self, going: &[String]) -> Vec<u32> {
         let held = self.holds.all();
         if held.is_empty() {
-            return;
+            return held;
         }
         let inside: HashSet<i32> = tokio::task::block_in_place(|| {
             let inside = |path: &String| procs::inside(procs::Source::System, Path::new(path));
@@ -272,11 +292,20 @@ impl State {
             session.is_some_and(|session| inside.contains(&session))
         };
         let there = held.into_iter().filter(|t| opened(t) || works(t));
-        let there: Vec<u32> = there.collect();
-        drop(terminals);
-        self.end_held(self.holds.over(&there)).await;
-        // One that was ending already is waited for too.
-        self.end_terminals(&there).await;
+        there.collect()
+    }
+
+    /// Ends those of `terminals` still held, and waits for them and for those ending already. In
+    /// a task of its own: once one is marked as ending nothing else ends it, and the request
+    /// that asked may stop with its session.
+    async fn end_now(self: &Arc<Self>, terminals: &[u32]) {
+        let state = self.clone();
+        let (over, ending) = self.holds.ended(terminals);
+        let task = tokio::spawn(async move {
+            state.end_held(over).await;
+            state.end_terminals(&ending).await;
+        });
+        let _ = task.await;
     }
 }
 
@@ -300,17 +329,16 @@ mod tests {
         let holds = Holds::default();
         let now = Instant::now();
         assert!(!holds.has(1));
-        assert_eq!(holds.hold(1, 7, now), Some(vec![]));
+        assert_eq!(holds.ending(1), None);
+        assert_eq!(holds.hold(1, 7, now), []);
         assert!(holds.has(1) && !holds.has(2));
-        // Closed again: it keeps its time.
-        let later = now + Duration::from_secs(1);
-        assert_eq!(holds.hold(1, 7, later), Some(vec![]));
+        assert_eq!(holds.ending(1), Some(false));
         assert_eq!(holds.due(now + HOLD - Duration::from_millis(1)), []);
         assert_eq!(holds.due(now + HOLD), [over(1, None)]);
         // Ending: told once, never taken back nor held again, silent until its shell exits.
         assert_eq!(holds.due(now + HOLD), []);
         assert_eq!(holds.undo(1), None);
-        assert_eq!(holds.hold(1, 7, later), None);
+        assert_eq!(holds.ending(1), Some(true));
         assert!(holds.has(1));
         assert!(!holds.exited(1, Some(0)));
         assert!(!holds.has(1));
@@ -353,14 +381,21 @@ mod tests {
         let now = Instant::now();
         holds.hold(100, 8, now);
         for id in 1..=MAX_HELD as u32 {
-            assert_eq!(holds.hold(id, 7, now), Some(vec![]));
+            assert_eq!(holds.hold(id, 7, now), []);
         }
-        assert_eq!(holds.hold(50, 7, now), Some(vec![over(1, None)]));
+        assert_eq!(holds.hold(50, 7, now), [over(1, None)]);
         // Those ending are not counted, nor another session's.
-        assert_eq!(holds.hold(51, 7, now), Some(vec![over(2, None)]));
-        assert_eq!(holds.hold(101, 8, now), Some(vec![]));
+        assert_eq!(holds.hold(51, 7, now), [over(2, None)]);
+        assert_eq!(holds.hold(101, 8, now), []);
         assert_eq!(holds.left(8), [over(100, None), over(101, None)]);
         assert_eq!(holds.over(&[3, 50, 99]), [over(3, None), over(50, None)]);
+        // With those ending already; not one exited, nor one not asked for.
+        holds.exited(4, None);
+        let ended = holds.ended(&[3, 4, 5, 99]);
+        assert_eq!(
+            ended,
+            (vec![over(4, Some(None)), over(5, None)], vec![3, 5])
+        );
     }
 
     /// The owner's app on a test service with the terminal 5 on its channel 5: `sleep`, leading
@@ -495,9 +530,11 @@ mod tests {
         assert_eq!(heard, [(5, badge)]);
         told(&mut to_other);
 
-        // Closed again: held already.
+        // Closed again: held already, and it keeps its time.
+        let until = state.holds.lock()[0].until;
         state.hold_terminal(&alice, 5).await;
         assert_eq!(told(&mut to_alice), [HELD]);
+        assert_eq!(state.holds.lock()[0].until, until);
         // Only its own app takes it back.
         state.attach(&other, 5, 0).await;
         let not_kept = Control::Error {
@@ -704,6 +741,47 @@ mod tests {
             assert_eq!(state.holds.undo(5), None);
             assert!(!state.holds.exited(5, None));
         }
+    }
+
+    /// The request that ends it may stop with its session: it ends all the same.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_held_terminal_ending_for_a_request_that_stops_still_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let (alice, _to_alice, _out) = test_app(&state, None);
+        let shell = opened(&state, &alice, (dir.path(), "/r")).await;
+        state.hold_terminal(&alice, 5).await;
+        // Its processes cannot be ended until this is let go.
+        let terminals = state.terminals.lock().await;
+        let request = tokio::spawn({
+            let state = state.clone();
+            async move { state.end_now(&[5]).await }
+        });
+        while state.holds.ending(5) != Some(true) {
+            tokio::task::yield_now().await;
+        }
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+        drop(terminals);
+        ended(shell).await;
+        assert!(!state.holds.exited(5, None));
+        assert!(state.holds.all().is_empty());
+    }
+
+    /// Taken back after it was found in the worktree, before it ends: it stays.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_terminal_taken_back_as_its_worktree_goes_is_not_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let (alice, _to_alice, _out) = test_app(&state, None);
+        let shell = opened(&state, &alice, (dir.path(), "/r")).await;
+        state.hold_terminal(&alice, 5).await;
+        let there = state.held_in(&["/r".into()]).await;
+        assert_eq!(there, [5]);
+        state.attach(&alice, 5, 0).await;
+        state.end_now(&there).await;
+        assert!(!state.holds.has(5) && !shell.is_finished());
+        shell.abort();
     }
 
     /// A teammate holds and takes back only their own (29.13b).

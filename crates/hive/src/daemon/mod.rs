@@ -1730,20 +1730,24 @@ impl State {
         session: &Arc<Session>,
         request: impl FnOnce(&Projects) -> Control + Send + 'static,
     ) {
-        self.change_worktree_going(session, Vec::new(), request);
+        let never = |_: &Projects| Err(io::Error::other("no worktree goes"));
+        self.change_worktrees_going(session, never, request);
     }
 
-    /// [`State::change_worktrees`] for a request that takes the worktrees `going` away: the
-    /// closed terminals held there (36.20) end first.
-    fn change_worktree_going(
+    /// [`State::change_worktrees`] for a request that takes worktrees away: the closed terminals
+    /// held there (36.20) end first. `going` names them, or fails as the request will by what it
+    /// is refused for whatever runs there: then none ends.
+    fn change_worktrees_going(
         self: &Arc<Self>,
         session: &Arc<Session>,
-        going: Vec<String>,
+        going: impl FnOnce(&Projects) -> io::Result<Vec<String>> + Send + 'static,
         request: impl FnOnce(&Projects) -> Control + Send + 'static,
     ) {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
-            state.end_held_in(&going).await;
+            if let Ok(going) = tokio::task::block_in_place(|| going(&state.projects)) {
+                state.end_held_in(&going).await;
+            }
             let _turn = state.changing.lock().await;
             state.answer(&session, request).await;
         });

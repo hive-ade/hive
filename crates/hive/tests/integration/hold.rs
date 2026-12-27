@@ -3,11 +3,12 @@
 
 use std::time::{Duration, Instant};
 
-use hive_protocol::{Control, FrameType, Role};
+use hive::terminal::HIGH_WATER;
+use hive_protocol::{Control, Role};
 
 use crate::common::{Conn, Env, stop, wait_until};
 use crate::keep;
-use crate::terminal::{gone, printed_pid};
+use crate::terminal::{gone, printed_pid, read_output};
 use crate::worktree::Repo;
 
 /// How long a closed terminal is held.
@@ -127,13 +128,10 @@ async fn a_dropped_link_ends_its_held_terminals_and_keeps_the_open_ones() {
     wait_until(|| env.processes().len() < both);
     assert!(dropped.elapsed() < HOLD - Duration::from_secs(2));
     let mut app = keep::welcomed(&env, Some(60), Some("a")).await;
-    let kept = loop {
-        match app.control().await {
-            (0, Control::TerminalsKept { terminals }) => break terminals,
-            // Its exit may reach the new connection, when it was still ending.
-            (1, Control::TerminalExited { .. }) => {}
-            other => panic!("{other:?}"),
-        }
+    // First, whatever else is on its way (its exit, when it was still ending).
+    let first = app.control().await;
+    let (0, Control::TerminalsKept { terminals: kept }) = first else {
+        panic!("{first:?}")
     };
     let kept: Vec<u32> = kept.iter().map(|t| t.channel).collect();
     assert_eq!(kept, [2]);
@@ -187,35 +185,78 @@ async fn past_ten_held_terminals_the_oldest_ends() {
     assert!(daemon.wait_exit().success());
 }
 
-/// The bytes of terminal 1's output that arrive until none does for a while.
-async fn flooded(app: &mut Conn) -> usize {
-    let mut bytes = 0;
-    let quiet = Duration::from_millis(700);
-    while let Ok(frame) = tokio::time::timeout(quiet, app.next()).await {
-        let frame = frame.expect("connection closed");
-        if frame.kind == FrameType::Terminal {
-            bytes += frame.payload.len();
-        }
-    }
-    bytes
-}
-
 /// 9.19's flow control goes on: a flood in a held terminal waits for its app.
 #[tokio::test]
 async fn a_held_terminals_flood_waits_for_its_app_to_acknowledge_it() {
     let env = Env::new();
     let mut daemon = env.daemon();
     let mut app = env.connect(Role::App).await;
-    open(&mut app, 1, &env.path("home")).await;
+    app.open_terminal(1, &env.path("home")).await;
     app.send(1, Control::HoldTerminal).await;
     app.input(1, "yes\r").await;
-    let bytes = flooded(&mut app).await;
-    assert!((1..1024 * 1024).contains(&bytes), "{bytes}");
-    // Taken back and acknowledged, it goes on.
+    // No more than the high water mark and one read, as in an open tab; a flood that never waits
+    // stops at the 1 MiB.
+    let behind = HIGH_WATER + 1..=HIGH_WATER + 64 * 1024;
+    let bytes = read_output(&mut app, 1, 1024 * 1024).await;
+    assert!(behind.contains(&bytes), "{bytes}");
+    // Taken back and acknowledged, it goes on, until the app is behind again.
     app.send(1, Control::AttachTerminal { from: 0 }).await;
     let acked = u32::try_from(bytes).unwrap();
     app.send(1, Control::Ack { bytes: acked }).await;
-    assert!(flooded(&mut app).await > 0);
+    let more = read_output(&mut app, 1, 1024 * 1024).await;
+    assert!(behind.contains(&more), "{more}");
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// A removal always refused (the main worktree) ends none: its Undo stays.
+#[tokio::test]
+async fn a_refused_removal_leaves_the_held_terminals() {
+    let repo = Repo::new();
+    let root = repo.root.display().to_string();
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    app.send(0, Control::AddProject { path: root.clone() })
+        .await;
+    let added = app.control().await.1;
+    assert!(matches!(added, Control::ProjectAdded { .. }), "{added:?}");
+    open(&mut app, 1, &repo.root).await;
+    hold(&mut app, 1).await;
+    let requests = [
+        Control::RemoveWorktree {
+            path: root.clone(),
+            force: true,
+        },
+        Control::RenameWorktree {
+            path: root.clone(),
+            name: "c".into(),
+        },
+        Control::DiscardReview {
+            path: root.clone(),
+            force: true,
+        },
+        Control::RemoveProject {
+            id: format!("{root}/none"),
+        },
+    ];
+    for request in requests {
+        app.send(0, request).await;
+        loop {
+            match app.control().await {
+                (
+                    0,
+                    Control::RemoveWorktreeFailed { .. }
+                    | Control::RenameWorktreeFailed { .. }
+                    | Control::RemoveProjectFailed { .. },
+                ) => break,
+                (1, ended) => panic!("{ended:?}"),
+                _ => {}
+            }
+        }
+    }
+    app.send(1, Control::AttachTerminal { from: 0 }).await;
+    app.input(1, "echo ba''ck\r").await;
+    app.output_until(1, "back\r\n").await;
     drop(app);
     assert!(daemon.wait_exit().success());
 }

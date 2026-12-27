@@ -1259,6 +1259,11 @@ impl Link {
             }
             self.unconfirmed.remove(&channel);
             match self.terminals.get(&channel) {
+                // Its tab closed (36.20) as the link dropped, or with it down, so its hold may
+                // never have come: nothing here shows it, so it ends.
+                Some(Term { held: true, .. }) => {
+                    let _ = self.send(channel, &Control::CloseTerminal);
+                }
                 // Already waiting for the UI's `attach_terminal`.
                 Some(Term { output: None, .. }) => {}
                 Some(Term {

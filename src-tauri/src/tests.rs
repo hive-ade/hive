@@ -2544,6 +2544,36 @@ async fn kept_terminals_the_ui_shows_are_attached_after_what_they_received() {
     assert_eq!(service.control().await, (id, Control::CloseTerminal));
 }
 
+/// 36.20: a terminal whose tab closed as its link dropped, or while it was down, never comes
+/// back hidden from a link that is up again and still lists it: it ends.
+#[tokio::test]
+async fn a_terminal_closed_around_a_drop_ends_once_linked_again() {
+    for down in [true, false] {
+        let (hive, mut service, mut rx) = welcomed().await;
+        let id = hive.open_terminal("/w".into(), 80, 24, None, output().0);
+        assert_eq!(id, Ok(1));
+        service.control().await;
+        let frames = down.then(|| hive.link().frames.take());
+        let hold = hive.hold_terminal(1);
+        if let Some(frames) = frames {
+            assert_eq!(hold, Err(NOT_CONNECTED.into()));
+            hive.link().frames = frames;
+        } else {
+            assert_eq!(hold, Ok(()));
+            assert_eq!(service.control().await, (1, Control::HoldTerminal));
+        }
+        hive.link().after_welcome = true;
+        // Not told as reattached, nor attached.
+        let got = told(&mut service, &mut rx, vec![kept_terminal(1, 9)]).await;
+        assert_eq!(got, Vec::<Value>::new());
+        assert_eq!(service.control().await, (1, Control::CloseTerminal));
+        let exited = Control::TerminalExited { code: None };
+        service.send(1, exited).await;
+        assert_eq!(next(&mut rx).await["type"], "terminal_exited");
+        assert!(hive.link().terminals.is_empty());
+    }
+}
+
 #[tokio::test]
 async fn a_ui_reloaded_during_the_handshake_waits_for_welcome() {
     let hive = hive();
