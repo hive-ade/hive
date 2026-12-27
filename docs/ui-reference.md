@@ -294,6 +294,9 @@ Terminal content in the prototype (Claude Code output, sample code) is sample da
 |---|---|---|
 | Next pending agent, the most urgent first (36.14) | F8 (macOS: ⇧⌘J or F8, which is Play/Pause on a Mac's keyboard) | F8 |
 | Back to where you were before visiting agents (36.14) | Ctrl+Shift+R | — |
+| Switch to an agent visited lately; Enter goes to the previous one (36.16) | Ctrl+Shift+E | — |
+| Go to the agent in place 1–9 (36.16) | Ctrl+Shift+1 … 9 (macOS: ⌃⌘1 … ⌃⌘9) | — |
+| Put the agent shown in place 1–9, or take it out of its own (36.16) | Ctrl+Alt+1 … 9 (macOS: ⌃⌥⌘1 … ⌃⌥⌘9) | — |
 | Command palette | Ctrl+Shift+P | — |
 | Worktree picker → new terminal | Ctrl+Shift+T | Alt+T |
 | Split terminal | Ctrl+Shift+D | — |
