@@ -1094,7 +1094,7 @@ const LIMIT_WAIT: Duration = Duration::from_secs(3);
 /// Acts on one frame of a teammate's `session`: every request is checked against the role
 /// table ([`roles::rule`]) and the shared spaces before any work, then done as the owner's is,
 /// for this session. True for its `bye`, the last one.
-async fn guest_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> bool {
+pub(super) async fn guest_frame(state: &Arc<State>, session: &Arc<Session>, frame: Frame) -> bool {
     let role = session.guest().map_or(ShareRole::Viewer, |g| g.role);
     // Its terminal input: a Collaborator's, to its own terminals only (the channels it opened),
     // until 29.14 hands others over.

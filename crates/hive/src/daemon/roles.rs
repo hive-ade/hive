@@ -243,6 +243,10 @@ pub(super) fn rule(request: &Control) -> Rule {
         // The owner's prompts and notes (36.12).
         | Control::GetResumeCard { .. }
         | Control::SetNote { .. }
+        // The owner's processes (37.7): a teammate neither sees nor ends them.
+        | Control::WatchResources
+        | Control::UnwatchResources
+        | Control::EndProcess { .. }
         | Control::ListDirs { .. }
         | Control::OpenInEditor { .. }
         | Control::GetSettings
@@ -399,6 +403,8 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::LineAuthor { .. }
         | Control::SessionFiles { .. }
         | Control::ResumeCard { .. }
+        | Control::Resources { .. }
+        | Control::ProcessEnded { .. }
         | Control::Notes { .. }
         | Control::NoteFailed { .. }
         | Control::SearchResults { .. }
@@ -555,6 +561,8 @@ tables! {
             | ListSessionFiles
             // The owner's prompts and notes (36.12).
             | GetResumeCard | ResumeCard | SetNote | Notes | NoteFailed
+            // The owner's processes (37.7).
+            | WatchResources | UnwatchResources | Resources | EndProcess | ProcessEnded
             | SearchFiles | ListDirs | OpenFile | ReadFile | OpenTable | EditTable | SaveFile
             | CreateFile | RenameFile | MoveFile | CreateFolder | DeleteFile | OpenInEditor
             | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing

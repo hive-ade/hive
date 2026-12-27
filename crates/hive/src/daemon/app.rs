@@ -356,6 +356,8 @@ impl State {
             session.stop_work();
             self.end_terminals(&mine).await;
         }
+        // Nor are processes read for it any more (37.7).
+        session.watch_resources(None);
         // Its files watch ends with it, taken over (already out of the sessions) too (29.18):
         // else its watcher and its listings would run on, outside every budget.
         if let Some(watching) = session.watching.lock().await.take() {
@@ -1298,6 +1300,9 @@ pub(super) async fn app_frame(
         }
         Ok(Control::GetResumeCard { id }) => state.resume_card(session, id),
         Ok(Control::SetNote { target, text }) => state.set_note(session, target, text),
+        Ok(Control::WatchResources) => state.watch_resources(session),
+        Ok(Control::UnwatchResources) => session.watch_resources(None),
+        Ok(Control::EndProcess { pid, started }) => state.end_process(session, pid, started),
         Ok(Control::LocateSession { id, target }) => {
             state.sessions(session, move |projects, sessions, _| {
                 let wslpath = OsStr::new("wslpath");

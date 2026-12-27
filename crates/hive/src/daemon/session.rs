@@ -21,6 +21,7 @@ use std::time::Instant;
 use hive_protocol::FrameType;
 use hive_protocol::{Control, Frame, Guest, Project, Space, Worktree};
 use tokio::sync::{Notify, mpsc};
+use tokio::task::JoinHandle;
 
 use super::Watching;
 use super::roles::{self, Audience};
@@ -179,6 +180,8 @@ pub(super) struct Session {
     channels: Mutex<Channels>,
     /// The worktree of its files panel, while one is watched.
     pub(super) watching: tokio::sync::Mutex<Option<Watching>>,
+    /// The task that sends it `resources` while its app shows them (37.7).
+    resources: Mutex<Option<JoinHandle<()>>>,
     /// The terminal (by the service's id) in view in its focused window; 0 when none.
     watched: AtomicU32,
     /// Its latest search's turn ([`Session::new_search`]): one search at a time (R32.2.7).
@@ -428,6 +431,7 @@ impl Session {
             terminal,
             channels: Mutex::default(),
             watching: tokio::sync::Mutex::new(None),
+            resources: Mutex::default(),
             watched: AtomicU32::new(0),
             searches: AtomicU64::new(0),
             visible: AtomicBool::new(true),
@@ -440,6 +444,19 @@ impl Session {
             spectating: Arc::default(),
             terminals_told: Mutex::default(),
         }
+    }
+
+    /// `task` sends it `resources` from now on, none without it (37.7): the one before ends.
+    pub(super) fn watch_resources(&self, task: Option<JoinHandle<()>>) {
+        let before = std::mem::replace(&mut *lock(&self.resources), task);
+        if let Some(before) = before {
+            before.abort();
+        }
+    }
+
+    /// The task that sends it `resources`, taken: the caller ends it.
+    pub(super) fn take_resources(&self) -> Option<JoinHandle<()>> {
+        lock(&self.resources).take()
     }
 
     /// The same session, closed by `close` (a teammate's seat's, 29.12).

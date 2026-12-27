@@ -20,6 +20,7 @@ mod paths;
 mod plugins;
 mod presence;
 mod reminding;
+mod resources;
 mod roles;
 mod session;
 #[cfg(unix)]
@@ -522,13 +523,15 @@ async fn wait_deletes(deleting: &(dyn Fn() -> bool + Sync), wait: Duration) {
     }
 }
 
-/// The tasks of the files panels' watches still running as the service ends (a session still
-/// connected, e.g. at a SIGTERM), taken from their sessions, to stop.
+/// The tasks of the files panels' watches, and those reading processes (37.7), still running as
+/// the service ends (a session still connected, e.g. at a SIGTERM), taken from their sessions, to
+/// stop.
 async fn watches_left(state: &State) -> Vec<tokio::task::JoinHandle<()>> {
     let mut tasks = Vec::new();
     for session in state.apps.all() {
         let watching = session.watching.lock().await.take();
         tasks.extend(watching.map(|watching| watching.task));
+        tasks.extend(session.take_resources());
     }
     tasks
 }
@@ -590,6 +593,9 @@ struct State {
     /// Where the sessions list reads which `claude` runs: this machine's processes, else (tests)
     /// a `/proc`-shaped folder, never the real process table.
     procs_dir: Option<PathBuf>,
+    /// Reads the processes the resources view shows (37.7), and which are its terminals'.
+    table: Arc<dyn procs::Table>,
+    terminal_keys: crate::resources::Keys,
     /// The terminals in the shared scope (29.14a, [`State::rescope`]).
     in_scope: std::sync::Mutex<HashSet<u32>>,
     /// Tells the service's life that a session ended (set by [`serve`]).
@@ -808,6 +814,8 @@ impl State {
             holds: Default::default(),
             in_scope: Default::default(),
             procs_dir: None,
+            table: Arc::new(procs::SystemTable),
+            terminal_keys: self::resources::keys(&bin_dir),
             life: Default::default(),
             terminals: Mutex::new(HashMap::new()),
             inputs: Default::default(),
@@ -3003,6 +3011,11 @@ fn test_state_with(dir: &Path, power: Option<Box<dyn power::Power>>) -> Arc<Stat
     let procs = dir.join("procs");
     let _ = std::fs::create_dir_all(&procs);
     state.procs_dir = Some(procs);
+    // No process, and none signalled: a test that needs some gives its own.
+    #[cfg(unix)]
+    {
+        state.table = Arc::new(resources::tests::Fake::default());
+    }
     Arc::new(state)
 }
 

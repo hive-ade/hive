@@ -1468,6 +1468,36 @@ pub enum Control {
     NoteFailed {
         message: String,
     },
+    /// App → service (37.7), the owner's only: sends `Resources` now and every two seconds, until
+    /// `UnwatchResources` or the connection's end. Processes are read only meanwhile.
+    WatchResources,
+    /// App → service (37.7): no more `Resources`.
+    UnwatchResources,
+    /// What each open terminal's processes take of the machine (37.7), the busiest first, and
+    /// the processes that closed terminals left behind. Never a teammate's.
+    Resources {
+        /// False where the service cannot read them (native Windows): the lists are empty, and
+        /// it is sent once.
+        available: bool,
+        memory: MemoryKind,
+        terminals: Vec<TerminalUse>,
+        left: Vec<LeftProcess>,
+        /// How many more were left behind than sent.
+        left_more: u32,
+    },
+    /// App → service (37.7), the owner's only: ends one process of `Resources`' `left`, which must
+    /// still be the same one (`pid` and `started`) and still left behind. Answered by
+    /// `ProcessEnded`.
+    EndProcess {
+        pid: u32,
+        started: u64,
+    },
+    /// The process is gone, or, with an `error`, was not ended, and why (shown as is).
+    ProcessEnded {
+        pid: u32,
+        started: u64,
+        error: Option<String>,
+    },
     /// App → service: the lines of a followed worktree's files holding `query` (fixed string,
     /// any case; ignored and binary files skipped), answered by `SearchResults`.
     SearchFiles {
@@ -3384,6 +3414,68 @@ pub struct Session {
     /// The files Hive recorded it changing (27.5), 0 when none.
     #[serde(default)]
     pub files_changed: u64,
+}
+
+/// What the `memory` of a process is in `Resources` (37.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryKind {
+    /// macOS's physical footprint, as Activity Monitor shows it.
+    Footprint,
+    /// Linux's resident memory: what processes share is counted in each of them.
+    Resident,
+}
+
+/// One process in `Resources` (37.7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessUse {
+    pub pid: u32,
+    /// When it started, in the system's own unit: with `pid`, it names one process.
+    pub started: u64,
+    /// Its program, and the script an interpreter runs ("node vite"); never its arguments.
+    pub name: String,
+    /// The CPU it used since the last `Resources`, in thousandths of one core (a process on
+    /// several cores passes 1000); `None` until it was read twice.
+    pub cpu: Option<u32>,
+    /// In bytes, as `Resources.memory` says.
+    pub memory: u64,
+}
+
+/// An open terminal in `Resources` (37.7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalUse {
+    /// Its `HIVE_TERMINAL_ID`.
+    pub id: u32,
+    pub cwd: String,
+    /// The worktree it opened in.
+    pub worktree: Option<String>,
+    /// The name of the teammate who opened it; `None` for the owner's own.
+    pub opener: Option<String>,
+    pub agent: Option<TerminalAgent>,
+    /// The sums of all its processes, `more` too.
+    pub cpu: Option<u32>,
+    pub memory: u64,
+    /// The busiest first, at most the service's cap.
+    pub processes: Vec<ProcessUse>,
+    /// How many more it has.
+    pub more: u32,
+}
+
+/// The agent of a terminal in `Resources` (37.7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalAgent {
+    pub id: String,
+    pub title: Option<String>,
+}
+
+/// A process that a closed terminal left behind (37.7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftProcess {
+    #[serde(flatten)]
+    pub process: ProcessUse,
+    /// The folder it runs in, and the followed worktree holding it.
+    pub cwd: Option<String>,
+    pub worktree: Option<String>,
 }
 
 /// The files a session's last turn changed (36.12): the first of them by path, and how many in all.
@@ -6010,6 +6102,80 @@ mod tests {
             },
         ] {
             assert_eq!(Frame::control(0, &message).to_control().unwrap(), message);
+        }
+    }
+
+    #[test]
+    fn the_resources_round_trip() {
+        let process = ProcessUse {
+            pid: 7,
+            started: 8,
+            name: "node vite".into(),
+            cpu: Some(1500),
+            memory: 9,
+        };
+        for (message, json) in [
+            (Control::WatchResources, r#"{"type":"watch_resources"}"#),
+            (Control::UnwatchResources, r#"{"type":"unwatch_resources"}"#),
+            (
+                Control::Resources {
+                    available: true,
+                    memory: MemoryKind::Footprint,
+                    terminals: vec![TerminalUse {
+                        id: 1,
+                        cwd: "/r".into(),
+                        worktree: Some("/r".into()),
+                        opener: None,
+                        agent: Some(TerminalAgent {
+                            id: "s".into(),
+                            title: None,
+                        }),
+                        cpu: None,
+                        memory: 9,
+                        processes: Vec::new(),
+                        more: 1,
+                    }],
+                    left: vec![LeftProcess {
+                        process,
+                        cwd: Some("/r".into()),
+                        worktree: None,
+                    }],
+                    left_more: 0,
+                },
+                concat!(
+                    r#"{"type":"resources","available":true,"memory":"footprint","terminals":["#,
+                    r#"{"id":1,"cwd":"/r","worktree":"/r","opener":null,"#,
+                    r#""agent":{"id":"s","title":null},"cpu":null,"memory":9,"processes":[],"more":1}],"#,
+                    r#""left":[{"pid":7,"started":8,"name":"node vite","cpu":1500,"memory":9,"#,
+                    r#""cwd":"/r","worktree":null}],"left_more":0}"#
+                ),
+            ),
+            (
+                Control::Resources {
+                    available: false,
+                    memory: MemoryKind::Resident,
+                    terminals: Vec::new(),
+                    left: Vec::new(),
+                    left_more: 0,
+                },
+                r#"{"type":"resources","available":false,"memory":"resident","terminals":[],"left":[],"left_more":0}"#,
+            ),
+            (
+                Control::EndProcess { pid: 7, started: 8 },
+                r#"{"type":"end_process","pid":7,"started":8}"#,
+            ),
+            (
+                Control::ProcessEnded {
+                    pid: 7,
+                    started: 8,
+                    error: Some("e".into()),
+                },
+                r#"{"type":"process_ended","pid":7,"started":8,"error":"e"}"#,
+            ),
+        ] {
+            let frame = Frame::control(0, &message);
+            assert_eq!(frame.payload, json.as_bytes());
+            assert_eq!(frame.to_control().unwrap(), message);
         }
     }
 

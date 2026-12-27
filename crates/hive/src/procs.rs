@@ -5,9 +5,13 @@
 use std::collections::HashSet;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Most bytes read of a process's command line or of a Claude session record.
 const READ_LIMIT: u64 = 64 * 1024;
+/// Most bytes read of a process's environment: far above what a shell's holds.
+#[cfg(unix)]
+const ENV_LIMIT: u64 = 1024 * 1024;
 /// Most open files looked at per process.
 const FD_LIMIT: usize = 4096;
 
@@ -93,6 +97,224 @@ impl Source<'_> {
             Source::System => Vec::new(),
         }
     }
+}
+
+/// The variable a terminal's processes inherit, that names the terminal ([`crate::resources`]).
+pub const TERMINAL_KEY: &str = "HIVE_TERMINAL_KEY";
+
+/// A process as the resources view reads it (37.7). Its arguments are never kept: they may hold
+/// secrets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sample {
+    pub pid: i32,
+    pub ppid: i32,
+    pub session: i32,
+    /// When it started, in the system's own unit: with the pid, it names one process.
+    pub started: u64,
+    /// The CPU time it has used so far.
+    pub cpu: Duration,
+    /// Its memory in bytes: on macOS its physical footprint, as Activity Monitor shows it; on
+    /// Linux its resident memory (`VmRSS`).
+    pub memory: u64,
+    /// Its program ([`program`]).
+    pub name: String,
+    /// Whether it is this user's.
+    pub mine: bool,
+    /// Its [`TERMINAL_KEY`], from the environment it started with; `None` when it has none or
+    /// that cannot be read (macOS hides the environment of the system's own programs).
+    pub key: Option<String>,
+}
+
+/// The machine's processes, for the resources view (a fake in its tests).
+pub trait Table: Send + Sync {
+    /// Whether it can be read: not on native Windows (D17.0).
+    fn available(&self) -> bool;
+    fn read(&self) -> Vec<Sample>;
+    /// The process `pid` now.
+    fn one(&self, pid: i32) -> Option<Sample>;
+    /// Asks the process `pid` to end, or kills it: it alone, never a group. The caller has
+    /// checked, right before, which process it is.
+    fn end(&self, pid: i32, how: End) -> std::io::Result<()>;
+}
+
+/// How a process is ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    /// SIGTERM.
+    Ask,
+    /// SIGKILL.
+    Kill,
+}
+
+/// This machine's processes.
+#[derive(Debug, Default)]
+pub struct SystemTable;
+
+impl Table for SystemTable {
+    fn available(&self) -> bool {
+        cfg!(not(windows))
+    }
+
+    fn read(&self) -> Vec<Sample> {
+        samples(Source::System)
+    }
+
+    fn one(&self, pid: i32) -> Option<Sample> {
+        sample(pid)
+    }
+
+    #[cfg(unix)]
+    fn end(&self, pid: i32, how: End) -> std::io::Result<()> {
+        use nix::sys::signal::{Signal, kill};
+        let pid = match pid {
+            // To `kill`, 0 and below are groups or every process, and 1 is the system's.
+            ..=1 => return Err(std::io::ErrorKind::InvalidInput.into()),
+            one => nix::unistd::Pid::from_raw(one),
+        };
+        let signal = match how {
+            End::Ask => Signal::SIGTERM,
+            End::Kill => Signal::SIGKILL,
+        };
+        Ok(kill(pid, signal)?)
+    }
+
+    /// Never on native Windows (D17.0), where none is listed.
+    #[cfg(windows)]
+    fn end(&self, _: i32, _: End) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// Every process of `source`, as the resources view reads it; none on native Windows (D17.0).
+pub fn samples(source: Source) -> Vec<Sample> {
+    match source {
+        #[cfg(target_os = "macos")]
+        Source::System => crate::macos::samples(),
+        #[cfg(target_os = "linux")]
+        Source::System => samples(Source::Dir(Path::new("/proc"))),
+        #[cfg(unix)]
+        Source::Dir(root) => (std::fs::read_dir(root).into_iter().flatten().flatten())
+            .filter_map(|entry| sample_dir(&entry.path()))
+            .collect(),
+        #[cfg(windows)]
+        _ => Vec::new(),
+    }
+}
+
+/// The process `pid` of this machine now, as [`samples`] reads it.
+pub fn sample(pid: i32) -> Option<Sample> {
+    #[cfg(target_os = "macos")]
+    return crate::macos::sample(pid, &mut Vec::new());
+    #[cfg(target_os = "linux")]
+    return sample_dir(&Path::new("/proc").join(pid.to_string()));
+    #[cfg(windows)]
+    return {
+        let _ = pid;
+        None
+    };
+}
+
+/// How long one tick of `USER_HZ` is, the unit of the times in `/proc/<pid>/stat`: 100 a second
+/// on every Linux Hive runs on.
+#[cfg(unix)]
+const TICK_MS: u64 = 10;
+
+/// The process of a `/proc/<pid>` folder.
+#[cfg(unix)]
+fn sample_dir(dir: &Path) -> Option<Sample> {
+    use std::os::unix::fs::MetadataExt as _;
+    let stat = std::fs::read_to_string(dir.join("stat")).ok()?;
+    let (pid, comm, fields) = stat_fields(&stat)?;
+    let number = |at: usize| fields.get(at)?.parse::<u64>().ok();
+    let id = |at: usize| fields.get(at)?.parse::<i32>().ok();
+    let ticks = number(11)?.saturating_add(number(12)?);
+    let words = |name: &str, limit: u64| {
+        let file = File::open(dir.join(name)).ok()?;
+        let bytes = crate::git::read_limited(&mut &file, limit).ok()?;
+        let words = bytes.split(|&b| b == 0).filter(|w| !w.is_empty());
+        let words = words.map(|w| String::from_utf8_lossy(w).into_owned());
+        Some(words.collect::<Vec<String>>())
+    };
+    let exe = std::fs::read_link(dir.join("exe")).ok();
+    let args = words("cmdline", READ_LIMIT).unwrap_or_default();
+    let owner = std::fs::metadata(dir).ok()?.uid();
+    Some(Sample {
+        pid,
+        ppid: id(1)?,
+        session: id(3)?,
+        started: number(19)?,
+        cpu: Duration::from_millis(ticks.saturating_mul(TICK_MS)),
+        memory: resident(&dir.join("status")).unwrap_or(0),
+        name: program(comm, exe.as_deref(), &args),
+        mine: owner == nix::unistd::geteuid().as_raw(),
+        key: words("environ", ENV_LIMIT).and_then(|vars| terminal_key(&vars)),
+    })
+}
+
+/// The [`TERMINAL_KEY`] among `vars` (`NAME=value`).
+#[cfg(unix)]
+pub(crate) fn terminal_key(vars: &[String]) -> Option<String> {
+    let value = |var: &String| {
+        let value = var.strip_prefix(TERMINAL_KEY)?.strip_prefix('=')?;
+        Some(value.to_owned())
+    };
+    vars.iter().find_map(value)
+}
+
+/// Most characters of a process's name in the resources view.
+#[cfg(unix)]
+const NAME_LIMIT: usize = 64;
+
+/// What the resources view calls a process: `claude`, or its program's file name (`exe`; the
+/// first word of the kernel's `comm` when that is unreadable), and, for an interpreter running a
+/// script, the script's name too ("node vite"). Never another argument, nor a title the program
+/// gave itself (npm's holds its whole command line): either may hold a secret.
+#[cfg(unix)]
+pub(crate) fn program(comm: &str, exe: Option<&Path>, args: &[String]) -> String {
+    let named = if comm == "claude" {
+        comm.to_owned()
+    } else {
+        let exe = exe.and_then(Path::file_name).map(|n| n.to_string_lossy());
+        // Linux says so of a program replaced while it runs (an update).
+        let exe = exe.map(|n| n.strip_suffix(" (deleted)").unwrap_or(&n).to_owned());
+        let exe = exe.or_else(|| comm.split_whitespace().next().map(str::to_owned));
+        let exe = exe.unwrap_or_default();
+        match args.get(1).and_then(|arg| script(&exe, arg)) {
+            Some(script) => format!("{exe} {script}"),
+            None => exe,
+        }
+    };
+    let name = crate::adapter::clip(&named, NAME_LIMIT);
+    if name.is_empty() {
+        return "?".to_owned();
+    }
+    name
+}
+
+/// The name of the script `arg` that the interpreter `exe` runs: its file's, without a `.js`;
+/// inside `node_modules`, its package's (`cli.js` and `index.js` say nothing). `None` when `exe`
+/// is no interpreter, or `arg` no script's path.
+#[cfg(unix)]
+fn script(exe: &str, arg: &str) -> Option<String> {
+    const INTERPRETERS: [&str; 10] = [
+        "node", "bun", "deno", "python", "ruby", "perl", "bash", "sh", "zsh", "php",
+    ];
+    const EXTENSIONS: [&str; 8] = [".js", ".mjs", ".cjs", ".ts", ".py", ".rb", ".sh", ".php"];
+    // `python3.13`, and macOS's framework `Python`.
+    let exe = exe.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    let interprets = INTERPRETERS.iter().any(|i| exe.eq_ignore_ascii_case(i));
+    let path = arg.contains('/') || EXTENSIONS.iter().any(|e| arg.ends_with(e));
+    let odd = arg.starts_with('-') || arg.contains(char::is_whitespace);
+    if !interprets || !path || odd {
+        return None;
+    }
+    if let Some((_, inside)) = arg.rsplit_once("node_modules/") {
+        // `.bin/<program>`, `@<scope>/<package>/…` or `<package>/…`.
+        let named = |part: &&str| *part != ".bin" && !part.starts_with('@');
+        return inside.split('/').find(named).map(str::to_owned);
+    }
+    let file = arg.rsplit('/').next().filter(|f| !f.is_empty())?;
+    Some(file.strip_suffix(".js").unwrap_or(file).to_owned())
 }
 
 /// The resident memory of the processes of the group `pgrp`, in bytes (30.2a: a language
@@ -268,20 +490,23 @@ fn read_dir(root: &Path) -> Vec<Proc> {
 /// Parses `/proc/<pid>/stat`: `pid (comm) state ppid pgrp session ...`.
 /// `comm` may contain spaces and parentheses, so it ends at the last `)`.
 fn parse_stat(stat: &str) -> Option<Proc> {
-    let (head, rest) = stat.rsplit_once(')')?;
-    let (pid, comm) = head.split_once(" (")?;
-    let mut fields = rest.split_whitespace();
-    if fields.next()? == "Z" {
-        return None;
-    }
-    let _ppid = fields.next()?;
-    let mut number = || fields.next()?.parse().ok();
+    let (pid, comm, fields) = stat_fields(stat)?;
+    let number = |at: usize| fields.get(at)?.parse().ok();
     Some(Proc {
-        pid: pid.parse().ok()?,
-        pgrp: number()?,
-        session: number()?,
+        pid,
+        pgrp: number(2)?,
+        session: number(3)?,
         comm: comm.to_owned(),
     })
+}
+
+/// The pid, the `comm` and the fields after it (`state` first) of a `/proc/<pid>/stat`; `None`
+/// for a zombie.
+fn stat_fields(stat: &str) -> Option<(i32, &str, Vec<&str>)> {
+    let (head, rest) = stat.rsplit_once(')')?;
+    let (pid, comm) = head.split_once(" (")?;
+    let fields: Vec<&str> = rest.split_whitespace().collect();
+    (*fields.first()? != "Z").then_some((pid.parse().ok()?, comm, fields))
 }
 
 #[cfg(test)]
@@ -314,6 +539,158 @@ mod tests {
             std::fs::write(root.path().join(name).join("stat"), stat).unwrap();
         }
         root
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_is_sampled_with_its_times_memory_and_terminal_key() {
+        let after = "1 10 7 0 -1 0 0 0 0 0 150 50 9 9 20 0 1 0 4242 1 1";
+        let whole = format!("10 (node) S {after}");
+        let root = fake_proc(&[
+            ("10", whole.as_str()),
+            ("11", "11 (short) S 1 11 11 0"),
+            (
+                "12",
+                "12 (dead) Z 1 12 12 0 -1 0 0 0 0 0 1 1 0 0 20 0 1 0 5 1 1",
+            ),
+        ]);
+        let write = |name: &str, text: &str| {
+            std::fs::write(root.path().join("10").join(name), text).unwrap()
+        };
+        let read = || {
+            let found = samples(Source::Dir(root.path()));
+            assert_eq!(found.len(), 1, "{found:?}");
+            found[0].clone()
+        };
+        let bare = Sample {
+            pid: 10,
+            ppid: 1,
+            session: 7,
+            started: 4242,
+            cpu: Duration::from_secs(2),
+            memory: 0,
+            name: "node".into(),
+            mine: true,
+            key: None,
+        };
+        // Nothing else readable.
+        assert_eq!(read(), bare);
+        write("status", "VmRSS:\t 2 kB\n");
+        write("cmdline", "node\0/r/server.js\0--token=secret\0");
+        write(
+            "environ",
+            "A=1\0HIVE_TERMINAL_KEYS=no\0HIVE_TERMINAL_KEY=k:1\0B=2\0",
+        );
+        let whole = Sample {
+            memory: 2048,
+            name: "node server".into(),
+            key: Some("k:1".into()),
+            ..bare
+        };
+        assert_eq!(read(), whole);
+        // An environment too long to read proves nothing.
+        let long = "x".repeat(ENV_LIMIT as usize);
+        write("environ", &format!("HIVE_TERMINAL_KEY=k:1\0{long}"));
+        assert_eq!(read().key, None);
+        std::os::unix::fs::symlink("/b/bun (deleted)", root.path().join("10/exe")).unwrap();
+        assert_eq!(read().name, "bun server");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_is_named_without_its_arguments() {
+        let name = |comm: &str, exe: Option<&str>, args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|&a| a.to_owned()).collect();
+            program(comm, exe.map(Path::new), &args)
+        };
+        for (exe, args, expected) in [
+            // A native install's file is its version's.
+            ("/v/2.1.0", vec!["claude", "--resume", "secret"], "2.1.0"),
+            ("/b/postgres", vec!["postgres", "/data"], "postgres"),
+            ("/b/node", vec!["node"], "node"),
+            ("/b/node", vec!["node", "-e", "secret()"], "node"),
+            ("/b/node", vec!["node", "-/x.js"], "node"),
+            ("/b/node", vec!["node", "secret"], "node"),
+            ("/b/node", vec!["node", "/r/a secret.js"], "node"),
+            // A title set over the arguments.
+            ("/b/node", vec!["run x --key=secret/s"], "node"),
+            ("/b/node", vec!["node", "/r/"], "node"),
+            ("/b/node", vec!["node", "dev.mjs", "secret"], "node dev.mjs"),
+            ("/b/node", vec!["node", "/r/bin/serve"], "node serve"),
+            (
+                "/b/node",
+                vec!["node", "/r/node_modules/.bin/vite"],
+                "node vite",
+            ),
+            (
+                "/b/node",
+                vec![
+                    "node",
+                    "/a/node_modules/x/node_modules/@mcp/files/dist/index.js",
+                ],
+                "node files",
+            ),
+            (
+                "/b/node",
+                vec!["node", "/r/node_modules/next/cli.js"],
+                "node next",
+            ),
+            ("/b/node", vec!["node", "/r/node_modules/@x"], "node"),
+            (
+                "/b/python3.13",
+                vec!["python3", "manage.py"],
+                "python3.13 manage.py",
+            ),
+            ("/b/Python", vec!["Python", "/r/app.py"], "Python app.py"),
+            ("/b/bash", vec!["bash", "-c", "x --key secret"], "bash"),
+            ("/b/\u{202E}\u{1}", vec![], "?"),
+        ] {
+            assert_eq!(name("x", Some(exe), &args), expected, "{exe} {args:?}");
+        }
+        assert_eq!(
+            name("claude", Some("/v/2.1.0"), &["claude", "secret"]),
+            "claude"
+        );
+        // The file unreadable: the kernel's name, only its first word (it may be a title).
+        assert_eq!(name("run secret", None, &[]), "run");
+        assert_eq!(name("", None, &[]), "?");
+        let long = name(&"n".repeat(65), None, &[]);
+        assert_eq!(long.chars().count(), NAME_LIMIT);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn this_process_is_in_the_systems_table() {
+        let me = std::process::id() as i32;
+        assert!(SystemTable.available());
+        let found = SystemTable.read();
+        let mine = found.iter().find(|p| p.pid == me).unwrap();
+        assert_eq!(mine.ppid, nix::unistd::getppid().as_raw());
+        assert_eq!(mine.session, nix::unistd::getsid(None).unwrap().as_raw());
+        assert!(mine.mine && mine.memory > 0 && mine.started > 0, "{mine:?}");
+        let alone = sample(me).unwrap();
+        assert_eq!((alone.pid, alone.started), (me, mine.started));
+        assert_eq!(sample(-1), None);
+        assert_eq!(SystemTable.one(me).map(|p| p.pid), Some(me));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_is_asked_to_end_or_killed_and_never_a_group() {
+        use std::os::unix::process::ExitStatusExt as _;
+        for (how, signal) in [(End::Ask, 15), (End::Kill, 9)] {
+            let mut child = std::process::Command::new("sleep")
+                .arg("30")
+                .spawn()
+                .unwrap();
+            SystemTable.end(child.id() as i32, how).unwrap();
+            assert_eq!(child.wait().unwrap().signal(), Some(signal));
+        }
+        // Never -1 here: signalled by mistake, it would be every process of the user's.
+        for pid in [0, 1] {
+            let refused = SystemTable.end(pid, End::Ask).unwrap_err();
+            assert_eq!(refused.kind(), std::io::ErrorKind::InvalidInput);
+        }
     }
 
     #[test]
