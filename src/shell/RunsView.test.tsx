@@ -116,6 +116,12 @@ test("each run shows its state, workflow, branch, event and time; errors and non
   const refused = within(view()).getByRole("alert");
   expect([refused.textContent, refused.className]).toEqual([error, "panel-error"]);
   expect(within(view()).queryByText("No runs")).toBeNull();
+  // The same words with the service's `no_remote`: a lasting fact, so a quiet note (36.5).
+  act(() => apply({ type: "runs", ...runs(null, []), error, no_remote: true }));
+  expect(within(view()).getByText(error).className).toBe("hint");
+  expect(within(view()).queryByRole("alert")).toBeNull();
+  expect(within(view()).queryByText("No runs")).toBeNull();
+  act(() => apply({ type: "runs", ...runs(null, []), error }));
   // Its pull requests failing too (the service sends any error of theirs with no repository)
   // changes nothing here.
   act(() =>

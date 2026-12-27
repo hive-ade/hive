@@ -339,13 +339,16 @@ pub enum Control {
     /// `hive statusline` → service (on a hook connection, 12.1): the 5-hour window Claude
     /// Code's statusline input shows for the Claude config folder `claude_dir`
     /// (`$CLAUDE_CONFIG_DIR`, else `$HOME/.claude`), and its 7-day window (15.3; absent from an
-    /// older `hive statusline`), each when it shows one; at least one of them (28.1).
+    /// older `hive statusline`), each when it shows one (28.1). `session` is what the input says
+    /// of its own session (36.17), when it names one. At least one of the three.
     StatuslineUsage {
         claude_dir: String,
         #[serde(default)]
         usage: Option<SessionWindow>,
         #[serde(default)]
         week: Option<SessionWindow>,
+        #[serde(default)]
+        session: Option<StatuslineSession>,
     },
     /// The current account's 5-hour window (12.1) and its 7-day window (15.3; absent from an
     /// older service), each `None` when none came yet or it is past its own reset; either may
@@ -478,6 +481,13 @@ pub enum Control {
         context_tokens: u64,
         context_limit: u64,
         output_tokens: u64,
+    },
+    /// The agent's prompt cache (36.17), from its statusline, on its terminal's channel: sent
+    /// when it changes and, when there is one, right after the app's `Welcome`. `None` once its
+    /// Claude Code says nothing of it anymore.
+    AgentCache {
+        id: String,
+        cache: Option<PromptCache>,
     },
     /// The agent's session ended, or its terminal exited.
     AgentRemoved {
@@ -670,6 +680,10 @@ pub enum Control {
         /// When GitHub was asked (ms since the epoch); 0 when it was not.
         fetched_ms: u64,
         error: Option<String>,
+        /// Nothing failed: no remote of the repository is on the space's GitHub host, a lasting
+        /// fact the app shows quietly (36.5). `error` says it in words.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_remote: bool,
     },
     /// App → service: one pull request's details, answered by `Pull`.
     OpenPull {
@@ -743,6 +757,10 @@ pub enum Control {
         /// When GitHub was asked (ms since the epoch); 0 when it was not.
         fetched_ms: u64,
         error: Option<String>,
+        /// Nothing failed: no remote of the repository is on the space's GitHub host, a lasting
+        /// fact the app shows quietly (36.5). `error` says it in words.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_remote: bool,
     },
     /// App → service: one run's jobs and steps, answered by `Run`.
     OpenRun {
@@ -3250,6 +3268,27 @@ pub struct SessionWindow {
     pub resets_at: u64,
 }
 
+/// What Claude Code's statusline input says of its own session (36.17), in `StatuslineUsage`: a
+/// report replaces the one before it, so a field left out is one the session no longer has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatuslineSession {
+    /// The input's `session_id`: the agent's id.
+    pub id: String,
+    /// Its prompt cache; `None` before its first answer, with caching off, or from an older
+    /// Claude Code.
+    #[serde(default)]
+    pub cache: Option<PromptCache>,
+}
+
+/// A session's prompt cache (`prompt_cache` of Claude Code's statusline input, 36.17).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptCache {
+    /// When it goes cold (Unix epoch seconds); `None` when it is cold already.
+    pub expires_at: Option<u64>,
+    /// The tokens the next request reads again once it is cold, when known.
+    pub recache_tokens: Option<u64>,
+}
+
 /// Which usage window a `UsageAlert` is about (17.23).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -4581,6 +4620,7 @@ mod tests {
             claude_dir: "/c".into(),
             usage: Some(usage),
             week: None,
+            session: None,
         };
         assert_eq!(decode(old), report);
         // The 7-day window alone (28.1).
@@ -4589,8 +4629,28 @@ mod tests {
             claude_dir: "/c".into(),
             usage: None,
             week: Some(usage),
+            session: None,
         };
         assert_eq!(decode(week_only), report);
+        // What its session's statusline says of it (36.17), alone, and with fields to come.
+        let session = br#"{"type":"statusline_usage","claude_dir":"/c","session":{"id":"s","cache":{"expires_at":9,"recache_tokens":45000},"later":1}}"#;
+        let report = |cache| Control::StatuslineUsage {
+            claude_dir: "/c".into(),
+            usage: None,
+            week: None,
+            session: Some(StatuslineSession {
+                id: "s".into(),
+                cache,
+            }),
+        };
+        let warm = report(Some(PromptCache {
+            expires_at: Some(9),
+            recache_tokens: Some(45_000),
+        }));
+        assert_eq!(decode(session), warm);
+        assert_eq!(Frame::control(0, &warm).to_control().unwrap(), warm);
+        let bare = br#"{"type":"statusline_usage","claude_dir":"/c","session":{"id":"s"}}"#;
+        assert_eq!(decode(bare), report(None));
         // A new one carries both.
         let both = Control::SessionUsage {
             usage: Some(usage),
@@ -6461,6 +6521,41 @@ mod tests {
     }
 
     #[test]
+    fn a_list_says_when_the_repository_has_no_remote_on_the_host() {
+        // 36.5: a field of its own, sent only when true; an older service's list has none.
+        let error = Some("No remote of this repository is on github.com".to_owned());
+        let lists = |no_remote: bool| {
+            [
+                Control::Pulls {
+                    project: "/r".into(),
+                    repo: None,
+                    mine: vec![],
+                    review: vec![],
+                    fetched_ms: 1,
+                    error: error.clone(),
+                    no_remote,
+                },
+                Control::Runs {
+                    project: "/r".into(),
+                    branch: None,
+                    runs: vec![],
+                    fetched_ms: 1,
+                    error: error.clone(),
+                    no_remote,
+                },
+            ]
+        };
+        for no_remote in [true, false] {
+            for list in lists(no_remote) {
+                let json = serde_json::to_value(&list).unwrap();
+                let sent = no_remote.then_some(serde_json::Value::Bool(true));
+                assert_eq!(json.get("no_remote"), sent.as_ref());
+                assert_eq!(serde_json::from_value::<Control>(json).unwrap(), list);
+            }
+        }
+    }
+
+    #[test]
     fn pull_request_messages_have_their_wire_shape() {
         let summary = PullSummary {
             number: 7,
@@ -6487,6 +6582,7 @@ mod tests {
             review: vec![],
             fetched_ms: 1,
             error: None,
+            no_remote: false,
         };
         assert_eq!(
             serde_json::to_string(&pulls).unwrap(),
@@ -6627,6 +6723,7 @@ mod tests {
             runs: vec![summary.clone()],
             fetched_ms: 1,
             error: None,
+            no_remote: false,
         };
         assert_eq!(
             serde_json::to_string(&runs).unwrap(),

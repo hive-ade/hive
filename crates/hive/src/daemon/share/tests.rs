@@ -2233,6 +2233,11 @@ async fn a_teammates_reload_projects_and_space_are_its_own_sessions_alone() {
     let mut agents = state.agents.lock().await;
     let mut his = crate::states::Agent::new(7, Instant::now(), 0);
     his.title = Some("claude-3".into());
+    let cold = hive_protocol::PromptCache {
+        expires_at: None,
+        recache_tokens: Some(45_000),
+    };
+    his.cache = Some(cold);
     agents.insert("his".into(), his);
     agents.insert(
         "hers".into(),
@@ -2251,6 +2256,11 @@ async fn a_teammates_reload_projects_and_space_are_its_own_sessions_alone() {
     ));
     let (_, title) = queued(&mut bob_rx).await;
     assert!(matches!(title, Control::AgentTitle { .. }), "{title:?}");
+    let cache = Control::AgentCache {
+        id: "his".into(),
+        cache: Some(cold),
+    };
+    assert_eq!(queued(&mut bob_rx).await, (1, cache));
     assert!(bob_rx.try_recv().is_err());
     assert!(alice_rx.try_recv().is_err());
     // His projects as at his welcome: the shared space's, and nothing of the owner's lists
@@ -2690,6 +2700,7 @@ async fn a_teammates_pull_request_list_raises_no_offer_of_the_owners() {
         review: Vec::new(),
         fetched_ms: 1,
         error: None,
+        no_remote: false,
     };
     let (bob, _, _) = super::super::test_guest(&state, ShareRole::Viewer, None);
     let (alice, _, _) = super::super::test_app(&state, None);

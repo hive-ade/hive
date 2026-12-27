@@ -444,6 +444,7 @@ mod tests {
         let mut agent = Agent::working(5, Instant::now());
         agent.cwd = Some("/r".into());
         agent.title = Some("fix the login".into());
+        agent.cache = Some(CACHE);
         state.agents.lock().await.insert("s".into(), agent);
         // Reaped as its pump does.
         tokio::spawn(async move {
@@ -467,6 +468,10 @@ mod tests {
     }
 
     const HELD: (u32, Control) = (5, Control::TerminalHeld { held: true });
+    const CACHE: hive_protocol::PromptCache = hive_protocol::PromptCache {
+        expires_at: None,
+        recache_tokens: Some(9),
+    };
     const NOT_HELD: (u32, Control) = (5, Control::TerminalHeld { held: false });
 
     fn removed() -> (u32, Control) {
@@ -558,7 +563,14 @@ mod tests {
                             ..
                         }
                     ),
-                    (5, Control::AgentTitle { .. })
+                    (5, Control::AgentTitle { .. }),
+                    (
+                        5,
+                        Control::AgentCache {
+                            cache: Some(CACHE),
+                            ..
+                        }
+                    )
                 ]
             ),
             "{back:?}"

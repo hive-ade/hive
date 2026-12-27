@@ -6,7 +6,7 @@ use std::io;
 use std::sync::{Arc, PoisonError};
 use std::time::Instant;
 
-use hive_protocol::{AgentEvent, Control, EventKind, OpenSession};
+use hive_protocol::{AgentEvent, Control, EventKind, OpenSession, StatuslineSession};
 
 use super::State;
 use crate::power;
@@ -232,6 +232,26 @@ impl State {
         self.to_app(agent.channel, &message).await;
     }
 
+    /// Keeps what a statusline said of its own session (36.17; untrusted) on its agent, and
+    /// sends the app what changed; a session that is no live agent's is ignored.
+    pub(super) async fn session_reported(&self, session: StatuslineSession) {
+        let now = crate::hook::now_ms() / 1000;
+        let cache = (session.cache).and_then(|cache| super::usage::prompt_cache(cache, now));
+        let mut agents = self.agents.lock().await;
+        let Some(agent) = agents.get_mut(&session.id) else {
+            return;
+        };
+        if agent.cache == cache {
+            return;
+        }
+        agent.cache = cache;
+        let message = Control::AgentCache {
+            id: session.id,
+            cache,
+        };
+        self.to_app(agent.channel, &message).await;
+    }
+
     /// Keeps the sessions running in Hive's terminals, in channel order, to resume them when
     /// the app opens again; not one of a closed terminal held for its Undo (36.20).
     pub(super) async fn save_open(&self) {
@@ -275,7 +295,8 @@ impl State {
         self.owned_changed(&agents).await;
     }
 
-    /// Tells the live agent `id`, its state (without an alert), its title and its usage.
+    /// Tells the live agent `id`, its state (without an alert), its title, its usage and its
+    /// prompt cache.
     pub(super) async fn announce(&self, id: &str, agent: &Agent) {
         self.to_app(agent.channel, &agent.detected(id)).await;
         self.agent_out(agent, &agent.message(id), None);
@@ -286,6 +307,9 @@ impl State {
         }
         if let Some(usage) = agent.usage.message(id) {
             self.to_app(agent.channel, &usage).await;
+        }
+        if let Some(cache) = agent.cache_message(id) {
+            self.to_app(agent.channel, &cache).await;
         }
     }
 
@@ -310,6 +334,7 @@ impl State {
             .into_iter()
             .collect();
             messages.extend(agent.usage.message(id));
+            messages.extend(agent.cache_message(id));
             for message in &messages {
                 session.deliver(agent.channel, message, (scope.as_ref(), &none));
             }

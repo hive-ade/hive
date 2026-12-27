@@ -99,6 +99,7 @@ export function createMockRuns(later: (message: ServiceMessage) => void) {
       runs: structuredClone(runs),
       fetched_ms: Date.now(),
       error,
+      no_remote: !list,
     });
   };
   const sendRun = (project: string, id: number) => {

@@ -24,6 +24,23 @@ export function PanelHead(props: { title: string; count?: number; as?: "h3" | "h
 }
 
 /**
+ * Why GitHub's `list` has nothing: a failure's line, announced; or, when the service says that no
+ * remote is on GitHub (`no_remote`, never told from the words, #37), a quiet note (36.5).
+ */
+export function ListError(props: {
+  list: { error: string | null; no_remote?: boolean } | undefined;
+}) {
+  const { error, no_remote } = props.list ?? {};
+  if (!error) return null;
+  if (no_remote) return <div className="hint">{error}</div>;
+  return (
+    <p className="panel-error" role="alert">
+      {error}
+    </p>
+  );
+}
+
+/**
  * A row's meta line: its facts joined by " · ", each kept whole, so a narrow panel wraps between
  * them and a separator never starts a line ("· Approved"). Empty facts are left out.
  */
