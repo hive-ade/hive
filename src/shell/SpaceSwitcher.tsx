@@ -10,7 +10,7 @@ import {
 } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { spaceLabel } from "../hosts";
-import { silencedSpaces, silenceKey, silenceUntil } from "../silence";
+import { silencedSpaces, silenceKey, silenceShort, silenceUntil } from "../silence";
 import {
   type HiveState,
   hostKey,
@@ -126,14 +126,26 @@ function pickSpace(host: string | null, id: string): void {
   if (useHive.getState().currentSpace !== id) void transport.selectSpace(id);
 }
 
-/** A silenced space's mark (36.15): "until 15:40", said whole to a screen reader. */
-function Silenced({ until, id }: { until: number | null; id?: string }) {
+/**
+ * A silenced space's mark (36.15): "until 15:40" in the list, where it ends the option's name; the
+ * short time on the `trigger`, which it describes by that id, whole for a screen reader.
+ */
+function Silenced({ until, trigger }: { until: number | null; trigger?: string }) {
   const said = silenceUntil(until);
   return (
-    <span className="space-silenced" id={id} title={`Silenced ${said}`}>
+    <span className="space-silenced" id={trigger} title={`Silenced ${said}`}>
       <BellSlashIcon size={12} aria-hidden="true" />
-      <span className="sr-only">Silenced </span>
-      <span className={until === null ? "sr-only" : undefined}>{said}</span>
+      {trigger ? (
+        <>
+          <span className="sr-only">Silenced {said}</span>
+          <span aria-hidden="true">{silenceShort(until)}</span>
+        </>
+      ) : (
+        <>
+          <span className="sr-only"> silenced </span>
+          <span className={until === null ? "sr-only" : undefined}>{said}</span>
+        </>
+      )}
     </span>
   );
 }
@@ -313,7 +325,6 @@ export function SpaceSwitcher() {
       const n = down ? -1 : at(item);
       const selected = x.host === shown && space.id === current;
       const quiet = silenced[silenceKey(x.host, space.id)];
-      const name = spaceLabel(space, x.host);
       return (
         // biome-ignore lint/a11y/useKeyWithClickEvents: the trigger or the filter handles the keys.
         <div
@@ -321,7 +332,8 @@ export function SpaceSwitcher() {
           id={n < 0 ? undefined : `${id}-${n}`}
           role="option"
           tabIndex={-1}
-          aria-label={quiet === undefined ? name : `${name}, silenced ${silenceUntil(quiet)}`}
+          // Silenced, its content names it: what the row shows is in its name.
+          aria-label={quiet === undefined ? spaceLabel(space, x.host) : undefined}
           aria-selected={selected}
           aria-disabled={down || undefined}
           data-active={n === activeAt}
@@ -335,6 +347,7 @@ export function SpaceSwitcher() {
           }}
         >
           <span className="select-value">{space.name}</span>
+          {quiet !== undefined && x.host !== null && <span className="sr-only"> · {x.host}</span>}
           {quiet !== undefined && <Silenced until={quiet} />}
           {selected && (
             <span className="select-check">
@@ -453,7 +466,7 @@ export function SpaceSwitcher() {
         onKeyDown={(e) => onKeyDown(e, false)}
       >
         <span className="select-value">{label}</span>
-        {until !== undefined && <Silenced until={until} id={`${id}-silenced`} />}
+        {until !== undefined && <Silenced until={until} trigger={`${id}-silenced`} />}
         <CaretDownIcon className="select-caret" size={12} aria-hidden="true" />
       </button>
       {open && (
@@ -488,7 +501,7 @@ export function SpaceSwitcher() {
               </fieldset>
             ))}
             {sections.length === 0 && <div className="space-hint">No space or host matches</div>}
-            <hr />
+            <hr role="presentation" />
             {action("new")}
             {own && action("edit")}
             {own && action("silence")}

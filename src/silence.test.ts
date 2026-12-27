@@ -1,7 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
 import type { ServiceMessage } from "./protocol";
 import { apply } from "./reduce";
-import { silenceChoices, silencedSpaces, silenceFor, silenceKey, silenceUntil } from "./silence";
+import {
+  silenceChoices,
+  silencedSpaces,
+  silenceFor,
+  silenceKey,
+  silenceShort,
+  silenceUntil,
+} from "./silence";
 import { initialState, showHost, useHive } from "./store";
 
 afterEach(() => useHive.setState(initialState, true));
@@ -39,6 +46,12 @@ test("when it ends is a time, with the weekday on another day", () => {
   // The same day of another month is another day.
   expect(said(new Date(2027, 0, 26, 15, 40))).toBe("until Tue 15:40");
   expect(silenceUntil(null, now)).toBe("until turned on again");
+  // The trigger's own.
+  const short = (at: Date) => silenceShort(at.getTime(), now);
+  expect(short(new Date(2026, 11, 26, 15, 40))).toBe("15:40");
+  expect(short(new Date(2026, 11, 27, 9, 0))).toBe("Sun");
+  expect(silenceShort(null)).toBe("");
+  expect(silenceShort(Date.now())).toMatch(/^\d\d:\d\d$/);
   expect(silenceUntil(Date.now())).toMatch(/^until \d\d:\d\d$/);
 });
 
