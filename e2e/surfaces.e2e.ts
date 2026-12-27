@@ -59,6 +59,26 @@ test("the focus goes back to what opened a dialog, by Cancel, by Esc and by its 
   }
 });
 
+test("the alert volume shows the keyboard's focus with a ring", async ({ page }) => {
+  await page.goto("/");
+  await expect(row(page, "fix-login")).toBeVisible();
+  await page.keyboard.press(`${mod}+Comma`);
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Notifications" }).click();
+  const volume = settings.getByRole("slider", { name: "Alert volume" });
+  const outline = () =>
+    volume.evaluate((el) => {
+      const { outlineStyle, outlineWidth } = getComputedStyle(el);
+      return `${outlineStyle} ${outlineWidth}`;
+    });
+  expect(await outline()).toMatch(/^none/);
+  // A key first, then the focus: on a Mac, WebKit's Tab goes to a slider only if the system says so.
+  await page.keyboard.press("Tab");
+  await volume.focus();
+  await expect(volume).toBeFocused();
+  expect(await outline()).toBe("solid 2px");
+});
+
 test("a menu at the corner of a small window stays inside it, and scrolls", async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 360 });
   await page.goto("/");
