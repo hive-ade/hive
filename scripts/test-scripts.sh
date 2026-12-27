@@ -985,6 +985,15 @@ EOF
   scripts/macos-bundle.sh sign-hive "$app/Contents/Resources/hive" 2>/dev/null
   seal --entitlements src-tauri/Entitlements.plist
   check "bundle: a signed bundle passes" 'bundle_check'
+  # An icon named at the start of a listing still being written: a reader that stopped there would
+  # end `assetutil` with SIGPIPE, which pipefail takes for a missing icon.
+  mkdir -p "$tmp/assets"
+  cat >"$tmp/assets/assetutil" <<'EOF'
+#!/bin/sh
+/usr/bin/assetutil "$@" && sleep 0.2 && exec seq 100000
+EOF
+  chmod +x "$tmp/assets/assetutil"
+  check "bundle: an icon found early in a long listing passes" 'PATH=$tmp/assets:$PATH bundle_check'
   for slice in x86_64 arm64; do
     check "bundle: the nested hive is signed in $slice" \
       'has "$(codesign --arch "$slice" -dv "$app/Contents/Resources/hive" 2>&1)" "Signature=adhoc" "Identifier=com.lucas.hive.service"'
