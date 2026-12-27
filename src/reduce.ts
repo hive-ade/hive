@@ -226,13 +226,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
           warning: m.warning,
         },
         serviceLostAt: null,
-        // What it was asked before may never be answered (37.13): it can be asked again.
-        ...(s.undoRestore?.undoing && s.undoRestore.host === (m.host ?? null)
-          ? { undoRestore: { ...s.undoRestore, undoing: false } }
-          : {}),
-        ...(s.restoreAsked?.busy
-          ? { restoreAsked: { ...s.restoreAsked, plan: null, busy: false, refused: LOST_RESTORE } }
-          : {}),
+        ...undoUnanswered(s, m.host ?? null),
+        ...restoreUnanswered(s),
       };
     case "app_mode":
       // First on every connect (12.5.4): a new connection is on its way, once there is a mode.
@@ -1242,23 +1237,43 @@ const inFiles = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
 const LOST_RESTORE =
   "The connection was lost meanwhile: what it changed, if anything, is in the turn history";
 
-/** An undo ended (37.13). It is offered again unless it is whole: another try goes on. */
+const LOST_UNDO = "The connection was lost before the undo was answered: it can be asked for again";
+
+/** The restore the host shown in `s` was doing when its connection ended is never answered. */
+function restoreUnanswered(s: HiveState): Partial<HiveState> {
+  const asked = s.restoreAsked;
+  if (!asked?.busy) return {};
+  return { restoreAsked: { ...asked, plan: null, busy: false, refused: LOST_RESTORE } };
+}
+
+/** Nor is the undo `host` was doing: asked again, one that was done says so. */
+function undoUnanswered(s: HiveState, host: string | null): Partial<HiveState> {
+  const offer = s.undoRestore;
+  if (!offer?.undoing || offer.host !== host) return {};
+  return { undoRestore: { ...offer, undoing: false, failed: LOST_UNDO } };
+}
+
+/**
+ * An undo ended (37.13), or found it was done already (no save, no error). It is offered again
+ * unless it is whole: another try goes on.
+ */
 function undone(s: HiveState, m: Extract<HostMessage, { type: "restored" }>): Partial<HiveState> {
   const { path, files, save, error } = m;
   const offer = s.undoRestore;
   const of = offer?.undoing && offer.path === path && offer.host === (m.host ?? null);
-  if (save !== null && !error) {
-    const undid =
-      of && offer.discarded ? offerNames(offer).what : `the restore of ${inFiles(files)}`;
-    const notice = withNotice(s, "info", `Undid ${undid}`);
+  // A discard is named as its offer was (37.15).
+  const what = of ? offerNames(offer).what : "the restore";
+  if (!error) {
+    const whole = of && offer.discarded ? what : `the restore of ${inFiles(files)}`;
+    const said =
+      save === null ? `${what.replace("the", "The")} was undone already` : `Undid ${whole}`;
+    const notice = withNotice(s, "info", said);
     // The one before it can be undone now.
     return { ...notice, ...(of ? { undoRestore: offer.earlier ?? null } : {}) };
   }
-  const why = error ?? "nothing changed";
-  const what = of ? offerNames(offer).what : "the restore";
-  const failed = save === null ? `Cannot undo ${what}: ${why}` : `The undo stopped: ${why}`;
+  const failed = save === null ? `Cannot undo ${what}: ${error}` : `The undo stopped: ${error}`;
   if (of) return { undoRestore: { ...offer, undoing: false, failed } };
-  return withNotice(s, "error", failed, why);
+  return withNotice(s, "error", failed, error);
 }
 
 /** A restore ended (37.13): whatever it changed can be undone, though it stopped. */
@@ -1387,9 +1402,14 @@ function hostLinked(
   // when it has some, and its silenced spaces (36.15), and answers nothing asked of the link
   // before (36.14).
   if (link.state === "connected" && was?.state !== "connected") {
-    const anew = onHost(s, host, () => ({ silences: {}, spaceAsked: [] }));
+    const anew = onHost(s, host, (view) => ({
+      silences: {},
+      spaceAsked: [],
+      ...restoreUnanswered(view),
+    }));
     const mentions = withoutHost(s.mentions, host);
-    return { ...anew, links, mentions, notes: withoutHost(s.notes, host) };
+    const undo = undoUnanswered(s, host);
+    return { ...anew, ...undo, links, mentions, notes: withoutHost(s.notes, host) };
   }
   // Its link down (29.15): who was there is no longer known, and nobody there is followed; a
   // new link is sent anew who is there.

@@ -45,6 +45,16 @@ impl Setup {
     }
 }
 
+/// The files of `tree` that would be read again.
+fn unread(s: &Setup, tree: &str) -> Vec<String> {
+    let (store, id) = (s.store(), id(&s.root));
+    store.load(&s.root, &id, tree).unwrap();
+    let git = store.as_hives(&s.root, &id, tree).unwrap();
+    let out = store.run(git, &args(&["diff-files", "--name-only"]), &[]);
+    let out = String::from_utf8(out.unwrap()).unwrap();
+    out.lines().map(str::to_owned).collect()
+}
+
 fn sorted(proof: &Proof) -> Vec<String> {
     let names = proof.inexact.keys();
     let mut names: Vec<_> = names.map(|n| String::from_utf8_lossy(n).into()).collect();
@@ -125,10 +135,10 @@ fn what_was_compared_once_is_not_read_again_and_a_broken_index_is_made_again() {
     assert_eq!(sorted(&proof), [""; 0]);
     let store = s.store();
     let index = store.exact(&id(&s.root));
-    let bytes = std::fs::read(&index).unwrap();
+    assert_eq!(unread(&s, &turn.tree), [""; 0]);
     let again = store.inexact(&s.root, &id(&s.root), &turn.tree).unwrap();
     assert_eq!(again, Vec::<Vec<u8>>::new());
-    assert_eq!(std::fs::read(&index).unwrap(), bytes);
+    assert_eq!(unread(&s, &turn.tree), [""; 0]);
     // It lasts through a prune, which drops the snapshot's own, until no turn is of its worktree.
     store.prune().unwrap();
     assert!(index.exists() && !store.index(&id(&s.root)).exists());
@@ -242,4 +252,124 @@ fn a_proof_reads_as_it_was_written_and_a_damaged_one_does_not_panic() {
     let sizes = s.store().sizes(sizes.into_iter()).unwrap();
     // One git does not have is left out.
     assert_eq!((sizes.len(), sizes.contains_key(&missing)), (1, false));
+}
+
+#[test]
+fn a_folder_of_files_git_converts_is_no_folder_the_turn_has_nothing_in() {
+    let s = setup();
+    s.write(".gitattributes", "*.txt text\n");
+    s.write("assets/a.txt", "a\r\n");
+    s.write("assets/deep/b.txt", "b\r\n");
+    let (_, proof) = s.proof();
+    assert_eq!(sorted(&proof), ["assets/a.txt", "assets/deep/b.txt"]);
+    assert_eq!(unseen(&proof), [""; 0]);
+    assert!(proof.absent("assets/new", &HashSet::new()));
+}
+
+#[test]
+fn what_a_stopped_comparison_had_read_stays_known() {
+    let s = setup();
+    for path in ["a", "b", "c"] {
+        s.write(path, "1");
+    }
+    let turn = take(&s.snapshots, &s.root, "s", 1);
+    let (store, id) = (s.store(), id(&s.root));
+    std::fs::remove_file(store.exact(&id)).unwrap();
+    // A byte at a time, all of them are read all the same.
+    store.load(&s.root, &id, &turn.tree).unwrap();
+    let found = store.compared(&s.root, &id, &turn.tree, 1).unwrap();
+    assert_eq!((found.len(), unread(&s, &turn.tree).len()), (0, 0));
+    // Git stopped in the middle leaves its lock: gone, and no file is read again but the new.
+    s.write("c", "2");
+    let tree = take(&s.snapshots, &s.root, "s", 2).tree;
+    s.write("c", "3");
+    let lock = store.exact(&id).with_extension("exact.lock");
+    std::fs::write(&lock, "").unwrap();
+    assert!(store.compared(&s.root, &id, &tree, 1).is_err());
+    assert!(!lock.exists());
+    assert_eq!(unread(&s, &tree), ["c"]);
+}
+
+#[test]
+fn files_are_read_so_many_bytes_at_a_time() {
+    let files = |sizes: &[u64]| -> Vec<(Vec<u8>, u64)> {
+        let line = |(i, &size): (usize, &u64)| (vec![b'a' + i as u8], size);
+        sizes.iter().enumerate().map(line).collect()
+    };
+    let cut = |sizes: &[u64]| -> Vec<String> {
+        let batches = batches(files(sizes), 10);
+        let text = |batch| String::from_utf8(batch).unwrap();
+        batches.into_iter().map(text).collect()
+    };
+    assert_eq!(cut(&[]), [""; 0]);
+    assert_eq!(cut(&[4, 5, 1, 1]), ["abc", "d"]);
+    // One larger than a batch goes alone, or ends one.
+    assert_eq!(cut(&[20, 0, 0, 9, 30, 1]), ["a", "bcde", "f"]);
+}
+
+#[test]
+fn a_git_that_is_too_old_is_said_in_plain_words() {
+    let old = "git read-tree failed: unknown option: --attr-source=4b\nusage: git [-v]";
+    let said = |text: &str| plainly(io::Error::other(text)).to_string();
+    assert_eq!(said(old), "Restoring needs git 2.41 or later");
+    assert_eq!(said("git read-tree failed: no"), "git read-tree failed: no");
+}
+
+#[test]
+fn a_turn_dropped_while_its_files_were_compared_leaves_nothing() {
+    let s = setup();
+    let (turn, _) = s.proof();
+    let store = s.store();
+    let refs = || {
+        let out = store.git(&args(&["for-each-ref", "--format=%(refname)"]), &[]);
+        String::from_utf8(out.unwrap()).unwrap()
+    };
+    let there = refs();
+    assert!(there.contains("refs/proofs/s/1"));
+    let other = Turn {
+        n: 7,
+        ..turn.clone()
+    };
+    assert_eq!(store.note(&other, b"").unwrap(), None);
+    assert_eq!(refs(), there);
+    let noted = store.note(&turn, b"dx\0").unwrap();
+    let kept = store.read().turns.remove(0).proof;
+    assert_eq!(kept, noted);
+    assert_eq!(unseen(&store.proof(kept.as_deref()).unwrap()), ["x"]);
+}
+
+/// While the files of one worktree are read, the turns of the others are taken.
+#[test]
+fn a_comparison_keeps_no_other_worktree_waiting() {
+    let s = setup();
+    commit(&s.root, "c");
+    let other = s.root.with_file_name("other");
+    let path = other.to_str().unwrap();
+    run(&s.root, &["worktree", "add", "-q", path, "-b", "other"]);
+    let store = s.store();
+    let one = s.snapshots.comparing(&store, &id(&s.root));
+    let held = lock(&one);
+    std::thread::scope(|threads| {
+        let slow = threads.spawn(|| take(&s.snapshots, &s.root, "slow", 1));
+        let proofs = || {
+            let turns = s.snapshots.history(&s.root, &id(&s.root)).unwrap();
+            turns.iter().map(|t| t.proof.is_some()).collect::<Vec<_>>()
+        };
+        let started = Instant::now();
+        while proofs().is_empty() && started.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Kept, and a diff's base, before it is compared.
+        assert_eq!(proofs(), [false]);
+        assert!(take(&s.snapshots, &other, "quick", 2).proof.is_some());
+        assert!(!slow.is_finished());
+        drop(held);
+        assert!(slow.join().unwrap().proof.is_some());
+        assert_eq!(proofs(), [true]);
+    });
+    // No lock is kept for a worktree once it is compared.
+    drop(one);
+    let last = s.snapshots.comparing(&store, "last");
+    assert_eq!(lock(&s.snapshots.comparing).len(), 1);
+    drop(last);
 }

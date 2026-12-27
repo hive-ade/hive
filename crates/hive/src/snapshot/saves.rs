@@ -6,10 +6,10 @@
 //!
 //! `<store>/saves/<worktree's key>/<id>/`: `<i>.before` and `<i>.after` (a link's is where it
 //! points), and `files.json`, written last, all of it on the disk before the first file is
-//! changed: a folder without it is a restore that never began. `done` then tells how far it went:
-//! a [`STEP`] for each file changed, in order, and an [`END`] once it is over, whole or stopped.
-//! Without that end Hive was stopped meanwhile, and the files themselves tell the rest
-//! ([`Save::changed`]).
+//! changed: a folder without it is a restore that never began. `done`, there and empty by then,
+//! tells how far it went: a [`STEP`] for each file changed, in order, and an [`END`] once it is
+//! over, whole or stopped. Without that end Hive was stopped meanwhile, and without `done` one of
+//! these could not be noted: the files themselves tell the rest ([`Save::changed`]).
 //!
 //! These may be the only copy of the user's bytes, so they go by their age, by the caps or with
 //! the worktree removed in Hive: never because a folder is missing or something cannot be read.
@@ -63,9 +63,9 @@ pub(super) struct Save {
     /// It was the undo of another.
     pub undo: bool,
     pub files: Vec<Saved>,
-    /// How many of them, from the first, were changed.
+    /// How many of them, from the first, were changed; `None`: that could not be noted.
     #[serde(skip)]
-    pub done: usize,
+    pub done: Option<usize>,
     /// It ended or stopped by itself, so `done` is all.
     #[serde(skip)]
     pub ended: bool,
@@ -83,10 +83,17 @@ pub(super) enum Now {
 }
 
 impl Save {
-    /// Whether the restore changed its file `i`, which is `now`: of one Hive was stopped in the
-    /// middle of, a file past those noted was changed too when it is as the restore leaves it.
+    /// Whether the restore changed its file `i`, which is `now`, or may have: past those noted,
+    /// one that is as the restore leaves it, and one that is neither that nor as it was, where
+    /// the restore may have been. That is the next one when Hive was stopped in the middle, any
+    /// when a change could not be noted.
     pub fn changed(&self, i: usize, now: Now) -> bool {
-        i < self.done || !self.ended && now == Now::After
+        match self.done {
+            Some(done) if i < done => true,
+            Some(_) if self.ended => false,
+            Some(done) if i > done => now == Now::After,
+            _ => now != Now::Before,
+        }
     }
 }
 
@@ -124,6 +131,8 @@ pub(super) fn ids(saves: &Path) -> io::Result<Vec<u64>> {
 /// Writes the list of the restore kept in `dir`, once it is on the disk with all it names: from
 /// now on it can be undone, whatever happens.
 pub(super) fn write(dir: &Path, save: &Save) -> io::Result<()> {
+    crate::mode::create(File::options().write(true).create_new(true), 0o600)
+        .open(dir.join(DONE))?;
     for entry in std::fs::read_dir(dir)? {
         // Enough for each: the last one here has the disk write all it was given before.
         nix::unistd::fsync(File::open(entry?.path())?)?;
@@ -143,22 +152,40 @@ pub(super) fn write(dir: &Path, save: &Save) -> io::Result<()> {
     Ok(())
 }
 
-/// Notes `what` in how far the restore kept in `dir` went. Not noted, it is told by the files
-/// themselves, so a failure stops nothing.
-fn note(dir: &Path, what: u8) {
-    let mut options = File::options();
-    let file = crate::mode::create(options.append(true).create(true), 0o600).open(dir.join(DONE));
-    let _ = file.and_then(|mut file| file.write_all(&[what]));
+/// How far the restore kept in `dir` went, noted as it goes.
+pub(super) struct Journal<'a> {
+    dir: &'a Path,
+    lost: bool,
 }
 
-/// One more file of the restore kept in `dir` is changed.
-pub(super) fn step(dir: &Path) {
-    note(dir, STEP);
-}
+impl<'a> Journal<'a> {
+    pub fn new(dir: &'a Path) -> Self {
+        Self { dir, lost: false }
+    }
 
-/// The restore kept in `dir` is over: it changes nothing more.
-pub(super) fn end(dir: &Path) {
-    note(dir, END);
+    /// One more file is changed.
+    pub fn step(&mut self) {
+        self.note(STEP);
+    }
+
+    /// The restore is over: it changes nothing more.
+    pub fn end(mut self) {
+        self.note(END);
+    }
+
+    /// A failure stops nothing, but a note missing would tell of too few files changed: none is
+    /// kept then, and the files themselves tell all.
+    fn note(&mut self, what: u8) {
+        if self.lost {
+            return;
+        }
+        let done = self.dir.join(DONE);
+        let file = File::options().append(true).open(&done);
+        self.lost = file.and_then(|mut file| file.write_all(&[what])).is_err();
+        if self.lost {
+            let _ = std::fs::remove_file(done);
+        }
+    }
 }
 
 /// The restore `id` kept in `saves`.
@@ -169,9 +196,10 @@ pub(super) fn read(saves: &Path, id: u64) -> io::Result<(PathBuf, Save)> {
         .and_then(|bytes| Ok(serde_json::from_slice(&bytes)?));
     let mut save: Save =
         read.map_err(|_| io::Error::other("What this restore replaced is no longer kept"))?;
-    let done = std::fs::read(dir.join(DONE)).unwrap_or_default();
-    save.done = done.iter().filter(|&&b| b == STEP).count();
-    save.ended = done.last() == Some(&END);
+    if let Ok(done) = std::fs::read(dir.join(DONE)) {
+        save.done = Some(done.iter().filter(|&&b| b == STEP).count());
+        save.ended = done.last() == Some(&END);
+    }
     Ok((dir, save))
 }
 
@@ -182,8 +210,9 @@ pub(super) fn list(saves: &Path) -> Vec<SavedFiles> {
     let saved = |id| {
         let (_, save) = read(saves, id).ok()?;
         // Of one Hive was stopped in the middle of, the next may be changed too.
-        let changed = save.done + usize::from(!save.ended);
-        let changed = &save.files[..changed.min(save.files.len())];
+        let all = save.files.len();
+        let changed = (save.done).map_or(all, |done| done + usize::from(!save.ended));
+        let changed = &save.files[..changed.min(all)];
         let names = changed.iter().take(TURN_FILES);
         Some(SavedFiles {
             id,
@@ -266,9 +295,11 @@ pub(super) fn tidy(all: &Path) {
             let Ok((_, save)) = read(&saves, id) else {
                 continue;
             };
-            let at = save.files.get(save.done).filter(|_| !save.ended);
-            if let Some(at) = at {
-                let _ = disk.clear(&at.path, id);
+            // The one it was at; any, when that could not be noted.
+            let (at, most) = save.done.map_or((0, save.files.len()), |done| (done, 1));
+            let most = if save.ended { 0 } else { most };
+            for file in save.files.iter().skip(at).take(most) {
+                let _ = disk.clear(&file.path, id);
             }
         }
     }

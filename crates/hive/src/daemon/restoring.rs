@@ -91,7 +91,8 @@ impl State {
     ) {
         self.restoring(session, path, false, move |state, at, may| {
             let what = (&from, file.as_deref());
-            (state.snapshots).restore(at, what, &token, crate::hook::now_ms(), may)
+            let done = (state.snapshots).restore(at, what, &token, crate::hook::now_ms(), may);
+            done.map(Some)
         });
     }
 
@@ -134,7 +135,7 @@ impl State {
         session: &Arc<Session>,
         path: String,
         undone: bool,
-        work: impl FnOnce(&Self, Place, &dyn Fn() -> io::Result<()>) -> Result<Done, Failed>
+        work: impl FnOnce(&Self, Place, &dyn Fn() -> io::Result<()>) -> Result<Option<Done>, Failed>
         + Send
         + 'static,
     ) {
@@ -153,7 +154,8 @@ impl State {
                 work(&state, at, &|| state.may_restore(&path, &sessions))
             });
             let (files, save, error) = match done {
-                Ok(done) => (done.files, Some(done.save), None),
+                Ok(Some(done)) => (done.files, Some(done.save), None),
+                Ok(None) => (0, None, None),
                 Err(failed) => (failed.files, failed.save, Some(failed.message)),
             };
             if save.is_some() {
@@ -360,6 +362,11 @@ mod tests {
         assert_eq!([files, undone, error], [json!(1), json!(true), json!(null)]);
         assert_ne!(again, save);
         assert_eq!(std::fs::read_to_string(new).unwrap(), "n");
+        // Its answer lost, it is asked for again: it is done already.
+        s.state
+            .undo_restore(&s.session, s.path.clone(), save.as_u64().unwrap());
+        let nothing = [json!(0), json!(null), json!(true), json!(null)];
+        assert_eq!(s.restored().await, nothing);
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -383,6 +383,24 @@ pub fn clone_file(src: &std::fs::File, dst: &Path) -> io::Result<()> {
     }
 }
 
+/// For `cow`: gives the new file `to` the extended attributes of the open file `from`. One that
+/// is refused stops nothing.
+pub fn copy_attributes(from: &std::fs::File, to: &std::fs::File) {
+    copied(from, to, libc::COPYFILE_XATTR);
+}
+
+/// For `snapshot`: gives the open file `to` the access control list of the open file `from`.
+pub fn copy_access(from: &std::fs::File, to: &std::fs::File) {
+    copied(from, to, libc::COPYFILE_ACL);
+}
+
+fn copied(from: &std::fs::File, to: &std::fs::File, what: libc::copyfile_flags_t) {
+    use std::os::fd::AsRawFd;
+    let (from, to) = (from.as_raw_fd(), to.as_raw_fd());
+    // SAFETY: both descriptors are open until the call returns, and no state is asked for.
+    let _ = unsafe { libc::fcopyfile(from, to, std::ptr::null_mut(), what) };
+}
+
 /// What `statfs` says of a folder's volume: its mount flags and its file system type.
 pub type Volume = (u32, String);
 

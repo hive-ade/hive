@@ -15,9 +15,10 @@
 //!   so is one git ignores or was told not to look at, a repository nested in the worktree, a file
 //!   larger than [`FILE_LIMIT`], and one with something else in its way.
 //! - **No program of the repository runs:** git only reads its trees and its rules here, with no
-//!   filter and no hook, and Hive itself writes the files.
+//!   filter, no hook and no replaced object, and Hive itself writes the files, each blob checked
+//!   against its id first.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Write};
 use std::os::unix::fs::MetadataExt;
@@ -28,8 +29,8 @@ use std::time::Instant;
 use hive_protocol::{KeptFile, RestoreChange, RestoreFile, RestoreFrom, SavedFiles};
 
 use super::disk::{Disk, Kind, Look, Seen};
-use super::proof::{INEXACT, Proof, UNSEEN};
-use super::saves::{self, Kept, Now, Save, Saved};
+use super::proof::{Proof, UNSEEN, over};
+use super::saves::{self, Journal, Kept, Now, Save, Saved};
 use super::{NOT_KEPT, Repo, Snapshots, Store, args, lock};
 use crate::git;
 
@@ -144,6 +145,8 @@ impl Snapshots {
         let (store, held) = self.store(&repo);
         let index = store.index(at.id);
         let disk = Disk::open(at.dir)?;
+        let comparing = self.comparing(&store, at.id);
+        let _comparing = lock(&comparing);
         let _lock = lock(&held);
         // Its turns may have gone while the repository was not there: what restores replaced
         // did not.
@@ -212,18 +215,21 @@ impl Snapshots {
     }
 
     /// Puts back the files the restore `save` changed, unless one of them is no longer as the
-    /// restore left it.
+    /// restore left it; `None` when all of them are back already.
     pub fn undo(
         &self,
         at: Place,
         save: u64,
         now_ms: u64,
         may: &dyn Fn() -> io::Result<()>,
-    ) -> Result<Done, Failed> {
+    ) -> Result<Option<Done>, Failed> {
         self.holding(at, |held| {
             held.settled()?;
             let steps = held.undoing(save)?;
-            held.apply(steps, (now_ms, true), may)
+            if steps.is_empty() {
+                return Ok(None);
+            }
+            held.apply(steps, (now_ms, true), may).map(Some)
         })
     }
 
@@ -319,9 +325,8 @@ impl Held<'_> {
         let proof = store.proof(turn.proof.as_deref())?;
         let tree = store.snapshot(dir, &self.repo, &self.index)?;
         let now: HashSet<Vec<u8>> = (store.inexact(dir, self.at.id, &tree)?.into_iter()).collect();
-        let raw = store.diff(dir, &self.index, (&turn.tree, &tree), "--no-renames")?;
         let then = self.tree(&turn.tree)?;
-        let mut entries = entries(&raw);
+        let mut entries = differing(&then, &self.tree(&tree)?);
         // The same to git, not on the disk: only their line endings changed, say.
         let same = {
             let differ: HashSet<&[u8]> = entries.iter().map(|e| e.name.as_slice()).collect();
@@ -411,21 +416,9 @@ impl Held<'_> {
             } else if proven {
                 wants.push((name.to_owned(), entry));
             } else {
-                left(
-                    &entry.name,
-                    if entry.then.is_some() {
-                        INEXACT
-                    } else {
-                        UNSEEN
-                    },
-                );
+                left(&entry.name, proof.why(entry.then.is_some()));
             }
         }
-        let deleted: Vec<&str> = (wants.iter())
-            .filter(|(_, e)| e.then.is_none())
-            .map(|(name, _)| name.as_str())
-            .collect();
-        let twins = self.twins(&deleted, then, gone);
         let hidden = self.hidden()?;
         let names = wants.iter().map(|(name, e)| (name, e.then.is_none()));
         let ignored = self.ignored(names)?;
@@ -444,13 +437,11 @@ impl Held<'_> {
                 Some(Goal::Blob { oid, .. }) => sizes.get(oid).copied(),
                 _ => Some(0),
             };
-            let twin = twins.get(&path);
             let why = match size {
                 _ if hidden.contains(path.as_bytes()) => "git was told not to look at its changes",
                 _ if ignored.contains(&path) => IGNORED,
                 None => "its content is no longer kept",
                 Some(size) if size > FILE_LIMIT => TOO_LARGE,
-                Some(_) if let Some(twin) = twin => twin,
                 Some(_) => {
                     let now = entry.now.map(|(mode, _)| mode == "120000");
                     restorable.push(Want { path, now, goal });
@@ -459,6 +450,30 @@ impl Held<'_> {
             };
             left(path.as_bytes(), why);
         }
+        let paths = |deleted: bool| {
+            let of = restorable
+                .iter()
+                .filter(move |w| w.goal.is_none() == deleted);
+            of.map(|w| w.path.as_str())
+        };
+        let deleted: Vec<&str> = paths(true).collect();
+        let back: HashSet<&[u8]> = paths(false).map(str::as_bytes).collect();
+        let nested = (then.iter().filter(|e| e.mode(NESTED)))
+            .map(|e| String::from_utf8_lossy(&e.name).into_owned());
+        let there: Vec<String> = proof.names().iter().cloned().chain(nested).collect();
+        let mut stay = self.twins(&deleted, then, |name| {
+            gone.contains(name) && back.contains(name)
+        });
+        for name in self.spelled(&deleted, &there) {
+            stay.insert(name, UNSEEN.to_owned());
+        }
+        restorable.retain(|w| match stay.get(&w.path) {
+            Some(why) => {
+                left(w.path.as_bytes(), why);
+                false
+            }
+            None => true,
+        });
         Ok(restorable)
     }
 
@@ -544,15 +559,33 @@ impl Held<'_> {
         }
     }
 
+    /// [`Held::steps_on`] the worktree's file system, asked itself whether it takes two names
+    /// that differ only in case as one, whatever git's configuration says.
+    fn steps(&self, wants: Vec<Want>, kept: &mut Vec<KeptFile>) -> io::Result<Vec<Step>> {
+        self.steps_on(self.one(".git", ".GIT"), wants, kept)
+    }
+
     /// The `wants` as steps, each file looked at now, deletions first (a file may go where a
     /// folder of theirs was); one that is not as told, or has something in its way, goes to
-    /// `kept`.
-    fn steps(&self, wants: Vec<Want>, kept: &mut Vec<KeptFile>) -> io::Result<Vec<Step>> {
+    /// `kept`. `cased`: the file system takes two names that differ only in case as one.
+    fn steps_on(
+        &self,
+        cased: bool,
+        wants: Vec<Want>,
+        kept: &mut Vec<KeptFile>,
+    ) -> io::Result<Vec<Step>> {
         let (deleted, written): (Vec<_>, Vec<_>) =
             wants.into_iter().partition(|w| w.goal.is_none());
+        let twice = doubled(cased, written.iter().map(|w| w.path.as_str()));
+        let twice = |want: &Want| twice.contains(&want.path.to_lowercase());
         let mut steps = Vec::new();
         for want in deleted {
-            match self.there(&want) {
+            let seen = if twice(&want) {
+                Err(TWICE.to_owned())
+            } else {
+                self.there(&want)
+            };
+            match seen {
                 Ok(seen) => steps.push(Step {
                     seen: Some(seen),
                     path: want.path,
@@ -564,18 +597,10 @@ impl Held<'_> {
         let going: HashMap<&str, [i128; 2]> = (steps.iter())
             .filter_map(|s| Some((s.path.as_str(), s.seen.as_ref()?.id)))
             .collect();
-        let cased = self.cased();
-        let mut folded: HashMap<String, usize> = HashMap::new();
-        for want in written.iter().filter(|_| cased) {
-            *folded.entry(want.path.to_lowercase()).or_default() += 1;
-        }
         let mut writes = Vec::new();
         for want in written {
-            let twice = folded
-                .get(&want.path.to_lowercase())
-                .is_some_and(|&n| n > 1);
             let seen = match want.now {
-                _ if twice => Err("another file's name differs from its own only in case".into()),
+                _ if twice(&want) => Err(TWICE.to_owned()),
                 Some(_) => self.there(&want).map(Some),
                 None => self.free(&want.path, &going)?.map(|()| None),
             };
@@ -664,30 +689,46 @@ impl Held<'_> {
         Ok(true)
     }
 
-    /// Whether the worktree's file system takes two names that differ only in case as one: asked of
-    /// itself, whatever git's configuration says.
-    fn cased(&self) -> bool {
-        let id = |name: &str| {
-            let there = self.at.dir.join(name).symlink_metadata();
-            there.ok().map(|m| (m.dev(), m.ino()))
+    /// What the file system calls the file or folder `name`, if there.
+    fn id(&self, name: &str) -> Option<(u64, u64)> {
+        let there = self.at.dir.join(name).symlink_metadata();
+        there.ok().map(|m| (m.dev(), m.ino()))
+    }
+
+    /// Whether the names `a` and `b` are one file.
+    fn one(&self, a: &str, b: &str) -> bool {
+        self.id(a).is_some_and(|id| self.id(b) == Some(id))
+    }
+
+    /// Of the files `deleted`, those that are one of `there`, or in it, spelled in another way:
+    /// a file system may take several for one (an accent apart from its letter or not, whatever
+    /// `core.precomposeUnicode` was or is), so it is asked itself.
+    fn spelled(&self, deleted: &[&str], there: &[String]) -> Vec<String> {
+        // Two names of plain letters differ in case at most, which [`Proof::absent`] knows.
+        let plain = deleted.iter().all(|name| name.is_ascii());
+        let other = there.iter().filter(|name| !plain || !name.is_ascii());
+        let ids: HashSet<(u64, u64)> = other.filter_map(|name| self.id(name)).collect();
+        let is = |name: &&&str| {
+            let mut ids_over = over(name).filter_map(|part| self.id(part));
+            ids_over.any(|id| ids.contains(&id))
         };
-        id(".git").is_some_and(|git| id(".GIT") == Some(git))
+        (deleted.iter().filter(is)).map(|&n| n.to_owned()).collect()
     }
 
     /// Of the files `deleted`, not in the turn, those that are one of its files by another name
     /// (another case, another form of a letter), which this would delete with it: each with why it
-    /// is left. `then` are the turn's files; those `gone` come back under their own name.
+    /// is left. `then` are the turn's files; those `back` come back under their own name.
     fn twins(
         &self,
         deleted: &[&str],
         then: &[Entry],
-        gone: &HashSet<Vec<u8>>,
+        back: impl Fn(&[u8]) -> bool,
     ) -> HashMap<String, String> {
         // Names of other letters are all compared by the file itself.
         let key = |name: &str| name.is_ascii().then(|| name.to_lowercase());
         let keys: HashSet<Option<String>> = deleted.iter().map(|name| key(name)).collect();
         let mut files = HashMap::new();
-        for entry in then.iter().filter(|e| !gone.contains(&e.name)) {
+        for entry in then.iter().filter(|e| !back(&e.name)) {
             let name = String::from_utf8_lossy(&entry.name);
             if keys.contains(&key(&name))
                 && let Ok(Look::There(seen)) = self.disk.look(&name)
@@ -775,6 +816,7 @@ impl Held<'_> {
         });
         let files = saved.inspect_err(|_| saves::drop_dir(&dir))?;
         let total = steps.len();
+        let mut journal = Journal::new(&dir);
         for (done, (step, saved)) in steps.iter().zip(&files).enumerate() {
             let (path, seen) = (&step.path, step.seen.as_ref());
             let bytes = saves::after(&dir, done);
@@ -784,7 +826,7 @@ impl Held<'_> {
                 None => seen.map_or(Ok(()), |seen| self.disk.remove(path, seen)),
             };
             if let Err(err) = changed {
-                saves::end(&dir);
+                journal.end();
                 if done == 0 {
                     saves::drop_dir(&dir);
                 }
@@ -797,9 +839,9 @@ impl Held<'_> {
                     save: (done > 0).then_some(id),
                 });
             }
-            saves::step(&dir);
+            journal.step();
         }
-        saves::end(&dir);
+        journal.end();
         saves::trim(&saves, now_ms, saves::SIZE_CAP);
         Ok(Done {
             files: total as u64,
@@ -849,6 +891,7 @@ impl Held<'_> {
                     let from = std::fs::File::open(bytes)?;
                     let to = saves::after(dir, i);
                     crate::cow::copy_new(&crate::cow::System, from, &to)?;
+                    attributed(bytes, &to);
                     Some(Kept {
                         perm: *perm,
                         link: *link,
@@ -857,7 +900,9 @@ impl Held<'_> {
                 Some(Goal::Text(text)) => {
                     let mut options = std::fs::File::options();
                     let options = crate::mode::create(options.write(true).create_new(true), 0o600);
-                    options.open(saves::after(dir, i))?.write_all(text)?;
+                    let to = saves::after(dir, i);
+                    options.open(&to)?.write_all(text)?;
+                    attributed(&saves::before(dir, i), &to);
                     before.clone()
                 }
                 Some(Goal::Blob { exec, link, .. }) => {
@@ -874,12 +919,16 @@ impl Held<'_> {
                 after,
             });
         }
-        self.check_out(dir, &blobs)?;
+        self.check_out(dir, &blobs, steps)?;
+        for (i, _) in &blobs {
+            // A tree tells none: a file written over keeps its own.
+            attributed(&saves::before(dir, *i), &saves::after(dir, *i));
+        }
         let save = Save {
             made_ms: now_ms,
             undo,
             files,
-            done: 0,
+            done: None,
             ended: false,
         };
         saves::write(dir, &save)?;
@@ -888,8 +937,9 @@ impl Held<'_> {
 
     /// Writes each blob's exact bytes to its file's `after` in `dir`: through an index of plain
     /// numbered files, away from the worktree, so no attribute, filter or line ending applies and
-    /// no name of the repository's is used.
-    fn check_out(&self, dir: &Path, blobs: &[(usize, String)]) -> io::Result<()> {
+    /// no name of the repository's is used. Each is then read back against its id: git takes an
+    /// object of a damaged repository at its word.
+    fn check_out(&self, dir: &Path, blobs: &[(usize, String)], steps: &[Step]) -> io::Result<()> {
         if blobs.is_empty() {
             return Ok(());
         }
@@ -912,11 +962,45 @@ impl Held<'_> {
             .collect();
         git(&["update-index", "--index-info"], input.as_bytes())?;
         git(&["checkout-index", "-a"], &[])?;
-        std::fs::remove_file(&index)
+        std::fs::remove_file(&index)?;
+        let names: String = (blobs.iter())
+            .map(|(i, _)| format!("{i}.after\n"))
+            .collect();
+        let hash = ["hash-object", "--no-filters", "--stdin-paths"];
+        let ids = git(&hash, names.as_bytes())?;
+        let ids = String::from_utf8_lossy(&ids);
+        let mut ids = ids.lines();
+        for (i, oid) in blobs {
+            if ids.next() != Some(oid) {
+                let name = steps
+                    .get(*i)
+                    .map(|step| shown(&step.path))
+                    .unwrap_or_default();
+                let why = format!("The repository's copy of {name} is damaged");
+                return Err(io::Error::other(why));
+            }
+        }
+        Ok(())
     }
 }
 
 const TOO_LARGE: &str = "it is larger than 100 MiB";
+const TWICE: &str = "another file's name differs from its own only in case";
+
+/// Gives the copy `to` the extended attributes of the copy `from`, when there is one.
+fn attributed(from: &Path, to: &Path) {
+    if let (Ok(from), Ok(to)) = (std::fs::File::open(from), std::fs::File::open(to)) {
+        crate::cow::copy_attributes(&from, &to);
+    }
+}
+
+/// Of `names`, in lower case, those that are the same but for their case, where the disk takes
+/// them as one (`cased`).
+fn doubled<'n>(cased: bool, names: impl Iterator<Item = &'n str>) -> HashSet<String> {
+    let mut seen = HashSet::new();
+    let names = names.filter(|_| cased).map(str::to_lowercase);
+    names.filter(|name| !seen.insert(name.clone())).collect()
+}
 
 /// The mode of a repository nested in another.
 const NESTED: &str = "160000";
@@ -940,6 +1024,25 @@ impl Entry {
         let sides = [&self.then, &self.now];
         sides.iter().any(|s| s.as_ref().is_some_and(|s| s.0 == is))
     }
+}
+
+/// The files that differ between two trees ([`Held::tree`]), by name.
+fn differing(then: &[Entry], now: &[Entry]) -> Vec<Entry> {
+    let new = |entry: &Entry| Entry {
+        then: None,
+        ..entry.clone()
+    };
+    let mut all: BTreeMap<&[u8], Entry> = (now.iter())
+        .map(|entry| (entry.name.as_slice(), new(entry)))
+        .collect();
+    for was in then {
+        let now = all.remove(was.name.as_slice()).and_then(|entry| entry.now);
+        if now != was.then {
+            let entry = Entry { now, ..was.clone() };
+            all.insert(&was.name, entry);
+        }
+    }
+    all.into_values().collect()
 }
 
 /// The files of a git diff's `--raw -z --no-abbrev` output `raw`, without renames.

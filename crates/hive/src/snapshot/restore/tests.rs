@@ -1,5 +1,6 @@
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 
+use super::super::proof::{INEXACT, UNKNOWN};
 use super::super::tests::{files, id, repo, take};
 use super::super::{AGE_MS, Turn};
 use super::*;
@@ -96,6 +97,10 @@ impl Setup {
     }
 
     fn undo(&self, save: u64) -> Result<Done, Failed> {
+        Ok(self.undo_any(save)?.expect("something to undo"))
+    }
+
+    fn undo_any(&self, save: u64) -> Result<Option<Done>, Failed> {
         let (id, dir) = self.at();
         let at = Place { dir: &dir, id: &id };
         self.snapshots.undo(at, save, NOW, &nobody)
@@ -228,8 +233,7 @@ fn a_worktree_goes_back_to_a_turn_and_an_undo_brings_it_forward_again() {
     assert_eq!(s.undo(undone.save).unwrap(), done(7, NOW + 2));
     assert_eq!(s.read("changed"), b"old\n");
     // Undone already: there is nothing left to do.
-    let again = s.undo(undone.save).unwrap_err();
-    assert_eq!(again.message, "There is nothing to restore");
+    assert_eq!(s.undo_any(undone.save), Ok(None));
     // No file of Hive's is left in the worktree.
     let names = s.worktree().into_keys();
     assert!(
@@ -350,7 +354,7 @@ fn a_turn_that_proves_nothing_only_names_what_differs() {
     let mut record = s.store().read();
     record.turns[0].proof = None;
     s.store().write(&record).unwrap();
-    let left = [why("a", INEXACT), why("b", INEXACT), why("new", UNSEEN)];
+    let left = ["a", "b", "new"].map(|path| why(path, UNKNOWN));
     assert_eq!(s.plan("s"), (vec![], left.concat()));
     // Nor one that is no longer kept, of any session, nor a restore's that is not.
     let other = RestoreFrom::Turn {
@@ -884,7 +888,7 @@ fn names_that_differ_only_in_case_do_not_overwrite_each_other() {
             (paths, kept.len()),
             (vec!["name".to_owned(), "Name".into()], 0)
         );
-        assert_eq!(held.cased(), insensitive);
+        assert_eq!(held.one(".git", ".GIT"), insensitive);
         // The new name staying, it is another file in the way there.
         let alone = held.steps(vec![back], &mut kept)?;
         assert_eq!(alone.is_empty(), insensitive);

@@ -228,19 +228,46 @@ test("an undo of another restore, or one dismissed meanwhile, leaves the offer a
   expect(s().undoRestore).toBeNull();
 });
 
+test("what a remote host's lost link left unanswered can be asked again", () => {
+  const up = { type: "host_link", host: "h", state: "connected" } as never;
+  const asked = { path: "/w", from: FROM, file: null, plan: plan(), busy: true, refused: null };
+  useHive.setState({ undoRestore: { ...LAST, host: "h", undoing: true }, restoreAsked: asked });
+  apply(up);
+  expect(s().undoRestore).toMatchObject({ undoing: false, failed: expect.any(String) });
+  // This Mac's restore is another's: it still runs.
+  expect(s().restoreAsked).toEqual(asked);
+  useHive.setState((now) => ({
+    links: {},
+    stash: { h: { ...now.stash.h, restoreAsked: asked } as never },
+  }));
+  apply(up);
+  expect(s().stash.h?.restoreAsked).toMatchObject({ busy: false, plan: null });
+});
+
 test("what a lost connection left unanswered can be asked again", () => {
+  spyOn(transport, "undoRestore").mockResolvedValue();
   const welcome = { type: "welcome", version: "1", distro: null, warning: null } as const;
   const undoing = { ...LAST, undoing: true };
   useHive.setState({ undoRestore: undoing });
   apply({ ...welcome, host: "h" } as never);
   expect(s().undoRestore).toEqual(undoing);
   apply(welcome as never);
-  expect(s().undoRestore).toEqual(LAST);
+  const failed = expect.stringContaining("it can be asked for again");
+  expect(s().undoRestore).toEqual({ ...LAST, failed });
+  // It was done, its answer lost: the service has nothing left to undo.
+  undoLastRestore();
+  apply({ ...done, files: 0, save: null, undone: true });
+  expect(s().undoRestore).toBeNull();
+  expect(s().notices.map((n) => n.text)).toEqual(["The restore was undone already"]);
   const asked = { path: "/w", from: FROM, file: null, plan: plan(), busy: false, refused: null };
   useHive.setState({ restoreAsked: asked });
   apply(welcome as never);
   expect(s().restoreAsked).toEqual(asked);
-  useHive.setState({ restoreAsked: { ...asked, busy: true } });
+  const busy = { ...asked, busy: true };
+  useHive.setState({ restoreAsked: busy });
+  // Another host's welcome is not about this one's.
+  apply({ ...welcome, host: "h" } as never);
+  expect(s().restoreAsked).toEqual(busy);
   apply(welcome as never);
   const refused = expect.stringContaining("The connection was lost");
   expect(s().restoreAsked).toEqual({ ...asked, plan: null, refused });

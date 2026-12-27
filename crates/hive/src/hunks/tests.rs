@@ -718,7 +718,7 @@ impl Kept {
             id: &id,
         };
         let undone = self.snapshots.undo(at, save.unwrap(), 20_000, &|| Ok(()));
-        assert_eq!(undone.unwrap().files, 1);
+        assert_eq!(undone.unwrap().unwrap().files, 1);
     }
 
     fn disk(&self, path: &str) -> String {
@@ -729,6 +729,7 @@ impl Kept {
 #[cfg(unix)]
 #[test]
 fn a_change_is_discarded_alone_and_undone() {
+    use crate::cow::attributes;
     use std::os::unix::fs::PermissionsExt;
     let kept = Kept::new(Fixture::new(&[("a.sh", "1\n2\n3"), ("b.txt", "b\n")]));
     let repo = &kept.repo;
@@ -740,6 +741,7 @@ fn a_change_is_discarded_alone_and_undone() {
     repo.write("b.txt", "B\n");
     let file = repo.dir.join("a.sh");
     fs::set_permissions(&file, fs::Permissions::from_mode(0o750)).unwrap();
+    attributes::set(&file, c"user.hive", b"kept");
     let index = repo.index();
     assert_eq!(repo.hunks("a.sh"), ["1 +1 -0", "2 +1 -1 s", "4 +2 -1"]);
     let (save, failed) = kept.discard("a.sh", 2);
@@ -750,6 +752,8 @@ fn a_change_is_discarded_alone_and_undone() {
     assert_eq!(kept.disk("a.sh"), first);
     let mode = fs::metadata(&file).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o750);
+    let attribute = || attributes::get(&file, c"user.hive");
+    assert_eq!(attribute().as_deref(), Some(&b"kept"[..]));
     // The last one first, each back to what it was.
     kept.undo(again);
     kept.undo(save);

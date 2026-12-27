@@ -271,7 +271,9 @@ test("a change is discarded, its Undo offered until it is done, the ones before 
   expect(s().undoRestore).toMatchObject({ save: 7, discarded: PATH });
   fireEvent.click(button("Undo"));
   expect(undo.mock.calls.at(-1)).toEqual([at, 7, null]);
-  undid(10);
+  // Its first answer was lost: it was done.
+  undid(null);
+  expect(s().notices.at(-1)?.text).toBe("The discard of a change in a.md was undone already");
   expect(s().undoRestore).toBeNull();
 });
 
