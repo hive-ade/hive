@@ -131,7 +131,7 @@ test("a visit is a second in the focused window, not a tab passed on the way", (
   const { agentVisits } = s();
   look(2);
   expect(s().agentVisits).toBe(agentVisits);
-  followVisits();
+  followVisits(s());
 });
 
 test("the visits kept and listed are bounded", () => {

@@ -114,10 +114,8 @@ export const isPlaceCommand = (id: string): boolean => /^(go-to|put-in)-place-/.
  * (`/clear`, which the service says in either order) takes its place, unless it has its own. A
  * terminal whose tab closed, or that an agent of another place took, is no longer the ended one's.
  */
-export function followPlaced(changed: HiveState, prev: HiveState): void {
-  if (changed.agents === prev.agents && changed.stash === prev.stash) return;
-  // Another listener may have changed the store since: the places are worked out from it as it is.
-  const s = useHive.getState();
+export function followPlaced(s: HiveState, prev: HiveState): void {
+  if (s.agents === prev.agents && s.stash === prev.stash) return;
   const placed = Object.entries(s.agentPlaces);
   if (placed.length === 0) return;
   const { agents } = everyHost(s);
@@ -147,8 +145,8 @@ let viewed: string | null = null;
 let visit: ReturnType<typeof setTimeout> | undefined;
 
 /** Counts as visited an agent that stays in view for `VISIT_MS`, not one passed on the way. */
-export function followVisits(): void {
-  const id = inView(useHive.getState());
+export function followVisits(s: HiveState): void {
+  const id = inView(s);
   if (id === viewed) return;
   viewed = id;
   clearTimeout(visit);
