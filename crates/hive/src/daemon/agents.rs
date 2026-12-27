@@ -219,6 +219,9 @@ impl State {
         agent.claude_dir = claude_dir;
         // A resumed session's (36.9).
         agent.restore(self.reminders.of(&id));
+        if let Some(known) = agents.get_mut(&id) {
+            agent.again(known);
+        }
         let source = event.raw.get("source").and_then(serde_json::Value::as_str);
         if !matches!(source, Some("startup" | "clear")) {
             agent.resumed();

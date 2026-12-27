@@ -23,7 +23,7 @@ pub const RULES: usize = 32;
 const MAX_NAME: usize = 60;
 /// Longest file pattern or command text, in characters.
 const MAX_TEXT: usize = 200;
-/// A rule alerts of one agent at most once in this long.
+/// A rule alerts of one agent at most once in this long: what it meets sooner waits for the end.
 pub const AGAIN: Duration = Duration::from_secs(60);
 /// The most alerts with a tone or an OS notification in [`AGAIN`], of every agent and rule: the
 /// others are rows of the bell alone.
@@ -132,7 +132,7 @@ fn rule(value: &Value, home: Option<&Path>) -> Result<(bool, Rule), String> {
     let (key, when) = match kind {
         Some("file") => {
             let pattern = text(map, "pattern", MAX_TEXT)?.trim();
-            let glob = Glob::new(pattern, home).map_err(|why| format!("`pattern` {why}"))?;
+            let glob = Glob::read(pattern, home).map_err(|why| format!("`pattern` {why}"))?;
             (Some("pattern"), When::File(glob))
         }
         Some("command") => {
@@ -219,6 +219,9 @@ pub struct Seen<'a> {
     pub began: bool,
 }
 
+/// The agent itself (`None`) or one of its subagents.
+type Who = Option<String>;
+
 /// What one agent did that its rules look back at. Bounded by the rules and by its live subagents.
 #[derive(Debug, Default)]
 pub struct Watch {
@@ -226,24 +229,52 @@ pub struct Watch {
     pub resumed: bool,
     /// It was looked at already ([`Watch::look`]).
     looked: bool,
-    /// The calls that failed one after the other, of the agent itself (`None`) and its subagents.
-    failures: HashMap<Option<String>, u32>,
-    /// Those that looked stuck when last looked at.
-    stuck: HashSet<Option<String>>,
-    /// Whether the context was above each percentage a rule names.
-    above: HashMap<u64, bool>,
-    /// When each rule last alerted, by its name.
-    alerted: HashMap<String, Instant>,
+    /// The calls that failed one after the other.
+    failures: HashMap<Who, u32>,
+    /// The rules on, in the user's order.
+    rules: Vec<Kept>,
+}
+
+/// A rule as one agent met it. One whose name or `when` the user changes starts afresh.
+#[derive(Debug)]
+struct Kept {
+    rule: Rule,
+    /// When it last alerted.
+    last: Option<Instant>,
+    /// It was met by a file or a command since then, too soon to alert again.
+    held: bool,
+    /// Its context or stuck agents were looked at already.
+    looked: bool,
+    /// Those it alerted of, while they still meet it.
+    told: HashSet<Who>,
+}
+
+impl Kept {
+    /// Whether it alerts at `now`: a file or a command met it, or one of `meets` it did not alert
+    /// of since that one last stopped being in `still`. Within [`AGAIN`] of its last alert it waits,
+    /// and one alert stands for all that is news by then.
+    fn alerts(&mut self, meets: &HashSet<Who>, still: &HashSet<Who>, now: Instant) -> bool {
+        self.told.retain(|who| still.contains(who));
+        let news = self.held || !meets.is_subset(&self.told);
+        let last = self.last.map(|at| now.saturating_duration_since(at));
+        if !news || last.is_some_and(|ago| ago < AGAIN) {
+            return false;
+        }
+        self.held = false;
+        self.last = Some(now);
+        self.told.extend(meets.iter().cloned());
+        true
+    }
 }
 
 impl Watch {
-    /// The rules that an event meets, at `now`.
+    /// The rules that alert at `now` for an event.
     pub fn event(&mut self, rules: &[Rule], seen: Seen<'_>, now: Instant) -> Vec<Rule> {
+        self.follow(rules);
         let raw = &seen.event.raw;
         let who = seen.event.subagent.as_ref().map(|sub| sub.id.clone());
         let mut file = None;
         let mut command = None;
-        let mut failed = None;
         match &seen.event.kind {
             EventKind::ToolStarted { tool: Some(tool) } => {
                 let input = raw.get("tool_input");
@@ -264,63 +295,85 @@ impl Watch {
             EventKind::ToolFailed { .. } if raw.get("is_interrupt") != Some(&Value::Bool(true)) => {
                 let count = self.failures.entry(who).or_default();
                 *count = count.saturating_add(1);
-                failed = Some(*count);
             }
             _ => {}
         }
         let file = file.and_then(|file| glob::plain(file, seen.event.cwd.as_deref()));
         let commands = rules.iter().any(|r| matches!(r.when, When::Command(_)));
         let command = command.filter(|_| commands).map(words);
-        let met = rules.iter().filter(|rule| match &rule.when {
-            When::File(glob) => (file.as_ref()).is_some_and(|f| glob.matches(f, seen.folders)),
-            When::Command(part) => command.as_ref().is_some_and(|c| c.contains(part)),
-            When::Failures(count) => failed == Some(*count),
-            When::Context(_) | When::Stuck => false,
-        });
-        self.due(met, now)
+        let mut alerts = Vec::new();
+        for kept in &mut self.rules {
+            let mut meets = HashSet::new();
+            match &kept.rule.when {
+                When::File(glob) => {
+                    let hit = |file: &String| glob.matches(file, seen.folders);
+                    kept.held |= file.as_ref().is_some_and(hit);
+                }
+                When::Command(part) => {
+                    kept.held |= command.as_ref().is_some_and(|c| c.contains(part));
+                }
+                When::Failures(count) => meets = failing(&self.failures, *count),
+                // On the tick alone.
+                When::Context(_) | When::Stuck => continue,
+            }
+            if kept.alerts(&meets, &meets, now) {
+                alerts.push(kept.rule.clone());
+            }
+        }
+        alerts
     }
 
-    /// The rules its context, `used` of `window` tokens (none known yet: `None`), and those of it
-    /// that look `stuck` meet, at `now`. Only what changed since the last look is news.
+    /// The rules that alert at `now`, on the tick: for its context, `used` of `window` tokens (none
+    /// known yet: `None`), for those of it that look `stuck` (those on a dialog, in `dialogs`, may
+    /// still be), and for what came too soon after a rule's last alert.
     pub fn look(
         &mut self,
         rules: &[Rule],
         context: Option<(u64, u64)>,
-        stuck: &HashMap<Option<String>, Stuck>,
+        stuck: &HashMap<Who, Stuck>,
+        dialogs: &HashSet<Who>,
         now: Instant,
     ) -> Vec<Rule> {
-        let began = stuck.keys().any(|who| !self.stuck.contains(who));
-        self.stuck = stuck.keys().cloned().collect();
-        let percents: HashSet<u64> = (rules.iter())
-            .filter_map(|rule| match rule.when {
-                When::Context(percent) => Some(percent),
-                _ => None,
-            })
-            .collect();
-        self.above.retain(|percent, _| percents.contains(percent));
+        self.follow(rules);
         // The first context of a session that began with nothing was all used under the rules.
         let fresh = !self.looked && !self.resumed;
         self.looked = true;
-        let mut crossed = HashSet::new();
         // Nothing used yet, but of a session that has a past nobody told how much.
-        if let Some((used, window)) = context.or_else(|| (!self.resumed).then_some((0, 1))) {
-            let over = |percent: u64| used.saturating_mul(100) > window.saturating_mul(percent);
-            for percent in percents {
-                let above = self.above.entry(percent);
-                let above = above.or_insert_with(|| !fresh && over(percent));
-                if over(percent) && !*above {
-                    *above = true;
-                    crossed.insert(percent);
+        let context = context.or_else(|| (!self.resumed).then_some((0, 1)));
+        let mut alerts = Vec::new();
+        for kept in &mut self.rules {
+            let (meets, still) = match kept.rule.when {
+                When::File(_) | When::Command(_) => Default::default(),
+                When::Failures(count) => {
+                    let failing = failing(&self.failures, count);
+                    (failing.clone(), failing)
                 }
-                *above &= over(percent - REARM);
+                When::Context(percent) => {
+                    let Some((used, window)) = context else {
+                        continue;
+                    };
+                    let over = |percent: u64| {
+                        let over = used.saturating_mul(100) > window.saturating_mul(percent);
+                        HashSet::from_iter(over.then_some(None))
+                    };
+                    (over(percent), over(percent - REARM))
+                }
+                When::Stuck => {
+                    let stuck: HashSet<Who> = stuck.keys().cloned().collect();
+                    let still = stuck.union(dialogs).cloned().collect();
+                    (stuck, still)
+                }
+            };
+            // What was so before the rule was is no news.
+            let first = !std::mem::replace(&mut kept.looked, true) && !fresh;
+            if first && matches!(kept.rule.when, When::Context(_) | When::Stuck) {
+                kept.told.clone_from(&meets);
+            }
+            if kept.alerts(&meets, &still, now) {
+                alerts.push(kept.rule.clone());
             }
         }
-        let met = rules.iter().filter(|rule| match &rule.when {
-            When::Context(percent) => crossed.contains(percent),
-            When::Stuck => began,
-            _ => false,
-        });
-        self.due(met, now)
+        alerts
     }
 
     /// Forgets the failures of the subagents `live` says are gone.
@@ -328,16 +381,46 @@ impl Watch {
         (self.failures).retain(|who, _| who.as_deref().is_none_or(live));
     }
 
-    /// Those of `met` that have not alerted within [`AGAIN`] of `now`, which do now.
-    fn due<'a>(&mut self, met: impl Iterator<Item = &'a Rule>, now: Instant) -> Vec<Rule> {
-        let recent = |at: &Instant| now.saturating_duration_since(*at) < AGAIN;
-        self.alerted.retain(|_, at| recent(at));
-        let met = met.filter(|rule| match self.alerted.contains_key(&rule.name) {
-            true => false,
-            false => self.alerted.insert(rule.name.clone(), now).is_none(),
-        });
-        met.cloned().collect()
+    /// Its session started again: all that stays is when each rule last alerted, and that it was
+    /// met since.
+    pub fn again(self) -> Self {
+        let afresh = |kept| Kept {
+            looked: false,
+            told: HashSet::new(),
+            ..kept
+        };
+        Self {
+            rules: self.rules.into_iter().map(afresh).collect(),
+            ..Self::default()
+        }
     }
+
+    /// Keeps to `rules`: what is known of each that is as it was, nothing of the others.
+    fn follow(&mut self, rules: &[Rule]) {
+        let mut known = std::mem::take(&mut self.rules);
+        let kept = rules.iter().map(|rule| {
+            let same = |kept: &Kept| (&kept.rule.name, &kept.rule.when) == (&rule.name, &rule.when);
+            let known = known.iter().position(same).map(|at| known.swap_remove(at));
+            let (last, held, looked, told) = known
+                .map(|kept| (kept.last, kept.held, kept.looked, kept.told))
+                .unwrap_or_default();
+            // How it tells may have changed.
+            Kept {
+                rule: rule.clone(),
+                last,
+                held,
+                looked,
+                told,
+            }
+        });
+        self.rules = kept.collect();
+    }
+}
+
+/// Those with at least `count` failures in a row.
+fn failing(failures: &HashMap<Who, u32>, count: u32) -> HashSet<Who> {
+    let failing = failures.iter().filter(|(_, failed)| **failed >= count);
+    failing.map(|(who, _)| who.clone()).collect()
 }
 
 /// Whether `tool` reads or changes the one file its input names.

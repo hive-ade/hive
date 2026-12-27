@@ -1,6 +1,7 @@
 //! The file patterns of the user's alert rules (37.9): `*` (any text in a name), `?` (one
 //! character of a name) and `**` as a whole folder (any folders, or none). Everything else is
-//! itself; letters of A to Z match in both cases, as macOS's disks do.
+//! itself; letters of A to Z match in both cases, as macOS's disks do. A pattern that is a folder
+//! of the path is all that is in it, as in a `.gitignore`.
 //!
 //! A path is compared as text, never looked up on the disk: `.` and `..` are taken out of it
 //! first, and a link is not followed. Matching takes time in proportion to the pattern's length
@@ -22,7 +23,7 @@ pub struct Glob {
 /// What a pattern is compared with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Of {
-    /// A file's name, wherever it is: a pattern with no `/`.
+    /// The name of a file, or of a folder it is in, wherever that is: a pattern with no `/`.
     Name,
     /// A path inside one of the agent's folders.
     Inside,
@@ -39,14 +40,12 @@ enum Token {
     Many,
     /// `**/`: any whole folders, or none.
     Folders,
-    /// A last `**`: anything.
-    All,
 }
 
 impl Glob {
     /// Reads `pattern`; `home` is what its `~/` stands for. A pattern that could match nothing is
     /// refused, saying why.
-    pub fn new(pattern: &str, home: Option<&Path>) -> Result<Self, &'static str> {
+    pub fn read(pattern: &str, home: Option<&Path>) -> Result<Self, &'static str> {
         let at_home = pattern.strip_prefix("~/");
         let of = match pattern {
             _ if at_home.is_some() || pattern.starts_with('/') => Of::Whole,
@@ -62,9 +61,9 @@ impl Glob {
         if names.is_empty() {
             return Err("names no file");
         }
-        // A folder is all that is in it.
+        // Something in that folder: never a file of its name.
         if pattern.ends_with('/') {
-            names.push("**");
+            names.push("*");
         }
         let mut tokens = Vec::new();
         if of == Of::Whole {
@@ -75,7 +74,6 @@ impl Glob {
         let last = names.len() - 1;
         for (i, name) in names.into_iter().enumerate() {
             match (name, i == last) {
-                ("**", true) => tokens.push(Token::All),
                 ("**", false) => tokens.push(Token::Folders),
                 (_, true) => tokens.extend(name.chars().map(token)),
                 (_, false) => {
@@ -87,17 +85,18 @@ impl Glob {
         Ok(Self { of, tokens })
     }
 
-    /// Whether `path` (as [`plain`] gives it) matches; `folders` are the ones a pattern with a
-    /// `/` inside is read from.
+    /// Whether `path` (as [`plain`] gives it), or a folder it is in, matches; `folders` are the
+    /// agent's, its subagent's first: a pattern with a `/` inside is read from them, and a name is
+    /// not looked for in what they are in.
     pub fn matches(&self, path: &str, folders: &[String]) -> bool {
         let is = |text: &str| matches(&self.tokens, text);
+        let mut inside = (folders.iter())
+            .filter_map(|folder| path.strip_prefix(folder.trim_end_matches('/')))
+            .filter_map(|inside| inside.strip_prefix('/'));
         match self.of {
             Of::Whole => is(path),
-            Of::Name => is(path.rsplit('/').next().unwrap_or(path)),
-            Of::Inside => (folders.iter())
-                .filter_map(|folder| path.strip_prefix(folder.trim_end_matches('/')))
-                .filter_map(|inside| inside.strip_prefix('/'))
-                .any(is),
+            Of::Name => inside.next().unwrap_or(path).split('/').any(is),
+            Of::Inside => inside.any(is),
         }
     }
 }
@@ -128,8 +127,8 @@ pub fn plain(path: &str, cwd: Option<&str>) -> Option<String> {
     Some(format!("/{}", names.join("/")))
 }
 
-/// Whether `tokens` match the whole of `text`: for each token, the places in `text` it may end at,
-/// from those the one before it may.
+/// Whether `tokens` match the whole of `text`, or a folder it is in: for each token, the places in
+/// `text` it may end at, from those the one before it may.
 fn matches(tokens: &[Token], text: &str) -> bool {
     let text: Vec<char> = text.chars().collect();
     let mut from = vec![false; text.len() + 1];
@@ -137,7 +136,7 @@ fn matches(tokens: &[Token], text: &str) -> bool {
     for token in tokens {
         // Zero characters: where the token before ended.
         let mut to = match token {
-            Token::Many | Token::All | Token::Folders => from.clone(),
+            Token::Many | Token::Folders => from.clone(),
             Token::Char(_) | Token::One => vec![false; from.len()],
         };
         let mut inside = false;
@@ -147,13 +146,13 @@ fn matches(tokens: &[Token], text: &str) -> bool {
                 Token::Char(wanted) => from[i] && c.eq_ignore_ascii_case(wanted),
                 Token::One => from[i] && c != '/',
                 Token::Many => to[i] && c != '/',
-                Token::All => to[i],
                 Token::Folders => inside && c == '/',
             };
         }
         from = to;
     }
-    from[text.len()]
+    let folder = |(i, &c): (usize, &char)| c == '/' && from[i];
+    from[text.len()] || text.iter().enumerate().any(folder)
 }
 
 #[cfg(test)]
@@ -164,7 +163,7 @@ mod tests {
 
     /// Whether `pattern` matches `path`, for an agent of [`FOLDERS`] and the home `/Users/me`.
     fn hits(pattern: &str, path: &str) -> bool {
-        let glob = Glob::new(pattern, Some(Path::new("/Users/me/"))).unwrap();
+        let glob = Glob::read(pattern, Some(Path::new("/Users/me/"))).unwrap();
         glob.matches(
             &plain(path, Some("/repo/src")).unwrap(),
             &FOLDERS.map(String::from),
@@ -182,7 +181,7 @@ mod tests {
         ] {
             assert!(hits(".env", path), "{path}");
         }
-        for path in ["/repo/.env.local", "/repo/x.env", "/repo/.env/a"] {
+        for path in ["/repo/.env.local", "/repo/x.env"] {
             assert!(!hits(".env", path), "{path}");
         }
         assert!(hits(".env*", "/repo/.env.local"));
@@ -199,6 +198,7 @@ mod tests {
         for path in [
             "/repo/infra/x/a.tf",
             "/repo/a/infra/a.tf",
+            "/infra/a.tf",
             "/repository/infra/a.tf",
             "/etc/infra/a.tf",
         ] {
@@ -236,6 +236,37 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_is_all_that_is_in_it() {
+        for (pattern, path) in [
+            ("~/.ssh", "/Users/me/.ssh/id_rsa"),
+            ("~/.ssh", "/Users/me/.ssh"),
+            ("/etc/ssl", "/etc/ssl/private/a.key"),
+            ("infra", "/repo/x/infra/prod/a.tf"),
+            ("infra/pr*", "/repo/infra/prod/x/a.tf"),
+            (".ssh", "/Users/me/.ssh/id_rsa"),
+        ] {
+            assert!(hits(pattern, path), "{pattern} {path}");
+        }
+        for (pattern, path) in [
+            ("~/.ssh", "/Users/me/.sshd/a"),
+            ("/etc/ssl", "/etc/ssl.conf"),
+            ("infra/pr*", "/repo/infra/dev/prod"),
+            // A `/` at the end is never a file.
+            ("~/.ssh/", "/Users/me/.ssh"),
+            // What the agent's own folder is in is not looked at.
+            ("work", "/work/tree/a"),
+            ("tree", "/work/tree/a"),
+        ] {
+            assert!(!hits(pattern, path), "{pattern} {path}");
+        }
+        // A subagent's worktree inside the agent's: its folder comes first.
+        let glob = Glob::read("worktrees", None).unwrap();
+        let folders = ["/repo/worktrees/x", "/repo"].map(String::from);
+        assert!(!glob.matches("/repo/worktrees/x/a", &folders));
+        assert!(glob.matches("/repo/worktrees/x/a", &folders[1..]));
+    }
+
+    #[test]
     fn a_whole_path_begins_with_a_slash_or_the_home_folder() {
         assert!(hits("/etc/hosts", "/etc/hosts"));
         assert!(!hits("/etc/hosts", "/repo/etc/hosts"));
@@ -244,27 +275,27 @@ mod tests {
         assert!(!hits("~/.ssh/*", "/repo/.ssh/id_rsa"));
         assert!(hits("/**/id_rsa", "/id_rsa"));
         // The home folder is a name, not a pattern.
-        let odd = Glob::new("~/x", Some(Path::new("/h*"))).unwrap();
+        let odd = Glob::read("~/x", Some(Path::new("/h*"))).unwrap();
         assert!(odd.matches("/h*/x", &[]));
         assert!(!odd.matches("/home/x", &[]));
         // With no home folder, nothing is in it.
-        let none = Glob::new("~/x", None).unwrap();
+        let none = Glob::read("~/x", None).unwrap();
         assert!(!none.matches("/Users/me/x", &[]));
     }
 
     #[test]
     fn a_pattern_that_names_nothing_is_refused() {
         for pattern in ["", "/", "~/", "./", "//"] {
-            assert_eq!(Glob::new(pattern, None), Err("names no file"), "{pattern}");
+            assert_eq!(Glob::read(pattern, None), Err("names no file"), "{pattern}");
         }
         for pattern in ["../x", "a/../b", "/.."] {
             assert_eq!(
-                Glob::new(pattern, None),
+                Glob::read(pattern, None),
                 Err("must not hold `..`"),
                 "{pattern}"
             );
         }
-        assert!(Glob::new("a..b", None).is_ok());
+        assert!(Glob::read("a..b", None).is_ok());
     }
 
     #[test]
@@ -297,7 +328,6 @@ mod tests {
             Token::Many => (0..=text.len())
                 .take_while(|&n| n == 0 || text[n - 1] != '/')
                 .any(|n| naive(rest, &text[n..])),
-            Token::All => (0..=text.len()).any(|n| naive(rest, &text[n..])),
             Token::Folders => (0..=text.len())
                 .filter(|&n| n == 0 || text[n - 1] == '/')
                 .any(|n| naive(rest, &text[n..])),
@@ -318,8 +348,7 @@ mod tests {
                 .map(|_| match next(8) {
                     0 => Token::One,
                     1 | 2 => Token::Many,
-                    3 => Token::Folders,
-                    4 => Token::All,
+                    3 | 4 => Token::Folders,
                     5 => Token::Char('/'),
                     6 => Token::Char('A'),
                     _ => Token::Char('b'),
@@ -329,7 +358,9 @@ mod tests {
                 .map(|_| ['a', 'b', '/'][next(3) as usize])
                 .collect();
             let chars: Vec<char> = text.chars().collect();
-            let right = naive(&tokens, &chars);
+            let mut folders = (0..chars.len()).filter(|&i| chars[i] == '/');
+            let folder = folders.any(|i| naive(&tokens, &chars[..i]));
+            let right = naive(&tokens, &chars) || folder;
             assert_eq!(matches(&tokens, &text), right, "{tokens:?} {text:?}");
             *(if right { &mut yes } else { &mut no }) += 1;
         }
@@ -339,10 +370,10 @@ mod tests {
     #[test]
     fn a_pattern_made_to_be_slow_is_not() {
         // A matcher that goes back and tries again would not end here.
-        let glob = Glob::new(&"a*".repeat(100), None).unwrap();
+        let glob = Glob::read(&"a*".repeat(100), None).unwrap();
         let text = format!("/{}b", "a".repeat(4000));
         assert!(glob.matches(&text, &[]));
-        let glob = Glob::new(&format!("{}c", "a*".repeat(99)), None).unwrap();
+        let glob = Glob::read(&format!("{}c", "a*".repeat(99)), None).unwrap();
         assert!(!glob.matches(&text, &[]));
     }
 }

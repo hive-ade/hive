@@ -273,18 +273,19 @@ impl State {
         sent.retain(|session| session.owner());
         // No action is asked of the user, whatever else their silence lets through.
         let silence = self.silence_of(agent.project.as_deref());
-        let quiet = sent.is_empty() || alerts::held_back(Alarm::default(), silence, false);
-        let asks = rule.tone || rule.notify;
+        let quiet = alerts::held_back(Alarm::default(), silence, false);
+        let watched = |session: &Session| agent.watchers.contains(&self.app_key(session));
+        // Only what some app will play or show uses up what may be loud.
+        let asks = (sent.iter()).any(|session| rule.tone || rule.notify && !watched(session));
         let mut latest = self.loud.lock().unwrap_or_else(PoisonError::into_inner);
         let loud = asks && !quiet && latest.take(now);
         drop(latest);
         for session in sent {
-            let watched = agent.watchers.contains(&self.app_key(&session));
             let message = Control::RuleAlert {
                 id: id.to_owned(),
                 rule: rule.name.clone(),
                 tone: loud && rule.tone,
-                notify: loud && rule.notify && !watched,
+                notify: loud && rule.notify && !watched(&session),
             };
             session.deliver(agent.channel, &message, (scope.as_ref(), &taken));
         }

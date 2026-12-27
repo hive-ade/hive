@@ -737,7 +737,13 @@ impl Agent {
         self.rules.resumed = true;
     }
 
-    /// The user's own alert `rules` (37.9) that `event`, applied already, meets.
+    /// It takes the place of `known`, the same session's (37.9): a start said again is not a way
+    /// round the time between a rule's alerts.
+    pub fn again(&mut self, known: &mut Self) {
+        self.rules = std::mem::take(&mut known.rules).again();
+    }
+
+    /// The user's own alert `rules` (37.9) that alert for `event`, applied already.
     pub fn rules_met(&mut self, rules: &[Rule], event: &AgentEvent, now: Instant) -> Vec<Rule> {
         let who = event.subagent.as_ref().map(|sub| sub.id.as_str());
         let subagent = self.subagents.iter().find(|s| Some(s.id.as_str()) == who);
@@ -756,11 +762,16 @@ impl Agent {
         met
     }
 
-    /// The `rules` that its context and what looks stuck meet, looked at every tick (37.9).
+    /// The `rules` that alert for its context, for what looks stuck, or for what came too soon
+    /// after their last alert: looked at every tick (37.9).
     pub fn rules_look(&mut self, rules: &[Rule], now: Instant) -> Vec<Rule> {
         let used = self.usage.listed();
         let context = used.map(|used| (used.context_tokens, used.context_limit));
-        self.rules.look(rules, context, &self.stuck, now)
+        let subagents = self.subagents.iter().map(|s| (Some(&s.id), s.state));
+        let all = std::iter::once((None, self.state)).chain(subagents);
+        let dialogs = all.filter(|(_, state)| dialog(*state));
+        let dialogs = dialogs.map(|(who, _)| who.cloned()).collect();
+        self.rules.look(rules, context, &self.stuck, &dialogs, now)
     }
 
     /// The agent and its subagents that look stuck, among those shown working: one on a dialog,
@@ -1337,6 +1348,35 @@ mod tests {
         met(&mut agent, "SubagentStart", Some("a"), json!({}));
         assert_eq!(met(&mut agent, failed, Some("a"), bash()), none);
         assert_eq!(met(&mut agent, failed, Some("a"), bash()), ["Failing"]);
+    }
+
+    /// 37.9: a permission dialog hides the sign and does not end what is stuck, whoever shows it.
+    #[test]
+    fn a_stuck_rule_does_not_tell_again_after_a_dialog() {
+        let start = Instant::now();
+        let rules = hive_protocol::AlertRules(json!([{"name": "Stuck", "when": "stuck"}]));
+        let rules = crate::rules::active(&rules, None);
+        for who in [None, Some("a")] {
+            let mut agent = Agent::new(1, start, 0);
+            let mut told = Vec::new();
+            let mut send = |agent: &mut Agent, name: &str, secs: u64, extra| {
+                let now = start + Duration::from_secs(secs);
+                agent.apply("s", &hook(name, who, extra), secs, now, &|_| None);
+                agent.look_stuck("s", Duration::from_secs(1200), now);
+                let met = agent.rules_look(&rules, now).len();
+                told.push((agent.stuck.len(), met));
+            };
+            if who.is_some() {
+                send(&mut agent, "SubagentStart", 0, json!({}));
+            }
+            let same = |id: u64| json!({"tool_name": "Bash", "tool_use_id": id.to_string(), "tool_input": {"command": "make"}});
+            for id in 1..=5 {
+                send(&mut agent, "PreToolUse", id, same(id));
+            }
+            send(&mut agent, "PermissionRequest", 70, same(5));
+            send(&mut agent, "PostToolUse", 71, same(5));
+            assert_eq!(told[told.len() - 3..], [(1, 1), (0, 0), (1, 0)], "{who:?}");
+        }
     }
 
     #[test]

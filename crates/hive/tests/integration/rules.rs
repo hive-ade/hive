@@ -84,7 +84,7 @@ async fn an_alert_names_its_rule_and_what_matched_goes_to_no_app_log_or_file() {
     let (mut daemon, mut app) = service(&repo, rules).await;
     let cwd = repo.root.display().to_string();
     let start = json!({"session_id": "s", "cwd": cwd, "source": "startup"});
-    hook(&repo, &mut app, "1", "SessionStart", start).await;
+    hook(&repo, &mut app, "1", "SessionStart", start.clone()).await;
     let call = |id: &str, tool: &str, input: Value| {
         json!({"session_id": "s", "cwd": cwd, "tool_name": tool, "tool_use_id": id,
                "tool_input": input})
@@ -102,14 +102,17 @@ async fn an_alert_names_its_rule_and_what_matched_goes_to_no_app_log_or_file() {
     let mut seen = Vec::new();
     for (event, payload) in [
         ("PreToolUse", read.clone()),
-        ("PostToolUseFailure", read),
+        ("PostToolUseFailure", read.clone()),
         ("PreToolUse", deploy.clone()),
         ("PostToolUseFailure", deploy),
         ("PostToolUse", written),
+        // Started again: no way round the minute.
+        ("SessionStart", start),
+        ("PreToolUse", read),
     ] {
         seen.extend(hook(&repo, &mut app, "1", event, payload).await);
     }
-    // The last one within the minute of the first.
+    // The last ones within the minute of the first.
     assert_eq!(
         alerts(&seen),
         [

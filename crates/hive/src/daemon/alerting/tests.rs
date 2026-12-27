@@ -1235,6 +1235,11 @@ async fn a_rule_in_a_silenced_space_is_a_row_of_the_bell_and_a_held_terminals_no
     let project = repo(tmp.path(), "shared");
     stops.state.projects.add(&project).unwrap();
     stops.agents.get_mut(&1).unwrap().project = Some(project);
+    listed(&stops.state, 5, &me(&stops.state));
+    owner.session.channels().map(5, 5);
+    stops.works(5, None);
+    let owners = HashSet::from([stops.state.app_key(&owner.session)]);
+    stops.agents.get_mut(&5).unwrap().viewed_by(owners);
     let now = Instant::now();
     let alert = |stops: &Stops, channel, rule| {
         let agent = &stops.agents[&channel];
@@ -1259,9 +1264,11 @@ async fn a_rule_in_a_silenced_space_is_a_row_of_the_bell_and_a_held_terminals_no
         alert(&stops, 1, asks_for(true, true));
         alert(&stops, 2, asks_for(true, true));
         alert(&stops, 3, asks_for(false, false));
+        // In view wherever it could be shown.
+        alert(&stops, 5, asks_for(false, true));
     }
     let heard = ruled(&mut owner);
-    assert_eq!(heard.len(), 2 * crate::rules::LOUD);
+    assert_eq!(heard.len(), 3 * crate::rules::LOUD);
     assert!(heard.iter().all(|a| a.0 != 2 && !a.3 && !a.4), "{heard:?}");
     // What may: that many, then rows alone until a minute has gone.
     for _ in 0..crate::rules::LOUD {

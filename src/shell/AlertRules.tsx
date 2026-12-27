@@ -153,8 +153,8 @@ function RuleForm(props: {
             onChange={(e) => set({ pattern: e.target.value })}
           />
           <p className="field-help" id="alert-rule-pattern-help">
-            A name (<code>*.pem</code>), a path in the worktree (<code>{"src/**/*.sql"}</code>, or{" "}
-            <code>infra/</code> for all in it) or a whole path (<code>~/.ssh/</code>).
+            A name (<code>*.pem</code>), a path in the worktree (<code>{"src/**/*.sql"}</code>) or a
+            whole path (<code>~/.ssh</code>). One that names a folder also matches everything in it.
           </p>
         </>
       )}
@@ -309,6 +309,16 @@ function RuleRow(props: {
   );
 }
 
+/** The rule in the form, by its `name`, or by the `next` one it was sent with. */
+type Editing = { name: string; next?: string };
+
+/** Where the rule in the form is among `items` now; -1 when it is gone. */
+function placeOf(items: ListedRule[], { name, next }: Editing): number {
+  const named = (name?: string) => items.findIndex(({ rule }) => rule && rule.name === name);
+  const at = named(name);
+  return at >= 0 ? at : named(next);
+}
+
 /**
  * Settings → Agents: the user's own alert rules (37.9). One wrong in the file is listed as skipped,
  * with why, and can only be removed: nothing else rewrites what the user wrote.
@@ -317,13 +327,21 @@ export function AlertRules({ labelledBy }: { labelledBy: string }) {
   const stored = useHive((s) => s.settings.agents.alert_rules);
   const problems = useHive((s) => s.settingsProblems);
   const root = useRef<HTMLFieldSetElement>(null);
-  /** The rule in the form, by its place, or a "new" one. */
-  const [editing, setEditing] = useState<number | "new" | null>(null);
+  const [editing, setEditing] = useState<Editing | "new" | null>(null);
   /**
    * Where the focus goes once what has it is gone: the row at that place (the last one when there
    * are fewer), or the button that adds one, also when no row is left.
    */
   const back = useRef<number | "add" | null>(null);
+  const items = listRules(stored, problems.filter(ofRules));
+  const at = editing === null || editing === "new" ? -1 : placeOf(items ?? [], editing);
+  /** Its rule was removed meanwhile, in another window or by hand. */
+  const gone = editing !== null && editing !== "new" && at < 0;
+  useEffect(() => {
+    if (!gone) return;
+    back.current = "add";
+    setEditing(null);
+  }, [gone]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: what takes the focused control away
   useEffect(() => {
     // The form is still there when the service's answer closes it.
@@ -334,7 +352,6 @@ export function AlertRules({ labelledBy }: { labelledBy: string }) {
     (row?.querySelector("button") ?? add)?.focus();
     back.current = null;
   }, [stored, editing]);
-  const items = listRules(stored, problems.filter(ofRules));
   if (!items) {
     return (
       <fieldset className="alert-rules" aria-labelledby={labelledBy} ref={root}>
@@ -354,7 +371,7 @@ export function AlertRules({ labelledBy }: { labelledBy: string }) {
       </fieldset>
     );
   }
-  const names = items.flatMap(({ rule }, i) => (rule && i !== editing ? [rule.name] : []));
+  const names = items.flatMap(({ rule }, i) => (rule && i !== at ? [rule.name] : []));
   const full = items.length >= MAX_RULES;
   const done = (focus: number | "add") => () => {
     back.current = focus;
@@ -373,17 +390,20 @@ export function AlertRules({ labelledBy }: { labelledBy: string }) {
           {items.map((item, i) => {
             // A rule has no id, and two skipped ones may be equal: its place is its key.
             const key = `rule ${i}`;
-            if (editing === i) {
+            if (at === i && item.rule) {
+              const { rule } = item;
+              // Its key is its own: the form stays when the list moves under it.
               return (
-                <li key={key}>
+                <li key="form">
                   <RuleForm
-                    rule={item.rule}
+                    rule={rule}
                     names={names}
-                    onSave={(rule) =>
+                    onSave={(next) => {
+                      setEditing({ name: rule.name, next: next.name });
                       changeRules(item.value, i, (list, at) => {
-                        list[at] = rule;
-                      })
-                    }
+                        list[at] = next;
+                      });
+                    }}
                     onDone={done(i)}
                   />
                 </li>
@@ -395,7 +415,7 @@ export function AlertRules({ labelledBy }: { labelledBy: string }) {
                 item={item}
                 index={i}
                 busy={editing !== null}
-                onEdit={() => setEditing(i)}
+                onEdit={() => item.rule && setEditing({ name: item.rule.name })}
                 onRemove={() => {
                   back.current = i;
                   changeRules(item.value, i, (list, at) => {
@@ -431,8 +451,9 @@ export function AlertRules({ labelledBy }: { labelledBy: string }) {
       )}
       <p className="field-help">
         A file rule sees what the agent opens with Claude Code's own tools, not what a command reads
-        (<code>cat .env</code>). A command rule does not see a call over 512 KiB. A remote host
-        follows the rules in its own settings file.
+        (<code>cat .env</code>). A command rule does not see a call over 512 KiB. A rule alerts at
+        most once a minute for each agent; what meets it sooner is told when the minute ends. A
+        remote host follows the rules in its own settings file.
       </p>
     </fieldset>
   );

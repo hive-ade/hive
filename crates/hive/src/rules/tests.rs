@@ -51,6 +51,29 @@ fn later(start: Instant, secs: u64) -> Instant {
 
 const NONE: [&str; 0] = [];
 
+fn who(ids: &[Option<&str>]) -> HashSet<Who> {
+    ids.iter().map(|id| id.map(str::to_owned)).collect()
+}
+
+/// The rules that alert at `at`, on the tick, for an agent with `context` used of 100 tokens,
+/// `stuck` looking stuck and `dialogs` on a dialog.
+fn tick(
+    watch: &mut Watch,
+    rules: &[Rule],
+    at: Instant,
+    context: Option<u64>,
+    stuck: &[Option<&str>],
+    dialogs: &[Option<&str>],
+) -> Vec<String> {
+    let long = Stuck::Long {
+        tool: "Bash".into(),
+        since_ms: 1,
+    };
+    let stuck = who(stuck).into_iter().map(|w| (w, long.clone())).collect();
+    let context = context.map(|used| (used, 100));
+    names(watch.look(rules, context, &stuck, &who(dialogs), at))
+}
+
 #[test]
 fn a_file_rule_meets_the_tools_that_read_or_change_that_file() {
     let rules = on(json!([
@@ -190,7 +213,8 @@ fn a_context_rule_alerts_on_the_way_up_and_again_only_after_it_came_down() {
     let mut looked = |context: Option<u64>| {
         step += 100;
         let context = context.map(|used| (used, 200));
-        names(watch.look(&rules, context, &HashMap::new(), later(start, step)))
+        let at = later(start, step);
+        names(watch.look(&rules, context, &HashMap::new(), &HashSet::new(), at))
     };
     assert_eq!(looked(None), NONE);
     // 50 % is not above it.
@@ -212,10 +236,9 @@ fn a_context_rule_alerts_on_the_way_up_and_again_only_after_it_came_down() {
 fn a_context_already_above_when_first_looked_at_is_no_news() {
     let rules = on(json!([{"name": "Full", "when": "context", "percent": 80}]));
     let start = Instant::now();
-    let none = HashMap::new();
-    let look = |watch: &mut Watch, rules: &[Rule], secs, context| {
-        let at = later(start, secs);
-        watch.look(rules, context, &none, at).len()
+    let look = |watch: &mut Watch, rules: &[Rule], secs, context: Option<(u64, u64)>| {
+        let used = context.map(|(used, _)| used);
+        tick(watch, rules, later(start, secs), used, &[], &[]).len()
     };
     // A resumed session: nothing is known of it until its transcript is read.
     let mut watch = Watch {
@@ -236,7 +259,7 @@ fn a_context_already_above_when_first_looked_at_is_no_news() {
     assert_eq!(look(&mut watch, &rules, 100, Some((95, 100))), 0);
     // A rule turned off, then on again: looked at for the first time.
     assert_eq!(look(&mut watch, &[], 200, Some((90, 100))), 0);
-    assert!(watch.above.is_empty());
+    assert!(watch.rules.is_empty());
     assert_eq!(look(&mut watch, &rules, 300, Some((90, 100))), 0);
 }
 
@@ -248,14 +271,7 @@ fn a_stuck_rule_alerts_when_one_more_looks_stuck() {
     let mut step = 0;
     let mut look = |rules: &[Rule], who: &[Option<&str>]| {
         step += 100;
-        let long = Stuck::Long {
-            tool: "Bash".into(),
-            since_ms: step,
-        };
-        let one = |who: &Option<&str>| (who.map(str::to_owned), long.clone());
-        let stuck = who.iter().map(one).collect();
-        let at = later(start, step);
-        !watch.look(rules, None, &stuck, at).is_empty()
+        !tick(&mut watch, rules, later(start, step), None, who, &[]).is_empty()
     };
     assert!(!look(&rules, &[]));
     assert!(look(&rules, &[None]));
@@ -264,7 +280,7 @@ fn a_stuck_rule_alerts_when_one_more_looks_stuck() {
     assert!(look(&rules, &[None, Some("a")]));
     assert!(!look(&rules, &[Some("a")]));
     assert!(look(&rules, &[None]));
-    // With no rule it is followed all the same: a new rule does not tell of what is old.
+    // A new rule does not tell of what is old.
     assert!(!look(&[], &[Some("b")]));
     assert!(!look(&rules, &[Some("b")]));
 }
@@ -293,9 +309,183 @@ fn a_rule_alerts_of_an_agent_at_most_once_a_minute() {
     let last = start + AGAIN - Duration::from_millis(1);
     assert_eq!(read(&mut watch, last, "/repo/.env"), NONE);
     assert_eq!(read(&mut watch, start + AGAIN, "/repo/.env"), ["Env"]);
-    // Forgotten once they hold nothing back.
+    // That one stood for the one before: nothing waits.
     assert_eq!(read(&mut watch, later(start, 500), "/repo/a"), NONE);
-    assert!(watch.alerted.is_empty());
+}
+
+#[test]
+fn a_file_or_a_command_met_within_the_minute_alerts_once_at_its_end() {
+    let rules = on(json!([
+        {"name": "Env", "when": "file", "pattern": ".env*"},
+        {"name": "Infra", "when": "command", "text": "terraform apply"},
+    ]));
+    let start = Instant::now();
+    let mut watch = Watch::default();
+    let both = |watch: &mut Watch, secs| {
+        let read = uses("Read", json!({"file_path": "/repo/.env"}));
+        let infra = uses("Bash", json!({"command": "terraform apply"}));
+        let mut met = Vec::new();
+        for event in [read, infra] {
+            let seen = Seen {
+                event: &event,
+                folders: &[],
+                began: false,
+            };
+            met.extend(names(watch.event(&rules, seen, later(start, secs))));
+        }
+        met
+    };
+    let look = |watch: &mut Watch, rules: &[Rule], secs| {
+        tick(watch, rules, later(start, secs), None, &[], &[])
+    };
+    assert_eq!(look(&mut watch, &rules, 0), NONE);
+    assert_eq!(both(&mut watch, 0), ["Env", "Infra"]);
+    assert_eq!(look(&mut watch, &rules, 1), NONE);
+    assert_eq!(both(&mut watch, 20), NONE);
+    assert_eq!(both(&mut watch, 40), NONE);
+    assert_eq!(look(&mut watch, &rules, 59), NONE);
+    // One stands for the two, and begins a minute of its own.
+    assert_eq!(look(&mut watch, &rules, 60), ["Env", "Infra"]);
+    assert_eq!(look(&mut watch, &rules, 61), NONE);
+    assert_eq!(both(&mut watch, 119), NONE);
+    // A rule that looks for something else now has nothing waiting; how one tells is no matter.
+    let other = on(json!([
+        {"name": "Env", "when": "file", "pattern": ".envrc"},
+        {"name": "Infra", "when": "command", "text": "terraform apply", "tone": true},
+    ]));
+    let at = later(start, 120);
+    let told = watch.look(&other, None, &HashMap::new(), &HashSet::new(), at);
+    let told: Vec<_> = told.iter().map(|r| (r.name.as_str(), r.tone)).collect();
+    assert_eq!(told, [("Infra", true)]);
+    assert_eq!(look(&mut watch, &rules, 121), NONE);
+}
+
+#[test]
+fn a_condition_met_within_the_minute_alerts_at_its_end_if_it_still_holds() {
+    let rules = on(json!([
+        {"name": "Failing", "when": "failures", "count": 2},
+        {"name": "Full", "when": "context", "percent": 80},
+        {"name": "Stuck", "when": "stuck"},
+    ]));
+    let start = Instant::now();
+    let failed = "PostToolUseFailure";
+    let all = ["Failing", "Full", "Stuck"];
+    let bad = |watch: &mut Watch, secs| {
+        let at = later(start, secs);
+        assert!(!call(watch, &rules, at, failed, None));
+        call(watch, &rules, at, failed, None)
+    };
+    let good = |watch: &mut Watch, secs| {
+        let at = later(start, secs);
+        assert!(!call(watch, &rules, at, "PostToolUse", None));
+    };
+    let look = |watch: &mut Watch, secs, on: bool| {
+        let stuck: &[Option<&str>] = if on { &[None] } else { &[] };
+        let used = Some(if on { 90 } else { 10 });
+        tick(watch, &rules, later(start, secs), used, stuck, &[])
+    };
+    // Whether what came back at 50 s is over again by the end of the minute.
+    for over in [false, true] {
+        let mut watch = Watch::default();
+        assert!(bad(&mut watch, 0));
+        assert_eq!(look(&mut watch, 0, true), all[1..]);
+        good(&mut watch, 10);
+        assert_eq!(look(&mut watch, 10, false), NONE);
+        assert!(!bad(&mut watch, 50));
+        assert_eq!(look(&mut watch, 50, true), NONE);
+        assert_eq!(look(&mut watch, 59, true), NONE);
+        if over {
+            good(&mut watch, 59);
+            assert_eq!(look(&mut watch, 60, false), NONE);
+        } else {
+            assert_eq!(look(&mut watch, 60, true), all);
+            assert_eq!(look(&mut watch, 130, true), NONE);
+        }
+    }
+}
+
+#[test]
+fn one_stuck_is_told_once_whatever_dialogs_come_in_between() {
+    let rules = on(json!([{"name": "Stuck", "when": "stuck"}]));
+    let start = Instant::now();
+    let mut watch = Watch::default();
+    let mut step = 0;
+    let mut look = |stuck: &[Option<&str>], dialogs: &[Option<&str>]| {
+        step += 100;
+        !tick(&mut watch, &rules, later(start, step), None, stuck, dialogs).is_empty()
+    };
+    // A dialog alone is not one stuck.
+    assert!(!look(&[], &[None]));
+    assert!(look(&[None], &[]));
+    for _ in 0..2 {
+        assert!(!look(&[], &[None]));
+        assert!(!look(&[None], &[]));
+    }
+    // Another's dialog does not keep it: it is stuck anew.
+    assert!(!look(&[], &[Some("a")]));
+    assert!(look(&[None], &[]));
+}
+
+#[test]
+fn a_rule_the_user_changes_starts_afresh() {
+    let failing =
+        |name: &str, count: u32| on(json!([{"name": name, "when": "failures", "count": count}]));
+    let start = Instant::now();
+    let mut watch = Watch::default();
+    let look = |watch: &mut Watch, rules: &[Rule], secs| {
+        tick(watch, rules, later(start, secs), None, &[], &[])
+    };
+    for _ in 0..3 {
+        let rules = failing("Failing", 5);
+        assert!(!call(&mut watch, &rules, start, "PostToolUseFailure", None));
+    }
+    // Lowered to what the run has already: it alerts, once.
+    assert_eq!(look(&mut watch, &failing("Failing", 4), 1), NONE);
+    assert_eq!(look(&mut watch, &failing("Failing", 3), 2), ["Failing"]);
+    assert_eq!(look(&mut watch, &failing("Failing", 3), 3), NONE);
+    // The minute was the old rule's.
+    assert_eq!(look(&mut watch, &failing("Failing", 2), 4), ["Failing"]);
+    assert_eq!(look(&mut watch, &failing("Other", 2), 5), ["Other"]);
+    assert_eq!(watch.rules.len(), 1);
+}
+
+#[test]
+fn a_session_that_starts_again_keeps_each_rules_minute_and_nothing_else() {
+    let rules = on(json!([
+        {"name": "Env", "when": "file", "pattern": ".env"},
+        {"name": "Full", "when": "context", "percent": 80},
+        {"name": "Failing", "when": "failures", "count": 2},
+    ]));
+    let start = Instant::now();
+    let read = |watch: &mut Watch, secs| {
+        let event = uses("Read", json!({"file_path": "/repo/.env"}));
+        let seen = Seen {
+            event: &event,
+            folders: &[],
+            began: false,
+        };
+        names(watch.event(&rules, seen, later(start, secs)))
+    };
+    let look =
+        |watch: &mut Watch, secs| tick(watch, &rules, later(start, secs), Some(90), &[], &[]);
+    let mut watch = Watch::default();
+    assert_eq!(read(&mut watch, 0), ["Env"]);
+    assert_eq!(look(&mut watch, 0), ["Full"]);
+    assert!(!call(&mut watch, &rules, start, "PostToolUseFailure", None));
+    for secs in 1..50 {
+        watch = watch.again();
+        assert_eq!(read(&mut watch, secs), NONE);
+        assert_eq!(look(&mut watch, secs), NONE);
+    }
+    assert!(watch.failures.is_empty());
+    // What waited still does; a context above it is news again, as in a new session.
+    watch = watch.again();
+    assert_eq!(look(&mut watch, 60), ["Env", "Full"]);
+    // Not one that a resumed session already had.
+    watch = watch.again();
+    assert!(!watch.resumed);
+    watch.resumed = true;
+    assert_eq!(look(&mut watch, 200), NONE);
 }
 
 #[test]

@@ -221,6 +221,41 @@ test("a change finds its rule where a save before it left it, and none that is g
   expect(rules()).toHaveLength(1);
 });
 
+test("the form stays on its rule when the list moves under it", async () => {
+  const lost: AlertRule = { name: "Lost", when: "stuck" };
+  await shown([env, apply_, lost]);
+  fireEvent.click(button("Remove Secrets"));
+  fireEvent.click(button("Edit Infra"));
+  type("Text in the command", "terraform destroy");
+  type(/^Name/, "Ruin");
+  await waitFor(() => expect(rules()).toHaveLength(2));
+  expect(field("Text in the command").value).toBe("terraform destroy");
+  fireEvent.click(button("Save"));
+  await waitFor(() => expect(screen.queryByRole("form")).toBeNull());
+  expect(rules().map((r) => r.name)).toEqual(["Ruin", "Lost"]);
+  // Under its new name, the focus is back on it.
+  await focused("Edit Ruin");
+});
+
+test("a form whose rule is gone closes, and another can be added", async () => {
+  await shown([env, apply_]);
+  fireEvent.click(button("Edit Infra"));
+  const settings = structuredClone(useHive.getState().settings);
+  settings.agents.alert_rules = [env];
+  act(() => apply({ type: "settings", settings, problems: [] }));
+  expect(screen.queryByRole("form")).toBeNull();
+  expect([button("Add a rule").disabled, button("Edit Secrets").disabled]).toEqual([false, false]);
+  await focused("Add a rule");
+});
+
+test("the help says how often a rule alerts, and what a folder's name matches", async () => {
+  await shown([]);
+  expect(document.body.textContent).toContain("at most once a minute for each agent");
+  fireEvent.click(button("Add a rule"));
+  const help = document.getElementById("alert-rule-pattern-help")?.textContent;
+  expect(help).toContain("One that names a folder also matches everything in it.");
+});
+
 test("one wrong in the file is listed with why and can only be removed", async () => {
   const bad = { name: "Bad", when: "file" };
   await shown([bad, env]);
