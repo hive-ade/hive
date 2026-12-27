@@ -111,18 +111,21 @@ fn exchange_in(log: &mut (impl Read + Seek), len: u64, window: u64) -> io::Resul
 /// never held whole.
 fn each_line(log: &mut dyn BufRead, limit: u64, take: &mut dyn FnMut(&[u8])) -> io::Result<()> {
     let mut line = Vec::new();
-    // One byte more than a line of `limit` bytes: its end, or that it is longer.
-    while log.take(limit + 1).read_until(b'\n', &mut line)? > 0 {
-        let ended = line.last() == Some(&b'\n');
-        let text = &line[..line.len() - usize::from(ended)];
+    loop {
+        line.clear();
+        // One byte more than a line of `limit` bytes: its end, or that it is longer.
+        log.take(limit + 1).read_until(b'\n', &mut line)?;
+        // Nothing read is the log's end. Not a comparison, whose mutant would never end.
+        let Some(&last) = line.last() else {
+            return Ok(());
+        };
+        let text = &line[..line.len() - usize::from(last == b'\n')];
         if text.len() as u64 <= limit {
             take(text);
         } else {
             log.skip_until(b'\n')?;
         }
-        line.clear();
     }
-    Ok(())
 }
 
 /// Reads a log's records in order.
