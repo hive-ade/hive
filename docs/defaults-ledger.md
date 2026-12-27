@@ -857,3 +857,5 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 37.8 | The newest turn is followed: with it chosen, a new turn takes its place in the dialog. | pending |
 | 37.8 | A bar's exact times are one line under the chart, for the pointer and the arrow keys alike, not a floating tooltip; "Table" lists every bar. | pending |
 | 37.8 | Times are the wall clock's: the time the Mac was asleep counts in a call, a wait and a turn. | pending |
+| 37.8 | The time an MCP server's form is open also counts as its call's own time: the call reads "running" meanwhile. | pending |
+| 37.8 | An MCP form with another call of the same agent beside it can read a short wait as exact: the other call's event ends it in the record, and nothing ties the form to its call. | pending |
