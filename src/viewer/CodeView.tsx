@@ -38,9 +38,10 @@ export function CodeView(props: {
   text: FileText;
   diff: boolean;
   hunks?: KeptHunks | null;
+  awaited?: boolean;
   onMoved?: (worktree: string, block: MovedBlock) => void;
 }) {
-  const { text, diff, hunks = null, onMoved } = props;
+  const { text, diff, hunks = null, awaited = false, onMoved } = props;
   const parent = useRef<HTMLDivElement>(null);
   const viewer = useRef<Viewer | null>(null);
   // The view as its tab left it (8.21), put back once the text first shows.
@@ -84,8 +85,8 @@ export function CodeView(props: {
   const undoing = useHive((s) => !!s.undoRestore?.undoing);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new text or diff takes the bars away
   useEffect(() => {
-    viewer.current?.bars(hunks ? hunkBars(hunks, undoing) : []);
-  }, [hunks, undoing, text, diff]);
+    viewer.current?.bars(hunks ? hunkBars(hunks, undoing) : awaited ? null : []);
+  }, [hunks, awaited, undoing, text, diff]);
   const moved = useHive((s) => (diff && onMoved ? movedIn(s, text) : null));
   useEffect(() => {
     const go = (block: MovedBlock) => onMoved?.(worktree, block);

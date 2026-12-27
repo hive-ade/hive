@@ -1,4 +1,4 @@
-import { offered } from "./restore";
+import { offered, onHostKey } from "./restore";
 import {
   baseKey,
   type HiveState,
@@ -85,9 +85,13 @@ export function drawnHunks(s: HiveState): KeptHunks | null {
   return kept && kept.version === s.file?.version ? kept : null;
 }
 
+/** Whether the hunks of the text that shows are not known yet: they are on their way. */
+export const hunksAwaited = (s: HiveState): boolean =>
+  hunksOff(s) === null && drawnHunks(s) === null;
+
 /** The key of a discard asked of `host` (`HiveState.discards`). */
 const discardKey = (host: string | null, file: { worktree: string; path: string }) =>
-  `${host ?? ""}\n${fileKey(file)}`;
+  onHostKey(host, fileKey(file));
 
 /**
  * A file's hunks as told: kept while the file is open. The Undo of a discard is offered, when this
@@ -116,7 +120,7 @@ export function hunksTold(
 
 /** The discards asked of `host` when its connection ended are never answered. */
 export function discardsUnanswered(s: HiveState, host: string | null): Partial<HiveState> {
-  const asked = Object.keys(s.discards).filter((key) => key.startsWith(`${host ?? ""}\n`));
+  const asked = Object.keys(s.discards).filter((key) => key.startsWith(onHostKey(host, "")));
   if (asked.length === 0) return {};
   const left = Object.entries(s.discards).filter(([key]) => !asked.includes(key));
   const names = asked.map((key) => key.split(/[\n/]/).at(-1)).join(", ");
@@ -185,8 +189,8 @@ const LABELS: Record<HunkAction, string> = {
 /** Why `hunk` cannot be discarded, or null when it can. */
 function undiscarded({ staged, whole, coarse }: Hunk): string | null {
   if (whole) return "Only a change inside a file can be discarded.";
-  if (staged) return "To discard it, unstage it first.";
-  return coarse ? "Too much changed for it to be discarded." : null;
+  if (coarse) return "Too much changed for it to be discarded.";
+  return staged ? "To discard it, unstage it first." : null;
 }
 
 /** What can be done with `hunk`. */
@@ -213,6 +217,8 @@ export function hunkBars(of: KeptHunks, undoing: boolean): HunkBar[] {
       const run = () => applyHunk(of, hunk, action);
       bar.buttons.push({ action, label, name, why, busy: of.busy || waits, run });
     }
+  }
+  for (const bar of bars.values()) {
     // What its buttons ask for: another key, another bar.
     const shown = bar.buttons.map((b) => [b.name, b.why, b.busy]);
     bar.key = JSON.stringify([of.version, of.index, shown]);

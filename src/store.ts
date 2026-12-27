@@ -656,6 +656,8 @@ export type HiveState = {
    * host and file: how many lines each has.
    */
   discards: Record<string, string>;
+  /** The restores (37.13) this window asked for and no service answered yet: host and worktree. */
+  restores: string[];
   /** The session edit the Sessions view shows (27.5), until another is asked. */
   sessionFocus: SessionFocus | null;
   /** The session rows whose "Files changed" list is open (27.5). */
@@ -1292,6 +1294,7 @@ export const initialState: HiveState = {
   provenance: null,
   hunks: {},
   discards: {},
+  restores: [],
   sessionFocus: null,
   openSessionFiles: [],
   sessionFiles: {},

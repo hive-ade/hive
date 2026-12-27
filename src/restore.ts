@@ -86,14 +86,29 @@ export function askRestore(path: string, from: RestoreFrom, file: string | null 
   });
 }
 
+/** `what` of `host` (null: this Mac's service), as what is asked of one is kept. */
+export const onHostKey = (host: string | null, what: string) => `${host ?? ""}\n${what}`;
+
+/** `asked` (`HiveState.restores`) without one restore of the worktree `path` of `host`. */
+export function restoreAnswered(asked: string[], host: string | null, path: string): string[] {
+  const at = asked.indexOf(onHostKey(host, path));
+  return asked.filter((_, i) => i !== at);
+}
+
 /** The user agreed to the plan shown: the service restores as it says, or not at all. */
 export function confirmRestore(): void {
-  const { restoreAsked } = useHive.getState();
+  const { restoreAsked, restores, host } = useHive.getState();
   if (!restoreAsked?.plan || restoreAsked.busy) return;
   const { path, from, file, plan } = restoreAsked;
-  useHive.setState({ restoreAsked: { ...restoreAsked, busy: true, refused: null } });
+  useHive.setState({
+    restoreAsked: { ...restoreAsked, busy: true, refused: null },
+    restores: [...restores, onHostKey(host, path)],
+  });
   transport.restore(path, from, file, plan.token).catch((error: unknown) => {
-    useHive.setState({ restoreAsked: { ...restoreAsked, busy: false, refused: String(error) } });
+    useHive.setState((s) => ({
+      restoreAsked: { ...restoreAsked, busy: false, refused: String(error) },
+      restores: restoreAnswered(s.restores, host, path),
+    }));
   });
 }
 
@@ -129,13 +144,28 @@ export function offerNames({ discarded, counts, files }: UndoRestore) {
   return { done, what: `the discard of ${where}` };
 }
 
+/** `offer` and those before it, without the discards in the file of `kept`. */
+const without = (kept: UndoRestore, offer: UndoRestore | undefined): UndoRestore | undefined => {
+  if (!offer) return undefined;
+  const same = (["host", "path", "discarded"] as const).every((k) => offer[k] === kept[k]);
+  const earlier = without(kept, offer.earlier);
+  return same ? earlier : { ...offer, earlier };
+};
+
 /**
- * Dismisses the Undo shown: the one before it is offered. Not while it runs and there is one
- * before it, which its answer would be taken for.
+ * What is offered once `offer` is dismissed: those before it. The file of a discard that stays has
+ * changed since each earlier one there, whose undo would be refused: they go with it.
+ */
+export const afterDismiss = (offer: UndoRestore): UndoRestore | null =>
+  (offer.discarded === undefined ? offer.earlier : without(offer, offer.earlier)) ?? null;
+
+/**
+ * Dismisses the Undo shown: one before it is offered. Not while it runs and there is one before
+ * it, which its answer would be taken for.
  */
 export const dismissRestored = () =>
   useHive.setState(({ undoRestore: last }) =>
-    last?.undoing && last.earlier ? {} : { undoRestore: last?.earlier ?? null },
+    last?.undoing && last.earlier ? {} : { undoRestore: last && afterDismiss(last) },
   );
 
 /** Undo: what the last restore replaced comes back. It stays offered until it has. */

@@ -1,7 +1,7 @@
 import { XIcon } from "@phosphor-icons/react";
 import { type CSSProperties, Fragment, useEffect, useRef } from "react";
 import { undoable, undoClose } from "../closed";
-import { dismissRestored, earlierOf, offerNames, undoLastRestore } from "../restore";
+import { afterDismiss, dismissRestored, earlierOf, offerNames, undoLastRestore } from "../restore";
 import { dismissNotice, type Notice, useHive } from "../store";
 import { dismissClosed } from "../terminals";
 import { ICON } from "./icons";
@@ -98,6 +98,8 @@ function LastRestore() {
   if (!last) return null;
   const { undoing } = last;
   const more = earlierOf(last);
+  const next = afterDismiss(last);
+  const left = next ? 1 + earlierOf(next) : 0;
   const wrong = undoing
     ? null
     : (last.failed ??
@@ -112,11 +114,9 @@ function LastRestore() {
         ) : (
           offerNames(last).done
         )}
-        {more > 0 && !undoing && (
-          <span>
-            {wrong ? ` ${more} more can be undone once this is dismissed.` : ` and ${more} more`}
-          </span>
-        )}
+        {wrong
+          ? left > 0 && <span>{` ${left} more can be undone once this is dismissed.`}</span>
+          : more > 0 && !undoing && <span>{` and ${more} more`}</span>}
       </span>
       {/* Not disabled: it would lose the keyboard's focus. */}
       <button
@@ -132,7 +132,13 @@ function LastRestore() {
         className="toast-close"
         aria-label="Dismiss"
         aria-disabled={undoing && more > 0}
-        title={more > 0 ? "Dismiss, and show the one before" : undefined}
+        title={
+          left < more
+            ? "Dismiss, with the ones before it in this file"
+            : more > 0
+              ? "Dismiss, and show the one before"
+              : undefined
+        }
         onClick={dismissRestored}
       >
         <XIcon {...ICON} />

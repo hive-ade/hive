@@ -143,6 +143,7 @@ test("a restore runs once, only with the plan shown, and a refusal asks for a ne
   confirmRestore();
   expect(asked.mock.calls).toEqual([["/w", FROM, "a.ts", "t"]]);
   expect(s().restoreAsked?.busy).toBe(true);
+  expect(s().restores).toEqual(["\n/w"]);
   apply({ ...done, files: 0, save: null, error: "it changed" });
   expect(s().restoreAsked).toEqual({
     path: "/w",
@@ -156,8 +157,10 @@ test("a restore runs once, only with the plan shown, and a refusal asks for a ne
   apply({ type: "restore_plan", ...plan({ file: "a.ts" }) });
   asked.mockRejectedValue("no service");
   confirmRestore();
+  expect(s().restores).toEqual(["\n/w"]);
   await tick();
   expect([s().restoreAsked?.busy, s().restoreAsked?.refused]).toEqual([false, "no service"]);
+  expect(s().restores).toEqual([]);
   useHive.setState({ restoreAsked: null });
   apply({ type: "restore_plan", ...plan({ file: "a.ts" }) });
   expect(s().restoreAsked).toBeNull();
@@ -179,10 +182,16 @@ test("a restore done closes the dialog and offers its undo until it has undone i
   expect(undo).not.toHaveBeenCalled();
   askRestore("/w", FROM);
   apply({ type: "restore_plan", ...plan() });
-  useHive.setState((now) => ({
-    restoreAsked: now.restoreAsked && { ...now.restoreAsked, busy: true },
-  }));
+  spyOn(transport, "restore").mockResolvedValue();
+  confirmRestore();
+  // Another host's word is not its answer, nor another worktree's.
+  apply({ ...done, host: "h" });
+  apply({ ...done, path: "/x" });
+  expect([s().undoRestore, s().restores]).toEqual([null, ["\n/w"]]);
   apply(done);
+  expect(s().restores).toEqual([]);
+  // Said again, it offers nothing more.
+  apply({ ...done, save: 99 });
   expect([s().modal, s().restoreAsked]).toEqual([null, null]);
   expect(s().undoRestore).toEqual(LAST);
   undoLastRestore();
@@ -232,7 +241,9 @@ test("what a remote host's lost link left unanswered can be asked again", () => 
   const up = { type: "host_link", host: "h", state: "connected" } as never;
   const asked = { path: "/w", from: FROM, file: null, plan: plan(), busy: true, refused: null };
   useHive.setState({ undoRestore: { ...LAST, host: "h", undoing: true }, restoreAsked: asked });
+  useHive.setState({ restores: ["h\n/w", "\n/w"] });
   apply(up);
+  expect(s().restores).toEqual(["\n/w"]);
   expect(s().undoRestore).toMatchObject({ undoing: false, failed: expect.any(String) });
   // This Mac's restore is another's: it still runs.
   expect(s().restoreAsked).toEqual(asked);
@@ -264,17 +275,23 @@ test("what a lost connection left unanswered can be asked again", () => {
   apply(welcome as never);
   expect(s().restoreAsked).toEqual(asked);
   const busy = { ...asked, busy: true };
-  useHive.setState({ restoreAsked: busy });
+  useHive.setState({ restoreAsked: busy, restores: ["\n/w", "h\n/w"] });
   // Another host's welcome is not about this one's.
   apply({ ...welcome, host: "h" } as never);
-  expect(s().restoreAsked).toEqual(busy);
+  expect([s().restoreAsked, s().restores]).toEqual([busy, ["\n/w"]]);
   apply(welcome as never);
+  expect(s().restores).toEqual([]);
   const refused = expect.stringContaining("The connection was lost");
   expect(s().restoreAsked).toEqual({ ...asked, plan: null, refused });
 });
 
 test("a restore that changed nothing says why, though no dialog asks about it any more", () => {
+  // One nobody asked for says nothing.
+  apply({ ...done, files: 0, save: null, error: "x" });
+  // Two in the same worktree: each has its own answer.
+  useHive.setState({ restores: ["\n/w", "\n/w"] });
   apply({ ...done, files: 0, save: null, error: "an agent works" });
+  expect(s().restores).toEqual(["\n/w"]);
   apply({ ...done, files: 0, save: null, undone: true, error: "it changed" });
   apply({ ...done, files: 0, save: null });
   expect(s().notices.map((n) => n.text)).toEqual([
@@ -283,7 +300,8 @@ test("a restore that changed nothing says why, though no dialog asks about it an
     "Cannot restore: nothing changed",
   ]);
   // Another dialog open meanwhile stays.
-  useHive.setState({ modal: "confirm" });
+  useHive.setState({ modal: "confirm", restores: ["\n/w"] });
   apply(done);
+  expect(s().undoRestore).toEqual(LAST);
   expect(s().modal).toBe("confirm");
 });

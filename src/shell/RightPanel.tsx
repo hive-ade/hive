@@ -31,7 +31,7 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { rememberFile } from "../closed";
 import { stageFiles } from "../git";
-import { drawnHunks } from "../hunks";
+import { drawnHunks, hunksAwaited } from "../hunks";
 import { useKeymap, withKeys } from "../keymap";
 import { inSlot } from "../layout";
 import { movedNote, movedSaid } from "../moved";
@@ -1845,6 +1845,7 @@ export function FileView(props: {
   const sinceOffered = usePane(own, sinceSeenOffered);
   const since = usePane(own, sinceSeenShown) && sinceOffered;
   const hunks = usePane(own, drawnHunks);
+  const awaited = usePane(own, hunksAwaited);
   const notMarked = usePane(
     own,
     (s) => !!s.openFiles.find((t) => s.openFile && isFor(t, s.openFile))?.notMarked,
@@ -2108,6 +2109,7 @@ export function FileView(props: {
               text={text}
               diff={!!file}
               hunks={hunks}
+              awaited={awaited}
               onMoved={goToMoved}
             />
           </>

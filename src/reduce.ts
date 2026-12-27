@@ -15,7 +15,7 @@ import type {
 } from "./protocol";
 import { authorAnswered } from "./provenance";
 import { READING_GROUPS, treeKey } from "./reading";
-import { offered, offerNames } from "./restore";
+import { offered, offerNames, onHostKey, restoreAnswered } from "./restore";
 import {
   codeKey,
   type FileTab,
@@ -229,6 +229,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         serviceLostAt: null,
         ...undoUnanswered(s, m.host ?? null),
         ...discardsUnanswered(s, m.host ?? null),
+        ...restoresUnanswered(s, m.host ?? null),
         ...restoreUnanswered(s),
       };
     case "app_mode":
@@ -1252,6 +1253,11 @@ function restoreUnanswered(s: HiveState): Partial<HiveState> {
   return { restoreAsked: { ...asked, plan: null, busy: false, refused: LOST_RESTORE } };
 }
 
+/** Nor is any other asked of `host`. */
+const restoresUnanswered = (s: HiveState, host: string | null): Partial<HiveState> => ({
+  restores: s.restores.filter((key) => !key.startsWith(onHostKey(host, ""))),
+});
+
 /** Nor is the undo `host` was doing: asked again, one that was done says so. */
 function undoUnanswered(s: HiveState, host: string | null): Partial<HiveState> {
   const offer = s.undoRestore;
@@ -1286,18 +1292,22 @@ function undone(s: HiveState, m: Extract<HostMessage, { type: "restored" }>): Pa
 function restored(s: HiveState, m: Extract<HostMessage, { type: "restored" }>): Partial<HiveState> {
   if (m.undone) return undone(s, m);
   const { path, files, save, error } = m;
+  const host = m.host ?? null;
+  // A remote's word alone offers no Undo, which would bury the others.
+  if (!s.restores.includes(onHostKey(host, path))) return {};
+  const restores = restoreAnswered(s.restores, host, path);
   const asked = s.restoreAsked?.path === path && s.restoreAsked.busy ? s.restoreAsked : null;
   if (save === null) {
     const why = error ?? "nothing changed";
     // Nothing changed: the dialog says why, and looks again.
     if (asked) {
-      return { restoreAsked: { ...asked, plan: null, busy: false, refused: why } };
+      return { restores, restoreAsked: { ...asked, plan: null, busy: false, refused: why } };
     }
-    return withNotice(s, "error", `Cannot restore: ${why}`, why);
+    return { restores, ...withNotice(s, "error", `Cannot restore: ${why}`, why) };
   }
   const done = asked && s.modal === "restore" ? { restoreAsked: null, modal: null } : {};
-  const offer = { host: m.host ?? null, path, save, files, error };
-  return { ...done, undoRestore: offered(s, offer) };
+  const offer = { host, path, save, files, error };
+  return { ...done, restores, undoRestore: offered(s, offer) };
 }
 
 /** Closes the file dialog when the answer is for its worktree. */
@@ -1322,6 +1332,8 @@ const SHARED_FIELDS = [
   "undoRestore",
   // The discards asked for (37.15), by host.
   "discards",
+  // The restores asked for (37.13), by host.
+  "restores",
   "pendingSeen",
   // The calls (33.23): one sequence for every host, so a cell compares any host's calls.
   "callSeq",
@@ -1416,7 +1428,11 @@ function hostLinked(
       ...restoreUnanswered(view),
     }));
     const mentions = withoutHost(s.mentions, host);
-    const undo = { ...undoUnanswered(s, host), ...discardsUnanswered(s, host) };
+    const undo = {
+      ...undoUnanswered(s, host),
+      ...discardsUnanswered(s, host),
+      ...restoresUnanswered(s, host),
+    };
     return { ...anew, ...undo, links, mentions, notes: withoutHost(s.notes, host) };
   }
   // Its link down (29.15): who was there is no longer known, and nobody there is followed; a

@@ -194,3 +194,48 @@ test("diff: the notice of a discard leaves the last change's buttons in reach", 
   await expect(toast).toContainText("and 1 more");
   await page.screenshot({ path: "target/e2e/hunks-notice-narrow.png" });
 });
+
+test("diff: a change's buttons and a moved block's label on one line, in the smallest window", async ({
+  page,
+}) => {
+  await page.goto("/?mock=moved");
+  const projects = page.getByRole("navigation", { name: "Projects" });
+  await projects.getByRole("button", { name: "feat-checkout" }).click();
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await panel.getByRole("tablist", { name: "Panel" }).getByRole("tab", { name: "Diff" }).click();
+  for (const row of [/^src/, /^checkout/, /cart\.ts/]) {
+    await panel.getByRole("treeitem", { name: row }).click();
+  }
+  const view = page.getByRole("region", { name: "src/checkout/cart.ts" });
+  await view.getByRole("note").getByRole("button", { name: "Compare with HEAD" }).click();
+  await expect(view.locator(".cm-movedLink").first()).toBeVisible();
+  await expect(view.locator(".hunk-actions").first()).toBeVisible();
+  await page.evaluate(async () => {
+    const store = "/src/store.ts";
+    const { useHive } = await import(/* @vite-ignore */ store);
+    useHive.setState({ panelWidth: 280, sidebarWidth: 180 });
+  });
+  await page.setViewportSize({ width: 640, height: 500 });
+  await page.screenshot({ path: "target/e2e/hunks-moved-narrow.png" });
+  const boxes = (selector: string) =>
+    view
+      .locator(selector)
+      .evaluateAll((all) =>
+        all
+          .map((one) => one.getBoundingClientRect())
+          .map((b) => [b.top, b.bottom, b.left, b.right]),
+      );
+  const [bars, labels] = [await boxes(".hunk-actions"), await boxes(".cm-movedLink")];
+  // Some of both start at one line, so one of them had to give way.
+  const near = bars.filter(([top = 0]) =>
+    labels.some(([at = 0, end = 0]) => Math.abs(top - at) <= 2 * (end - at)),
+  );
+  expect(near.length).toBeGreaterThan(0);
+  const under = bars.filter(([top = 0, bottom = 0, left = 0, right = 0]) =>
+    labels.some(
+      ([t = 0, b = 0, l = 0, r = 0]) =>
+        top < b - 1 && bottom > t + 1 && left < r - 1 && right > l + 1,
+    ),
+  );
+  expect(under).toEqual([]);
+});

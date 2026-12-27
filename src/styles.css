@@ -2687,6 +2687,12 @@ div.media-view {
   background: var(--pane);
 }
 
+/* The label of a moved block (37.16) has that row: they lie over the line under it. */
+.hunk-bar:is(:has(+ .cm-movedLabel), :has(+ .cm-deletedChunk > .cm-movedLabel:first-child))
+  > .hunk-actions {
+  margin-top: var(--lh-code);
+}
+
 .hunk-actions .ghost {
   height: 100%;
   padding: 0 var(--space-3);

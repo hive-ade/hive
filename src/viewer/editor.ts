@@ -341,13 +341,14 @@ export function commentMarks(ranges: Lines[]): Extension {
 
 /**
  * A read-only CodeMirror view for one open file; `show` replaces what it shows, `mark` the
- * lines marked as commented, `bars` the buttons of its hunks (37.15), which `show` takes away.
+ * lines marked as commented, `bars` the buttons of its hunks (37.15), which `show` takes away
+ * (null: the text's hunks are not known yet).
  */
 export type Viewer = {
   view: EditorView;
   show(doc: Doc): void;
   mark(lines: Lines[]): void;
-  bars(bars: HunkBar[]): void;
+  bars(bars: HunkBar[] | null): void;
   /** Draws `extension` over every text it shows, in place of the last one (37.16). */
   draw(extension: Extension): void;
   destroy(): void;
@@ -372,8 +373,13 @@ export function createViewer(
   const marks = new Compartment();
   let marked: Lines[] = [];
   const hunks = new Compartment();
-  // The bar that had the focus when its text went, to give it back to.
+  // The button that had the focus when its text went, to give it back to once the new text's are
+  // known. Never a Discard, whose place another change may take, and not once the user moved.
   let left: BarPlace | null = null;
+  const settle = (place: BarPlace, awaited: boolean) => {
+    focusBar(view, place);
+    left = awaited && place.action !== "discard" ? place : null;
+  };
   const over = new Compartment();
   let drawn: Extension = [];
   return {
@@ -406,14 +412,21 @@ export function createViewer(
             hunks.of([]),
             over.of(drawn),
             extra,
-            EditorView.updateListener.of((u) => u.selectionSet && onSelect(selectedLines(u.state))),
+            EditorView.updateListener.of((u) => {
+              if (!u.selectionSet) return;
+              left = null;
+              onSelect(selectedLines(u.state));
+            }),
+            EditorView.domEventHandlers({
+              blur: () => {
+                left = null;
+              },
+            }),
           ],
         }),
       );
       onSelect(null);
-      if (focused === null) return;
-      left = focused;
-      view.focus();
+      if (focused !== null) settle(focused, true);
     },
     mark(lines) {
       marked = lines;
@@ -421,11 +434,10 @@ export function createViewer(
     },
     bars(bars) {
       const place = focusedBar(view) ?? (view.hasFocus ? left : null);
-      view.dispatch({ effects: hunks.reconfigure(drawBars(bars, view.state.doc)) });
-      openHidden(view, bars);
-      // Without a bar yet, the next ones get it.
-      left = bars.length > 0 ? null : place;
-      if (place !== null) focusBar(view, place);
+      view.dispatch({ effects: hunks.reconfigure(drawBars(bars ?? [], view.state.doc)) });
+      openHidden(view, bars ?? []);
+      left = null;
+      if (place !== null) settle(place, bars === null);
     },
     draw(extension) {
       drawn = extension;
