@@ -249,10 +249,11 @@ impl Spans {
             let ended = first(|span| span.end.is_some()).map(|index| self.before(index));
             // With none, a call: the turn under way is what tells of the others.
             let goes = ended.or_else(|| first(|span| !span.turn()));
-            if let Some(gone) = self.spans.remove(goes.unwrap_or(0)) {
-                self.lost.turns |= gone.turn() && gone.who.is_none();
-                self.lost.sent_ns = self.lost.sent_ns.max(Some(gone.start.sent_ns));
-            }
+            let gone = self.spans.remove(goes.unwrap_or(0));
+            let own = |gone: &Span| gone.turn() && gone.who.is_none();
+            self.lost.turns |= gone.as_ref().is_some_and(own);
+            let started = gone.map(|gone| gone.start.sent_ns);
+            self.lost.sent_ns = self.lost.sent_ns.max(started);
         }
         self.made += 1;
         self.spans.push_back(Span {

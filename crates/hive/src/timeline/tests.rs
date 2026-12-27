@@ -167,6 +167,20 @@ fn a_turn_has_a_lane_for_each_tool_in_the_order_they_came() {
     assert_eq!(of(2), None);
 }
 
+/// Its hook may be delivered twice, before its first call or after.
+#[test]
+fn a_prompt_that_comes_twice_is_one_turn() {
+    let mut fed = Fed::asked();
+    fed.hook(0, "UserPromptSubmit", json!({}));
+    fed.begin(10, "Bash", "a");
+    fed.hook(0, "UserPromptSubmit", json!({}));
+    fed.done(30, "Bash", "a");
+    let turns = fed.at(40).turns;
+    let turns: Vec<_> = turns.iter().map(|t| (t.n, t.prompted, t.calls)).collect();
+    assert_eq!(turns, [(1, true, 1)]);
+    assert_eq!(fed.lanes(40), ["Bash 20 of 1: 10-30 ok"]);
+}
+
 #[test]
 fn calls_at_the_same_time_count_once() {
     let mut fed = Fed::asked();

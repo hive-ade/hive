@@ -465,17 +465,19 @@ fn a_rule_the_user_changes_starts_afresh() {
     let look = |watch: &mut Watch, rules: &[Rule], secs| {
         tick(watch, rules, later(start, secs), None, &[], &[])
     };
-    for _ in 0..3 {
+    // Three of the agent, two of a subagent.
+    for who in [None, None, None, Some("a"), Some("a")] {
         let rules = failing("Failing", 5);
-        assert!(!call(&mut watch, &rules, start, "PostToolUseFailure", None));
+        assert!(!call(&mut watch, &rules, start, "PostToolUseFailure", who));
     }
     // Lowered to what the run has already: it alerts, once.
     assert_eq!(look(&mut watch, &failing("Failing", 4), 1), NONE);
     assert_eq!(look(&mut watch, &failing("Failing", 3), 2), ["Failing"]);
     assert_eq!(look(&mut watch, &failing("Failing", 3), 3), NONE);
-    // The minute was the old rule's.
+    // The subagent's, now: the minute was the old rule's.
     assert_eq!(look(&mut watch, &failing("Failing", 2), 4), ["Failing"]);
     // Any other change, or a new rule, does not tell of what is old, nor of more of it.
+    assert_eq!(look(&mut watch, &failing("Failing", 3), 4), NONE);
     let more = |watch: &mut Watch, rules: &[Rule], secs| {
         call(watch, rules, later(start, secs), "PostToolUseFailure", None)
     };

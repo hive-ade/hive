@@ -412,7 +412,8 @@ impl Watch {
     }
 
     /// Keeps to `rules`: what is known of each that is as it was, nothing of the others. The runs
-    /// of failures that a new one meets already are no news, but for one whose count was lowered.
+    /// of failures that a new one meets already are no news; with a lowered count, those that met
+    /// the count before are not.
     fn follow(&mut self, rules: &[Rule]) {
         let mut known = std::mem::take(&mut self.rules);
         let kept = rules.iter().map(|rule| {
@@ -425,8 +426,8 @@ impl Watch {
                 return Kept { rule, ..known };
             }
             let told = match (&rule.when, was) {
-                (When::Failures(count), Some(When::Failures(was))) if *count < was => {
-                    HashSet::new()
+                (When::Failures(count), Some(When::Failures(was))) => {
+                    failing(&self.failures, was.max(*count))
                 }
                 (When::Failures(count), _) => failing(&self.failures, *count),
                 _ => HashSet::new(),
