@@ -712,7 +712,7 @@ state(AREA, "the outline: the open file's symbols in the palette", "/", async (p
   await allow(shown);
   await page.keyboard.press(`${mod}+Shift+P`);
   await field.fill("@");
-  const symbols = palette.getByRole("region", { name: "Symbols in server.ts" });
+  const symbols = palette.getByRole("group", { name: "Symbols in server.ts" });
   await expect(symbols.locator(".picker-name")).toHaveCount(5);
   await shot("outline-symbols", palette, 24);
   await field.fill("@tot");

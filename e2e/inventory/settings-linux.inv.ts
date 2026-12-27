@@ -102,12 +102,9 @@ settingsState(
     await confirm.getByRole("button", { name: "Switch" }).click();
     await expect(page.getByTitle("Service connection")).toHaveText("Windowsconnected");
     const again = await settings(page, "Terminal");
-    const shell = again.getByRole("combobox", { name: "Shell" });
+    const shell = again.getByRole("group", { name: "Shell" });
     await expect(shell).toBeVisible();
     await snap("linux-shell", field(again, shell));
-    const shells = await openSelect(page, again, "Shell");
-    await snap("linux-shell-open", shells, 48);
-    await page.keyboard.press("Escape");
     await go(again, "Projects");
     const archive = again.getByLabel("Archive script");
     await expect(archive).toBeVisible();
