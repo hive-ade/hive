@@ -861,7 +861,6 @@ fn worktree_of(message: &Control) -> Option<&str> {
         | Control::BringBackPlan { path, .. }
         | Control::BringBackFailed { path, .. } => Some(path),
         Control::LineAuthor { worktree, .. }
-        | Control::Moved { worktree, .. }
         | Control::SearchResults { worktree, .. }
         | Control::File { worktree, .. }
         | Control::Table { worktree, .. }

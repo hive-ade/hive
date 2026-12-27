@@ -307,6 +307,7 @@ fn what_is_between_two_lists_pairs_is_where_both_have_lines() {
     assert_eq!(gaps(&[(1, 1), (2, 3)], 4, 5), [(0..1, 0..1), (3..4, 4..5)]);
     assert_eq!(gaps(&[], 2, 3), [(0..2, 0..3)]);
     assert_eq!(gaps(&[(0, 0)], 1, 3), []);
+    assert_eq!(gaps(&[(0, 0)], 3, 1), []);
 }
 
 #[test]
@@ -403,6 +404,9 @@ fn a_hunk_is_the_whole_block_wherever_the_line_diff_cut_it() {
     assert_eq!(slid("3490129", ".xxxx.."), ".xxxx..");
     assert_eq!(slid("9340129", "xxxx..."), "xxxx...");
     assert_eq!(slid("3490349", "...xxxx"), "...xxxx");
+    // By one blank line alone, when no place has two.
+    assert_eq!(slid("50123126", "....xxx."), "..xxx...");
+    assert_eq!(slid("50123126", "..xxx..."), "..xxx...");
     assert_eq!(slid("0349034960", "...xxxx..."), ".xxxx.....");
     assert_eq!(slid("5349034960", "...xxxx..."), "....xxxx..");
     // As good in two places: the last; and never over another hunk, nor past the ends.
