@@ -330,6 +330,7 @@ fn main() {
             commands::create_project,
             commands::create_dir,
             commands::select_space,
+            commands::silence_space,
             commands::list_claude_logins,
             commands::get_sharing,
             commands::set_sharing,

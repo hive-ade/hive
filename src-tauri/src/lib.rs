@@ -23,7 +23,7 @@ use hive_protocol::plugin::{PluginFrom, PluginPermission};
 use hive_protocol::{
     AccountDir, AgentMark, AgentState, CodeChange, Control, DiffBase, Frame, FrameCodec,
     FrameError, FrameType, GhAccount, LineSide, PullAction, PullForm, PushAt, Resume, Role,
-    RunAction, SessionTarget, Settings, SpaceEnv, TableEdit, WorkflowValue, MAX_PAYLOAD,
+    RunAction, SessionTarget, Settings, Silence, SpaceEnv, TableEdit, WorkflowValue, MAX_PAYLOAD,
     PROTOCOL_VERSION, READ_LIMIT,
 };
 use serde_json::{json, Value};
@@ -2928,6 +2928,12 @@ impl Host {
         self.link().send(0, &Control::SelectSpace { id })
     }
 
+    /// Silences a space, or (none) lets it alert again (36.15); the answer arrives as
+    /// `silences`, or `space_failed`.
+    pub fn silence_space(&self, id: String, silence: Option<Silence>) -> Result<(), String> {
+        self.link().send(0, &Control::SilenceSpace { id, silence })
+    }
+
     /// The answer arrives as `claude_logins` (21.6).
     pub fn list_claude_logins(&self) -> Result<(), String> {
         self.link().send(0, &Control::ListClaudeLogins)
@@ -3625,6 +3631,8 @@ const REMOTE_TO_UI: &[&str] = &[
     "subagent_worktrees",
     "session_usage",
     "spaces",
+    // Its spaces its owner silenced (36.15): that host's service keeps them.
+    "silences",
     "space_failed",
     "projects",
     "project_added",
@@ -4819,6 +4827,16 @@ pub mod commands {
         id: String,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.select_space(id)
+    }
+
+    #[tauri::command]
+    pub fn silence_space(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: String,
+        silence: Option<Silence>,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.silence_space(id, silence)
     }
 
     #[tauri::command]

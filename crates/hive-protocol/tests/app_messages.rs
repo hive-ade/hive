@@ -95,6 +95,7 @@ sort! {
         | ReadMention
         | AlertFor
         | MarkAgent
+        | SilenceSpace
         | ListScripts
         | ListSessions
         | LocateSession
@@ -199,6 +200,7 @@ sort! {
         | ProjectRemoved
         | RemoveProjectFailed
         | Spaces
+        | Silences
         | SpaceFailed
         | ClaudeLogins
         | GhAccounts
@@ -418,11 +420,13 @@ fn samples() -> Vec<Control> {
         CommandFinished {
             exit: Some(1),
             secs: 12,
+            quiet: true,
         },
         TerminalNotification {
             title: s("build"),
             body: s("done"),
             notify: true,
+            quiet: true,
         },
         AgentDetected {
             id: s("s"),
@@ -478,6 +482,7 @@ fn samples() -> Vec<Control> {
             ],
             kept: true,
             remind_at: Some(3),
+            quiet: true,
         },
         BackgroundFinished {
             agent: s("s"),
@@ -491,6 +496,7 @@ fn samples() -> Vec<Control> {
             secs: 4,
             alert: BackgroundAlert::Failed,
             notify: true,
+            quiet: true,
         },
         SubagentWorktrees { worktrees: vec![] },
         AgentTitle {
@@ -557,6 +563,15 @@ fn samples() -> Vec<Control> {
                 env: SpaceEnv::default(),
             }],
             current: s("default"),
+        },
+        Silences {
+            spaces: std::collections::BTreeMap::from([(
+                s("default"),
+                Silence {
+                    until_ms: Some(3),
+                    except_actions: true,
+                },
+            )]),
         },
         SpaceFailed { message: m() },
         ClaudeLogins {
@@ -827,6 +842,7 @@ fn samples() -> Vec<Control> {
                 by: s("bob"),
                 ms: 1_700_000_000_000,
                 read: false,
+                quiet: true,
             }],
         },
         Comments {

@@ -326,7 +326,8 @@ export function SpaceDialog({ editing }: { editing: boolean }) {
           </span>
         )}
         <p className="field-help">
-          Applies to terminals opened from now on. Agents of every space keep alerting.
+          Applies to terminals opened from now on. Agents of every space keep alerting, unless you
+          silence it.
         </p>
       </Dialog.Body>
       <Dialog.Footer>

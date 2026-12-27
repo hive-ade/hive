@@ -78,6 +78,7 @@ export const tauriTransport: Transport = {
   updateSpace: (id, name, env) => hosted("update_space", { id, name, env }),
   deleteSpace: (id) => hosted("delete_space", { id }),
   selectSpace: (id) => hosted("select_space", { id }),
+  silenceSpace: (id, silence) => hosted("silence_space", { id, silence }),
   listClaudeLogins: (host) => send("list_claude_logins", { host }),
   getSharing: (host) => send("get_sharing", { host }),
   setSharing: (host, sharing) => send("set_sharing", { host, sharing }),

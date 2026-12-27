@@ -79,6 +79,7 @@ test("one section per host, this Mac first, with its link; one New space… (27.
     "(Home · lab)",
     "New space…",
     "Edit space…",
+    "Silence this space…",
   ]);
   expect(option("Home · lab").hasAttribute("data-dimmed")).toBe(true);
   fireEvent.click(option("Home · lab"));
@@ -203,9 +204,9 @@ test("the keyboard opens, moves through and picks; Esc, Tab and a click outside 
   key("ArrowDown");
   expect(active()).toBe("Home · gpu-box");
   key("End");
-  expect(active()).toBe("Edit space…");
+  expect(active()).toBe("Silence this space…");
   key("ArrowDown");
-  expect(active()).toBe("Edit space…");
+  expect(active()).toBe("Silence this space…");
   key("Home");
   key("ArrowUp");
   expect(active()).toBe("Home");
@@ -267,6 +268,7 @@ test("many hosts: a filter, the shown host first and the others collapsed until 
     "h6, 2 spaces, collapsed",
     "New space…",
     "Edit space…",
+    "Silence this space…",
   ]);
   // A header opens on a click and closes on another.
   fireEvent.click(option("h2, 2 spaces, collapsed"));
@@ -299,7 +301,13 @@ test("many hosts: a filter, the shown host first and the others collapsed until 
   expect(active()).toBe("h1, 2 spaces, open");
   // A host's name matches its section, whole; a space's name its own row.
   fireEvent.change(filter, { target: { value: "h5" } });
-  expect(options()).toEqual(["Home · h5", "Work · h5", "New space…", "Edit space…"]);
+  expect(options()).toEqual([
+    "Home · h5",
+    "Work · h5",
+    "New space…",
+    "Edit space…",
+    "Silence this space…",
+  ]);
   fireEvent.change(filter, { target: { value: "wor" } });
   expect(options()).toEqual([
     "Work",
@@ -311,9 +319,10 @@ test("many hosts: a filter, the shown host first and the others collapsed until 
     "Work · h6",
     "New space…",
     "Edit space…",
+    "Silence this space…",
   ]);
   fireEvent.change(filter, { target: { value: "this mac" } });
-  expect(options()).toEqual(["Home", "Work", "New space…", "Edit space…"]);
+  expect(options()).toEqual(["Home", "Work", "New space…", "Edit space…", "Silence this space…"]);
   fireEvent.change(filter, { target: { value: "nothing" } });
   expect(screen.getByText("No space or host matches")).toBeDefined();
   // A press in the filter keeps it; picking with Enter.

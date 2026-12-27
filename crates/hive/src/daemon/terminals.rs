@@ -602,12 +602,12 @@ impl State {
 
 impl State {
     /// Whether the terminals' tick has anything to do (19.3): a terminal is open (its agents'
-    /// silence rule, its unhooked `claude`), or the app has a usage window (its reset, its
-    /// pace). Neither starts without waking the tick.
+    /// silence rule, its unhooked `claude`), the app has a usage window (its reset, its pace),
+    /// or a silenced space has a time to end at (36.15). None starts without waking the tick.
     pub(super) async fn ticking(&self) -> bool {
         // One lock at a time.
         let open = !self.terminals.lock().await.is_empty();
-        open || self.usage.lock().await.shown()
+        open || self.silences.timed() || self.usage.lock().await.shown()
     }
 }
 
@@ -662,6 +662,7 @@ pub(super) async fn watch_terminals(
         }
         // Not under the terminals lock: placing a new agent holds the agents lock while git runs.
         state.tick_agents(&last_output, now).await;
+        state.end_silences(crate::hook::now_ms()).await;
         state.send_usage().await;
     }
 }
@@ -777,7 +778,7 @@ impl State {
                 .any(|a| a.channel == channel);
             let secs = state.settings.get().0.notifications.command_secs;
             if let Some(message) = osc::message(alert, secs, agent, state.watches(channel)) {
-                state.to_app(channel, &message).await;
+                state.terminal_alert(channel, &message);
             }
         });
     }

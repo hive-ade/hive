@@ -186,6 +186,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return {
         // A new service's list of the user's mentions comes after, when it has some (29.17).
         mentions: withoutHost(s.mentions, m.host),
+        // So do its silenced spaces (36.15).
+        silences: {},
         connection: {
           status: "connected",
           version: m.version,
@@ -433,6 +435,13 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const left = { ...next, ...leaveSpace(s) };
       return { ...spaces, spacePlaces: left.spacePlaces, ...selected(left, spacePlace(left)) };
     }
+    case "silences":
+      // The answer to the silence dialog's request, too (36.15).
+      return {
+        silences: m.spaces,
+        spaceError: null,
+        modal: s.modal === "silence-space" ? null : s.modal,
+      };
     case "space_failed":
       return { spaceError: m.message };
     case "notice":
@@ -1179,9 +1188,11 @@ function hostLinked(
   const was = s.links[host];
   const since = was?.state === link.state ? was.since : Date.now();
   const links = { ...s.links, [host]: { ...link, since } };
-  // Linked again: its service sends the user's mentions anew, when it has some (29.17).
+  // Linked again: its service sends the user's mentions anew, when it has some (29.17), and its
+  // silenced spaces (36.15).
   if (link.state === "connected" && was?.state !== "connected") {
-    return { links, mentions: withoutHost(s.mentions, host) };
+    const silences = onHost(s, host, () => ({ silences: {} }));
+    return { links, ...silences, mentions: withoutHost(s.mentions, host) };
   }
   // Its link down (29.15): who was there is no longer known, and nobody there is followed; a
   // new link is sent anew who is there.
