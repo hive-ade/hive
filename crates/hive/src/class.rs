@@ -1099,6 +1099,7 @@ f\0linguist-generated\0false\0g\0linguist-generated\0maybe\0h\0linguist-generate
         ];
         assert_eq!(heads(&base, &blobs).unwrap(), want);
         assert_eq!(heads(&base, &[]).unwrap(), []);
+        assert_eq!(heads(&base, &[(0, &missing[..]); 6]).unwrap(), []);
         // Past the budget the largest go, whatever their place.
         let big = "y".repeat(HEADS as usize - 4);
         repo.write("big", &big);

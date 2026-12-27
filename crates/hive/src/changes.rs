@@ -1136,7 +1136,7 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
 2 RM N... 100644 100644 100644 ee ff R090 to\0from\0\
 2 C. N... 100644 100644 100644 ee ee C100 copy\0from\0\
 u UU N... 100644 100644 100644 100644 a1 a2 a3 both\0? free\0\
-1 .M\0? 1 .M N... 100644 100644 100644 aa aa y\0";
+1 .M\x002 R.\0cut\0? 1 .M N... 100644 100644 100644 aa aa y\0";
         let want = [
             file("a b", "a b", Some("aa")),
             file("gone", "gone", Some("bb")),
