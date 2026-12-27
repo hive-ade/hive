@@ -222,10 +222,13 @@ mod tests {
             files: None,
         };
         state.reply(&bob, 0, &card);
-        while let Ok(frame) = bob_rx.try_recv() {
-            let sent = String::from_utf8_lossy(&frame.payload).into_owned();
-            assert!(!sent.contains("SECRET-MARK"), "{sent}");
-        }
+        // His first message is the one that is his to get: none of those before it left.
+        let his = Control::Error {
+            message: "his".into(),
+        };
+        state.reply(&bob, 0, &his);
+        assert_eq!(next(&mut bob_rx).await, his);
+        assert!(bob_rx.try_recv().is_err());
     }
 
     #[test]
