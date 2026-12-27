@@ -4484,11 +4484,15 @@ input[type="checkbox"]:focus-visible {
   accent-color: var(--accent);
 }
 
+/* An outline: WebKit draws no shadow around a native slider. */
 .settings-body .field input[type="range"]:focus {
   border-radius: var(--radius-sm);
-  box-shadow:
-    0 0 0 var(--ring-gap) var(--pane),
-    0 0 0 calc(var(--ring-gap) + var(--focus-w)) var(--focus);
+  box-shadow: none;
+}
+
+.settings-body .field input[type="range"]:focus-visible {
+  outline: var(--focus-w) solid var(--focus);
+  outline-offset: var(--ring-gap);
 }
 
 .settings-keys {
@@ -5425,10 +5429,9 @@ input[type="checkbox"]:focus-visible {
   overflow: hidden;
 }
 
-/* The ring is on what holds the field, as thick as a field's own (2px, 36.1). */
+/* The field's focus is on what holds it: its border, 1px, as the prototype draws it. */
 .branch-picker:focus-within {
   border-color: var(--focus);
-  box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--focus);
 }
 
 .field .branch-filter,
@@ -6762,7 +6765,6 @@ fieldset.new-account {
 
 .folder-picker:focus-within {
   border-color: var(--focus);
-  box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--focus);
 }
 
 .folder-path {
