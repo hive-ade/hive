@@ -292,8 +292,8 @@ def report_command() -> bool:
         if pace > SECONDS_PER_MUTANT:
             slow = (
                 f"mutants are slower than a week is sized for ({pace:.0f} s, not "
-                f"{SECONDS_PER_MUTANT} s): raise SECONDS_PER_MUTANT in scripts/weekly_mutants.py, "
-                "or the shards will reach GitHub's limit"
+                f"{SECONDS_PER_MUTANT} s). If a whole week is, raise SECONDS_PER_MUTANT in "
+                "scripts/weekly_mutants.py before the shards reach GitHub's limit"
             )
             body.append(f"  **Warning**: {slow}.")
             print(f"::warning::{slow}")
