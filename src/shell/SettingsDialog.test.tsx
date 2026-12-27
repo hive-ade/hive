@@ -199,6 +199,7 @@ test("an empty default base is null: the project's current branch", async () => 
 
 test("selects save the cursor style and the theme", async () => {
   open();
+  expect(chosen("Cursor style")).toEqual(["Block"]);
   choose("Cursor style", "Bar");
   await waitFor(() => expect(settings().terminal.cursor_style).toBe("bar"));
   expect(chosen("Cursor style")).toEqual(["Bar"]);

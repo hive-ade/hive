@@ -322,11 +322,10 @@ function SheetGrid(props: SheetGridProps) {
     typing,
     onTyped: typed,
   });
-  const menuItem = (label: string, edit: TableEdit | null, danger = false) => (
+  const menuItem = (label: string, edit: TableEdit | null) => (
     <button
       type="button"
       role="menuitem"
-      className={danger ? "danger" : undefined}
       disabled={!edit}
       onClick={() => {
         setMenu(null);
@@ -411,13 +410,12 @@ function SheetGrid(props: SheetGridProps) {
           <ContextMenu at={menu} label="Table" onClose={() => setMenu(null)}>
             {menuItem("Insert row above", { op: "insert_row", at: menu.at[0] })}
             {menuItem("Insert row below", { op: "insert_row", at: menu.at[0] + 1 })}
-            {menuItem("Delete row", { op: "remove_row", at: menu.at[0] }, true)}
+            {menuItem("Delete row", { op: "remove_row", at: menu.at[0] })}
             {menuItem("Insert column left", { op: "insert_column", at: menu.at[1] })}
             {menuItem("Insert column right", { op: "insert_column", at: menu.at[1] + 1 })}
             {menuItem(
               "Delete column",
               cols.length > 1 ? { op: "remove_column", at: menu.at[1] } : null,
-              true,
             )}
           </ContextMenu>,
           document.body,
