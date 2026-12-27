@@ -1070,11 +1070,13 @@ button.presence-chip:focus-visible {
 }
 
 /* The rows sit 4px in from the frame's edges, each its own rounded step when hovered or
-   selected; the tree never scrolls sideways (a row cuts its name, never the window). */
+   selected; the tree never scrolls sideways (a row cuts its name, never the window). 1px of the
+   right inset is outside the scroller, so its thumb is clear of the edge's lit line (36.7). */
 .sidebar-tree {
   flex: 1;
   overflow: hidden auto;
-  padding: var(--space-2);
+  margin-right: var(--border-w);
+  padding: var(--space-2) calc(var(--space-2) - var(--border-w)) var(--space-2) var(--space-2);
 }
 
 /* No project yet (34.1): what it is, then how to add one, with its key. */
@@ -5803,7 +5805,10 @@ button.result-file:hover,
   justify-content: flex-end;
 }
 
-/* The side panels' draggable edges (shell/resize.tsx) */
+/* The side panels' draggable edges (shell/resize.tsx). The line shown while one is hovered, dragged
+   or focused is its `::before` (36.7): 2px in the frame between the panes, over neither, from where
+   the terminals' pane ends its top corners' curve to where its bottom ones start. The right panel's
+   pane is taller at the top, so there too the line is clear of both. */
 .resize-handle {
   position: absolute;
   top: 0;
@@ -5814,40 +5819,74 @@ button.result-file:hover,
   touch-action: none;
 }
 
+.resize-handle::before {
+  content: "";
+  position: absolute;
+  top: calc(var(--bar-h) - var(--border-w) + var(--radius-lg));
+  bottom: calc(var(--space-1) + var(--radius-lg));
+  left: 1px;
+  width: 2px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--focus) 70%, var(--window));
+  visibility: hidden;
+  pointer-events: none;
+}
+
 /* 2px over the panes, as when the sidebar had its 1px border (34.1): a tab's first pixels stay
-   its own. */
+   its own. The line is in the middle of the 4px between the tree's rows and the pane, 1px from
+   each and from the tree's scrollbar thumb. */
 .resize-handle[data-side="sidebar"] {
   right: -2px;
 }
 
+/* 3px over the panel's pane and 4px of the 6px between the panes, the line in their middle. */
 .resize-handle[data-side="panel"] {
-  left: -3px;
+  left: -4px;
+  width: 7px;
 }
 
-/* Between split terminals the line always shows, as a border. */
+.resize-handle[data-side="panel"]::before {
+  left: 0;
+}
+
+/* Between split terminals a hairline always shows, as a border; the line is over it. */
 .resize-handle[data-side="split"] {
   left: calc(var(--split) * 100% - 3px);
-  background: linear-gradient(var(--border), var(--border)) center / 1px 100% no-repeat;
-}
-
-/* The keyboard's focus on the split's divider (←/→ move it): a ring around it, as every other
-   control's, so it is told from the pointer's hover (34.2). */
-.resize-handle[data-side="split"]:focus-visible {
   background: linear-gradient(var(--border), var(--border)) center / var(--border-w) 100% no-repeat;
-  border-radius: var(--radius-sm);
-  box-shadow: inset 0 0 0 var(--focus-w) var(--focus);
-  opacity: 1;
 }
 
-/* A 2px line in the middle of the 6px hit area, softer than --focus; only the dragged edge. */
-.resize-handle:hover,
-.resize-handle:focus-visible,
-body[data-resizing="sidebar"] .resize-handle[data-side="sidebar"],
-body[data-resizing="panel"] .resize-handle[data-side="panel"],
-body[data-resizing="split"] .resize-handle[data-side="split"] {
-  background: linear-gradient(var(--focus), var(--focus)) center / 2px 100% no-repeat;
-  opacity: 0.7;
+.resize-handle[data-side="split"]::before {
+  top: var(--radius-lg);
+  bottom: var(--radius-lg);
+  left: 2px;
+  background: color-mix(in srgb, var(--focus) 70%, var(--pane));
+}
+
+/* The keyboard's focus (←/→ move the edge) is told from the pointer's hover: the line at full
+   strength (softened it is 2.8:1 on One Light's frame), and on the split's divider, which has a
+   line of its own, a ring around it, as every other control's (34.2). */
+.resize-handle:focus-visible {
   outline: none;
+}
+
+.resize-handle:focus-visible::before {
+  background: var(--focus);
+}
+
+.resize-handle[data-side="split"]:focus-visible::before {
+  left: 0;
+  width: 100%;
+  background: none;
+  box-shadow: inset 0 0 0 var(--focus-w) var(--focus);
+}
+
+/* Softer than --focus under the pointer; while one edge is dragged, only that one's. */
+.resize-handle:focus-visible::before,
+body:not([data-resizing]) .resize-handle:hover::before,
+body[data-resizing="sidebar"] .resize-handle[data-side="sidebar"]::before,
+body[data-resizing="panel"] .resize-handle[data-side="panel"]::before,
+body[data-resizing="split"] .resize-handle[data-side="split"]::before {
+  visibility: visible;
 }
 
 body[data-resizing] {
