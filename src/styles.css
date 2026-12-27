@@ -302,6 +302,7 @@
   --scrollbar-inset: 3px; /* the thumb's transparent edge */
   --tab-h: 30px; /* a tab of the bar; the open one a border taller, over the pane's edge */
   --tab-min-w: 96px; /* how far a tab shrinks before the strip scrolls */
+  --toast-room: 120px; /* past the end of a file's text, while a notice covers its last lines */
   --stage-w: 12px; /* the Diff tree's staging box, and its column */
 
   /* Type off the UI's scale: a badge's count or initials, a Markdown document's headings. */
@@ -2704,7 +2705,7 @@ div.media-view {
 
 /* Room to scroll the last lines' buttons out from under a notice, which stays (37.15). */
 :where(.app:has(> .toasts > .toast)) .file-view .cm-content {
-  padding-bottom: 120px;
+  padding-bottom: var(--toast-room);
 }
 
 /* Not an agent's failure: the theme's error ink (33.20), as the panel's other errors do under

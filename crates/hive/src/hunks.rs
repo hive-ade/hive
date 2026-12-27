@@ -471,7 +471,8 @@ struct Work {
 }
 
 /// Git on one file of a worktree, as a read Hive makes on its own: nothing fetched, nothing
-/// written, and each object read as it is, not as `git replace` would have it. The path is taken byte for byte, as git listed it, and never as a pattern.
+/// written, and each object read as it is, not as `git replace` would have it. The path is taken
+/// byte for byte, as git listed it, and never as a pattern.
 struct Repo<'a> {
     dir: &'a Path,
     path: &'a str,
