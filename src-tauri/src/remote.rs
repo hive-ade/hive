@@ -551,6 +551,7 @@ impl Remotes {
             if let Some(status) = link.status.clone() {
                 link.to_ui(status);
             }
+            link.forget_resources();
             link.replay_terminals();
             // The UI applies a remote's data to its host (26.18): a linked service's is asked
             // for again, as the local one's is.

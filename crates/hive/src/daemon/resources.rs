@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use hive_protocol::{Control, LeftProcess, MemoryKind, TerminalAgent, TerminalUse};
 
 use super::{Session, State};
-use crate::procs::{self, End, Sample};
+use crate::procs::{self, End, Sample, Table};
 use crate::resources::{Found, Id, Keys, Meter};
 use crate::{adapter, projects};
 
@@ -22,6 +22,8 @@ const SECOND: Duration = Duration::from_millis(500);
 const GRACE: Duration = Duration::from_secs(2);
 /// How often it is looked at meanwhile.
 const POLL: Duration = Duration::from_millis(20);
+/// Most processes named under a left one.
+const BELOW: usize = 5;
 /// Most characters of a left process's folder.
 const CWD_LIMIT: usize = 1024;
 
@@ -30,13 +32,11 @@ const MEMORY: MemoryKind = match cfg!(target_os = "macos") {
     false => MemoryKind::Resident,
 };
 
-/// This service's terminals' keys, for the install of `bin_dir`.
-pub(super) fn keys(bin_dir: &Path) -> Keys {
-    let me = i32::try_from(std::process::id())
-        .ok()
-        .and_then(procs::sample);
-    let inherited = std::env::var(procs::TERMINAL_KEY).ok();
-    Keys::new(me.map(|p| (p.pid, p.started)), bin_dir, inherited)
+/// This service's terminals' keys, for the install of `bin_dir`; `table` tells when it started.
+pub(super) fn keys(table: Option<&dyn Table>, bin_dir: &Path) -> Keys {
+    let me = i32::try_from(std::process::id()).ok();
+    let me = me.and_then(|pid| Some((pid, table?.started(pid)?)));
+    Keys::of_service(me, &procs::pid_namespace(Path::new("/proc")), bin_dir)
 }
 
 /// Where the processes left behind run: their folder and the worktree holding it, looked for once
@@ -45,9 +45,10 @@ type Places = HashMap<Id, (Option<String>, Option<String>)>;
 
 impl State {
     /// Sends `session` its `resources` now and every [`EVERY`], until told to stop
-    /// ([`Session::watch_resources`]).
+    /// ([`Session::watch_resources`]). Paused while its window is hidden (D18.11): read at once
+    /// when it shows again, and [`SECOND`] later, since the CPU told then is that of the pause.
     pub(super) fn watch_resources(self: &Arc<Self>, session: &Arc<Session>) {
-        if !self.table.available() {
+        if self.table.is_none() {
             let none = Control::Resources {
                 available: false,
                 memory: MEMORY,
@@ -60,15 +61,18 @@ impl State {
         let state = self.clone();
         // Weak: the session holds its task.
         let to = Arc::downgrade(session);
+        let mut visible = session.visible.subscribe();
         let task = tokio::spawn(async move {
             let (mut meter, mut places) = (Meter::default(), Places::new());
             let mut wait = SECOND;
-            while let Some(session) = to.upgrade() {
+            // An error: the session is gone.
+            while visible.wait_for(|visible| *visible).await.is_ok() {
+                let Some(session) = to.upgrade() else { return };
                 let message = state.resources(&session, &mut meter, &mut places).await;
                 state.reply(&session, 0, &message);
                 drop(session);
                 tokio::time::sleep(wait).await;
-                wait = EVERY;
+                wait = if *visible.borrow() { EVERY } else { SECOND };
             }
         });
         session.watch_resources(Some(task));
@@ -79,7 +83,8 @@ impl State {
     /// no terminal waits for the reading.
     async fn table(&self) -> (Vec<Sample>, HashMap<u32, i32>) {
         let mut live = self.live().await;
-        let table = tokio::task::block_in_place(|| self.table.read());
+        let read = || self.table.as_ref().map(|table| table.read());
+        let table = tokio::task::block_in_place(read).unwrap_or_default();
         live.extend(self.live().await);
         (table, live)
     }
@@ -98,7 +103,7 @@ impl State {
         places: &mut Places,
     ) -> Control {
         let (table, live) = self.table().await;
-        let found = Found::new(&table, &live, &self.terminal_keys);
+        let found = Found::among(&table, &live, &self.terminal_keys);
         let (used, left) = meter.measure(&table, &found, Instant::now());
 
         let listed = self.listed().clone();
@@ -156,10 +161,14 @@ impl State {
         let left = left.processes.into_iter().map(|process| {
             let place = places.get(&(process.pid.cast_signed(), process.started));
             let (cwd, worktree) = place.cloned().unwrap_or_default();
+            let below = found.below(process.pid.cast_signed());
+            let names = below.iter().take(BELOW).map(|p| p.name.clone());
             LeftProcess {
                 process,
                 cwd,
                 worktree,
+                below: names.collect(),
+                below_more: u32::try_from(below.len().saturating_sub(BELOW)).unwrap_or(u32::MAX),
             }
         });
         Control::Resources {
@@ -201,8 +210,10 @@ impl State {
     /// Signals `process` when, at this moment, it is the same process, this user's and left
     /// behind by a closed terminal ([`Found`]); one that is gone needs nothing.
     async fn signal_left(&self, process: Id, how: End) -> Result<(), String> {
+        let system = self.table.as_ref();
+        let system = system.ok_or("Hive cannot read what runs on Windows")?;
         let (table, live) = self.table().await;
-        let found = Found::new(&table, &live, &self.terminal_keys);
+        let found = Found::among(&table, &live, &self.terminal_keys);
         let same = |p: &Sample| (p.pid, p.started) == process;
         if !found.left.iter().any(|p| same(p)) {
             return match table.iter().any(same) {
@@ -214,7 +225,7 @@ impl State {
         if !self.runs(process) {
             return Ok(());
         }
-        match self.table.end(process.0, how) {
+        match system.end(process.0, how) {
             // Gone meanwhile: nothing to end.
             Err(_) if !self.runs(process) => Ok(()),
             Err(err) => Err(format!("The system refused: {err}")),
@@ -223,7 +234,8 @@ impl State {
     }
 
     fn runs(&self, (pid, started): Id) -> bool {
-        self.table.one(pid).is_some_and(|p| p.started == started)
+        let now = || self.table.as_ref()?.started(pid);
+        tokio::task::block_in_place(now) == Some(started)
     }
 
     /// Whether `process` is gone within `wait`.

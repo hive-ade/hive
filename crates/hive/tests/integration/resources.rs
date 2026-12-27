@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use hive_protocol::{Control, LeftProcess, Role, TerminalUse};
+use hive_protocol::{Control, LeftProcess, Role, TERMINAL_KEY, TerminalUse};
 
 use crate::common::{Conn, Env, stop, wait_until};
 use crate::terminal::{gone, printed_pid};
@@ -62,6 +62,39 @@ async fn end(app: &mut Conn, (pid, started): (u32, u64)) -> Option<String> {
             return error;
         }
     }
+}
+
+/// A service started in a Hive terminal: what it runs does not have that terminal's key, or it
+/// would pass for a process that terminal left behind.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_service_runs_has_no_key_of_the_terminal_it_was_started_in() {
+    let repo = crate::worktree::Repo::new();
+    let env = &repo.env;
+    // A git that notes the key it was given, then is the real one.
+    let (fake, log) = (env.path("fake-git"), env.path("git.log"));
+    std::fs::create_dir(&fake).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    let script = format!(
+        "#!/bin/sh\necho \"key=$HIVE_TERMINAL_KEY\" >> '{}'\nPATH='{path}' exec git \"$@\"\n",
+        log.display()
+    );
+    crate::program::write_program(&fake.join("git"), script);
+    let path = format!("{}:{path}", fake.display());
+    let mut hive = env.hive();
+    hive.env("PATH", path).env(TERMINAL_KEY, "7.7:1:/b");
+    let daemon = env.daemon_with(&mut hive);
+    let mut app = env.connect(Role::App).await;
+    let path = repo.root.display().to_string();
+    app.send(0, Control::AddProject { path }).await;
+    let (_, added) = app.control().await;
+    assert!(matches!(added, Control::ProjectAdded { .. }), "{added:?}");
+    let keys = std::fs::read_to_string(log).unwrap();
+    assert!(
+        !keys.is_empty() && keys.lines().all(|key| key == "key="),
+        "{keys}"
+    );
+    drop(app);
+    stop(daemon);
 }
 
 #[tokio::test(flavor = "multi_thread")]

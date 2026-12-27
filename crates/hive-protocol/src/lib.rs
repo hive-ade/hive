@@ -23,6 +23,11 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// Largest payload accepted in either direction.
 pub const MAX_PAYLOAD: usize = 4_194_304; // 4 MiB
 
+/// The variable a terminal's processes inherit, that names the terminal (37.7,
+/// `hive::resources`). The app and the service drop it from their own environment as they start
+/// (a Hive opened from a Hive terminal), so nothing else they run has it.
+pub const TERMINAL_KEY: &str = "HIVE_TERMINAL_KEY";
+
 const HEADER_LEN: usize = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3476,6 +3481,10 @@ pub struct LeftProcess {
     /// The folder it runs in, and the followed worktree holding it.
     pub cwd: Option<String>,
     pub worktree: Option<String>,
+    /// The names of the first processes it started, or that those started: they may stop with it.
+    pub below: Vec<String>,
+    /// How many more there are.
+    pub below_more: u32,
 }
 
 /// The files a session's last turn changed (36.12): the first of them by path, and how many in all.
@@ -6139,6 +6148,8 @@ mod tests {
                         process,
                         cwd: Some("/r".into()),
                         worktree: None,
+                        below: vec!["esbuild".into()],
+                        below_more: 2,
                     }],
                     left_more: 0,
                 },
@@ -6147,7 +6158,7 @@ mod tests {
                     r#"{"id":1,"cwd":"/r","worktree":"/r","opener":null,"#,
                     r#""agent":{"id":"s","title":null},"cpu":null,"memory":9,"processes":[],"more":1}],"#,
                     r#""left":[{"pid":7,"started":8,"name":"node vite","cpu":1500,"memory":9,"#,
-                    r#""cwd":"/r","worktree":null}],"left_more":0}"#
+                    r#""cwd":"/r","worktree":null,"below":["esbuild"],"below_more":2}],"left_more":0}"#
                 ),
             ),
             (

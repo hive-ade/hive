@@ -593,8 +593,9 @@ struct State {
     /// Where the sessions list reads which `claude` runs: this machine's processes, else (tests)
     /// a `/proc`-shaped folder, never the real process table.
     procs_dir: Option<PathBuf>,
-    /// Reads the processes the resources view shows (37.7), and which are its terminals'.
-    table: Arc<dyn procs::Table>,
+    /// Reads the processes the resources view shows (37.7; none on native Windows, D17.0), and
+    /// which are its terminals'.
+    table: Option<Arc<dyn procs::Table>>,
     terminal_keys: crate::resources::Keys,
     /// The terminals in the shared scope (29.14a, [`State::rescope`]).
     in_scope: std::sync::Mutex<HashSet<u32>>,
@@ -797,6 +798,10 @@ impl State {
         let program = program.unwrap_or_default();
         let (plugin_hosts, plugins_off) =
             crate::plugins::host::Hosts::new(crate::plugins::host::Config::new(program));
+        #[cfg(unix)]
+        let table: Option<Arc<dyn procs::Table>> = Some(Arc::new(procs::SystemTable));
+        #[cfg(windows)]
+        let table: Option<Arc<dyn procs::Table>> = None;
         let settings_themes = settings.file().with_file_name("themes");
         let settings_plugins = crate::plugins::dir(settings.file());
         // The user's own layout from the start, before the plugins are read (31.2e).
@@ -814,8 +819,8 @@ impl State {
             holds: Default::default(),
             in_scope: Default::default(),
             procs_dir: None,
-            table: Arc::new(procs::SystemTable),
-            terminal_keys: self::resources::keys(&bin_dir),
+            terminal_keys: self::resources::keys(table.as_deref(), &bin_dir),
+            table,
             life: Default::default(),
             terminals: Mutex::new(HashMap::new()),
             inputs: Default::default(),
@@ -3014,7 +3019,7 @@ fn test_state_with(dir: &Path, power: Option<Box<dyn power::Power>>) -> Arc<Stat
     // No process, and none signalled: a test that needs some gives its own.
     #[cfg(unix)]
     {
-        state.table = Arc::new(resources::tests::Fake::default());
+        state.table = Some(Arc::new(resources::tests::Fake::default()));
     }
     Arc::new(state)
 }

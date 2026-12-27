@@ -55,6 +55,8 @@ pub(crate) const PATH: usize = 4096;
 /// The most processes in a remote's `resources` (37.7), all its terminals' and those left behind
 /// together (its service sends at most 100 a terminal and 200 left).
 pub(crate) const PROCESSES: usize = 10_000;
+/// The most processes named under one left behind there (its service names 5).
+pub(crate) const BELOW: usize = 5;
 /// The most characters of a process's name there (its service keeps 64).
 pub(crate) const PROCESS: usize = 64;
 /// The columns and rows a shared terminal's size is kept within (29.14a): a watched tab is
@@ -314,6 +316,12 @@ pub(crate) fn typed(message: Value) -> Result<Value, String> {
             let open = terminals.iter_mut().flat_map(|t| &mut t.processes);
             for process in open.chain(left.iter_mut().map(|l| &mut l.process)) {
                 process.name = crate::remote::shown_text(&process.name, PROCESS);
+            }
+            for below in left.iter_mut().map(|l| &mut l.below) {
+                below.truncate(BELOW);
+                for name in below {
+                    *name = crate::remote::shown_text(name, PROCESS);
+                }
             }
         }
         Control::Presence { people } => {

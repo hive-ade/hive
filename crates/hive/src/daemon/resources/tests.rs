@@ -28,8 +28,6 @@ enum Signalled {
 #[derive(Default)]
 pub(in super::super) struct Fake {
     table: Mutex<Vec<Sample>>,
-    /// As on native Windows.
-    unavailable: bool,
     reads: AtomicUsize,
     then: Mutex<Signalled>,
     sent: Mutex<Vec<(i32, End)>>,
@@ -49,19 +47,16 @@ impl Fake {
 }
 
 impl procs::Table for Fake {
-    fn available(&self) -> bool {
-        !self.unavailable
-    }
-
     fn read(&self) -> Vec<Sample> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         self.table.lock().unwrap().clone()
     }
 
-    fn one(&self, pid: i32) -> Option<Sample> {
+    fn started(&self, pid: i32) -> Option<u64> {
         let over = self.over.lock().unwrap().contains(&pid);
         let table = self.table.lock().unwrap();
-        table.iter().find(|p| p.pid == pid && !over).cloned()
+        let found = table.iter().find(|p| p.pid == pid && !over);
+        found.map(|p| p.started)
     }
 
     fn end(&self, pid: i32, how: End) -> std::io::Result<()> {
@@ -88,7 +83,7 @@ impl procs::Table for Fake {
 fn service(dir: &Path) -> (Arc<State>, Arc<Fake>) {
     let mut state = test_state(dir);
     let fake = Arc::new(Fake::default());
-    Arc::get_mut(&mut state).unwrap().table = fake.clone();
+    Arc::get_mut(&mut state).unwrap().table = Some(fake.clone());
     (state, fake)
 }
 
@@ -182,14 +177,11 @@ async fn processes_are_read_only_while_an_app_shows_them() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_service_that_can_read_none_says_so_once() {
+async fn a_service_that_can_read_none_says_so_once_and_ends_none() {
     let dir = tempfile::tempdir().unwrap();
     let mut state = test_state(dir.path());
-    let fake = Arc::new(Fake {
-        unavailable: true,
-        ..Fake::default()
-    });
-    Arc::get_mut(&mut state).unwrap().table = fake.clone();
+    // As on native Windows.
+    Arc::get_mut(&mut state).unwrap().table = None;
     let (one, mut to_one, _out) = test_app(&state, None);
     state.watch_resources(&one);
     let none = Control::Resources {
@@ -201,7 +193,51 @@ async fn a_service_that_can_read_none_says_so_once() {
     };
     assert_eq!(next(&mut to_one).await, none);
     assert!(one.take_resources().is_none());
-    assert_eq!(fake.reads(), 0);
+    let ended = state.end_left((40, 7), POLL).await;
+    let none = "Hive cannot read what runs on Windows".to_owned();
+    assert_eq!(ended, Err(none));
+    assert!(!state.runs((40, 7)));
+    // Nor can it tell its terminals from another run's.
+    assert_eq!(keys(None, dir.path()).of(1), None);
+}
+
+/// `session`'s window is hidden, or shown again.
+async fn show(state: &Arc<State>, session: &Arc<Session>, visible: bool) {
+    let view = Control::View {
+        terminal: None,
+        focused: visible,
+        visible,
+        worktree: None,
+        tab: None,
+        line: None,
+        following: None,
+    };
+    asks(state, session, view).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hidden_window_pauses_the_reading_which_starts_again_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, fake) = service(dir.path());
+    let (one, mut to_one, _out) = test_app(&state, None);
+    // Another window of the owner's that stays shown is no reason to read for this one.
+    let (_two, _to_two, _out_two) = test_app(&state, None);
+    state.watch_resources(&one);
+    next(&mut to_one).await;
+    show(&state, &one, false).await;
+    tokio::time::sleep(EVERY + SECOND).await;
+    assert_eq!(fake.reads(), 1);
+    let start = Instant::now();
+    show(&state, &one, true).await;
+    next(&mut to_one).await;
+    assert!(start.elapsed() < SECOND, "{:?}", start.elapsed());
+    // The second comes soon after, as at first: the CPU just told was the whole pause's.
+    next(&mut to_one).await;
+    assert!(start.elapsed() < EVERY, "{:?}", start.elapsed());
+    // Shown all along, the next is a whole wait later.
+    next(&mut to_one).await;
+    assert!(start.elapsed() > EVERY, "{:?}", start.elapsed());
+    assert_eq!(fake.reads(), 4);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -289,6 +325,13 @@ async fn each_terminal_and_each_left_process_is_named_and_placed() {
         process(42, 42, closed),
         process(50, 50, None),
     ];
+    // More under the first than are named, each a child of the one before.
+    let under = (60..67).map(|pid| Sample {
+        ppid: if pid == 60 { 40 } else { pid - 1 },
+        name: "tmux".into(),
+        ..process(pid, pid, None)
+    });
+    fake.table.lock().unwrap().extend(under);
     let used = |pid: u32| ProcessUse {
         pid,
         started: 7,
@@ -311,6 +354,13 @@ async fn each_terminal_and_each_left_process_is_named_and_placed() {
         process: used(pid),
         cwd: cwd.map(str::to_owned),
         worktree: worktree.map(str::to_owned),
+        below: Vec::new(),
+        below_more: 0,
+    };
+    let first = LeftProcess {
+        below: vec!["tmux".into(); BELOW],
+        below_more: 2,
+        ..left(40, Some(&root), Some(&root))
     };
     let (mut meter, mut places) = (Meter::default(), Places::new());
     let Control::Resources {
@@ -338,11 +388,7 @@ async fn each_terminal_and_each_left_process_is_named_and_placed() {
     );
     assert_eq!(
         behind,
-        [
-            left(40, Some(&root), Some(&root)),
-            left(41, Some("/"), None),
-            left(42, None, None),
-        ]
+        [first, left(41, Some("/"), None), left(42, None, None),]
     );
     // Looked for once, and forgotten with its process.
     assert_eq!(places.len(), 3);

@@ -471,7 +471,7 @@ impl State {
                     let size = (cols, rows);
                     // What it leaves behind once closed is known by it (37.7).
                     let key = self.terminal_keys.of(id);
-                    env.extend(key.map(|key| (procs::TERMINAL_KEY, key)));
+                    env.extend(key.map(|key| (hive_protocol::TERMINAL_KEY, key)));
                     terminal::spawn(id, cwd, size, &self.bin_dir, &env, shell).map(
                         |(mut terminal, input, pty, child)| {
                             terminal.claude_dir = claude_dir;

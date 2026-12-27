@@ -1054,7 +1054,11 @@
         "cpu": 0,
         "memory": 9,
         "cwd": "/r",
-        "worktree": "/r"
+        "worktree": "/r",
+        "below": [
+          "esbuild"
+        ],
+        "below_more": 0
       }
     ],
     "left_more": 0

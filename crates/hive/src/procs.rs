@@ -7,6 +7,9 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[cfg(unix)]
+use hive_protocol::TERMINAL_KEY;
+
 /// Most bytes read of a process's command line or of a Claude session record.
 const READ_LIMIT: u64 = 64 * 1024;
 /// Most bytes read of a process's environment: far above what a shell's holds.
@@ -99,9 +102,6 @@ impl Source<'_> {
     }
 }
 
-/// The variable a terminal's processes inherit, that names the terminal ([`crate::resources`]).
-pub const TERMINAL_KEY: &str = "HIVE_TERMINAL_KEY";
-
 /// A process as the resources view reads it (37.7). Its arguments are never kept: they may hold
 /// secrets.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,13 +125,13 @@ pub struct Sample {
     pub key: Option<String>,
 }
 
-/// The machine's processes, for the resources view (a fake in its tests).
+/// The machine's processes, for the resources view (a fake in its tests). There is none on native
+/// Windows (D17.0).
 pub trait Table: Send + Sync {
-    /// Whether it can be read: not on native Windows (D17.0).
-    fn available(&self) -> bool;
     fn read(&self) -> Vec<Sample>;
-    /// The process `pid` now.
-    fn one(&self, pid: i32) -> Option<Sample>;
+    /// When the process that is `pid` now started ([`Sample::started`]); nothing else of it is
+    /// read, and `None` when there is none.
+    fn started(&self, pid: i32) -> Option<u64>;
     /// Asks the process `pid` to end, or kills it: it alone, never a group. The caller has
     /// checked, right before, which process it is.
     fn end(&self, pid: i32, how: End) -> std::io::Result<()>;
@@ -147,23 +147,28 @@ pub enum End {
 }
 
 /// This machine's processes.
+#[cfg(unix)]
 #[derive(Debug, Default)]
 pub struct SystemTable;
 
+#[cfg(unix)]
 impl Table for SystemTable {
-    fn available(&self) -> bool {
-        cfg!(not(windows))
-    }
-
     fn read(&self) -> Vec<Sample> {
-        samples(Source::System)
+        #[cfg(target_os = "macos")]
+        let read = crate::macos::samples();
+        #[cfg(not(target_os = "macos"))]
+        let read = samples(Path::new("/proc"));
+        read
     }
 
-    fn one(&self, pid: i32) -> Option<Sample> {
-        sample(pid)
+    fn started(&self, pid: i32) -> Option<u64> {
+        #[cfg(target_os = "macos")]
+        let started = crate::macos::started(pid);
+        #[cfg(not(target_os = "macos"))]
+        let started = started(&Path::new("/proc").join(pid.to_string()));
+        started
     }
 
-    #[cfg(unix)]
     fn end(&self, pid: i32, how: End) -> std::io::Result<()> {
         use nix::sys::signal::{Signal, kill};
         let pid = match pid {
@@ -177,42 +182,35 @@ impl Table for SystemTable {
         };
         Ok(kill(pid, signal)?)
     }
-
-    /// Never on native Windows (D17.0), where none is listed.
-    #[cfg(windows)]
-    fn end(&self, _: i32, _: End) -> std::io::Result<()> {
-        Err(std::io::ErrorKind::Unsupported.into())
-    }
 }
 
-/// Every process of `source`, as the resources view reads it; none on native Windows (D17.0).
-pub fn samples(source: Source) -> Vec<Sample> {
-    match source {
-        #[cfg(target_os = "macos")]
-        Source::System => crate::macos::samples(),
-        #[cfg(target_os = "linux")]
-        Source::System => samples(Source::Dir(Path::new("/proc"))),
-        #[cfg(unix)]
-        Source::Dir(root) => (std::fs::read_dir(root).into_iter().flatten().flatten())
-            .filter_map(|entry| sample_dir(&entry.path()))
-            .collect(),
-        #[cfg(windows)]
-        _ => Vec::new(),
-    }
+/// Every process of the `/proc`-shaped folder `root`, as the resources view reads it.
+#[cfg(unix)]
+pub fn samples(root: &Path) -> Vec<Sample> {
+    (std::fs::read_dir(root).into_iter().flatten().flatten())
+        .filter_map(|entry| sample(&entry.path()))
+        .collect()
 }
 
-/// The process `pid` of this machine now, as [`samples`] reads it.
-pub fn sample(pid: i32) -> Option<Sample> {
-    #[cfg(target_os = "macos")]
-    return crate::macos::sample(pid, &mut Vec::new());
-    #[cfg(target_os = "linux")]
-    return sample_dir(&Path::new("/proc").join(pid.to_string()));
-    #[cfg(windows)]
-    return {
-        let _ = pid;
-        None
-    };
+/// When the process of a `/proc/<pid>` folder started.
+#[cfg(unix)]
+pub fn started(dir: &Path) -> Option<u64> {
+    let stat = std::fs::read_to_string(dir.join("stat")).ok()?;
+    let (_, _, fields) = stat_fields(&stat)?;
+    fields.get(STARTED)?.parse().ok()
 }
+
+/// The pid namespace of this process, by the `/proc` folder `root`: a container sharing this
+/// user's home counts its pids apart. Empty where there is none (macOS).
+pub fn pid_namespace(root: &Path) -> String {
+    let link = std::fs::read_link(root.join("self/ns/pid"));
+    link.map(|to| to.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The place of the start time among [`stat_fields`]' fields.
+#[cfg(unix)]
+const STARTED: usize = 19;
 
 /// How long one tick of `USER_HZ` is, the unit of the times in `/proc/<pid>/stat`: 100 a second
 /// on every Linux Hive runs on.
@@ -221,7 +219,7 @@ const TICK_MS: u64 = 10;
 
 /// The process of a `/proc/<pid>` folder.
 #[cfg(unix)]
-fn sample_dir(dir: &Path) -> Option<Sample> {
+fn sample(dir: &Path) -> Option<Sample> {
     use std::os::unix::fs::MetadataExt as _;
     let stat = std::fs::read_to_string(dir.join("stat")).ok()?;
     let (pid, comm, fields) = stat_fields(&stat)?;
@@ -242,7 +240,7 @@ fn sample_dir(dir: &Path) -> Option<Sample> {
         pid,
         ppid: id(1)?,
         session: id(3)?,
-        started: number(19)?,
+        started: number(STARTED)?,
         cpu: Duration::from_millis(ticks.saturating_mul(TICK_MS)),
         memory: resident(&dir.join("status")).unwrap_or(0),
         name: program(comm, exe.as_deref(), &args),
@@ -558,7 +556,7 @@ mod tests {
             std::fs::write(root.path().join("10").join(name), text).unwrap()
         };
         let read = || {
-            let found = samples(Source::Dir(root.path()));
+            let found = samples(root.path());
             assert_eq!(found.len(), 1, "{found:?}");
             found[0].clone()
         };
@@ -575,6 +573,15 @@ mod tests {
         };
         // Nothing else readable.
         assert_eq!(read(), bare);
+        let of = |pid: &str| started(&root.path().join(pid));
+        assert_eq!(
+            [of("10"), of("11"), of("12"), of("13")],
+            [Some(4242), None, None, None]
+        );
+        assert_eq!(pid_namespace(root.path()), "");
+        std::fs::create_dir_all(root.path().join("self/ns")).unwrap();
+        std::os::unix::fs::symlink("pid:[40]", root.path().join("self/ns/pid")).unwrap();
+        assert_eq!(pid_namespace(root.path()), "pid:[40]");
         write("status", "VmRSS:\t 2 kB\n");
         write("cmdline", "node\0/r/server.js\0--token=secret\0");
         write(
@@ -662,16 +669,13 @@ mod tests {
     #[test]
     fn this_process_is_in_the_systems_table() {
         let me = std::process::id() as i32;
-        assert!(SystemTable.available());
         let found = SystemTable.read();
         let mine = found.iter().find(|p| p.pid == me).unwrap();
         assert_eq!(mine.ppid, nix::unistd::getppid().as_raw());
         assert_eq!(mine.session, nix::unistd::getsid(None).unwrap().as_raw());
         assert!(mine.mine && mine.memory > 0 && mine.started > 0, "{mine:?}");
-        let alone = sample(me).unwrap();
-        assert_eq!((alone.pid, alone.started), (me, mine.started));
-        assert_eq!(sample(-1), None);
-        assert_eq!(SystemTable.one(me).map(|p| p.pid), Some(me));
+        assert_eq!(SystemTable.started(me), Some(mine.started));
+        assert_eq!(SystemTable.started(-1), None);
     }
 
     #[cfg(unix)]

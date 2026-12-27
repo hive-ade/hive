@@ -386,9 +386,7 @@ impl State {
         let sessions = self.apps.all();
         let owners: Vec<_> = sessions.iter().filter(|s| s.owner()).collect();
         if !owners.is_empty() {
-            let visible = owners
-                .iter()
-                .any(|s| s.visible.load(std::sync::atomic::Ordering::Relaxed));
+            let visible = owners.iter().any(|s| *s.visible.borrow());
             self.visible
                 .send_if_modified(|was| std::mem::replace(was, visible) != visible);
         }
@@ -625,9 +623,7 @@ pub(super) async fn app_frame(
                 .as_ref()
                 .is_none_or(|t| crate::presence::check_tab(t).is_ok());
             let (tab, line) = if checked { (tab, line) } else { (None, None) };
-            session
-                .visible
-                .store(visible, std::sync::atomic::Ordering::Relaxed);
+            session.visible.send_replace(visible);
             state.revisible();
             let shown = terminal.filter(|_| focused);
             session.watch(shown.and_then(|t| session.terminal_of(t)).unwrap_or(0));
@@ -2347,7 +2343,7 @@ mod tests {
         assert!(!*state.visible.borrow());
         let (one, _, _) = super::super::test_app(&state, Some(std::time::Duration::from_secs(9)));
         let (two, _, _) = super::super::test_app(&state, Some(std::time::Duration::from_secs(9)));
-        let hide = |s: &Session, v| s.visible.store(v, std::sync::atomic::Ordering::Relaxed);
+        let hide = |s: &Session, v| s.visible.send_replace(v);
         state.revisible();
         assert!(*state.visible.borrow());
         hide(&one, false);

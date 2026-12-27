@@ -4,11 +4,17 @@
 //!
 //! **Whose a process is.** A terminal's shell starts with [`TERMINAL_KEY`] set to a value no other
 //! terminal of any run of any Hive gets ([`Keys`]), and what is started in it inherits it, `setsid`
-//! or not. A live terminal's processes are those of its session, those with its key, and what any
-//! of them started. A process is left behind only when that is proven: it is this user's, it
-//! belongs to no live terminal, and it has the key of a terminal of this Hive that is closed (this
-//! run's, not open now; or another run's, whose service no longer runs), or a process that has one
-//! started it. One whose environment cannot be read and whose parent is gone is not listed.
+//! or not. A live terminal's processes are those of its session, those with its key (but an app's
+//! that the system opened, and what is under it), and what any of them started. A process is left
+//! behind only when that is proven, and in doubt it is not listed:
+//!
+//! - it belongs to no live terminal;
+//! - it has the key of a closed terminal of this Hive (this run's, not open now; or another run's,
+//!   whose service no longer runs), or no key to read and a parent left behind;
+//! - neither it nor any process above it, up to the system's first, is one that explains why it
+//!   runs or one Hive knows nothing of: this service, another Hive, an app the system opened, a
+//!   terminal multiplexer ([`MULTIPLEXERS`]), another user's process, or one that is not in the
+//!   table.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -17,10 +23,10 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use hive_protocol::ProcessUse;
+#[cfg(doc)]
+use hive_protocol::TERMINAL_KEY;
 
 use crate::procs::Sample;
-#[cfg(doc)]
-use crate::procs::TERMINAL_KEY;
 
 /// The most processes sent of one terminal, the busiest; its sums count them all.
 pub const PROCESSES: usize = 100;
@@ -33,6 +39,15 @@ const CLEAR: u32 = 50;
 /// Hive's own programs, never listed as left behind: its service runs terminals of its own (a
 /// Hive developed in a Hive terminal).
 const HIVE: [&str; 4] = ["hive", "hive-app", "hive-plugins", "Hive"];
+/// The programs made to outlive a terminal: what they run may be at work in another one, so
+/// neither they nor anything under them is ever left behind.
+const MULTIPLEXERS: [&str; 3] = ["tmux", "screen", "zellij"];
+
+/// Whether `name` is a multiplexer's: "tmux", "tmux:" (its title), "SCREEN", "screen-4.9.1".
+fn multiplexes(name: &str) -> bool {
+    let program = name.split([' ', ':', '-']).next().unwrap_or_default();
+    MULTIPLEXERS.iter().any(|m| program.eq_ignore_ascii_case(m))
+}
 
 /// One process: its pid and when it started.
 pub type Id = (i32, u64);
@@ -41,16 +56,14 @@ fn id(process: &Sample) -> Id {
     (process.pid, process.started)
 }
 
-/// Makes and reads the terminals' keys: `<service's pid>.<its start>:<terminal>:<bin folder>`.
+/// Makes and reads the terminals' keys: `<service's pid>.<its start>:<terminal>:<place>`.
 #[derive(Debug, Clone)]
 pub struct Keys {
     /// This service, which makes no key when the system does not tell when it started.
     me: Option<Id>,
-    /// The install's bin folder: another Hive's terminals are not this one's.
+    /// Where its pids count, and the install's bin folder: another Hive's terminals are not this
+    /// one's, nor are those of a container with the same home.
     place: String,
-    /// The key this service was itself started with (from a terminal of an earlier run): all it
-    /// starts has it, so it says nothing.
-    inherited: Option<String>,
 }
 
 /// What a key says.
@@ -63,12 +76,11 @@ enum Origin {
 }
 
 impl Keys {
-    pub fn new(me: Option<Id>, place: &Path, inherited: Option<String>) -> Self {
-        Self {
-            me,
-            place: place.to_string_lossy().into_owned(),
-            inherited,
-        }
+    /// The keys of the service `me`, in the pid namespace `namespace` (empty: the system has
+    /// none), for the install of `bin`.
+    pub fn of_service(me: Option<Id>, namespace: &str, bin: &Path) -> Self {
+        let place = format!("{namespace}{}", bin.to_string_lossy());
+        Self { me, place }
     }
 
     /// The key of this run's `terminal`.
@@ -77,11 +89,8 @@ impl Keys {
         Some(format!("{pid}.{started}:{terminal}:{}", self.place))
     }
 
-    /// What `key` says; `None` when it is no key of this install's, or the inherited one.
+    /// What `key` says; `None` when it is no key of this place's.
     fn origin(&self, key: &str) -> Option<Origin> {
-        if self.inherited.as_deref() == Some(key) {
-            return None;
-        }
         let mut parts = key.splitn(3, ':');
         let (pid, started) = parts.next()?.split_once('.')?;
         let service = (pid.parse().ok()?, started.parse().ok()?);
@@ -103,12 +112,14 @@ pub struct Found<'a> {
     pub terminals: HashMap<u32, Vec<&'a Sample>>,
     /// Those left behind.
     pub left: Vec<&'a Sample>,
+    /// The processes each one started.
+    children: HashMap<i32, Vec<&'a Sample>>,
 }
 
 impl<'a> Found<'a> {
     /// The processes of `table` that are of the terminals `live` (each with its session), closed
     /// ones held for their Undo among them, and those left behind, as the module says.
-    pub fn new(table: &'a [Sample], live: &HashMap<u32, i32>, keys: &Keys) -> Self {
+    pub fn among(table: &'a [Sample], live: &HashMap<u32, i32>, keys: &Keys) -> Self {
         let me = keys.me.map_or(0, |(pid, _)| pid);
         // Never 0 or 1: they are the system's, whatever the table says of them.
         let table = || table.iter().filter(|p| p.pid > 1 && p.pid != me);
@@ -116,13 +127,23 @@ impl<'a> Found<'a> {
         for process in table() {
             children.entry(process.ppid).or_default().push(process);
         }
+        let by_pid: HashMap<i32, &Sample> = table().map(|p| (p.pid, p)).collect();
+        // A process and those above it, as far as the table goes; no longer than it, whatever
+        // the parents say.
+        let line = |p: &'a Sample| {
+            let above = |p: &&'a Sample| by_pid.get(&p.ppid).copied();
+            std::iter::successors(Some(p), above).take(by_pid.len())
+        };
         let origin = |p: &Sample| p.key.as_deref().and_then(|key| keys.origin(key));
 
         let sessions: HashMap<i32, u32> =
             live.iter().map(|(id, session)| (*session, *id)).collect();
         let seed = |p: &&'a Sample| {
             let keyed = || match origin(p) {
-                Some(Origin::Mine(terminal)) if live.contains_key(&terminal) => Some(terminal),
+                // Not an app opened from it (`open`), which is the system's, nor what that runs.
+                Some(Origin::Mine(terminal)) if live.contains_key(&terminal) => {
+                    (line(p).all(|p| p.session != 1)).then_some(terminal)
+                }
                 _ => None,
             };
             sessions.get(&p.session).copied().or_else(keyed)
@@ -151,24 +172,50 @@ impl<'a> Found<'a> {
             Some(Origin::Earlier(service)) => !running.contains(&service),
             None => false,
         };
-        // Not one the system started (an app opened from a terminal gets its environment, and
-        // launchd's session, 1).
-        let may = |p: &Sample| {
+        // One that explains why it and what is under it run. The session 1 is launchd's: an app
+        // opened from a terminal gets the terminal's environment.
+        let explained = |p: &Sample| {
             let hive = HIVE.contains(&p.name.as_str());
-            p.mine && p.session != 1 && !hive && !of.contains_key(&p.pid)
+            !p.mine || p.session == 1 || hive || multiplexes(&p.name)
         };
-        let mut left: Vec<&Sample> = table().filter(|p| may(p) && closed(p)).collect();
+        // Every process above it is known, up to the system's first, and none explains it.
+        let orphan = |p: &'a Sample| {
+            let known = line(p).last().is_some_and(|top| top.ppid <= 1);
+            known && !line(p).any(explained)
+        };
+        let left = table().filter(|p| closed(p) && !of.contains_key(&p.pid) && orphan(p));
+        let mut left: Vec<&Sample> = left.collect();
         let mut taken: HashSet<i32> = left.iter().map(|p| p.pid).collect();
         let mut next = left.clone();
         while let Some(process) = next.pop() {
             let started = children.get(&process.pid).into_iter().flatten();
             // With a key of its own, only what that key says counts.
-            let started = started.filter(|p| p.key.is_none() && may(p));
+            let started =
+                started.filter(|p| p.key.is_none() && !of.contains_key(&p.pid) && !explained(p));
             let new: Vec<&Sample> = started.filter(|p| taken.insert(p.pid)).copied().collect();
             next.extend(&new);
             left.extend(new);
         }
-        Self { terminals, left }
+        Self {
+            terminals,
+            left,
+            children,
+        }
+    }
+
+    /// What the process `pid` started, and what those did, whatever they are: they may stop once
+    /// it ends.
+    pub fn below(&self, pid: i32) -> Vec<&'a Sample> {
+        let (mut below, mut seen, mut next) = (Vec::new(), HashSet::from([pid]), vec![pid]);
+        while let Some(pid) = next.pop() {
+            for child in self.children.get(&pid).into_iter().flatten() {
+                if seen.insert(child.pid) {
+                    next.push(child.pid);
+                    below.push(*child);
+                }
+            }
+        }
+        below
     }
 }
 
@@ -290,7 +337,7 @@ mod tests {
     const ME: Id = (500, 9);
 
     fn keys() -> Keys {
-        Keys::new(Some(ME), Path::new("/h/bin"), Some("7.7:3:/h/bin".into()))
+        Keys::of_service(Some(ME), "", Path::new("/h/bin"))
     }
 
     /// The process `pid` of `ppid`, leading its own session.
@@ -325,7 +372,7 @@ mod tests {
     /// 10 and 20 live.
     fn found(table: &[Sample]) -> (Vec<i32>, Vec<i32>, Vec<i32>) {
         let live = HashMap::from([(1, 10), (2, 20)]);
-        let found = Found::new(table, &live, &keys());
+        let found = Found::among(table, &live, &keys());
         let of = |id| found.terminals.get(&id).map_or(vec![], |of| pids(of));
         (of(1), of(2), pids(&found.left))
     }
@@ -340,8 +387,15 @@ mod tests {
             Some(Origin::Earlier((500, 8)))
         );
         // A folder may hold a colon.
-        let odd = Keys::new(Some(ME), Path::new("/a:b"), None);
+        let odd = Keys::of_service(Some(ME), "", Path::new("/a:b"));
         assert_eq!(odd.origin(&odd.of(4).unwrap()), Some(Origin::Mine(4)));
+        // Nor does a container's service, with this home and its own pids, make this one's.
+        let boxed = Keys::of_service(Some((7, 7)), "pid:[40]", Path::new("/h/bin"));
+        let key = boxed.of(4).unwrap();
+        assert_eq!(key, "7.7:4:pid:[40]/h/bin");
+        assert_eq!(boxed.origin(&key), Some(Origin::Mine(4)));
+        assert_eq!(keys.origin(&key), None);
+        assert_eq!(boxed.origin("500.9:4:/h/bin"), None);
         for not in [
             "",
             "4",
@@ -351,13 +405,11 @@ mod tests {
             "x.9:4:/h/bin",
             "500.x:4:/h/bin",
             "5009:4:/h/bin",
-            // The one the service itself started with.
-            "7.7:3:/h/bin",
         ] {
             assert_eq!(keys.origin(not), None, "{not}");
         }
         // A service that cannot tell itself from another run makes none, and proves nothing.
-        let none = Keys::new(None, Path::new("/h/bin"), None);
+        let none = Keys::of_service(None, "", Path::new("/h/bin"));
         assert_eq!(none.of(4), None);
     }
 
@@ -395,9 +447,22 @@ mod tests {
                 ..in_session(18, 10)
             },
             process(30, 1),
+            // An app it opened with `open`, and what that runs.
+            Sample {
+                key: Some("500.9:1:/h/bin".into()),
+                ..in_session(31, 1)
+            },
+            keyed(32, 31, "500.9:1:/h/bin"),
+            keyed(33, 32, "500.9:1:/h/bin"),
+            // A multiplexer it started, and what that runs, count: they are its use.
+            Sample {
+                name: "tmux".into(),
+                ..keyed(34, 1, "500.9:1:/h/bin")
+            },
+            keyed(35, 34, "500.9:1:/h/bin"),
         ];
         let expected = (
-            vec![10, 11, 12, 13, 14, 15, 16, 17, 18],
+            vec![10, 11, 12, 13, 14, 15, 16, 17, 18, 34, 35],
             vec![20, 21, 22],
             vec![],
         );
@@ -422,10 +487,9 @@ mod tests {
             process(600, 1),
             // A pid used again since is not that service.
             keyed(45, 1, "600.1:1:/h/bin"),
-            // No proof: no key, another install's, the service's own one, another user's.
+            // No proof: no key, another install's, another user's.
             process(46, 1),
             keyed(47, 40, "500.9:3:/dev/bin"),
-            keyed(48, 1, "7.7:3:/h/bin"),
             Sample {
                 mine: false,
                 ..keyed(49, 1, closed)
@@ -443,6 +507,10 @@ mod tests {
             named("Hive", keyed(55, 1, closed)),
             process(56, 52),
             keyed(500, 1, closed),
+            // Under one left behind, but Hive, or a multiplexer and what it runs.
+            named("hive", process(59, 40)),
+            named("tmux", process(60, 40)),
+            process(61, 60),
             // Of a live terminal, though a left one started it.
             Sample {
                 session: 10,
@@ -462,8 +530,56 @@ mod tests {
         assert_eq!(left, [40, 41, 42, 43, 45]);
     }
 
+    /// What runs under a live process that explains it is at work, whatever closed terminal its
+    /// key names: an editor's own terminals, another Hive's language servers, a `tmux` pane.
+    #[test]
+    fn nothing_under_a_live_app_a_hive_or_a_multiplexer_is_left_behind() {
+        const NONE: [i32; 0] = [];
+        let closed = "500.9:3:/h/bin";
+        let above = |change: fn(&mut Sample)| {
+            let mut above = keyed(70, 1, closed);
+            change(&mut above);
+            // Its child and grandchild, each in a session of its own.
+            let table = [above, keyed(71, 70, closed), keyed(72, 71, closed)];
+            found(&table).2
+        };
+        assert_eq!(above(|_| {}), [70, 71, 72]);
+        assert_eq!(above(|p| p.key = None), [71, 72]);
+        assert_eq!(above(|p| p.session = 1), NONE);
+        assert_eq!(above(|p| p.mine = false), NONE);
+        assert_eq!(above(|p| p.name = "hive".into()), NONE);
+        assert_eq!(above(|p| p.name = "tmux:".into()), NONE);
+        assert_eq!(above(|p| p.name = "SCREEN".into()), NONE);
+        assert_eq!(above(|p| p.name = "screen-4.9.1".into()), NONE);
+        assert_eq!(above(|p| p.name = "zellij".into()), NONE);
+        assert_eq!(above(|p| p.name = "node tmux".into()), [70, 71, 72]);
+        // This service's own; and one whose parent the table does not hold (another user's is
+        // hidden on macOS): nothing is known of it.
+        assert_eq!(above(|p| p.ppid = ME.0), NONE);
+        assert_eq!(above(|p| (p.pid, p.started) = ME), NONE);
+        assert_eq!(above(|p| p.pid = 69), [69]);
+        // Its parent is of no system's: the first's.
+        assert_eq!(above(|p| p.ppid = 0), [70, 71, 72]);
+    }
+
+    #[test]
+    fn what_a_process_started_is_all_that_is_under_it() {
+        let table = [
+            process(40, 42),
+            process(41, 40),
+            process(42, 41),
+            process(43, 40),
+            process(44, 1),
+        ];
+        let found = Found::among(&table, &HashMap::new(), &keys());
+        // Once each, though the parents go round; itself never.
+        assert_eq!(pids(&found.below(40)), [41, 42, 43]);
+        assert_eq!(found.below(44), Vec::<&Sample>::new());
+    }
+
     #[test]
     fn parents_that_go_round_are_each_taken_once() {
+        // Nothing is known of what is above the closed terminal's.
         let table = [
             keyed(40, 42, "500.9:3:/h/bin"),
             process(41, 40),
@@ -475,7 +591,7 @@ mod tests {
             process(12, 11),
             process(13, 12),
         ];
-        assert_eq!(found(&table), (vec![11, 12, 13], vec![], vec![40, 41, 42]));
+        assert_eq!(found(&table), (vec![11, 12, 13], vec![], vec![]));
     }
 
     fn using(pid: i32, cpu_ms: u64, memory: u64) -> Sample {
@@ -497,6 +613,7 @@ mod tests {
         let found = Found {
             terminals: HashMap::from([(1, one.iter().collect()), (2, two.iter().collect())]),
             left: left.iter().collect(),
+            ..Found::default()
         };
         meter.measure(&table, &found, start + Duration::from_millis(ms))
     }

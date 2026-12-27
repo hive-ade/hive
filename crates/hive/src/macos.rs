@@ -135,10 +135,7 @@ pub fn sample(pid: i32, buf: &mut Vec<u8>) -> Option<Sample> {
         pid,
         ppid: info.pbi_ppid as i32,
         session,
-        started: info
-            .pbi_start_tvsec
-            .saturating_mul(1_000_000)
-            .saturating_add(info.pbi_start_tvusec),
+        started: start(&info),
         cpu: ticks(usage.ri_user_time.saturating_add(usage.ri_system_time)),
         memory: usage.ri_phys_footprint,
         name: crate::procs::program(
@@ -151,6 +148,17 @@ pub fn sample(pid: i32, buf: &mut Vec<u8>) -> Option<Sample> {
             .and_then(parse_env)
             .and_then(|vars| terminal_key(&vars)),
     })
+}
+
+/// When the process that is `pid` now started, as its [`sample`] says; nothing else is read.
+pub fn started(pid: i32) -> Option<u64> {
+    pidinfo::<BSDInfo>(pid, 0).ok().map(|info| start(&info))
+}
+
+/// When a process started, in microseconds.
+fn start(info: &BSDInfo) -> u64 {
+    let seconds = info.pbi_start_tvsec.saturating_mul(1_000_000);
+    seconds.saturating_add(info.pbi_start_tvusec)
 }
 
 /// The executable's path in a `KERN_PROCARGS2` answer.
@@ -829,22 +837,25 @@ mod tests {
         build_fake(&fake);
         let mut child = std::process::Command::new(&fake)
             .arg("HIVE_TERMINAL_KEY=an-argument")
-            .env(crate::procs::TERMINAL_KEY, "k:1")
+            .env(hive_protocol::TERMINAL_KEY, "k:1")
             .process_group(0)
             .spawn()
             .unwrap();
         let pid = child.id() as i32;
         let mut buf = Vec::new();
         let found = sample(pid, &mut buf);
+        let begun = started(pid);
         let _ = child.kill();
         // A zombie until waited for: no process.
         let zombie = (0..1000).any(|_| {
             std::thread::sleep(Duration::from_millis(5));
             sample(pid, &mut buf).is_none()
         });
+        let after = started(pid);
         let _ = child.wait();
         assert!(zombie);
         let found = found.unwrap();
+        assert_eq!((begun, after), (Some(found.started), None));
         assert_eq!(found.ppid, std::process::id() as i32);
         assert_eq!((found.name.as_str(), found.mine), ("worker", true));
         assert_eq!(found.key.as_deref(), Some("k:1"));

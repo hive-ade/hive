@@ -791,6 +791,7 @@ fn a_remotes_resources_are_capped_and_name_no_disguised_process() {
     let process = json!({"pid": 7, "started": 8, "name": name, "cpu": null, "memory": 9});
     let mut left = process.clone();
     (left["cwd"], left["worktree"]) = (json!(path), json!(path));
+    (left["below"], left["below_more"]) = (json!(vec![&name; BELOW + 1]), json!(2));
     let mut message = json!({
         "type": "resources", "available": true, "memory": "resident", "left_more": 0,
         "terminals": [{"id": 1, "cwd": path, "worktree": path, "opener": "B\u{202E}ob",
@@ -803,6 +804,7 @@ fn a_remotes_resources_are_capped_and_name_no_disguised_process() {
     assert_eq!(terminal["opener"], "Bob");
     assert_eq!(terminal["processes"][0]["name"], *shown);
     assert_eq!(sent["left"][0]["name"], *shown);
+    assert_eq!(sent["left"][0]["below"], json!(vec![&shown; BELOW]));
     let cut = format!("/{}…", "p".repeat(PATH - 1));
     for placed in [terminal, &sent["left"][0]] {
         assert_eq!(

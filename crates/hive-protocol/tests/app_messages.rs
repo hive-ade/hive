@@ -1034,6 +1034,8 @@ fn samples() -> Vec<Control> {
                 },
                 cwd: Some(s("/r")),
                 worktree: Some(s("/r")),
+                below: vec![s("esbuild")],
+                below_more: 0,
             }],
             left_more: 0,
         },

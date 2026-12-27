@@ -2279,6 +2279,9 @@ async fn a_ui_reloaded_after_a_web_content_crash_keeps_its_terminals() {
         from: 0,
     };
     assert_eq!(service.control().await, (watched, watch));
+    // The CPU and memory dialog is open (37.7).
+    hive.watch_resources().unwrap();
+    assert_eq!(service.control().await, (0, Control::WatchResources));
 
     hive.web_content_terminated();
     let (channel, mut rx) = ui();
@@ -2293,6 +2296,8 @@ async fn a_ui_reloaded_after_a_web_content_crash_keeps_its_terminals() {
     let mut read_only = kept(watched, "/s", Value::Null, Value::Null);
     read_only["watched"] = json!(9);
     assert_eq!(next(&mut rx).await, read_only);
+    // The dead page's dialog is gone: the service measures no more.
+    assert_eq!(service.control().await, (0, Control::UnwatchResources));
     // None closes: the settings, the projects and the live agents come again.
     assert_eq!(service.control().await, (0, Control::GetSettings));
     assert_eq!(service.control().await, (0, Control::ListProjects));

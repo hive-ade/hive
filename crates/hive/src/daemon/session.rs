@@ -187,7 +187,7 @@ pub(super) struct Session {
     /// Its latest search's turn ([`Session::new_search`]): one search at a time (R32.2.7).
     searches: AtomicU64,
     /// Whether its window is visible (`view`).
-    pub(super) visible: AtomicBool,
+    pub(super) visible: tokio::sync::watch::Sender<bool>,
     /// Its "Alert me for: every shared agent" (`alert_for`, 29.16); false at first.
     every: AtomicBool,
     /// The sessions list it has, so an unchanged one is not sent again.
@@ -434,7 +434,7 @@ impl Session {
             resources: Mutex::default(),
             watched: AtomicU32::new(0),
             searches: AtomicU64::new(0),
-            visible: AtomicBool::new(true),
+            visible: tokio::sync::watch::Sender::new(true),
             every: AtomicBool::new(false),
             listed: Mutex::default(),
             scripted: Mutex::default(),

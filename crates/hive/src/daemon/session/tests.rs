@@ -305,7 +305,7 @@ fn a_session_keeps_its_own_view_lists_and_visibility() {
     assert_eq!(owner.watched(), 0);
     owner.watch(7);
     assert_eq!(owner.watched(), 7);
-    assert!(owner.visible.load(Ordering::Relaxed));
+    assert!(*owner.visible.borrow());
     *owner.listed() = Some(Control::ListSessions);
     *owner.scripted() = Some(Control::ListSessions);
     assert_eq!(*owner.listed(), Some(Control::ListSessions));
