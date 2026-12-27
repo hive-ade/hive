@@ -118,13 +118,15 @@ test("Settings is a view of the window in the panes' place, its foot on screen (
   expect(above).toBe(0);
   expect(buttons).toBeGreaterThan(0);
   expect(shown).toBe(true);
-  // Only its body scrolls, and nothing passes its sides.
+  // Only its body scrolls, and nothing passes its sides, once laid out: while the fonts load,
+  // WebKit still gives the width from before the scroll bar took its 10 px.
   const body = dialog.locator(".settings-body");
-  const box = await body.evaluate((el) => ({
-    down: el.scrollHeight > el.clientHeight,
-    across: el.scrollWidth > el.clientWidth,
-  }));
-  expect(box).toEqual({ down: true, across: false });
+  const box = () =>
+    body.evaluate((el) => ({
+      down: el.scrollHeight > el.clientHeight,
+      across: el.scrollWidth > el.clientWidth,
+    }));
+  await expect.poll(box).toEqual({ down: true, across: false });
 });
 
 test("a short confirm dialog and the palette keep their places", async ({ page }) => {
