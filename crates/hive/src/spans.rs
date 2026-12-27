@@ -158,6 +158,15 @@ impl Span {
         }
     }
 
+    /// Its call, whether nothing said how it ended ([`Span::unknown`]), and that end.
+    fn ending(&mut self) -> Option<(bool, &mut Option<End>, &mut Call)> {
+        let unknown = self.unknown();
+        match &mut self.what {
+            What::Call(call) => Some((unknown, &mut self.end, call)),
+            _ => None,
+        }
+    }
+
     /// Its call, while it is open.
     fn open_call(&mut self) -> Option<&mut Call> {
         match &mut self.what {
@@ -386,20 +395,22 @@ impl Spans {
         let same = |call: &Call| id.is_some() && call.id == id;
         let alike = |call: &Call| call.tool == tool && (id.is_none() || call.id.is_none());
         let named = self.of(who).filter_map(Span::call).any(same);
-        let span = (self.of_mut(who).rev()).find(|span| match span.call() {
-            Some(call) if named => same(call),
-            Some(call) => span.end.is_none() && alike(call),
-            None => false,
-        });
-        if let Some(span) = span {
+        let its = |(_, end, call): &(bool, &mut Option<End>, &mut Call)| {
+            if named {
+                same(call)
+            } else {
+                end.is_none() && alike(call)
+            }
+        };
+        let calls = self.of_mut(who).rev();
+        let found = calls.filter_map(Span::ending).find(its);
+        if let Some((unknown, known, call)) = found {
             // An end that comes twice changes nothing.
-            if span.unknown() {
-                span.end = end;
-                if let What::Call(call) = &mut span.what {
-                    call.duration_ms = duration_ms;
-                    if let Some(asked) = call.permission {
-                        self.permitted(who, asked);
-                    }
+            if unknown {
+                *known = end;
+                call.duration_ms = duration_ms;
+                if let Some(asked) = call.permission {
+                    self.permitted(who, asked);
                 }
             }
             return;
