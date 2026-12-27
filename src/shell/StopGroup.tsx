@@ -1,17 +1,19 @@
 import { type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
-import type { AgentState } from "../protocol";
 import { ChevronIcon } from "./icons";
-import { StateCell } from "./StateCell";
 
 /**
- * The bell's one row for agents that stopped together (36.11), in its menu: choosing it shows or
- * hides their own rows (`children`) under it. → shows them, then goes to the first; ← hides them,
- * from any of them too.
+ * The bell's one row for several, in its menu: agents that stopped together (36.11), or what
+ * happened while the user was away (36.13), which may hold the former. Choosing it shows or hides
+ * their own rows (`children`) under it. → shows them, then goes to the first; ← hides them, from
+ * any of them too.
  */
 export function StopGroup(props: {
   /** "12 agents stopped: Work's limit". */
   text: string;
-  state: AgentState;
+  /** A second line: what the rows are, in short. */
+  note?: string;
+  /** Its icon: the state cell of its agents. */
+  icon: ReactNode;
   /** How long ago, at its end. */
   time: ReactNode;
   children: ReactNode;
@@ -27,8 +29,10 @@ export function StopGroup(props: {
     else setOpen(true);
   };
   const back = (e: KeyboardEvent) => {
-    if (e.key !== "ArrowLeft") return;
+    // Closed, it leaves ← to the group it is in, if any.
+    if (e.key !== "ArrowLeft" || !open) return;
     e.preventDefault();
+    e.stopPropagation();
     row.current?.focus();
     setOpen(false);
   };
@@ -45,8 +49,15 @@ export function StopGroup(props: {
         onClick={() => setOpen(!open)}
         onKeyDown={forward}
       >
-        <StateCell state={props.state} />
-        <span className="label">{props.text}</span>
+        {props.icon}
+        {props.note ? (
+          <span className="inbox-lines">
+            <span className="label">{props.text}</span>
+            <span className="inbox-note">{props.note}</span>
+          </span>
+        ) : (
+          <span className="label">{props.text}</span>
+        )}
         {props.time}
         <ChevronIcon open={open} />
       </button>

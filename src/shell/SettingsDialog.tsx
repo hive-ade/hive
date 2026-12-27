@@ -560,6 +560,25 @@ const FIELDS: Field[] = [
     ),
   },
   {
+    section: "Notifications",
+    label: "While you were away (minutes)",
+    help:
+      "0 to 240, 0 never: once Hive has been without the focus this long, the bell's list says " +
+      "which agents finished, failed or wait for you, and which pull requests ended.",
+    control: (id, label) => (
+      <NumberSetting
+        id={id}
+        label={label}
+        min={0}
+        max={240}
+        get={(s) => s.notifications.away_minutes}
+        set={(s, n) => {
+          s.notifications.away_minutes = n;
+        }}
+      />
+    ),
+  },
+  {
     section: "Hosts",
     label: "Keep remote terminals (minutes)",
     help: "1 to 10080 (7 days): how long a host keeps its terminals and agents running once its link drops or Hive quits keeping them.",
