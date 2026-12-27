@@ -223,6 +223,7 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
     return (
       <PendingRow
         key={a.id}
+        agent={a.id}
         title={titles[a.id] ?? "Claude"}
         space={spaces[pending.indexOf(a)]}
         status={status}
@@ -424,6 +425,7 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
  * it goes to the agent (`onGo`); → or a right click opens its menu at a place (`onActions`, 36.9).
  */
 function PendingRow(props: {
+  agent: string;
   title: string;
   space: string | undefined;
   status: AgentStatus | undefined;
@@ -437,6 +439,7 @@ function PendingRow(props: {
       type="button"
       role="menuitem"
       className="inbox-pending"
+      data-item={props.agent}
       aria-haspopup="menu"
       aria-keyshortcuts="ArrowRight"
       onClick={props.onGo}
