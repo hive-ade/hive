@@ -58,6 +58,7 @@ import { refusedRule, ruleProblems } from "./mockRules";
 import { createMockRuns } from "./mockRuns";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 import { mockThemes } from "./mockThemes";
+import { mockTimeline } from "./mockTimeline";
 import { midTurn, mockUpdates } from "./mockUpdate";
 import { mockViews } from "./mockViews";
 import { loadReplay, type ReplayEvent } from "./replay";
@@ -1577,6 +1578,7 @@ export function createMockTransport(
   };
   let sessions = MOCK_SESSIONS;
   // Notes on what the fake service follows or runs (36.12).
+  const timeline = mockTimeline(later);
   const resume = mockResume(later, (target) => {
     if (target.kind === "worktree") {
       return worktreeAt(target.path)
@@ -2799,6 +2801,7 @@ export function createMockTransport(
     },
     getResumeCard: resume.transport.getResumeCard,
     setNote: resume.transport.setNote,
+    ...timeline,
     async moveSession(id, config_dir) {
       const found = sessions.find((x) => x.id === id);
       const running = [...terminals.values()].some((t) => t.agent === id);

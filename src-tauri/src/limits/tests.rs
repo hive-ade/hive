@@ -776,6 +776,69 @@ fn a_shared_services_terminals_show_people_and_paths_cut_and_never_disguised() {
 }
 
 #[test]
+fn a_remotes_timeline_is_capped_and_names_no_disguised_tool() {
+    let sent = |kind: &str, turns: usize, lanes: usize, bars: usize| {
+        let mut of = vec![json!({"bars": [0]}); lanes];
+        of[0]["bars"] = json!(vec![0; bars]);
+        json!({"type": kind, "timeline": {"turns": vec![0; turns], "shown": {"lanes": of}}})
+    };
+    // 1000 turns, 1001 lanes and 1000 bars but in the first.
+    let most = TIMELINE - 3001;
+    assert_eq!(check(&mut sent("timeline", 1000, 1001, most)), Ok(()));
+    let over = "sent a timeline of 5001 items, over the 5000 the app takes";
+    for mut one_more in [
+        sent("timeline", 1001, 1001, most),
+        sent("timeline", 1000, 1001, most + 1),
+        sent("timeline", 999, 1002, most),
+    ] {
+        assert_eq!(check(&mut one_more), Err(over.to_owned()));
+    }
+    assert_eq!(check(&mut sent("files", 1001, 1001, most)), Ok(()));
+    assert_eq!(
+        check(&mut json!({"type": "timeline", "timeline": {"turns": [], "shown": null}})),
+        Ok(())
+    );
+
+    let name = format!("Ba\u{202E}sh\n{}", "x".repeat(LANE));
+    let shown = format!("Bash {}", "x".repeat(LANE - 5));
+    let total = json!({"ms": 1, "running": false, "unsure": false});
+    let bar = json!({"n": 1, "start": 0, "end": 1, "how": "ok", "by": name});
+    let own = json!({"n": 2, "start": 0, "end": null, "how": "running"});
+    let lane =
+        json!({"kind": "tool", "name": name, "total": total, "calls": 1, "bars": [bar, own]});
+    let message = json!({"type": "timeline", "id": "s", "timeline": {
+        "at_ms": 1, "turns": [], "earlier": false,
+        "shown": {"n": 1, "ms": 1, "partial": false, "waited": total, "lanes": [lane]}}});
+    let lane = &typed(message).unwrap()["timeline"]["shown"]["lanes"][0];
+    assert_eq!(lane["name"], *shown);
+    assert_eq!(lane["bars"][0]["by"], *shown);
+    assert_eq!(lane["bars"][1]["by"], Value::Null);
+}
+
+#[test]
+fn a_remotes_timeline_holds_no_time_a_date_cannot() {
+    let sent = |ms: u64| {
+        let total = json!({"ms": ms, "running": false, "unsure": false});
+        let bars = json!([{"n": 1, "start": ms, "end": ms, "how": "ok"},
+                          {"n": 2, "start": ms, "end": null, "how": "running"}]);
+        let lane =
+            json!({"kind": "tool", "name": "Bash", "total": total, "calls": 1, "bars": bars});
+        let turn = json!({"n": 1, "start_ms": ms, "ms": ms, "how": "ok", "prompted": true,
+                          "calls": 1});
+        json!({"type": "timeline", "id": "s", "timeline": {
+            "at_ms": ms, "turns": [turn], "earlier": false,
+            "shown": {"n": 1, "ms": ms, "partial": false, "waited": total, "lanes": [lane]}}})
+    };
+    for (ms, shown) in [(u64::MAX, TIME), (TIME + 1, TIME), (TIME, TIME), (7, 7)] {
+        let typed = typed(sent(ms)).unwrap();
+        assert_eq!(typed["timeline"], sent(shown)["timeline"]);
+    }
+    // The sums the app makes of them, a turn's start and a bar's end or its length, fit a date.
+    let most = 8_640_000_000_000_000;
+    assert_eq!((3 * TIME).max(most), most);
+}
+
+#[test]
 fn a_mentions_list_counts_as_a_notification_only_with_an_unread_one_new_to_the_link() {
     let start = Instant::now();
     let list = |ids: &[(&str, bool)]| {

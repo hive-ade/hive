@@ -66,6 +66,7 @@ export const REMOTE_TYPES = [
   "resume_card",
   "notes",
   "note_failed",
+  "timeline",
   "files",
   "changes",
   "comments",
@@ -156,6 +157,7 @@ const AGENT_TYPES: readonly ServiceMessage["type"][] = [
   "agent_usage",
   "resume_card",
   "agent_cache",
+  "timeline",
 ];
 
 /**

@@ -52,6 +52,14 @@ pub(crate) const TERMINALS: usize = 1000;
 pub(crate) const PERSON: usize = 40;
 /// The most characters of a path a remote's `terminals` shows (29.14a).
 pub(crate) const PATH: usize = 4096;
+/// The most turns, lanes and bars together in a remote's `timeline` (37.8: its service keeps 2,500
+/// spans an agent, each a turn or a bar, and no lane without a bar).
+pub(crate) const TIMELINE: usize = 5000;
+/// The latest a time in it, and the longest a length: a date holds no more than 8.64e15 ms, and a
+/// time past it would bring the page down, so neither does the sum of two of them (year 65,000).
+pub(crate) const TIME: u64 = 2_000_000_000_000_000;
+/// The most characters of a tool's or a subagent's name there (its service keeps 64).
+pub(crate) const LANE: usize = 64;
 /// The columns and rows a shared terminal's size is kept within (29.14a): a watched tab is
 /// that size, and a huge one (or none) would bring the page down; 2 columns is xterm's least.
 pub(crate) const COLS: (u64, u64) = (2, 1000);
@@ -302,6 +310,29 @@ pub(crate) fn typed(message: Value) -> Result<Value, String> {
         }
         // The name of a rule of the owner's own (37.9).
         Control::RuleAlert { rule, .. } => *rule = crate::remote::shown_text(rule, TEXT),
+        // The tools and subagents of a timeline (37.8), as its service cleans them.
+        Control::Timeline { timeline, .. } => {
+            let clean = |name: &mut String| *name = crate::remote::shown_text(name, LANE);
+            let cap = |ms: &mut u64| *ms = TIME.min(*ms);
+            cap(&mut timeline.at_ms);
+            for turn in &mut timeline.turns {
+                cap(&mut turn.start_ms);
+                cap(&mut turn.ms);
+            }
+            if let Some(shown) = &mut timeline.shown {
+                cap(&mut shown.ms);
+                cap(&mut shown.waited.ms);
+                for lane in &mut shown.lanes {
+                    lane.name.iter_mut().for_each(clean);
+                    cap(&mut lane.total.ms);
+                    for bar in &mut lane.bars {
+                        cap(&mut bar.start);
+                        bar.end.iter_mut().for_each(cap);
+                        bar.by.iter_mut().for_each(clean);
+                    }
+                }
+            }
+        }
         Control::Presence { people } => {
             people.retain(|person| hive_protocol::check_login(&person.name).is_ok());
             for person in people {
@@ -433,6 +464,12 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
             "sent {items} symbols, over the {SYMBOLS} the app takes"
         ));
     }
+    let timeline = timeline_items(&message["timeline"]);
+    if kind == "timeline" && timeline > TIMELINE {
+        return Err(format!(
+            "sent a timeline of {timeline} items, over the {TIMELINE} the app takes"
+        ));
+    }
     // References (30.3): every file's matches counted together.
     let files = message["files"]
         .as_array()
@@ -459,6 +496,14 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
     }
     completions(message, &kind)?;
     walk(message, &kind, "")
+}
+
+/// The turns, lanes and bars of a `timeline` (37.8).
+fn timeline_items(timeline: &Value) -> usize {
+    let len = |list: &Value| list.as_array().map_or(0, Vec::len);
+    let lanes = timeline["shown"]["lanes"].as_array();
+    let bars = lanes.map_or(0, |lanes| lanes.iter().map(|lane| len(&lane["bars"])).sum());
+    len(&timeline["turns"]) + lanes.map_or(0, Vec::len) + bars
 }
 
 /// A remote's `completions` and `completion_doc` (31.5): at most [`COMPLETIONS`] items, each

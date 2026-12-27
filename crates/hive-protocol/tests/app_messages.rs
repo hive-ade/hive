@@ -107,6 +107,8 @@ sort! {
         | WhoWrote
         | ListSessionFiles
         | GetResumeCard
+        | WatchTimeline
+        | UnwatchTimeline
         | SetNote
         | SearchFiles
         | ListDirs
@@ -259,6 +261,7 @@ sort! {
         | LineAuthor
         | SessionFiles
         | ResumeCard
+        | Timeline
         | Notes
         | NoteFailed
         | SearchResults
@@ -1011,6 +1014,49 @@ fn samples() -> Vec<Control> {
                 paths: vec![s("a.rs")],
                 total: 2,
             }),
+        },
+        Control::Timeline {
+            id: s("s"),
+            timeline: hive_protocol::Timeline {
+                at_ms: 9,
+                turns: vec![TimelineTurn {
+                    n: 1,
+                    start_ms: 2,
+                    ms: 7,
+                    how: BarState::Running,
+                    prompted: true,
+                    calls: 1,
+                }],
+                earlier: true,
+                shown: Some(TurnLanes {
+                    n: 1,
+                    ms: 7,
+                    partial: true,
+                    waited: Total {
+                        ms: 3,
+                        running: true,
+                        unsure: true,
+                    },
+                    lanes: vec![Lane {
+                        kind: LaneKind::Permission,
+                        name: Some(s("Bash")),
+                        total: Total {
+                            ms: 3,
+                            running: true,
+                            unsure: true,
+                        },
+                        calls: 1,
+                        bars: vec![Bar {
+                            n: 2,
+                            start: 4,
+                            end: Some(5),
+                            how: BarState::Ok,
+                            by: Some(s("Explore")),
+                            unsure: true,
+                        }],
+                    }],
+                }),
+            },
         },
         Notes {
             items: vec![Note {

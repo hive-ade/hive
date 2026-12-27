@@ -442,6 +442,14 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
         (Control::ListSessionFiles { id: "s".into() }, Viewer),
         (Control::GetResumeCard { id: "s".into() }, Owner),
         (
+            Control::WatchTimeline {
+                id: "s".into(),
+                turn: None,
+            },
+            Owner,
+        ),
+        (Control::UnwatchTimeline, Owner),
+        (
             Control::SetNote {
                 target: hive_protocol::NoteTarget::Worktree { path: w() },
                 text: "n".into(),
@@ -888,6 +896,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "LineAuthor",
     "SessionFiles",
     "ResumeCard",
+    "Timeline",
     "Notes",
     "NoteFailed",
     "SearchResults",

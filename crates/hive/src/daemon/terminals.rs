@@ -720,6 +720,7 @@ async fn pump(
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&channel);
         let mut agents = state.agents.lock().await;
+        state.send_timelines(&agents, crate::hook::now_ms());
         for (id, _) in agents.extract_if(|_, a| a.channel == channel) {
             state.forget_marks(&id);
             state.to_app(channel, &Control::AgentRemoved { id }).await;

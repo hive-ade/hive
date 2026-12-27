@@ -397,6 +397,8 @@ export type ServiceMessage =
   | ({ type: "resume_card"; id: string } & ResumeTurn)
   | { type: "notes"; items: Note[] }
   | { type: "note_failed"; message: string }
+  // What an agent did in its turns (37.8), while the dialog that asked for it is open.
+  | { type: "timeline"; id: string; timeline: Timeline }
   | { type: "file_saved"; worktree: string; path: string; version: string }
   | { type: "save_failed"; worktree: string; path: string; error: SaveError; message: string }
   | { type: "file_created"; worktree: string; path: string }
@@ -1000,6 +1002,78 @@ export type NoteTarget = { kind: "session"; id: string } | { kind: "worktree"; p
 
 /** A note of the user's (36.12): one plain line. */
 export type Note = { target: NoteTarget; text: string };
+
+/**
+ * How a turn, or one thing in it, ended (37.8): `asking` is a call that waits for a permission, and
+ * `unfinished` one whose end nothing told, nor when.
+ */
+export type BarState = "running" | "asking" | "ok" | "failed" | "interrupted" | "unfinished";
+/** One turn of an agent in `timeline` (37.8). */
+export type TimelineTurn = {
+  /** What names it in this agent's timeline. */
+  n: number;
+  /** On the service's clock. */
+  start_ms: number;
+  ms: number;
+  how: BarState;
+  /** False when Hive saw no prompt begin it: a background task did, or the prompt is gone. */
+  prompted: boolean;
+  /** Its tool calls, its subagents' too. */
+  calls: number;
+};
+/**
+ * The time something took, overlaps counted once; `running`: it still grows; `unsure`: some of it
+ * is a guess, as a bar's.
+ */
+export type Total = { ms: number; running: boolean; unsure: boolean };
+/**
+ * One thing in a lane (37.8), in ms from the turn's start; it has no `end` while it goes on, or may.
+ * A dialog is `interrupted` when its turn ended with it open, and `unfinished` when nothing tells
+ * when it was answered: the agent did something else beside it.
+ */
+export type Bar = {
+  /** What names it in this agent's timeline. */
+  n: number;
+  start: number;
+  end: number | null;
+  how: BarState;
+  /** The subagent whose dialog or compaction it is; left out for the agent's own. */
+  by?: string;
+  /**
+   * No hook tells when a permission is given, so a wait took this long at most, its command's run
+   * in it, and a call that did not say how long it ran has no time but its end.
+   */
+  unsure?: boolean;
+};
+/** A lane of a turn (37.8): a tool, a subagent, the compactions, or a kind of dialog. */
+export type Lane = {
+  kind: "tool" | "subagent" | "compaction" | "permission" | "plan" | "answer";
+  name: string | null;
+  total: Total;
+  calls: number;
+  bars: Bar[];
+};
+/** What a turn was made of (37.8), its lanes in the order they first appeared. */
+export type TurnLanes = {
+  n: number;
+  /** To the end of the last thing in it: past the turn's own when a subagent outlived it. */
+  ms: number;
+  /** Some of what it did is no longer kept. */
+  partial: boolean;
+  /** How long some dialog was open for the user. */
+  waited: Total;
+  lanes: Lane[];
+};
+/** An agent's turns (37.8), the newest first, and one of them whole. */
+export type Timeline = {
+  /** The service's clock as it was made. */
+  at_ms: number;
+  turns: TimelineTurn[];
+  /** It had turns before these, no longer kept. */
+  earlier: boolean;
+  /** The turn asked for; null when there is none, or it is no longer kept. */
+  shown: TurnLanes | null;
+};
 
 /** A session's last turn (36.12), each part null when its service has none. */
 export type ResumeTurn = {

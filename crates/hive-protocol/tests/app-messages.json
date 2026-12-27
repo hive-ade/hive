@@ -1037,6 +1037,56 @@
     }
   },
   {
+    "type": "timeline",
+    "id": "s",
+    "timeline": {
+      "at_ms": 9,
+      "turns": [
+        {
+          "n": 1,
+          "start_ms": 2,
+          "ms": 7,
+          "how": "running",
+          "prompted": true,
+          "calls": 1
+        }
+      ],
+      "earlier": true,
+      "shown": {
+        "n": 1,
+        "ms": 7,
+        "partial": true,
+        "waited": {
+          "ms": 3,
+          "running": true,
+          "unsure": true
+        },
+        "lanes": [
+          {
+            "kind": "permission",
+            "name": "Bash",
+            "total": {
+              "ms": 3,
+              "running": true,
+              "unsure": true
+            },
+            "calls": 1,
+            "bars": [
+              {
+                "n": 2,
+                "start": 4,
+                "end": 5,
+                "how": "ok",
+                "by": "Explore",
+                "unsure": true
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "notes",
     "items": [
       {

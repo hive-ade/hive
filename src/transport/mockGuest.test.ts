@@ -337,10 +337,15 @@ test("alice's prompts and notes are hers: a teammate's request is refused (36.12
   got.length = 0;
   await transport.getResumeCard("s", ALICE);
   await transport.setNote({ kind: "session", id: "s" }, "x", ALICE);
+  await transport.watchTimeline("s", null, ALICE);
+  await transport.unwatchTimeline(ALICE);
   await settle();
   expect(refusals(got)).toEqual([
     [ALICE, "get_resume_card"],
     [ALICE, "set_note"],
+    [ALICE, "watch_timeline"],
+    [ALICE, "unwatch_timeline"],
   ]);
-  expect(got.filter((m) => m.type === "resume_card" || m.type === "notes")).toEqual([]);
+  const hers = ["resume_card", "notes", "timeline"];
+  expect(got.filter((m) => hers.includes(m.type))).toEqual([]);
 });

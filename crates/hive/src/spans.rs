@@ -18,8 +18,9 @@ use crate::fingerprint::{Fingerprint, Key};
 use crate::stuck::{REPEATS, WINDOW, edits, repeats, runs};
 
 /// The spans kept per agent, its subagents' included: about 2000 calls with their turns and waits.
-/// Past it the oldest one that ended goes, else the oldest that is no turn. An ended turn goes
-/// before its own calls, which started after it: a call may have no turn ahead of it.
+/// Past it the oldest one that ended goes, else the oldest that is no turn. An ended turn of the
+/// agent's own goes after the calls in it that ended; one still open then, and a subagent's calls,
+/// may have no turn ahead of them.
 pub const SPANS: usize = 2500;
 
 /// The agents with a record; past it the quietest one's is emptied, those with a call open last
@@ -91,7 +92,7 @@ pub struct Call {
     /// nothing says since when it does.
     pub asked: bool,
     /// When it asked for a permission.
-    permission: Option<At>,
+    pub permission: Option<At>,
     /// Which call it is, once its start came.
     print: Option<Fingerprint>,
     /// The same one again counts as repeating ([`repeats`]).
@@ -118,6 +119,8 @@ pub enum What {
 /// One thing the agent, or a subagent, did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Span {
+    /// Its number in the order the record knew them, from 1: never another's, so it names it.
+    pub n: u64,
     /// The subagent's id; `None`: the agent itself.
     pub who: Option<String>,
     pub what: What,
@@ -139,7 +142,13 @@ impl Span {
         self.start.sent_ns <= at.sent_ns && (self.end).is_none_or(|end| at.sent_ns < end.at.sent_ns)
     }
 
-    fn turn(&self) -> bool {
+    /// Whether this call asked for its permission while the dialog `wait`, its own, was open.
+    pub fn asked_in(&self, wait: &Span) -> bool {
+        let asked = self.call().and_then(|call| call.permission);
+        self.who == wait.who && asked.is_some_and(|at| wait.during(at))
+    }
+
+    pub fn turn(&self) -> bool {
         matches!(self.what, What::Turn { .. })
     }
 
@@ -148,7 +157,7 @@ impl Span {
         (self.end).is_none_or(|end| end.outcome == Outcome::Unfinished)
     }
 
-    fn call(&self) -> Option<&Call> {
+    pub fn call(&self) -> Option<&Call> {
         match &self.what {
             What::Call(call) => Some(call),
             _ => None,
@@ -181,6 +190,18 @@ pub struct Spans {
     key: Key,
     /// The last event followed.
     last: Option<At>,
+    /// The number of the last span known.
+    made: u64,
+    lost: Lost,
+}
+
+/// What the bounds took from a record (37.8), so that a view of it can say so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Lost {
+    /// A turn of the agent's own.
+    pub turns: bool,
+    /// The latest start of a span gone, as [`At::sent_ns`].
+    pub sent_ns: Option<u64>,
 }
 
 impl Spans {
@@ -188,6 +209,11 @@ impl Spans {
     /// before the one ahead of it.
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Span> {
         self.spans.iter()
+    }
+
+    /// What the bounds took from it.
+    pub fn lost(&self) -> Lost {
+        self.lost
     }
 
     /// The spans of the agent itself (`None`) or of a subagent.
@@ -204,15 +230,33 @@ impl Spans {
         self.of_mut(who).rev().find(|span| span.turn())
     }
 
+    /// What goes before the ended span at `index`: when that is a turn of the agent's own, the first
+    /// thing in it that ended, so that the last turn stays while a long one's calls make room.
+    fn before(&self, index: usize) -> usize {
+        let own = |span: &Span| span.turn() && span.who.is_none();
+        if !own(&self.spans[index]) {
+            return index;
+        }
+        let rest = self.spans.iter().enumerate().skip(index + 1);
+        let mut its = rest.take_while(|(_, span)| !own(span));
+        let ended = its.find(|(_, span)| span.end.is_some());
+        ended.map_or(index, |(index, _)| index)
+    }
+
     fn push(&mut self, who: Option<&str>, what: What, start: At, end: Option<End>) {
         if self.spans.len() == SPANS {
             let first = |goes: fn(&Span) -> bool| self.spans.iter().position(goes);
-            let ended = first(|span| span.end.is_some());
+            let ended = first(|span| span.end.is_some()).map(|index| self.before(index));
             // With none, a call: the turn under way is what tells of the others.
             let goes = ended.or_else(|| first(|span| !span.turn()));
-            self.spans.remove(goes.unwrap_or(0));
+            if let Some(gone) = self.spans.remove(goes.unwrap_or(0)) {
+                self.lost.turns |= gone.turn() && gone.who.is_none();
+                self.lost.sent_ns = self.lost.sent_ns.max(Some(gone.start.sent_ns));
+            }
         }
+        self.made += 1;
         self.spans.push_back(Span {
+            n: self.made,
             who: who.map(str::to_owned),
             what,
             start,
@@ -424,8 +468,7 @@ impl Spans {
             return;
         };
         let wait = &self.spans[index];
-        let asked = |call: &Call| call.permission.is_some_and(|at| wait.during(at));
-        let calls = self.of(who).filter(|span| span.call().is_some_and(asked));
+        let calls = self.iter().filter(|span| span.asked_in(wait));
         let Some(ran) = calls.map(Span::ran).collect::<Option<Vec<At>>>() else {
             return;
         };
@@ -600,6 +643,11 @@ pub fn trim<'a>(records: impl Iterator<Item = &'a mut Spans>) {
     });
     for record in kept.into_iter().skip(RECORDS) {
         record.spans = VecDeque::new();
+        let sent_ns = record.last.map(|last| last.sent_ns);
+        record.lost = Lost {
+            turns: true,
+            sent_ns,
+        };
     }
 }
 

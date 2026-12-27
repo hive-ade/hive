@@ -23,6 +23,7 @@ import { SilenceDialog } from "./shell/SilenceDialog";
 import { SpaceDialog } from "./shell/SpaceDialog";
 import { StatusBar } from "./shell/StatusBar";
 import { TerminalArea } from "./shell/TerminalArea";
+import { TimelineDialog } from "./shell/TimelineDialog";
 import { TitleBar } from "./shell/TitleBar";
 import { Toasts } from "./shell/Toasts";
 import { TranslocatedDialog } from "./shell/TranslocatedDialog";
@@ -77,6 +78,7 @@ export function App() {
         {modal === "remove-worktree" && !blocked && <RemoveWorktreeDialog />}
         {modal === "rename-worktree" && !blocked && <RenameWorktreeDialog />}
         {modal === "note" && !blocked && <NoteDialog />}
+        {modal === "timeline" && !blocked && <TimelineDialog />}
         {modal === "review-worktree" && !blocked && <ReviewWorktreeDialog />}
         {modal === "bring-back" && !blocked && <BringBackDialog />}
         {modal === "discard-review" && !blocked && <DiscardReviewDialog />}

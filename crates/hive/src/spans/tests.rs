@@ -406,6 +406,24 @@ fn a_permission_is_of_the_open_call_it_asks_for() {
     assert_eq!(asked(&fed), [false, true, true, true]);
 }
 
+#[test]
+fn a_permission_is_of_one_call_that_has_not_asked() {
+    let mut fed = Fed::new();
+    let edit = json!({"tool_name": "Edit", "tool_input": {"file_path": "/a"}});
+    let make = json!({"tool_name": "Bash", "tool_input": {"command": "make"}});
+    fed.bash(0, "a", "make");
+    // Another tool's is not its own, though that one's start never came.
+    fed.hook(1, "PermissionRequest", edit);
+    assert!(!fed.call("a").asked);
+    // Two of the same call ask one after the other: each is of its own.
+    fed.bash(2, "b", "make");
+    let asked = |fed: &Fed| ["a", "b"].map(|id| fed.call(id).permission.map(|at| at.sent_ns));
+    fed.hook(3, "PermissionRequest", make.clone());
+    fed.hook(4, "PermissionRequest", make);
+    let at = |secs| Some(fed.at(secs, secs).sent_ns);
+    assert_eq!(asked(&fed), [at(4), at(3)]);
+}
+
 /// The end of a Bash call that ran for `secs`.
 fn ran(id: &str, secs: u64) -> Value {
     let mut end = bash(id, "");
@@ -571,6 +589,12 @@ fn the_oldest_span_that_ended_goes_past_the_bound() {
         fed.done(n, &id);
     }
     assert_eq!(fed.spans.iter().count(), SPANS);
+    // What went is told: calls, no turn of the agent's own.
+    let lost = |turns, secs: u64| Lost {
+        turns,
+        sent_ns: Some(SENT + secs * 1_000_000_000),
+    };
+    assert_eq!(fed.spans.lost(), lost(false, 1));
     let kept: Vec<_> = fed.spans.iter().filter_map(Span::call).collect();
     assert_eq!(kept[0].id.as_deref(), Some("open"));
     assert_eq!(kept[1].id.as_deref(), Some("2"));
@@ -591,6 +615,43 @@ fn the_oldest_span_that_ended_goes_past_the_bound() {
     }
     assert_eq!(fed.spans.iter().next().unwrap().who.as_deref(), Some("1"));
     assert_eq!(fed.spans.iter().count(), SPANS);
+    assert_eq!(fed.spans.lost(), lost(false, 0));
+    // A turn that ended stays until the last thing in it that ended is gone.
+    let mut fed = Fed::new();
+    fed.hook(0, "UserPromptSubmit", json!({}));
+    for id in ["a", "b"] {
+        fed.bash(1, id, "ls");
+        fed.done(1, id);
+    }
+    fed.hook(2, "Stop", json!({}));
+    fed.hook(3, "UserPromptSubmit", json!({}));
+    for n in 0..SPANS as u64 - 4 {
+        fed.bash(4, &n.to_string(), "ls");
+        fed.done(4, &n.to_string());
+    }
+    let mut kept = Vec::new();
+    for n in 5..9 {
+        kept.push(
+            (fed.told(None)[..3])
+                .iter()
+                .map(|told| told.1)
+                .collect::<Vec<_>>(),
+        );
+        fed.bash(n, &format!("new {n}"), "ls");
+    }
+    assert_eq!(
+        kept,
+        [vec![0, 1, 1], vec![0, 1, 3], vec![0, 3, 4], vec![3, 4, 4]]
+    );
+    // The agent's own, and a span's number is never given again.
+    let mut fed = Fed::new();
+    assert_eq!(fed.spans.lost(), Lost::default());
+    for n in 0..=SPANS as u64 {
+        fed.hook(n, "UserPromptSubmit", json!({}));
+    }
+    assert_eq!(fed.spans.lost(), lost(true, 0));
+    let numbers: Vec<u64> = fed.spans.iter().map(|span| span.n).collect();
+    assert!(numbers.iter().copied().eq(2..=SPANS as u64 + 1));
 }
 
 #[test]
@@ -611,6 +672,12 @@ fn the_quietest_records_past_the_bound_are_emptied() {
     let empty = |fed: &Fed| fed.spans.iter().next().is_none();
     let emptied: Vec<usize> = (0..records.len()).filter(|&n| empty(&records[n])).collect();
     assert_eq!(emptied, [3, 4, RECORDS + 2]);
+    let lost = Lost {
+        turns: true,
+        sent_ns: Some(SENT + 3_000_000_000),
+    };
+    assert_eq!(records[3].spans.lost(), lost);
+    assert_eq!(records[0].spans.lost(), Lost::default());
     // Their memory is given back.
     assert_eq!(records[3].spans.spans.capacity(), 0);
     trim(records.iter_mut().map(|fed| &mut fed.spans));

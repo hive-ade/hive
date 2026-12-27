@@ -395,6 +395,13 @@ export interface Transport {
    */
   getResumeCard(id: string, host: string | null): Promise<void>;
   /**
+   * What the agent `id` of `host` (null: this Mac's) did in its turns, with its turn `turn`
+   * (null: the newest) whole (37.8): `timeline` comes now, and again when it changed, until
+   * `unwatchTimeline` or another turn is asked for. The owner's only.
+   */
+  watchTimeline(id: string, turn: number | null, host: string | null): Promise<void>;
+  unwatchTimeline(host: string | null): Promise<void>;
+  /**
    * The user's note on a session or a worktree of `host` (null: this Mac's) is now `text`, none
    * when empty (36.12); answered by `notes` or `note_failed`. The owner's only.
    */
