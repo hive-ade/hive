@@ -165,6 +165,32 @@ for (const [palette, themes] of Object.entries(PALETTES)) {
   }
 }
 
+for (const [palette, themes] of Object.entries(PALETTES)) {
+  test(`One Dark's selection stands apart from its plain, added and removed lines on the ${palette} diff, its code as legible as on the old one (36.5)`, () => {
+    const t = themes["one-dark"];
+    const selection = parseHex(t["--editor-selection"])?.rgb as Rgb;
+    for (const tints of [
+      [],
+      ["--diff-added-line"],
+      ["--diff-added-line", "--diff-added-text"],
+      ["--diff-removed-line"],
+      ["--diff-removed-line", "--diff-removed-text"],
+    ]) {
+      const line = parseHex(layered(t["--bg"], ...tints.map((v) => t[v])))?.rgb as Rgb;
+      const apart = selection.reduce((sum, v, i) => sum + Math.abs(v - line[i]), 0);
+      // The old grey was 22 to 76 from them: the added line's own grey, nearly.
+      expect({ tints, far: apart > 55 }).toEqual({ tints, far: true });
+    }
+    const inks = Object.keys(t).filter((v) => /^--syn-[a-z]+$/.test(v));
+    expect(inks).toHaveLength(10);
+    for (const ink of inks) {
+      const rgb = parseHex(t[ink])?.rgb as Rgb;
+      const legible = contrast(rgb, selection) >= contrast(rgb, [0x3e, 0x44, 0x51]);
+      expect({ ink, legible }).toEqual({ ink, legible: true });
+    }
+  });
+}
+
 test("the colour-blind diff's line tints are its colours' own (28.6)", () => {
   for (const t of Object.values(THEMES)) {
     expect(t["--diff-added-line"].slice(0, 7)).toBe(t["--diff-added"]);
