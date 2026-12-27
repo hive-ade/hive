@@ -292,7 +292,8 @@ Terminal content in the prototype (Claude Code output, sample code) is sample da
 
 | Action | Shortcut | Prototype had |
 |---|---|---|
-| Next pending agent | F8 (macOS: ⇧⌘J or F8, which is Play/Pause on a Mac's keyboard) | F8 |
+| Next pending agent, the most urgent first (36.14) | F8 (macOS: ⇧⌘J or F8, which is Play/Pause on a Mac's keyboard) | F8 |
+| Back to where you were before visiting agents (36.14) | Ctrl+Shift+R | — |
 | Command palette | Ctrl+Shift+P | — |
 | Worktree picker → new terminal | Ctrl+Shift+T | Alt+T |
 | Split terminal | Ctrl+Shift+D | — |
