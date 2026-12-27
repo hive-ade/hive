@@ -769,7 +769,9 @@ mod tests {
             let state = state.clone();
             async move { state.end_now(&[5]).await }
         });
+        let asked = Instant::now();
         while state.holds.ending(5) != Some(true) {
+            assert!(asked.elapsed() < Duration::from_secs(5), "never ending");
             tokio::task::yield_now().await;
         }
         request.abort();
