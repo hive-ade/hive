@@ -220,6 +220,20 @@ test("one answered while the list is open leaves it; with nothing left to say, s
   expect(list().contains(focused())).toBe(true);
 });
 
+test("the focus on a pending row never goes to the same agent's line in the summary", () => {
+  away(["a", "b"], () => {
+    says("a", "error", "action", { stop: LIMIT });
+    says("b", "waiting_permission", "action");
+  });
+  fireEvent.click(bell());
+  fireEvent.click(summary());
+  const row = list().querySelector(".inbox-pending[data-item=b]") as HTMLElement;
+  act(() => row.focus());
+  // It is drawn in a group now, a closed one: the row in its place takes the focus (36.11).
+  says("b", "error", "action", { stop: LIMIT });
+  expect(focused()).toBe(summary());
+});
+
 test("turned off, the summary shown goes; alone in the list, it is no empty list", () => {
   away([], () =>
     on({

@@ -52,7 +52,8 @@ struct Asked {
 #[derive(Debug)]
 struct Stopped {
     reason: StopReason,
-    /// The group it is in for each person it alerted, connected or not.
+    /// The group it is in for each person it alerted, connected or not. A group is over once no
+    /// agent holds it, so nothing else may keep one.
     groups: HashMap<Who, Arc<Group>>,
 }
 
@@ -241,9 +242,12 @@ impl Agent {
         self.seen_by.retain(|k| keep(k));
     }
 
-    /// Forgets what the teammates `listed` refuses asked of it (36.9).
+    /// Forgets what the teammates `listed` refuses asked of it (36.9), and their groups (36.11).
     pub fn forget_people(&mut self, listed: &dyn Fn(&str) -> bool) {
         (self.marks).retain(|who, _| who.as_deref().is_none_or(listed));
+        if let Some(stop) = &mut self.stopped {
+            (stop.groups).retain(|who, _| who.as_deref().is_none_or(listed));
+        }
     }
 
     /// What each person asked of it (36.9).
@@ -1275,6 +1279,24 @@ mod tests {
         agent.feed("s", &ask("c", "Bash"), now);
         assert_eq!(shown(&agent).0, WaitingPermission);
         assert!(pending(&agent));
+    }
+
+    #[test]
+    fn the_group_of_someone_no_longer_listed_is_forgotten() {
+        let now = Instant::now();
+        let mut agent = Agent::working(1, now);
+        agent.forget_people(&|_| false);
+        let failed = hook("StopFailure", None, json!({"error": "rate_limit"}));
+        agent.feed("s", &failed, now);
+        let mut bursts = crate::bursts::Bursts::default();
+        let cause = agent.cause().unwrap();
+        let bob = Some("bob".to_owned());
+        let groups = [None, bob.clone()].map(|who| (who.clone(), bursts.join(who, &cause, 1, 5)));
+        agent.grouped(HashMap::from(groups));
+        agent.forget_people(&|login| login == "bob");
+        assert!(agent.group(&bob).is_some());
+        agent.forget_people(&|_| false);
+        assert!(agent.group(&bob).is_none() && agent.group(&None).is_some());
     }
 
     #[test]

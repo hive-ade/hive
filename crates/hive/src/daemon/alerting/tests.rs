@@ -753,19 +753,89 @@ async fn an_agent_that_works_leaves_the_group_and_one_alone_alerts_again() {
         let agent = &stops.agents[&channel];
         (stops.state.stop_for(agent, &owner_of(&stops.state))).map(|stop| stop.group)
     };
-    // Alone, it fails again: as ever.
+    // Alone, it fails again: as ever, and another group.
     stops.fails(1, AT, "server_error");
     stops.answered(1, AT + 1);
     assert_eq!(group(&stops, 1), None);
     stops.fails(1, AT + 2, "server_error");
+    let again = Some(AT + 2);
+    assert_eq!(heard(&mut owner), [(1, Loud, Some(AT)), (1, Loud, again)]);
+    stops.fails(2, AT + 3, "server_error");
+    assert_eq!(group(&stops, 2), again);
+    stops.answered(2, AT + 4);
+    assert_eq!((group(&stops, 1), group(&stops, 2)), (again, None));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_sent_back_to_work_that_stops_again_alerts_and_all_tried_again_alert_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut stops, mut owner, _bob, _carol) = stops(tmp.path());
+    let group = Some(AT);
+    for channel in 1..=3 {
+        stops.fails(channel, AT, "rate_limit");
+    }
     assert_eq!(
         heard(&mut owner),
-        [(1, Loud, Some(AT)), (1, Loud, Some(AT))]
+        [(1, Loud, group), (2, Quiet, group), (3, Quiet, group)]
     );
-    stops.fails(2, AT + 3, "server_error");
-    assert_eq!(group(&stops, 2), Some(AT));
-    stops.answered(2, AT + 4);
-    assert_eq!((group(&stops, 1), group(&stops, 2)), (Some(AT), None));
+    // The quiet 2 alone is tried again, twice: heard each time.
+    for at in [AT + 10, AT + 20] {
+        stops.answered(2, at);
+        stops.fails(2, at + 1, "rate_limit");
+        assert_eq!(heard(&mut owner), [(2, Loud, group)]);
+    }
+    // All of them, one after the other while some are still stopped: one sound.
+    for channel in 1..=3 {
+        stops.answered(channel, AT + 30);
+        stops.fails(channel, AT + 31, "rate_limit");
+    }
+    assert_eq!(
+        heard(&mut owner),
+        [(1, Quiet, group), (2, Loud, group), (3, Quiet, group)]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_burst_is_over_once_none_of_its_agents_is_still_stopped() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut stops, mut owner, _bob, _carol) = stops(tmp.path());
+    for channel in 1..=3 {
+        stops.fails(channel, AT, "rate_limit");
+    }
+    // One answered and one closed; the third, told it is idle, is still stopped.
+    stops.answered(1, AT + 1);
+    stops.agents.remove(&2);
+    stops.idle(3, AT + 1);
+    heard(&mut owner);
+    stops.fails(4, AT + 2, "rate_limit");
+    assert_eq!(heard(&mut owner), [(4, Quiet, Some(AT))]);
+    stops.answered(3, AT + 3);
+    stops.agents.remove(&4);
+    // Within the minute, the next is another's first.
+    stops.fails(1, AT + 4, "rate_limit");
+    assert_eq!(heard(&mut owner), [(1, Loud, Some(AT + 4))]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_burst_alerts_again_ten_minutes_after_the_last_sound() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut stops, mut owner, _bob, _carol) = stops(tmp.path());
+    stops.fails(1, AT, "rate_limit");
+    // An agent of another terminal each time, 50 s after the last: 12 are 10 minutes.
+    let mut how = Vec::new();
+    for n in 1..=13 {
+        listed(&stops.state, 100 + n, &me(&stops.state));
+        owner.session.channels().map(100 + n, 100 + n);
+        stops.works(100 + n, None);
+        stops.fails(100 + n, AT + u64::from(n) * 50_000, "rate_limit");
+        how.extend(heard(&mut owner).into_iter().map(|(_, how, group)| {
+            assert_eq!(group, Some(AT));
+            how
+        }));
+    }
+    let mut want = [Quiet; 14];
+    (want[0], want[12]) = (Loud, Loud);
+    assert_eq!(how, want);
 }
 
 /// The owner's first session.
@@ -796,6 +866,27 @@ async fn the_idle_notices_of_a_group_say_nothing_new_and_one_alone_says_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_app_connected_after_the_stops_hears_the_first_idle_notice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut stops, mut owner, _bob, _carol) = stops(tmp.path());
+    for channel in 1..=3 {
+        stops.fails(channel, AT, "rate_limit");
+    }
+    heard(&mut owner);
+    let mut laptop = seat(&stops.state, None, "laptop");
+    laptop.session.alert_for(true);
+    for channel in 1..=3 {
+        laptop.session.spectating.start(channel, (channel, None));
+    }
+    for channel in 1..=3 {
+        stops.idle(channel, AT + 60_000);
+    }
+    let how = |app: &mut App| heard(app).iter().map(|h| h.1).collect::<Vec<_>>();
+    assert_eq!(how(&mut owner), [Quiet; 3]);
+    assert_eq!(how(&mut laptop), [Loud, Quiet, Quiet]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_burst_is_each_persons_and_each_apps_own() {
     let tmp = tempfile::tempdir().unwrap();
     let (mut stops, mut owner, mut bob, mut carol) = stops(tmp.path());
@@ -810,14 +901,14 @@ async fn a_burst_is_each_persons_and_each_apps_own() {
     stops.fails(2, AT, "rate_limit");
     // Bob's second is quiet for him, and the owner's first is not.
     assert_eq!(heard(&mut bob), [(2, Quiet, Some(AT))]);
-    assert_eq!(heard(&mut owner), [(2, Loud, Some(AT + 1))]);
+    assert_eq!(heard(&mut owner), [(2, Loud, Some(AT))]);
     // Another app of the owner's, connected since: its first alert, in the group it is in.
     let mut laptop = seat(&stops.state, None, "laptop");
     laptop.session.spectating.start(7, (3, None));
     laptop.session.alert_for(true);
     stops.fails(3, AT, "rate_limit");
-    assert_eq!(heard(&mut owner), [(3, Quiet, Some(AT + 1))]);
-    assert_eq!(heard(&mut laptop), [(3, Loud, Some(AT + 1))]);
+    assert_eq!(heard(&mut owner), [(3, Quiet, Some(AT))]);
+    assert_eq!(heard(&mut laptop), [(3, Loud, Some(AT))]);
     assert_eq!((heard(&mut bob), heard(&mut carol)), (vec![], vec![]));
 }
 
@@ -858,14 +949,7 @@ async fn a_silenced_space_begins_and_joins_no_burst() {
     }
     bob.session.spectating.start(6, (1, None));
     bob.session.alert_for(true);
-    let space = crate::spaces::DEFAULT_ID;
-    let all = Silence {
-        until_ms: None,
-        except_actions: false,
-    };
-    let at = crate::hook::now_ms();
-    let set = (stops.state).silence_space(&owner.session, space, Some(all), at);
-    set.await.unwrap();
+    silenced(&stops, &owner).await;
     stops.fails(1, AT, "rate_limit");
     assert_eq!(heard(&mut owner), [(1, Quiet, None)]);
     assert_eq!(heard(&mut bob), [(1, Loud, Some(AT))]);
@@ -876,11 +960,54 @@ async fn a_silenced_space_begins_and_joins_no_burst() {
     assert_eq!(
         heard(&mut owner),
         [
-            (2, Loud, Some(AT + 1)),
+            (2, Loud, Some(AT)),
             (3, Quiet, None),
             (4, Loud, Some(AT + 60_000))
         ]
     );
+}
+
+/// The owner silences the default space, every alert of it.
+async fn silenced(stops: &Stops, owner: &App) {
+    let space = crate::spaces::DEFAULT_ID;
+    let all = Silence {
+        until_ms: None,
+        except_actions: false,
+    };
+    let at = crate::hook::now_ms();
+    let set = (stops.state).silence_space(&owner.session, space, Some(all), at);
+    set.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammates_group_says_nothing_of_the_owners() {
+    // What bob is sent of the agent 2's stop, the only one he is told of.
+    let told = |hidden: bool, silence: bool| async move {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut stops, mut owner, mut bob, _carol) = stops(tmp.path());
+        let project = repo(tmp.path(), "shared");
+        stops.state.projects.add(&project).unwrap();
+        stops.agents.get_mut(&2).unwrap().project = Some(project);
+        bob.session.spectating.start(6, (2, None));
+        bob.session.alert_for(true);
+        if silence {
+            silenced(&stops, &owner).await;
+        }
+        if hidden {
+            stops.fails(1, AT, "rate_limit");
+            assert_eq!(heard(&mut owner), [(1, Loud, Some(AT))]);
+        }
+        stops.fails(2, AT, "rate_limit");
+        let joined = [(2, if hidden { Quiet } else { Loud }, Some(AT))];
+        let plain = [(2, Quiet, None)];
+        assert_eq!(heard(&mut owner), if silence { plain } else { joined });
+        raw(&mut bob)
+    };
+    let alone = told(false, false).await;
+    assert!(alone.contains(&format!("\"group\":{AT}")), "{alone}");
+    assert_eq!(told(true, false).await, alone);
+    assert_eq!(told(false, true).await, alone);
+    assert_eq!(told(true, true).await, alone);
 }
 
 #[tokio::test(flavor = "multi_thread")]

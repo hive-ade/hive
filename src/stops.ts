@@ -58,27 +58,42 @@ export function stopRows<T>(
   });
 }
 
-/** `ids` in the order held since they were first shown: a new one goes to the end. */
-function useHeld(ids: string[]): string[] {
-  const [held, setHeld] = useState(ids);
-  const next = [
-    ...held.filter((id) => ids.includes(id)),
-    ...ids.filter((id) => !held.includes(id)),
-  ];
-  if (next.length !== held.length || next.some((id, i) => id !== held[i])) setHeld(next);
-  return next;
+/** The rows of an open list: its agents, each with the row it is in, and the rows in order. */
+interface Held {
+  agents: { id: string; row: string }[];
+  rows: string[];
+}
+
+/** `held` with the agents pending `now`: none moves but with its row. */
+function hold(held: Held, now: Held["agents"]): Held {
+  const was = new Map(held.agents.map((a) => [a.id, a.row]));
+  const row = new Map(now.map((a) => [a.id, a.row]));
+  const kept = held.agents.flatMap(({ id }) => {
+    const is = row.get(id);
+    return is ? [{ id, row: is }] : [];
+  });
+  const come = now.filter((a) => !was.has(a.id));
+  const rows = [...held.rows];
+  // One that left its group, or began one, has its new row where it was: right after the old one,
+  // the last first, so several stay in order.
+  for (const a of [...kept].reverse()) {
+    if (!rows.includes(a.row)) rows.splice(rows.indexOf(was.get(a.id) ?? "") + 1, 0, a.row);
+  }
+  for (const a of come) if (!rows.includes(a.row)) rows.push(a.row);
+  const agents = [...kept, ...come];
+  return { agents, rows: rows.filter((r) => agents.some((a) => a.row === r)) };
 }
 
 /**
  * The pending agents of an open list (each with its `stop`, if any), in the order they had when it
  * opened: one that is gone leaves its place, a new one goes to the end, and a group keeps its place
- * whoever leaves it. So no row moves under the pointer because the agents' order changed.
+ * whoever leaves it. One still pending that leaves its group (its subagent asks) or begins one stays
+ * where it was. So no row moves under the pointer because the agents' order changed.
  */
 export function useHeldOrder(agents: { id: string; stop: Stop | undefined }[]): string[] {
-  const place = ({ id, stop }: { id: string; stop: Stop | undefined }) =>
-    stop ? stopKey(id, stop) : id;
-  const ids = useHeld(agents.map((agent) => agent.id));
-  const places = useHeld([...new Set(agents.map(place))]);
-  const at = new Map(agents.map((agent) => [agent.id, places.indexOf(place(agent))]));
-  return [...ids].sort((a, b) => (at.get(a) ?? 0) - (at.get(b) ?? 0));
+  const now = agents.map(({ id, stop }) => ({ id, row: stop ? stopKey(id, stop) : id }));
+  const [held, setHeld] = useState<Held>({ agents: [], rows: [] });
+  const next = hold(held, now);
+  if (JSON.stringify(next) !== JSON.stringify(held)) setHeld(next);
+  return next.rows.flatMap((row) => next.agents.filter((a) => a.row === row).map((a) => a.id));
 }
