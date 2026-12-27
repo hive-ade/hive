@@ -25,6 +25,7 @@ impl State {
         now_ms: u64,
     ) -> Result<(), String> {
         let silence = silence.map(|s| silences::asked(s, now_ms)).transpose()?;
+        let _sending = self.silences_sent.lock().await;
         let spaces = self.projects.space_choices();
         if !spaces.iter().any(|space| space.id == id) {
             return Err("That space is no longer there".to_owned());
@@ -42,6 +43,7 @@ impl State {
     /// The tick at `now_ms`: a silence whose time came is over, without a word of what it held
     /// back.
     pub(super) async fn end_silences(&self, now_ms: u64) {
+        let _sending = self.silences_sent.lock().await;
         if self.silences.end(now_ms) {
             self.silences_changed().await;
         }
@@ -49,6 +51,7 @@ impl State {
 
     /// The silences of the spaces that are gone go with them.
     pub(super) async fn forget_silences(&self) {
+        let _sending = self.silences_sent.lock().await;
         let spaces = self.projects.space_choices();
         let exists = |id: &str| spaces.iter().any(|space| space.id == id);
         if self.silences.forget(exists) {
@@ -57,7 +60,8 @@ impl State {
     }
 
     /// The owner's silences to `session`, listing its projects anew, when there are some.
-    pub(super) fn welcome_silences(&self, session: &Session) {
+    pub(super) async fn welcome_silences(&self, session: &Session) {
+        let _sending = self.silences_sent.lock().await;
         let spaces = self.silences.all(now_ms());
         if session.owner() && !spaces.is_empty() {
             self.reply(session, 0, &Control::Silences { spaces });
@@ -70,7 +74,7 @@ impl State {
     }
 
     /// The silences changed: the owner's apps get them (`roles::audience`: no teammate does),
-    /// and the agents again, without an alert.
+    /// and the agents again, without an alert. Called with `silences_sent` held.
     async fn silences_changed(&self) {
         self.to_app(0, &self.silences_message()).await;
         let agents = self.agents.lock().await;
@@ -90,12 +94,14 @@ impl State {
         silenced.remove(&space)
     }
 
-    /// Whether the space of the worktree `path` is silenced now.
-    fn silenced_worktree(&self, path: &str) -> bool {
-        let silenced = self.silences.all(now_ms());
-        // Listing the worktrees may ask git.
-        let space = || tokio::task::block_in_place(|| self.projects.space_holding(path));
-        !silenced.is_empty() && space().is_some_and(|space| silenced.contains_key(&space))
+    /// The worktrees of the spaces silenced now, by path.
+    fn silenced_worktrees(&self) -> Vec<String> {
+        let silenced: Vec<String> = self.silences.all(now_ms()).into_keys().collect();
+        // Most often none is: nothing is listed, which may ask git.
+        if silenced.is_empty() {
+            return Vec::new();
+        }
+        tokio::task::block_in_place(|| self.projects.worktrees_in(&silenced))
     }
 
     /// Sends the terminal `channel`'s own alert (17.25: a long command's end, a program's
@@ -103,7 +109,7 @@ impl State {
     /// of its asks for anything here, so "except" lets none through.
     pub(super) fn terminal_alert(&self, channel: u32, message: &Control) {
         let worktree = (self.listed().get(&channel)).and_then(|t| t.worktree.clone());
-        let silenced = worktree.is_some_and(|worktree| self.silenced_worktree(&worktree));
+        let silenced = worktree.is_some_and(|path| self.silenced_worktrees().contains(&path));
         let sessions = self.apps.all();
         let scope = self.scope(&sessions);
         let taken = self.held_terminals(&sessions);
@@ -123,8 +129,12 @@ impl State {
         session: &Session,
         mut items: Vec<Mention>,
     ) -> Vec<Mention> {
-        for item in items.iter_mut().filter(|m| session.owner() && !m.read) {
-            item.quiet = self.silenced_worktree(&item.worktree);
+        if !session.owner() || items.iter().all(|m| m.read) {
+            return items;
+        }
+        let silenced = self.silenced_worktrees();
+        for item in items.iter_mut().filter(|m| !m.read) {
+            item.quiet = silenced.contains(&item.worktree);
         }
         items
     }

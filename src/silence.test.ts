@@ -16,26 +16,34 @@ afterEach(() => useHive.setState(initialState, true));
 const now = new Date(2026, 11, 26, 14, 40);
 
 test("a silence lasts an hour, until 09:00 of the next local day, or until turned on again", () => {
-  expect(silenceFor("hour", true, now)).toEqual({
+  expect(silenceFor("hour", true, null, now)).toEqual({
     until_ms: new Date(2026, 11, 26, 15, 40).getTime(),
     except_actions: true,
   });
-  expect(silenceFor("tomorrow", false, now)).toEqual({
+  expect(silenceFor("tomorrow", false, 5, now)).toEqual({
     until_ms: new Date(2026, 11, 27, 9, 0).getTime(),
     except_actions: false,
   });
-  expect(silenceFor("on", true, now)).toEqual({ until_ms: null, except_actions: true });
+  expect(silenceFor("on", true, 5, now)).toEqual({ until_ms: null, except_actions: true });
+  // The one set, its time kept.
+  expect(silenceFor("keep", false, 5, now)).toEqual({ until_ms: 5, except_actions: false });
   // The clock is read when it is asked for.
   const before = Date.now();
   expect(silenceFor("hour", true).until_ms).toBeGreaterThanOrEqual(before + 3_600_000);
 });
 
 test("the choices say when each ends", () => {
-  expect(silenceChoices(now).map((c) => c.label)).toEqual([
+  expect(silenceChoices(null, now).map((c) => c.label)).toEqual([
     "For 1 hour (until 15:40)",
     "Until tomorrow at 09:00",
     "Until turned on again",
   ]);
+  const kept = new Date(2026, 11, 27, 9, 0).getTime();
+  expect(silenceChoices(kept, now)[0]).toEqual({
+    value: "keep",
+    label: "As it is (until Sun 09:00)",
+  });
+  expect(silenceChoices(kept, now)).toHaveLength(4);
   expect(silenceChoices().map((c) => c.value)).toEqual(["hour", "tomorrow", "on"]);
 });
 

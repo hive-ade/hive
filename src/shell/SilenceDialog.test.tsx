@@ -26,6 +26,7 @@ function show() {
 const silences = (spaces: Record<string, Silence>, host?: string) =>
   act(() => apply({ type: "silences", spaces, ...(host ? { host } : {}) } as ServiceMessage));
 
+const ON: Silence = { until_ms: null, except_actions: true };
 const picker = () => screen.getByRole("combobox", { name: "Space" });
 const pick = (name: string) => {
   fireEvent.mouseDown(picker());
@@ -48,7 +49,11 @@ test("the current space is silenced for an hour, what asks for an action let thr
   const [id, silence] = ask.mock.calls[0] ?? [];
   expect([id, silence?.except_actions]).toEqual(["default", true]);
   expect(silence?.until_ms).toBeGreaterThanOrEqual(before + 3_600_000);
-  // Open until the service answers; refused, it says why.
+  // Open until the service answers it: not at another change, before or after it was asked.
+  silences({ work: { until_ms: null, except_actions: true } });
+  silences({ default: { until_ms: null, except_actions: true } });
+  expect(dialog()).not.toBeNull();
+  // Refused, it says why.
   act(() => apply({ type: "space_failed", message: "That space is no longer there" }));
   expect(screen.getByRole("alert").textContent).toBe("That space is no longer there");
   silences({ default: silence as Silence });
@@ -117,4 +122,54 @@ test("a joined Hive's spaces are its owner's to silence; without a space there i
     openModal("silence-space");
   });
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("changing only what still alerts keeps the time the silence ends at", () => {
+  const ask = spyOn(transport, "silenceSpace").mockResolvedValue();
+  show();
+  const at = new Date();
+  at.setHours(23, 59, 0, 0);
+  const until_ms = at.getTime();
+  silences({ default: { until_ms, except_actions: true } });
+  pick("Change silence…");
+  const how = () => screen.getByRole("combobox", { name: "Silence it" }).textContent;
+  expect(how()).toBe("As it is (until 23:59)");
+  fireEvent.click(except());
+  fireEvent.click(screen.getByRole("button", { name: "Silence" }));
+  expect(ask).toHaveBeenLastCalledWith("default", { until_ms, except_actions: false });
+  // One with no end starts as that.
+  const on = { until_ms: null, except_actions: false };
+  act(() => useHive.setState({ modal: null }));
+  silences({ default: on });
+  pick("Change silence…");
+  expect(how()).toBe("Until turned on again");
+  fireEvent.click(except());
+  fireEvent.click(screen.getByRole("button", { name: "Silence" }));
+  expect(ask).toHaveBeenLastCalledWith("default", { until_ms: null, except_actions: true });
+  ask.mockRestore();
+});
+
+test("another change leaves the dialog open, nothing asked yet", () => {
+  show();
+  pick("Silence this space…");
+  silences({});
+  silences({ work: { until_ms: null, except_actions: true } });
+  expect(dialog()).not.toBeNull();
+  // Closed and opened again, the answer to what was asked before closes nothing.
+  act(() => useHive.setState({ silencing: { id: "default", silence: { ...ON } } }));
+  act(() => openModal("silence-space"));
+  silences({ default: { ...ON } });
+  expect(dialog()).not.toBeNull();
+});
+
+test("it silences the space it opened on, whichever is current since", () => {
+  const ask = spyOn(transport, "silenceSpace").mockResolvedValue();
+  show();
+  pick("Silence this space…");
+  const work: Space = { ...home, id: "w", name: "Work" };
+  act(() => apply({ type: "spaces", spaces: [home, work], current: "w" }));
+  expect(dialog()).not.toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Silence" }));
+  expect(ask.mock.calls[0]?.[0]).toBe("default");
+  ask.mockRestore();
 });

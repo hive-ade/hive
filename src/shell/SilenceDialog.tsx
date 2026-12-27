@@ -6,22 +6,26 @@ import { Dialog } from "../ui/Dialog";
 import { Select } from "../ui/Select";
 
 /**
- * Silences the current space (36.15): for how long, and whether what asks for an action still
- * alerts. The service answers `silences` (the dialog closes) or why it refused (shown).
+ * Silences the space that was the current one as it opened (36.15; another app may show another
+ * since): for how long, and whether what asks for an action still alerts, from what is set. The
+ * service answers with the `silences` that hold it (the dialog closes) or why it refused (shown).
  */
 export function SilenceDialog() {
-  const space = useHive(currentSpace);
+  const [space] = useState(() => currentSpace(useHive.getState()));
+  const [was] = useState(() => space && useHive.getState().silences[space.id]);
   const error = useHive((s) => s.spaceError);
-  const was = useHive((s) => (space ? s.silences[space.id] : undefined));
-  const [how, setHow] = useState<SilenceFor>("hour");
+  const kept = was?.until_ms ?? null;
+  const [how, setHow] = useState<SilenceFor>(!was ? "hour" : kept === null ? "on" : "keep");
   const [except, setExcept] = useState(was?.except_actions ?? true);
-  const [choices] = useState(() => silenceChoices());
+  const [choices] = useState(() => silenceChoices(kept));
   if (!space) return null;
+  const submit = () => {
+    const silence = silenceFor(how, except, kept);
+    useHive.setState({ silencing: { id: space.id, silence }, spaceError: null });
+    void transport.silenceSpace(space.id, silence);
+  };
   return (
-    <Dialog
-      focus=".select-trigger"
-      onSubmit={() => void transport.silenceSpace(space.id, silenceFor(how, except))}
-    >
+    <Dialog focus=".select-trigger" onSubmit={submit}>
       <Dialog.Header>Silence {space.name}</Dialog.Header>
       <Dialog.Body>
         <div className="field">
@@ -47,7 +51,8 @@ export function SilenceDialog() {
           Still alert for permissions and errors
         </label>
         <p className="field-help" id="silence-except-help">
-          An agent that asks for a permission, a plan's approval or an answer, or that failed.
+          An agent that asks for a permission, a plan's approval or an answer, or that failed. A
+          background command that fails stays quiet.
         </p>
         {error && (
           <span className="field-error" role="alert">
