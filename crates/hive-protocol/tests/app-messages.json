@@ -59,6 +59,18 @@
     "app": "bobs-mac"
   },
   {
+    "type": "terminal_paths",
+    "query": 4,
+    "worktree": "/r",
+    "paths": [
+      {
+        "path": "src/a.ts",
+        "line": 42
+      },
+      null
+    ]
+  },
+  {
     "type": "terminals",
     "terminals": [
       {

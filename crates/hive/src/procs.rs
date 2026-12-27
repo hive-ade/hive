@@ -127,6 +127,11 @@ pub fn args(source: Source, pid: i32) -> Option<Vec<String>> {
     source.args(pid)
 }
 
+/// The process `pid`'s working directory; `None` when unreadable (always on native Windows).
+pub fn cwd(source: Source, pid: i32) -> Option<PathBuf> {
+    source.cwd(pid)
+}
+
 /// Live processes. Zombies and unreadable entries are skipped.
 pub fn list(source: Source) -> Vec<Proc> {
     source.list()
@@ -407,6 +412,10 @@ mod tests {
         .collect();
         found.sort();
         assert_eq!(found, vec![10, 11]);
+        // One process's (36.19).
+        let of = |pid| cwd(Source::Dir(root.path()), pid);
+        assert_eq!(of(11), Some("/r/.claude/worktrees/a/src".into()));
+        assert_eq!(of(13), None);
     }
 
     /// A session id ending in `n`.

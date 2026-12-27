@@ -167,6 +167,8 @@ const NAMES: &[(&str, &str)] = &[
 const PATHS: &[(&str, &str)] = &[
     ("terminals", "cwd"),
     ("terminals", "worktree"),
+    ("terminal_paths", "worktree"),
+    ("terminal_paths", "path"),
     // A reference's file and a definition's (30.3).
     ("references", "path"),
     ("definition", "path"),

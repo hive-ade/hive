@@ -1342,6 +1342,17 @@ impl State {
     }
 }
 
+impl State {
+    /// Whether a teammate may read a path of the worktree `worktree`, as [`State::in_shared`]
+    /// checks an `open_file` ([`Place::Folder`] and [`Place::In`]), the projects listed once for
+    /// every path asked (36.19). It resolves paths: off the frame loop.
+    pub(super) fn readable(&self, worktree: &str) -> impl Fn(&str) -> bool {
+        let resolved = Resolved::new(&self.projects.list(), &self.shared_scope());
+        let shared = resolved.held(Path::new(worktree));
+        move |path| shared && resolved.inside(worktree, path)
+    }
+}
+
 fn unexpected() -> Control {
     Control::Error {
         message: "unexpected message from the app".to_owned(),
