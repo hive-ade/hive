@@ -218,6 +218,30 @@ test("a long title in a menu is one line, whole in its tooltip, and its submenu 
   expect((flipped?.x ?? 0) + (flipped?.width ?? 0)).toBe((menuBox?.x ?? 0) + 1);
 });
 
+test("a menu of the terminal on the right is over the side panel, its submenu too", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await row(page, "fix-login").click();
+  const tabs = page.locator(".tabs").getByRole("tab");
+  for (let n = 1; n <= 3; n++) {
+    await page.getByTitle("New terminal or file").click();
+    await page.getByRole("menuitem", { name: "Terminal" }).click();
+    await expect(tabs).toHaveCount(n);
+  }
+  await tabs.first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Split right" }).click();
+  const right = page.locator(".terminal-pane:not([hidden])").last();
+  await right.click({ button: "right", position: { x: 250, y: 200 } });
+  await page.getByRole("menuitem", { name: "Replace with" }).click();
+  const sub = page.getByRole("menu", { name: "Replace with" });
+  const panel = await page.getByRole("complementary", { name: "Side panel" }).boundingBox();
+  expect((await sub.boundingBox())?.x).toBeGreaterThan(panel?.x ?? Number.POSITIVE_INFINITY);
+  // The browser refuses a click on what is under something else.
+  await sub.getByRole("menuitem").click();
+  await expect(sub).toHaveCount(0);
+});
+
 test("a menu is as wide by the window's edge as anywhere", async ({ page }) => {
   await page.goto("/");
   const edge = page.viewportSize()?.width ?? 0;

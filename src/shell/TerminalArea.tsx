@@ -14,6 +14,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import { useShortcut } from "../keymap";
 import { closeViewTab, findView, placeViewTabs, showViewTab, viewId } from "../pluginViews";
@@ -761,7 +762,8 @@ function TerminalHost(props: { hidden: boolean; half?: "left" | "right" }) {
       {!hidden && panes.length > 0 && <HostOverlay />}
       <TerminalSearch />
       <ResumeStrips />
-      {menu && <TerminalPaneMenu menu={menu} onClose={closeMenu} />}
+      {/* Out of the terminal's body, whose own layers are under the side panel's. */}
+      {menu && createPortal(<TerminalPaneMenu menu={menu} onClose={closeMenu} />, document.body)}
     </>
   );
 }
