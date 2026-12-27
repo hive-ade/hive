@@ -701,8 +701,8 @@ async fn a_reloaded_ui_is_told_the_same_since() {
     hook(&repo, &mut app, "1", "SessionStart", start).await;
     let dialog = json!({"session_id": "s", "tool_name": "Bash"});
     let seen = hook(&repo, &mut app, "1", "PermissionRequest", dialog).await;
-    let asking = asks(state("s", WaitingPermission, vec![]), "Bash");
-    assert_eq!(seen, [(1, asking)]);
+    let asking = doing(state("s", WaitingPermission, vec![]), "Bash");
+    assert_eq!(seen, [(1, asks(asking, "Bash"))]);
 
     let mut told = Vec::new();
     for _ in 0..2 {
