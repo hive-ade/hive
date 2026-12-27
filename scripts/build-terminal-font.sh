@@ -4,6 +4,8 @@
 #
 #   <FAMILY>-<Weight>.woff2        IBM Plex Mono + Fira Code ligatures (Ligaturizer)
 #   SymbolsNerdFont-Regular.woff2  the Nerd Fonts icons alone, used as a fallback family
+#   Twemoji.Mozilla.ttf            the emoji in colour (task 36.8): Mozilla's release, with no
+#                                  width for the variation selector U+FE0F
 #   ligatures.json                 the character sequences the fonts join (xterm joiner list)
 #   LICENSE-*.txt, README-Symbols-Nerd-Font.md  the licences that ship with the fonts
 #   <FAMILY>NerdFont-<Weight>.woff2  only with NERD_PATCH=1: the ligature font patched with
@@ -44,6 +46,13 @@ LIGA_URL="https://github.com/ToxicFrog/Ligaturizer/archive/$LIGA_REV.tar.gz"
 LIGA_SHA=8ccfcb008c28a9619fb525059dbde80320bc2fa8dd4c5c5f7b6e48a1d30808ec
 NERD=https://github.com/ryanoasis/nerd-fonts/releases/download/v3.5.1
 SYMBOLS_SHA=01172f37db8543edb102e5cb5c64101c9f4686630804d49b419aa07b23a69996
+# Twemoji 14 as a COLR font. It stays a TTF: FontForge would drop its colour tables.
+TWEMOJI_REV=v0.7.0
+TWEMOJI_URL="https://github.com/mozilla/twemoji-colr/releases/download/$TWEMOJI_REV/Twemoji.Mozilla.ttf"
+TWEMOJI_SHA=6d90152ee0d29e82fe2a87793af5aa4b7ad13e6538360889e141e81ed299ee8e
+TWEMOJI_BUILT_SHA=5b18d6279a93c4cca82ea256edca5fc456bd83dcfb2eebb3c7eba0becccd59f1 # what this script makes of it
+TWEMOJI_LICENSE_URL="https://raw.githubusercontent.com/mozilla/twemoji-colr/$TWEMOJI_REV/LICENSE.md"
+TWEMOJI_LICENSE_SHA=64419edc28e9163204c3be73f835a8dfc34cd6c9b8f7d067bb685f119f839a99
 PATCHER_SHA=42bcb32145499a35732274c7fc48deb434ad0d2e0e118f98527c1479c6fa251a
 FF_URL='https://github.com/fontforge/fontforge/releases/download/20251009/FontForge-2025-10-09-Linux-x86_64.AppImage'
 FF_SHA=bf72ec45305c663da7d2288822b7d2cfc37846716322bdca4075273c0cef8294
@@ -69,6 +78,8 @@ fetch() {
 fetch "$PLEX_URL" "$PLEX_SHA" plex.zip
 fetch "$LIGA_URL" "$LIGA_SHA" ligaturizer.tar.gz
 fetch "$NERD/NerdFontsSymbolsOnly.tar.xz" "$SYMBOLS_SHA" symbols.tar.xz
+fetch "$TWEMOJI_URL" "$TWEMOJI_SHA" Twemoji.Mozilla.ttf
+fetch "$TWEMOJI_LICENSE_URL" "$TWEMOJI_LICENSE_SHA" twemoji-license.md
 unzip -oq "$work/plex.zip" -d "$work/plex"
 tar -xzf "$work/ligaturizer.tar.gz" -C "$work"
 mkdir -p "$work/symbols"
@@ -148,5 +159,76 @@ cp "$work/plex/ibm-plex-mono/fonts/complete/ttf/license.txt" "$out/LICENSE-IBM-P
 cp "$work/fira-license.txt" "$out/LICENSE-Fira-Code.txt"
 cp "$work/symbols/LICENSE" "$out/LICENSE-Symbols-Nerd-Font.txt"
 cp "$work/symbols/README.md" "$out/README-Symbols-Nerd-Font.md"
-ls -l "$out"/*.woff2 "$out/ligatures.json"
+# In the release U+FE0F is as wide as an emoji: WebKit leaves a blank after 🛠️ or ⭐️.
+cat >"$work/twemoji.py" <<'EOF'
+import struct, sys
+
+data = open(sys.argv[1], "rb").read()
+tables = {}
+for i in range(struct.unpack_from(">H", data, 4)[0]):
+    tag, _, offset, length = struct.unpack_from(">4sLLL", data, 12 + 16 * i)
+    tables[tag] = data[offset : offset + length]
+
+
+def glyph(code):  # by the format 12 subtable
+    cmap = tables[b"cmap"]
+    for i in range(struct.unpack_from(">H", cmap, 2)[0]):
+        sub = struct.unpack_from(">L", cmap, 8 + 8 * i)[0]
+        if struct.unpack_from(">H", cmap, sub)[0] == 12:
+            for g in range(struct.unpack_from(">L", cmap, sub + 12)[0]):
+                first, last, start = struct.unpack_from(">LLL", cmap, sub + 16 + 12 * g)
+                if first <= code <= last:
+                    return start + code - first
+    sys.exit("no glyph for U+%X" % code)
+
+
+# hmtx: `metrics` (advance, bearing) pairs, then bearings alone with the last pair's advance.
+hmtx, hhea = tables[b"hmtx"], bytearray(tables[b"hhea"])
+metrics = struct.unpack_from(">H", hhea, 34)[0]
+glyphs = struct.unpack_from(">H", tables[b"maxp"], 4)[0]
+advance = struct.unpack_from(">H", hmtx, 4 * metrics - 4)[0]
+pairs = [struct.unpack_from(">Hh", hmtx, 4 * g) for g in range(metrics)]
+bearings = struct.unpack_from(">%dh" % (glyphs - metrics), hmtx, 4 * metrics)
+pairs += [(advance, bearing) for bearing in bearings]
+pairs[glyph(0xFE0F)] = (0, 0)
+tables[b"hmtx"] = b"".join(struct.pack(">Hh", *pair) for pair in pairs)
+struct.pack_into(">H", hhea, 34, glyphs)
+tables[b"hhea"] = bytes(hhea)
+
+
+def checksum(table):
+    table += b"\0" * (-len(table) % 4)
+    return sum(struct.unpack(">%dL" % (len(table) // 4), table)) & 0xFFFFFFFF
+
+
+head = bytearray(tables[b"head"])
+struct.pack_into(">L", head, 8, 0)
+tables[b"head"] = bytes(head)
+directory, body = data[:12], b""
+for tag, table in sorted(tables.items()):
+    offset = 12 + 16 * len(tables) + len(body)
+    directory += struct.pack(">4sLLL", tag, checksum(table), offset, len(table))
+    body += table + b"\0" * (-len(table) % 4)
+font = bytearray(directory + body)
+at = font.index(b"head") + 8
+offset = struct.unpack_from(">L", font, at)[0]
+struct.pack_into(">L", font, offset + 8, (0xB1B0AFBA - checksum(bytes(font))) & 0xFFFFFFFF)
+open(sys.argv[2], "wb").write(font)
+EOF
+ff "$work/twemoji.py" "$work/Twemoji.Mozilla.ttf" "$out/Twemoji.Mozilla.ttf" >/dev/null 2>&1 ||
+  die "could not patch Twemoji"
+echo "$TWEMOJI_BUILT_SHA  $out/Twemoji.Mozilla.ttf" | shasum -a 256 -c --status - ||
+  die "the patched Twemoji is not the expected one"
+{ # The attribution CC BY 4.0 asks for (creator, licence, changes), then the font's own licence.
+  cat <<EOF
+Twemoji.Mozilla.ttf: Twemoji, Copyright Twitter, Inc and other contributors
+(https://github.com/twitter/twemoji), licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/). Font built by the Mozilla Foundation,
+https://github.com/mozilla/twemoji-colr $TWEMOJI_REV. Changed for Hive: the variation selector
+U+FE0F has no width; the pictures are unchanged. The font's LICENSE.md:
+
+EOF
+  cat "$work/twemoji-license.md"
+} >"$out/LICENSE-Twemoji.txt"
+ls -l "$out"/*.woff2 "$out"/*.ttf "$out/ligatures.json"
 echo "Output: $out (work files in $out/work; delete it when done)"

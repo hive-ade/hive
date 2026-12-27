@@ -81,7 +81,7 @@ Code in the editor, the diff and the Markdown preview (14.6, 28.25, 30.5a): `cod
 
 ### Typography
 
-The UI's face is **Atkinson Hyperlegible Next** (33.20, the human's Q6 of `docs/review/design/identity.md`; OFL), weights 400/500/600, the official webfonts of `googlefonts/atkinson-hyperlegible-next` at commit `7925f50f`, unchanged, in `src/assets/fonts/` with their licence; the UI's mono is IBM Plex Mono, 400/500/600, bundled with `@fontsource/ibm-plex-mono` (no Google Fonts). Atkinson's figures are proportional: counts and times are set in tabular figures (`font-variant-numeric: tabular-nums`). The terminal and the editor use **Hive Mono** (IBM Plex Mono with Fira Code ligatures, renamed for the OFL; regular and bold) with **Symbols Nerd Font** as the fallback for Nerd Font icons, both in `src/assets/fonts/` (built by `scripts/build-terminal-font.sh`, licences next to them); the editor via `--font-code`.
+The UI's face is **Atkinson Hyperlegible Next** (33.20, the human's Q6 of `docs/review/design/identity.md`; OFL), weights 400/500/600, the official webfonts of `googlefonts/atkinson-hyperlegible-next` at commit `7925f50f`, unchanged, in `src/assets/fonts/` with their licence; the UI's mono is IBM Plex Mono, 400/500/600, bundled with `@fontsource/ibm-plex-mono` (no Google Fonts). Atkinson's figures are proportional: counts and times are set in tabular figures (`font-variant-numeric: tabular-nums`). The terminal and the editor use **Hive Mono** (IBM Plex Mono with Fira Code ligatures, renamed for the OFL; regular and bold) with **Symbols Nerd Font** as the fallback for Nerd Font icons and **Twemoji** (36.8, Mozilla's COLR font, CC BY 4.0; **Twemoji Text** in the editor, the same file with a smaller range) for emoji, all in `src/assets/fonts/` (built by `scripts/build-terminal-font.sh`, licences next to them); the editor via `--font-code`.
 
 | Token | Size | Use |
 |---|---|---|
@@ -306,6 +306,7 @@ Terminal content in the prototype (Claude Code output, sample code) is sample da
 | Add project | Ctrl+Shift+O | Ctrl+O |
 | Next / previous diagnostic of the file, in the editor (30.4b) | Alt+F8 / Alt+Shift+F8 | — |
 | Copy / paste in the terminal | Ctrl+Shift+C / Ctrl+Shift+V (macOS: ⌘C / ⌘V) | — |
+| Open a file whose path a terminal printed (36.19) | Ctrl+click (macOS: ⌘-click) | — |
 | Next / previous occurrence of the symbol under the cursor, in the editor (30.2b) | F7 / Shift+F7 | — |
 | Go to definition / find all references, in the editor (30.3; ⌘-click or Ctrl+click on a name too) | F12 / Shift+F12 | — |
 | Show completions, in the editor (31.5; they also open while typing), Ctrl+Space on macOS too | Ctrl+Space | — |

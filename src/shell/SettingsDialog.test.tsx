@@ -207,7 +207,7 @@ test("the terminal's font is the theme's until set; emptied, the theme's again (
   open();
   const family = input("Font family");
   expect(family.value).toBe("");
-  expect(family.placeholder).toBe('"Hive Mono", "Symbols Nerd Font", monospace');
+  expect(family.placeholder).toBe('"Hive Mono", "Symbols Nerd Font", "Twemoji", monospace');
   fireEvent.change(family, { target: { value: "Menlo" } });
   await waitFor(() => expect(settings().terminal.font_family).toBe("Menlo"));
   fireEvent.change(family, { target: { value: " " } });

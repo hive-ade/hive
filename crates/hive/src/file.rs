@@ -22,7 +22,7 @@ use crate::{git, mode};
 /// Most bytes of each side (on disk, at the base) sent to the app.
 pub const TEXT_LIMIT: u64 = 1_048_576; // 1 MiB
 /// Longest `path` accepted, Linux's `PATH_MAX`.
-const PATH_LIMIT: usize = 4096;
+pub(crate) const PATH_LIMIT: usize = 4096;
 
 /// One side of a file.
 #[derive(Debug, PartialEq, Eq)]

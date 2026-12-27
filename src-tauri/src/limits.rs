@@ -109,6 +109,9 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     ("agent_state", "asks"),
     ("agent_state", "command"),
     ("agent_state", "description"),
+    // What an agent or a subagent runs with (36.18; its service keeps 128 bytes).
+    ("agent_state", "model"),
+    ("agent_usage", "model"),
     ("background_finished", "command"),
     ("background_finished", "description"),
     ("commits", "short"),
@@ -172,6 +175,8 @@ const NAMES: &[(&str, &str)] = &[
 const PATHS: &[(&str, &str)] = &[
     ("terminals", "cwd"),
     ("terminals", "worktree"),
+    ("terminal_paths", "worktree"),
+    ("terminal_paths", "path"),
     // A reference's file and a definition's (30.3).
     ("references", "path"),
     ("definition", "path"),

@@ -187,7 +187,7 @@ fn names_global(
 }
 
 /// `path` with its `..` resolved by name alone (`components` drops a `.` inside it).
-fn lexical(path: &Path) -> PathBuf {
+pub(crate) fn lexical(path: &Path) -> PathBuf {
     let mut resolved = PathBuf::new();
     for part in path.components() {
         if part == std::path::Component::ParentDir {

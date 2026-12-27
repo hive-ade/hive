@@ -865,6 +865,7 @@ fn worktree_of(message: &Control) -> Option<&str> {
         | Control::GitDone { worktree, .. }
         | Control::GitFailed { worktree, .. }
         | Control::PullEnded { worktree, .. } => Some(worktree),
+        Control::TerminalPaths { worktree, .. } => worktree.as_deref(),
         _ => None,
     }
 }

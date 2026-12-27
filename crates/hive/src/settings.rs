@@ -596,7 +596,8 @@ impl Store {
 }
 
 /// The terminal font defaults Hive shipped before themes (before 7.11, then until 30.5). A file
-/// still holding one gets the theme's (Q4): it was saved with a default, not chosen.
+/// saved then and still holding one gets the theme's (Q4): it was saved with a default, not
+/// chosen. In a later file the same family is the user's choice (one without Twemoji, 36.8).
 const OLD_FONT_DEFAULTS: [&str; 2] = [
     "\"IBM Plex Mono\", monospace",
     "\"Hive Mono\", \"Symbols Nerd Font\", monospace",
@@ -624,6 +625,8 @@ fn read(file: &Path) -> io::Result<(Settings, Option<Option<String>>)> {
         .get("claude")
         .and_then(|c| c.get("account"))
         .map(|a| a.as_str().map(|dir| spaces::trimmed(dir).to_owned()));
+    // Every file saved since themes (30.5) names its dark theme.
+    let before_themes = value.pointer("/appearance/dark_theme").is_none();
     let mut settings: Settings = serde_json::from_value(value).map_err(io::Error::other)?;
     // No plugin is read yet: their entries stay as written until the next save.
     tidy(&mut settings, &[]);
@@ -633,16 +636,13 @@ fn read(file: &Path) -> io::Result<(Settings, Option<Option<String>>)> {
     let selected =
         selected.map(|dir| dir.filter(|dir| accounts.iter().any(|a| a.config_dir == *dir)));
     settle(&mut settings);
-    let terminal = &mut settings.terminal;
-    if terminal
-        .font_family
-        .as_deref()
-        .is_some_and(|family| OLD_FONT_DEFAULTS.contains(&family))
-    {
-        terminal.font_family = None;
-    }
-    if terminal.font_size == Some(OLD_FONT_SIZE_DEFAULT) {
-        terminal.font_size = None;
+    if before_themes {
+        let terminal = &mut settings.terminal;
+        let old = |family: &String| OLD_FONT_DEFAULTS.contains(&family.as_str());
+        terminal.font_family = terminal.font_family.take().filter(|family| !old(family));
+        terminal.font_size = terminal
+            .font_size
+            .filter(|&size| size != OLD_FONT_SIZE_DEFAULT);
     }
     Ok((settings, selected))
 }
@@ -1517,6 +1517,44 @@ mod tests {
             (Some("\"IBM Plex Mono\"".into()), Some(12))
         );
         assert_eq!(read(r#"{"font_family":null}"#), (None, None));
+        // The file is only read: loaded again, the same.
+        assert_eq!(read(before_themes), (None, None));
+    }
+
+    #[test]
+    fn a_font_chosen_since_themes_stays_across_restarts_even_an_old_default() {
+        for old in OLD_FONT_DEFAULTS {
+            let tmp = tempfile::tempdir().unwrap();
+            let file = tmp.path().join("settings.json");
+            // A file saved before themes, migrated by the first start since.
+            let before = serde_json::json!({ "terminal": { "font_family": old, "font_size": 13 } });
+            std::fs::write(&file, before.to_string()).unwrap();
+            let store = Store::load(file.clone());
+            let mut settings = store.get().0;
+            let font = |s: &Settings| (s.terminal.font_family.clone(), s.terminal.font_size);
+            assert_eq!(font(&settings), (None, None));
+            store.set(settings.clone()).unwrap();
+            assert_eq!(font(&Store::load(file.clone()).get().0), (None, None));
+            // The user then asks for that very family and size.
+            settings.terminal.font_family = Some(old.into());
+            settings.terminal.font_size = Some(13);
+            store.set(settings).unwrap();
+            let chosen = (Some(old.to_owned()), Some(13));
+            assert_eq!(font(&Store::load(file).get().0), chosen);
+        }
+    }
+
+    #[test]
+    fn a_font_added_to_a_new_installs_file_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("settings.json");
+        assert!(write_new_install(&file).unwrap());
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        value["terminal"] = serde_json::json!({ "font_family": OLD_FONT_DEFAULTS[1] });
+        std::fs::write(&file, value.to_string()).unwrap();
+        let family = Store::load(file).get().0.terminal.font_family;
+        assert_eq!(family.as_deref(), Some(OLD_FONT_DEFAULTS[1]));
     }
 
     #[test]

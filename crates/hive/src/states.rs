@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::bursts::{Cause, Group};
 use crate::reminders::{Mark, Marks, Who};
+use crate::running::{Running, effort_after};
 
 /// The apps an agent remembers having seen it (29.16): past it, the oldest is forgotten.
 pub const SEEN_MOST: usize = 64;
@@ -405,6 +406,7 @@ impl Agent {
                 if stale || event.kind == EventKind::TeammateIdled {
                     return;
                 }
+                agent.usage.follow(event);
                 agent.turn_ended = event.kind == EventKind::TurnFinished;
                 // A compaction shows as working, then gives back what it interrupted.
                 let saved = agent.compacting.take();
@@ -452,6 +454,7 @@ impl Agent {
                 && !stale
             {
                 follow(&mut agent.subagents[i].activity, event);
+                runs(&mut agent.subagents[i], event);
             }
             if let EventKind::WorktreeCreated {
                 path: Some(path), ..
@@ -474,7 +477,7 @@ impl Agent {
                     && sub.id.len() <= MAX_ID
                     && sub.agent_type.as_ref().is_none_or(|t| t.len() <= MAX_ID) =>
                 {
-                    agent.subagents.push(SubagentState {
+                    let mut new = SubagentState {
                         id: sub.id.clone(),
                         agent_type: sub.agent_type.clone(),
                         teammate_name: None,
@@ -482,7 +485,11 @@ impl Agent {
                         worktree: None,
                         activity: event.activity.clone(),
                         since_ms: 0,
-                    });
+                        model: None,
+                        effort: None,
+                    };
+                    runs(&mut new, event);
+                    agent.subagents.push(new);
                     agent.subagents.len() - 1
                 }
                 None => return,
@@ -952,6 +959,16 @@ pub fn subagent_worktrees<'a>(
     owned
 }
 
+/// Keeps the model and the effort a subagent's own event says it runs with (36.18): the model is
+/// the subagent's there, not its agent's.
+fn runs(sub: &mut SubagentState, event: &AgentEvent) {
+    let said = Running::of(&event.raw);
+    sub.effort = effort_after(event, said.effort, sub.effort);
+    if said.model.is_some() {
+        sub.model = said.model;
+    }
+}
+
 /// Keeps the activity an event brings; a new prompt, the end of a turn, a session or a
 /// subagent clears it. A turn that ends with background tasks still running says how many.
 fn follow(activity: &mut Option<String>, event: &AgentEvent) {
@@ -1079,6 +1096,7 @@ mod tests {
     use super::*;
     use crate::adapter::{Adapter, ClaudeCode};
     use AgentState::*;
+    use hive_protocol::Effort;
     use serde_json::json;
 
     /// The `agents.silence_secs` default.
@@ -2072,6 +2090,8 @@ mod tests {
                     worktree: None,
                     activity: None,
                     since_ms: 0,
+                    model: None,
+                    effort: None,
                 }],
                 activity: None,
                 asks: None,
@@ -2093,6 +2113,78 @@ mod tests {
         assert_eq!(shown(&agent), (WithSubagents, vec![("a".into(), Working)]));
         agent.feed("s", &hook("SessionEnd", Some("a"), json!({})), now);
         assert_eq!(shown(&agent), (Working, vec![]));
+    }
+
+    /// What each subagent runs with, by its own hooks.
+    fn runs_with(agent: &Agent) -> Vec<(Option<&str>, Option<Effort>)> {
+        let subs = agent.subagents.iter();
+        subs.map(|s| (s.model.as_deref(), s.effort)).collect()
+    }
+
+    #[test]
+    fn a_subagents_model_and_effort_are_its_own() {
+        let now = Instant::now();
+        let mut agent = Agent::new(1, now, 0);
+        let with = |model: &str, effort: &str| {
+            json!({"model": model, "effort": {"level": effort},
+                   "context_window": {"context_window_size": 200_000}})
+        };
+        agent.feed("s", &hook("PreToolUse", None, with("main", "max")), now);
+        // An older Claude Code, or a start: nothing known.
+        agent.feed("s", &hook("SubagentStart", Some("a"), json!({})), now);
+        assert_eq!(runs_with(&agent), [(None, None)]);
+        // Said by a call that changes nothing else, so it is sent.
+        let call = hook("PreToolUse", Some("a"), with("claude-haiku-4-5", "low"));
+        assert!(agent.feed("s", &call, now).is_some());
+        assert!(agent.feed("s", &call, now).is_none());
+        let haiku = (Some("claude-haiku-4-5"), Some(Effort::Low));
+        assert_eq!(runs_with(&agent), [haiku]);
+        // One first seen by such a call; its agent's own changes neither.
+        let other = hook("PreToolUse", Some("b"), with("claude-sonnet-5", "high"));
+        agent.feed("s", &other, now);
+        agent.feed("s", &hook("PostToolUse", None, with("main", "xhigh")), now);
+        let sonnet = (Some("claude-sonnet-5"), Some(Effort::High));
+        assert_eq!(runs_with(&agent), [haiku, sonnet]);
+        // Without a model the last one stays; a tool call without effort has none.
+        agent.feed("s", &hook("PermissionRequest", Some("a"), json!({})), now);
+        assert_eq!(runs_with(&agent), [haiku, sonnet]);
+        agent.feed("s", &hook("PostToolUse", Some("a"), json!({})), now);
+        assert_eq!(runs_with(&agent), [(haiku.0, None), sonnet]);
+    }
+
+    #[test]
+    fn a_late_event_does_not_change_the_model_or_the_effort() {
+        let now = Instant::now();
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("s.jsonl");
+        let usage = json!({"input_tokens": 7, "output_tokens": 2});
+        let turn = json!({"type": "assistant", "message": {"model": "old", "usage": usage}});
+        std::fs::write(&log, format!("{turn}\n")).unwrap();
+        let mut agent = Agent::new(1, now, 0);
+        let with = |model: &str| json!({"model": model, "effort": {"level": "high"}});
+        for (sub, sent_ns, model) in [
+            (None, 5, "new"),
+            (None, 4, "late"),
+            (Some("a"), 5, "sub"),
+            (Some("a"), 4, "late"),
+        ] {
+            let event = hook("PreToolUse", sub, with(model));
+            agent.apply("s", &event, sent_ns, now, &|_| None);
+        }
+        // A teammate's idle without its id is not the agent's.
+        let idle = hook("TeammateIdle", None, with("mate"));
+        agent.apply("s", &idle, 6, now, &|_| None);
+        assert_eq!(runs_with(&agent), [(Some("sub"), Some(Effort::High))]);
+        let sent = agent.usage.read("s", &[dir.path().to_owned()], &log);
+        let expected = Control::AgentUsage {
+            id: "s".into(),
+            context_tokens: 7,
+            context_limit: 200_000,
+            output_tokens: 2,
+            model: Some("new".into()),
+            effort: Some(Effort::High),
+        };
+        assert_eq!(sent, Some(expected));
     }
 
     #[test]

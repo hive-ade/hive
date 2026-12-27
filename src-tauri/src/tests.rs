@@ -400,6 +400,26 @@ fn the_built_config_has_the_csp_and_builds_its_own_window() {
     assert!(opener.is_empty(), "{opener:?}");
 }
 
+/// The licences of the bundled fonts (their OFL, and CC BY 4.0's credit for the emoji, 36.8)
+/// reach the user inside the app: each file beside the fonts is a resource, and nothing else is.
+/// The release configs' own resources are merged with these.
+#[test]
+fn the_bundle_carries_the_licence_of_every_font() {
+    let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    let listed: std::collections::BTreeMap<String, String> =
+        serde_json::from_value(config["bundle"]["resources"].clone()).unwrap();
+    let fonts = "../src/assets/fonts";
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join(fonts);
+    let licences: std::collections::BTreeMap<String, String> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("LICENSE-") || name.starts_with("README-"))
+        .map(|name| (format!("{fonts}/{name}"), format!("licenses/{name}")))
+        .collect();
+    assert!(licences.contains_key("../src/assets/fonts/LICENSE-Twemoji.txt"));
+    assert_eq!(listed, licences);
+}
+
 #[test]
 fn bridge_runs_a_constant_script_without_a_shell_config() {
     let (program, args, bundled) = bridge_command(false, &|_| None, None);
@@ -2202,6 +2222,27 @@ async fn a_reloaded_ui_gets_welcome_again_and_its_old_terminals_close() {
 }
 
 #[tokio::test]
+async fn a_terminals_own_requests_go_on_its_channel() {
+    let (hive, mut service, _ui) = welcomed().await;
+    for id in [1, 2] {
+        let (channel, _bytes) = output();
+        assert_eq!(
+            hive.open_terminal("/w".into(), 80, 24, None, channel),
+            Ok(id)
+        );
+        service.control().await;
+    }
+    let find = Control::FindPaths {
+        query: 8,
+        texts: vec!["a.rs:4".into()],
+    };
+    for (id, request) in [(2, find), (1, Control::TakeBack)] {
+        hive.terminal_request(id, &request).unwrap();
+        assert_eq!(service.control().await, (id, request));
+    }
+}
+
+#[tokio::test]
 async fn a_ui_reloaded_after_a_web_content_crash_keeps_its_terminals() {
     let (hive, mut service, mut old) = welcomed().await;
     for cwd in ["/w", "/v"] {
@@ -3067,6 +3108,7 @@ fn commands_reach_the_managed_hive() {
             hand_over,
             take_back,
             ask_to_drive,
+            find_paths,
             ack_terminal,
             list_projects,
             add_project,
@@ -3240,6 +3282,8 @@ fn commands_reach_the_managed_hive() {
     let one = json!({"id": 1});
     assert_eq!(invoke(&webview, "take_back", one.clone()), not_connected);
     assert_eq!(invoke(&webview, "ask_to_drive", one), not_connected);
+    let texts = json!({"id": 1, "query": 8, "texts": ["a.rs:4"]});
+    assert_eq!(invoke(&webview, "find_paths", texts.clone()), not_connected);
     let attach = json!({"id": 1, "onData": "__CHANNEL__:2"});
     assert_eq!(
         invoke(&webview, "attach_terminal", attach),
@@ -3525,6 +3569,7 @@ fn commands_reach_the_managed_hive() {
         invoke(&webview, "ask_to_drive", json!({"id": 1})),
         Ok(Value::Null)
     );
+    assert_eq!(invoke(&webview, "find_paths", texts), Ok(Value::Null));
     assert_eq!(
         invoke(&webview, "list_projects", json!({})),
         Ok(Value::Null)

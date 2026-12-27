@@ -2905,6 +2905,26 @@ test("the mock's shared terminals are watched with what they printed, and unwatc
   await transport.handOver(9999, "bob");
   await transport.takeBack(9999);
   await transport.askToDrive(own);
+  // The files a line names (36.19): of its worktree, by any path to them; none elsewhere.
+  const root = MOCK_REPOS[0]?.path as string;
+  const inShop = await transport.openTerminal(root, 80, 24, () => {});
+  const texts = ["./src/auth/login.ts", `${root}/src/auth/login.ts:2:3`, "/etc/passwd"];
+  await transport.findPaths(inShop, 1, texts);
+  await transport.findPaths(own, 2, texts);
+  await transport.findPaths(9999, 3, texts);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const path = "src/auth/login.ts";
+  expect(seen.filter((m) => m.type === "terminal_paths")).toMatchObject([
+    {
+      query: 1,
+      channel: inShop,
+      worktree: root,
+      paths: [{ path, line: null }, { path, line: 2 }, null],
+    },
+    { query: 2, channel: own, worktree: null, paths: [null, null, null] },
+    { query: 3, channel: 9999, worktree: null, paths: [null, null, null] },
+  ]);
+  await transport.closeTerminal(inShop);
   await new Promise((resolve) => setTimeout(resolve, 10));
   const owns = seen.filter((m) => m.type === "driving" && m.channel === own);
   expect(owns.map((m) => m.type === "driving" && [m.driver, m.you])).toEqual([

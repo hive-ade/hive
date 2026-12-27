@@ -218,6 +218,7 @@ The shortcuts below are Windows'; on macOS **Ctrl+Shift** is **⇧⌘**.
 | Comment on the selected lines | Ctrl+Shift+M | ⇧⌘M |
 | Settings / keyboard shortcuts | Ctrl+, / Ctrl+Shift+/ | ⌘, / ⌘/ |
 | Copy / paste in the terminal | Ctrl+Shift+C / Ctrl+Shift+V | ⌘C / ⌘V |
+| Open a file whose path a terminal printed (`src/a.ts:42`), at its line | Ctrl+click | ⌘-click |
 | Save (in the editor) | Ctrl+S | ⌘S |
 | Next / previous occurrence of the symbol under the cursor (in the editor) | F7 / Shift+F7 | F7 / ⇧F7 |
 | Go to definition / find all references (in the editor; or Ctrl+click / ⌘-click a name) | F12 / Shift+F12 | F12 / ⇧F12 |
@@ -470,3 +471,5 @@ A personal project in active development (see the [releases](https://github.com/
 ## License
 
 No license has been chosen yet.
+
+The emoji in the terminal and the editor are [Twemoji](https://github.com/twitter/twemoji), © Twitter, Inc and other contributors, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), in [Mozilla's font](https://github.com/mozilla/twemoji-colr), whose variation selector Hive gives no width. The app carries its fonts' licences in its `licenses` resource folder.

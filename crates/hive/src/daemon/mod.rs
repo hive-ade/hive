@@ -14,6 +14,7 @@ mod app;
 mod claim;
 mod code;
 mod drive;
+mod paths;
 mod plugins;
 mod presence;
 mod reminding;
