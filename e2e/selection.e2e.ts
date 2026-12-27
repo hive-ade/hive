@@ -183,7 +183,7 @@ test("the lines selected in the diff stand out from its added lines, in every bu
   for (const { theme, apart, words, text } of [
     { theme: "hive-dark", apart: 60, words: 35, text: 4.4 },
     { theme: "hive-light", apart: 55, words: 35, text: 3.6 },
-    { theme: "one-dark", apart: 55, words: 80, text: 3.3 },
+    { theme: "one-dark", apart: 60, words: 85, text: 3.3 },
     { theme: "one-light", apart: 55, words: 35, text: 3.25 },
   ]) {
     await pickTheme(page, theme);
