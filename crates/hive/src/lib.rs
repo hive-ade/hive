@@ -10,6 +10,7 @@ pub mod browser_cleanup;
 pub mod bursts;
 pub mod changes;
 pub mod checkout;
+pub mod class;
 pub mod cli;
 pub mod code;
 pub mod comments;

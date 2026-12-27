@@ -86,7 +86,7 @@ test("lists every command with its keys but itself, then agents and worktrees", 
       // No tab shown: nothing to pin (29.2); none closed: none to reopen (36.20).
       // No agent shown nor in a place: none of the places' (36.16).
       ...COMMANDS.filter(
-        (c) => !["palette", "pin-tab", "undo-close"].includes(c.id) && c.context === "any",
+        (c) => !["palette", "next-unseen-file", "pin-tab", "undo-close"].includes(c.id) && c.context === "any",
       )
         .filter((c) => !c.id.includes("-place-"))
         .map((c) => c.label),

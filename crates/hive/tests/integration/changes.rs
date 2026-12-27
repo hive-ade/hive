@@ -1,6 +1,8 @@
 use std::os::unix::ffi::OsStrExt;
 
-use hive_protocol::{ChangedFile, Control, DiffBase, FileStatus, Role, SeenMark, Staged};
+use hive_protocol::{
+    ChangedFile, Control, DiffBase, FileClass, FileStatus, Role, SeenMark, Staged,
+};
 
 use crate::common::{Conn, stop};
 use crate::worktree::Repo;
@@ -34,6 +36,12 @@ fn file(path: &str, status: FileStatus, added: Option<u64>, removed: Option<u64>
             _ => Staged::No,
         }),
         seen: None,
+        // By their names, all these tests need (37.14).
+        class: if path.ends_with(".txt") {
+            FileClass::Docs
+        } else {
+            FileClass::Code
+        },
     }
 }
 
@@ -88,6 +96,7 @@ async fn a_worktree_lists_what_differs_from_head() {
         Some("No branch to compare with: this is the main worktree, or it is detached".to_owned());
     let mut renamed = file("new name.txt", FileStatus::Renamed, Some(0), Some(0));
     renamed.old_path = Some("old name.txt".into());
+    renamed.class = FileClass::Renamed;
     assert_eq!(
         changes(&mut conn, &root).await,
         Control::Changes {

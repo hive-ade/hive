@@ -187,6 +187,8 @@ test("without a worktree the panel says what to select", () => {
 });
 
 test("the selected worktree's changes: summary, totals, letters and counts", () => {
+  // By path, the list of before the reading order (37.14).
+  useHive.setState({ fileOrder: "path" });
   const asked = panel();
   act(() => select(refactor.id));
   expect(asked).toHaveBeenCalledWith(refactor.path, "branch");
@@ -222,6 +224,8 @@ test("the selected worktree's changes: summary, totals, letters and counts", () 
 });
 
 test("one file, no changes, and the service's error", () => {
+  // By path, the list of before the reading order (37.14).
+  useHive.setState({ fileOrder: "path" });
   panel();
   act(() => select(fixLogin.id));
   act(() => apply({ type: "changes", ...changes(fixLogin.path, [file("a.ts", "untracked")]) }));
@@ -817,6 +821,8 @@ test("rows show the library's icon for their name, its defaults for unknown ones
 });
 
 test("the tree works from the keyboard", () => {
+  // By path, the list of before the reading order (37.14).
+  useHive.setState({ fileOrder: "path" });
   panel();
   act(() => select(refactor.id));
   act(() => apply({ type: "changes", ...changes(refactor.path, MOCK_CHANGES[refactor.path]) }));
@@ -1281,6 +1287,8 @@ test("All lists every file with the changes' statuses, deleted files included", 
 });
 
 test("Files shows the watched worktree's files, the Changes panel only the changes", () => {
+  // By path, the list of before the reading order (37.14).
+  useHive.setState({ fileOrder: "path" });
   const asked = spyOn(transport, "listChanges").mockImplementation(async () => {});
   apply({ type: "projects", projects: [shop, api] });
   const view = render(<FilesView worktree={fixLogin.path} />);
@@ -1868,6 +1876,8 @@ test("the Diff tree's boxes stage and unstage a file; Space too (27.6)", () => {
 });
 
 test("each changed file has an eye button at its row's end, counted and filtered (27.1, 28.20)", () => {
+  // By path, the list of before the reading order (37.14).
+  useHive.setState({ fileOrder: "path" });
   panel();
   const marked = spyOn(transport, "markSeen").mockImplementation(async () => {});
   act(() => select(fixLogin.id));

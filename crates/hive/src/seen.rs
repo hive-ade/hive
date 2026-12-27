@@ -302,9 +302,13 @@ impl Seen {
                 .is_some_and(|mark| now.get(path) == Some(mark))
         };
         let mut seen_by: Vec<SeenBy> = (others.iter())
-            .map(|(name, marks)| SeenBy {
-                name: (*name).to_owned(),
-                count: files.iter().filter(|f| same(marks, &f.path)).count() as u32,
+            .map(|(name, marks)| {
+                let seen = || files.iter().filter(|f| same(marks, &f.path));
+                SeenBy {
+                    name: (*name).to_owned(),
+                    count: seen().count() as u32,
+                    noise: seen().filter(|f| f.class.is_noise()).count() as u32,
+                }
             })
             .filter(|seen| seen.count > 0)
             .collect();
@@ -609,6 +613,7 @@ mod tests {
         }
     }
     use crate::health::tests::{commit, run};
+    use hive_protocol::FileClass;
 
     struct Repo {
         _tmp: tempfile::TempDir,
@@ -1183,9 +1188,10 @@ mod tests {
             others,
             listed: None,
         };
-        let count = |name: &str, count| SeenBy {
+        let count = |name: &str, count, noise| SeenBy {
             name: name.to_owned(),
             count,
+            noise,
         };
         let mut files = changes::list(&repo.dir, None, &crate::git::FiltersOff::NONE)
             .unwrap()
@@ -1198,9 +1204,11 @@ mod tests {
             (Person::Guest("gus"), "gus"),
         ];
         let bob = asker(Person::Guest("bob"), others);
+        // Of those they saw, the ones that hold nothing to read are told apart (37.14).
+        files[0].class = FileClass::Generated;
         let seen_by = (repo.seen).apply_with(&bob, &path, &head, &mut files);
         // The most first; dave and erin have none here, gus none as it is now.
-        assert_eq!(seen_by, [count("alice", 2), count("carol", 1)]);
+        assert_eq!(seen_by, [count("alice", 2, 1), count("carol", 1, 0)]);
         let marks: Vec<_> = files.iter().map(|f| f.seen).collect();
         assert_eq!(marks, [Some(Marked), Some(Changed), None]);
         // With no marks of anyone's in the list, none are named.

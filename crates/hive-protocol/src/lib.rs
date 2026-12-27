@@ -3983,6 +3983,37 @@ pub struct ChangedFile {
     /// `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<SeenMark>,
+    /// What kind of file it is, for reading the changes in order (37.14). Left out when code.
+    #[serde(default, skip_serializing_if = "FileClass::is_code")]
+    pub class: FileClass,
+}
+
+/// What a changed file is to someone reading the changes (37.14), in reading order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileClass {
+    Tests,
+    /// Documents and settings.
+    Docs,
+    /// Written by a tool: a lockfile, or what the repository or the file itself says is.
+    Generated,
+    /// Moved or renamed with nothing in it changed.
+    Renamed,
+    /// Anything else: also a class of a later service's.
+    #[default]
+    #[serde(other)]
+    Code,
+}
+
+impl FileClass {
+    pub fn is_code(&self) -> bool {
+        *self == Self::Code
+    }
+
+    /// Whether there is nothing in it to read: folded, and left out of "k of N seen".
+    pub fn is_noise(self) -> bool {
+        matches!(self, Self::Generated | Self::Renamed)
+    }
 }
 
 /// A review comment on lines of a worktree's file (27.3).
@@ -5769,6 +5800,7 @@ mod tests {
                 removed: None,
                 staged: Some(Staged::Partly),
                 seen: None,
+                class: FileClass::Code,
             }],
             added: 1,
             removed: 0,
@@ -5794,6 +5826,7 @@ mod tests {
         let seen = changes_by(vec![multiplayer::SeenBy {
             name: "bob".into(),
             count: 1,
+            noise: 0,
         }]);
         let json = serde_json::to_string(&seen).unwrap();
         assert!(
@@ -5857,6 +5890,7 @@ mod tests {
             removed: None,
             staged: None,
             seen: Some(SeenMark::Changed),
+            class: FileClass::Code,
         }];
         let json = serde_json::to_string(&files[0]).unwrap();
         assert!(
@@ -5865,6 +5899,32 @@ mod tests {
         );
         let back: ChangedFile = serde_json::from_str(&json).unwrap();
         assert_eq!(back, files[0]);
+        // Its class (37.14), left out for code; one of a later service's reads as code.
+        for (class, name, noise) in [
+            (FileClass::Tests, "tests", false),
+            (FileClass::Docs, "docs", false),
+            (FileClass::Generated, "generated", true),
+            (FileClass::Renamed, "renamed", true),
+        ] {
+            let of_class = ChangedFile {
+                class,
+                ..files[0].clone()
+            };
+            let json = serde_json::to_string(&of_class).unwrap();
+            let end = format!(r#""seen":"changed","class":"{name}"}}"#);
+            assert!(json.ends_with(&end), "{json}");
+            assert_eq!(
+                serde_json::from_str::<ChangedFile>(&json).unwrap(),
+                of_class
+            );
+            assert_eq!(class.is_noise(), noise);
+            let later = json.replace(name, "of_a_later_hive");
+            assert_eq!(
+                serde_json::from_str::<ChangedFile>(&later).unwrap(),
+                files[0]
+            );
+        }
+        assert!(!FileClass::Code.is_noise());
         let mark = Control::MarkSeen {
             path: "/r".into(),
             base: DiffBase::Head,

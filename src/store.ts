@@ -17,6 +17,7 @@ import {
   savedAgentOrder,
   savedAgentPlaces,
   savedAlertEvery,
+  savedFileOrder,
   savedHostPlaces,
   savedLayout,
   savedPlaces,
@@ -24,6 +25,7 @@ import {
   savedTabOrder,
   savedUnseenOnly,
   savedWidths,
+  saveFileOrder,
   saveHostPlaces,
   saveLayout,
   savePlaces,
@@ -102,6 +104,7 @@ import type {
   WorktreeScripts,
 } from "./protocol";
 import type { OpenPull, PullBusy, PullError, PullState, Pulls } from "./pulls";
+import { type FileOrder, startsFolded } from "./reading";
 import { moveNextTo } from "./reorder";
 import type { JobLog, OpenRun, RunBusy, RunError, Runs } from "./runs";
 import {
@@ -607,8 +610,11 @@ export type HiveState = {
    */
   // ponytail: kept for the window's life, even if the folder goes away outside Hive.
   newFolders: Record<string, string[]>;
-  /** The entry just renamed or moved: the Files tree makes its row the active one once listed. */
-  movedRow: OpenFile | null;
+  /**
+   * The entry just renamed or moved: the Files tree makes its row the active one once listed;
+   * with `diff`, the file just gone to in the Diff view, for its tree (37.14).
+   */
+  movedRow: (OpenFile & { diff?: true }) | null;
   /** The question of the "confirm" modal (`ask`). */
   question: Question | null;
   /** The toasts shown (10.3), oldest first, at most `NOTICE_LIMIT`. */
@@ -943,6 +949,8 @@ export type HiveState = {
   diffBases: Record<string, DiffBase>;
   /** The Diff view lists only the files not marked seen (27.1; kept between runs, 28.27). */
   unseenOnly: boolean;
+  /** How the Diff view lists the files (37.14; kept between runs). */
+  fileOrder: FileOrder;
   /**
    * "Alert me for every shared agent" (29.16, the bell's menu): this app's own setting, kept
    * between runs and sent to each remote host as `alert_for`; off: only my agents.
@@ -1178,6 +1186,7 @@ export const initialState: HiveState = {
   changesSeen: {},
   diffBases: {},
   unseenOnly: false,
+  fileOrder: "reading",
   alertEvery: false,
   file: null,
   table: null,
@@ -1541,6 +1550,7 @@ export const useHive = create<HiveState>()(() => ({
   ...savedWidths(),
   ...savedLayout(),
   unseenOnly: savedUnseenOnly(),
+  fileOrder: savedFileOrder(),
   alertEvery: savedAlertEvery(),
   agentOrder: savedAgentOrder(),
   ...savedAgentPlaces(),
@@ -1558,6 +1568,7 @@ useHive.subscribe(saveAgentOrder);
 useHive.subscribe(saveAgentPlaces);
 useHive.subscribe(saveLayout);
 useHive.subscribe(saveUnseenOnly);
+useHive.subscribe(saveFileOrder);
 useHive.subscribe(saveAlertEvery);
 useHive.subscribe(followSpacePlaces);
 useHive.subscribe(saveHosts);
@@ -2217,10 +2228,13 @@ export const setVisible = (visible: boolean) => useHive.setState({ visible });
 export const toggleCollapsed = (id: string) =>
   useHive.setState((s) => ({ collapsed: withCollapsed(s.collapsed, { [id]: !s.collapsed[id] }) }));
 
-/** Whether tree node `key` is `value` by default: a folder collapsed, anything else open. */
+/**
+ * Whether tree node `key` is `value` by default: a folder collapsed, and a group of the Diff with
+ * nothing to read (37.14), anything else open.
+ */
 // A declaration, not a const: the launch reads it (`startHosts`) before this line runs.
 function byDefault(key: string, value: boolean): boolean {
-  return value === (key.startsWith("files:") || key.startsWith("changes:"));
+  return value === (key.startsWith("files:") || key.startsWith("changes:") || startsFolded(key));
 }
 
 /**

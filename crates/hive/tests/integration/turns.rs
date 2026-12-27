@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use hive_protocol::{ChangedFile, Control, DiffBase, FileStatus, Role, Staged};
+use hive_protocol::{ChangedFile, Control, DiffBase, FileClass, FileStatus, Role, Staged};
 use serde_json::json;
 
 use crate::common::Conn;
@@ -135,6 +135,7 @@ async fn the_diff_since_an_agents_last_turn_shows_only_what_changed_since() {
         removed: Some(0),
         staged: Some(staged),
         seen: None,
+        class: FileClass::Docs,
     };
     let Control::Changes {
         base,

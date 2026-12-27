@@ -5,8 +5,9 @@ import { undoable } from "../closed";
 import { follow } from "../following";
 import { shortcutText } from "../keymap";
 import { people, placeText, shownName } from "../presence";
-import { type AgentState, pluginLabel } from "../protocol";
+import { type AgentState, type Changes, pluginLabel } from "../protocol";
 import { whoWrote } from "../provenance";
+import { grouped } from "../reading";
 import { runScript, worktreeScripts } from "../scripts";
 import { commandHolds, commandsOf, currentProject, goToAgent, jumpToAgent } from "../shortcuts";
 import {
@@ -144,6 +145,16 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
         label: "Mark all as seen",
         detail: worktree.name,
         run: () => markSeen(changes, paths, true),
+      });
+    }
+    // One group of the reading order (37.14), in one request: the keyboard's way to its eye.
+    for (const group of changes && s.fileOrder === "reading" ? grouped(changes.files) : []) {
+      const unseen = group.files.filter((f) => f.seen !== "seen").map((f) => f.path);
+      if (unseen.length === 0) continue;
+      extra.push({
+        label: `Mark the group as seen: ${group.label}`,
+        detail: worktree.name,
+        run: () => markSeen(changes as Changes, unseen, true),
       });
     }
   }

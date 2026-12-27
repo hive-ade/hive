@@ -804,6 +804,8 @@ export type ChangedFile = {
   staged: Staged | null;
   /** Its seen mark (27.1): "changed" when its diff changed since it was marked; absent: none. */
   seen?: SeenMark;
+  /** What it is to its reader (37.14); absent for code. */
+  class?: FileClass;
 };
 
 /**
@@ -851,8 +853,14 @@ export type Mention = {
   quiet?: boolean;
 };
 
-/** Mirrors `hive_protocol::multiplayer::SeenBy`: how many of a diff's files another person saw. */
-export type SeenBy = { name: string; count: number };
+/**
+ * Mirrors `hive_protocol::multiplayer::SeenBy`: how many of a diff's files another person saw,
+ * `noise` of them with nothing to read (37.14; absent when none).
+ */
+export type SeenBy = { name: string; count: number; noise?: number };
+
+/** Mirrors `hive_protocol::FileClass` (37.14): what a changed file is to its reader. */
+export type FileClass = "code" | "tests" | "docs" | "generated" | "renamed";
 
 /** Mirrors `hive_protocol::SeenMark`. */
 export type SeenMark = "seen" | "changed";

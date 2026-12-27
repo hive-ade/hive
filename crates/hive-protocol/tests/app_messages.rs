@@ -845,6 +845,7 @@ fn samples() -> Vec<Control> {
                 removed: Some(0),
                 staged: Some(Staged::Partly),
                 seen: Some(SeenMark::Seen),
+                class: FileClass::Tests,
             }],
             added: 1,
             removed: 0,
@@ -858,6 +859,7 @@ fn samples() -> Vec<Control> {
             seen_by: vec![multiplayer::SeenBy {
                 name: s("bob"),
                 count: 1,
+                noise: 1,
             }],
         },
         Commits {

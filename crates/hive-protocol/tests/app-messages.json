@@ -820,7 +820,8 @@
         "added": 1,
         "removed": 0,
         "staged": "partly",
-        "seen": "seen"
+        "seen": "seen",
+        "class": "tests"
       }
     ],
     "added": 1,
@@ -837,7 +838,8 @@
     "seen_by": [
       {
         "name": "bob",
-        "count": 1
+        "count": 1,
+        "noise": 1
       }
     ]
   },

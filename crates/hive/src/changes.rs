@@ -4,14 +4,15 @@
 //! other than the main one, the merge-base with the main worktree's branch (9.11), so the
 //! agent's commits stay in view. Git runs as the executable with separate arguments.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use hive_protocol::{
-    ChangedFile, CommitInfo, Control, DiffBase, FileStatus, Project, Staged, TurnBase,
+    ChangedFile, CommitInfo, Control, DiffBase, FileClass, FileStatus, Project, Staged, TurnBase,
 };
 
+use crate::class;
 use crate::git::{self, read_limited};
 use crate::projects;
 use crate::seen::Asker;
@@ -28,6 +29,8 @@ pub(crate) const BINARY_PROBE: usize = 8000;
 const MESSAGE_BUDGET: usize = 3_145_728; // 3 MiB
 /// What a file's seen mark (27.1) may add to its JSON, set after the budget was counted.
 const SEEN_ROOM: usize = r#","seen":"changed""#.len();
+/// What a file's class (37.14) may add: told only of the files that fit.
+const CLASS_ROOM: usize = r#","class":"generated""#.len();
 
 /// The `git status` whose entries [`parse_status`] reads.
 pub const STATUS: [&str; 5] = [
@@ -304,7 +307,7 @@ pub fn since_turn(dir: &Path, since: &Since, off: &git::FiltersOff) -> io::Resul
     let staged = parse_staged(&git::output_off(dir, off, &STATUS, &[0])?);
     Ok(collect(
         dir,
-        parse_raw(&raw),
+        (parse_raw(&raw), &parse_moved(&raw)),
         (&counts, &staged),
         UNTRACKED_BUDGET,
     ))
@@ -379,18 +382,19 @@ pub fn list(dir: &Path, commit: Option<&str>, off: &git::FiltersOff) -> io::Resu
     let status = parse_status(&out);
     let staged = parse_staged(&out);
     let changed = status.len() as u64;
-    let (base, entries) = match commit {
+    let (base, entries, moved) = match commit {
         Some(commit) => {
-            let mut entries = committed(dir, commit, off)?;
+            let raw = raw(dir, commit, off)?;
+            let mut entries = parse_raw(&raw);
             entries.extend(status.into_iter().filter(|e| e.1 == FileStatus::Untracked));
-            (commit.to_owned(), entries)
+            (commit.to_owned(), entries, parse_moved(&raw))
         }
-        None => (head(dir)?, status),
+        None => (head(dir)?, status, parse_moved(&out)),
     };
     let counts = parse_numstat(&read(&numstat(&base))?);
     Ok(Changes {
         changed,
-        ..collect(dir, entries, (&counts, &staged), UNTRACKED_BUDGET)
+        ..collect(dir, (entries, &moved), (&counts, &staged), UNTRACKED_BUDGET)
     })
 }
 
@@ -422,8 +426,48 @@ pub(crate) fn head(dir: &Path) -> io::Result<String> {
 /// The tracked files that differ between `commit` and the worktree (committed since, staged
 /// or not), with the filter drivers `off` turned off.
 pub fn committed(dir: &Path, commit: &str, off: &git::FiltersOff) -> io::Result<Vec<Entry>> {
+    raw(dir, commit, off).map(|out| parse_raw(&out))
+}
+
+/// The `git diff --raw` from `commit` to the worktree that [`parse_raw`] reads.
+fn raw(dir: &Path, commit: &str, off: &git::FiltersOff) -> io::Result<Vec<u8>> {
     let args = ["diff", "--raw", "-z", "--find-renames", commit, "--"];
-    Ok(parse_raw(&git::output_off(dir, off, &args, &[0])?))
+    git::output_off(dir, off, &args, &[0])
+}
+
+/// The new paths of the files renamed with nothing else changed (37.14), neither content nor
+/// mode, in the output of `git diff --raw -z` or `git status --porcelain=v2 -z`: both sides are
+/// the same blob. Line counts would not do: a binary file has none.
+pub fn parse_moved(out: &[u8]) -> HashSet<Vec<u8>> {
+    let mut moved = HashSet::new();
+    let mut records = out.split(|&b| b == 0);
+    while let Some(record) = records.next() {
+        let fields: Vec<&[u8]> = record.splitn(10, |&b| b == b' ').collect();
+        let (path, same) = match fields[..] {
+            // `2 XY sub mH mI mW hH hI R<score> <path>`, then the old path. The worktree's side
+            // is the index's when `Y` is `.`.
+            [b"2", xy, _, m_head, m_index, _, head, index, _, path] => {
+                records.next();
+                let same = xy.ends_with(b".") && (m_head, head) == (m_index, index);
+                (path, same)
+            }
+            // `:<mode> <mode> <id> <id> R<score>`, then the old path and the new one. A side
+            // only on disk has the null id.
+            [from, to, before, after, code] if from.starts_with(b":") => {
+                records.next();
+                if !code.starts_with(b"R") {
+                    continue;
+                }
+                let same = (&from[1..], before) == (to, after);
+                (records.next().unwrap_or_default(), same)
+            }
+            _ => continue,
+        };
+        if same {
+            moved.insert(path.to_vec());
+        }
+    }
+    moved
 }
 
 /// Parses `git diff --raw -z --find-renames`: `:<modes> <ids> <status>`, then the path, or
@@ -625,19 +669,21 @@ pub fn totals(dir: &Path, entries: &[Entry], counts: &Counts) -> Totals {
 }
 
 /// Joins the status entries with their line counts (counted here for untracked files, reading
-/// at most `budget` bytes of them), sorted by path, and keeps what fits in a message.
+/// at most `budget` bytes of them), sorted by path, and keeps what fits in a message, each
+/// with its class; `moved` are those only renamed ([`parse_moved`]).
 fn collect(
     dir: &Path,
-    entries: Vec<Entry>,
+    (entries, moved): (Vec<Entry>, &HashSet<Vec<u8>>),
     (counts, staged): (&Counts, &HashMap<Vec<u8>, Staged>),
     mut budget: u64,
 ) -> Changes {
-    let mut files: Vec<ChangedFile> = entries
+    // Each with its path as git gave it, which may not be UTF-8.
+    let mut files: Vec<(ChangedFile, Vec<u8>)> = entries
         .into_iter()
         .map(|entry| {
             let (added, removed) = lines(dir, &entry, counts, &mut budget);
             let (path, status, from) = entry;
-            ChangedFile {
+            let file = ChangedFile {
                 staged: staged.get(&path).copied(),
                 path: lossy(&path),
                 status,
@@ -645,27 +691,51 @@ fn collect(
                 added,
                 removed,
                 seen: None,
-            }
+                class: FileClass::Code,
+            };
+            (file, path)
         })
         .collect();
-    files.sort_by(|a, b| a.path.cmp(&b.path));
+    files.sort_by(|(a, _), (b, _)| a.path.cmp(&b.path));
     let mut changes = Changes {
-        added: files.iter().filter_map(|f| f.added).sum(),
-        removed: files.iter().filter_map(|f| f.removed).sum(),
+        added: files.iter().filter_map(|(f, _)| f.added).sum(),
+        removed: files.iter().filter_map(|(f, _)| f.removed).sum(),
         ..Changes::default()
     };
     let total = files.len();
     let mut budget = MESSAGE_BUDGET;
-    for file in files {
-        let size = serde_json::to_vec(&file).unwrap_or_default().len() + 1 + SEEN_ROOM;
-        let Some(left) = budget.checked_sub(size) else {
+    let mut kept = 0;
+    for (file, _) in &files {
+        let json = serde_json::to_vec(file).unwrap_or_default().len();
+        let Some(left) = budget.checked_sub(json + 1 + SEEN_ROOM + CLASS_ROOM) else {
             break;
         };
         budget = left;
-        changes.files.push(file);
+        kept += 1;
     }
-    changes.truncated = total - changes.files.len();
+    files.truncate(kept);
+    changes.truncated = total - kept;
+    changes.files = classed(dir, files, moved);
     changes
+}
+
+/// `files` with their class (37.14). An attribute git cannot tell is as one not set.
+fn classed(
+    dir: &Path,
+    files: Vec<(ChangedFile, Vec<u8>)>,
+    moved: &HashSet<Vec<u8>>,
+) -> Vec<ChangedFile> {
+    let paths = files.iter().map(|(_, path)| path.as_slice());
+    let attributes = class::attributes(dir, paths).unwrap_or_default();
+    let classed = files.into_iter().map(|(file, path)| {
+        let attribute = attributes.get(&path).copied();
+        let head = || class::head(&dir.join(git::os_string(&path)));
+        ChangedFile {
+            class: class::of(&file.path, moved.contains(&path), attribute, head),
+            ..file
+        }
+    });
+    classed.collect()
 }
 
 /// Lines of an untracked file, as git would count them once added; `None` for anything but
@@ -738,6 +808,7 @@ mod tests {
             removed: counts.1,
             staged: None,
             seen: None,
+            class: FileClass::Code,
         }
     }
 
@@ -882,7 +953,12 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
         let untracked = |name: &str| (name.as_bytes().to_vec(), FileStatus::Untracked, None);
         let entries = ["a", "b", "c", "d"].map(untracked).to_vec();
         // `a` and `b` fit exactly; `c` does not, and `d` is not read after it though it would fit.
-        let changes = collect(dir.path(), entries, (&HashMap::new(), &HashMap::new()), 7);
+        let changes = collect(
+            dir.path(),
+            (entries, &HashSet::new()),
+            (&HashMap::new(), &HashMap::new()),
+            7,
+        );
         let counted: Vec<_> = changes.files.iter().map(|f| f.added).collect();
         assert_eq!(counted, [Some(2), Some(1), None, None]);
         assert_eq!(changes.added, 3);
@@ -906,12 +982,14 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
         ]);
         let changes = collect(
             dir.path(),
-            entries,
+            (entries, &HashSet::new()),
             (&counts, &HashMap::new()),
             UNTRACKED_BUDGET,
         );
         let mut renamed = file("a", FileStatus::Renamed, (Some(1), Some(2)));
         renamed.old_path = Some("old".into());
+        let mut text = file("u.txt", FileStatus::Untracked, (Some(2), Some(0)));
+        text.class = FileClass::Docs;
         assert_eq!(
             changes,
             Changes {
@@ -919,7 +997,7 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
                     renamed,
                     file("b", FileStatus::Modified, (Some(3), Some(1))),
                     file("bin", FileStatus::Modified, (None, None)),
-                    file("u.txt", FileStatus::Untracked, (Some(2), Some(0))),
+                    text,
                     file("ub", FileStatus::Untracked, (None, None)),
                 ],
                 added: 6,
@@ -946,7 +1024,7 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
             .collect();
         let changes = collect(
             dir.path(),
-            many,
+            (many, &HashSet::new()),
             (&counts, &HashMap::new()),
             UNTRACKED_BUDGET,
         );
@@ -956,7 +1034,7 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
         let json: usize = changes
             .files
             .iter()
-            .map(|f| serde_json::to_vec(f).unwrap().len() + 1 + SEEN_ROOM)
+            .map(|f| serde_json::to_vec(f).unwrap().len() + 1 + SEEN_ROOM + CLASS_ROOM)
             .sum();
         assert!(json <= MESSAGE_BUDGET, "{json}");
         let next = serde_json::to_vec(&file(
@@ -967,8 +1045,111 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both.rs\0\
         .unwrap()
         .len()
             + 1
-            + SEEN_ROOM;
+            + SEEN_ROOM
+            + CLASS_ROOM;
         assert!(json + next > MESSAGE_BUDGET, "the next file did not fit");
+    }
+
+    #[test]
+    fn only_a_rename_with_both_sides_the_same_is_moved() {
+        let moved = |out: &[u8]| {
+            let mut paths: Vec<String> = parse_moved(out).iter().map(|p| lossy(p)).collect();
+            paths.sort();
+            paths
+        };
+        let status = b"2 R. N... 100644 100644 100644 aa aa R100 a b\0from\0\
+2 RM N... 100644 100644 100644 aa aa R100 edited on disk\0from\0\
+2 R. N... 100644 100644 100644 aa bb R100 lines swapped\0from\0\
+2 R. N... 100644 100755 100755 aa aa R100 made executable\0from\0\
+1 .M N... 100644 100644 100644 aa aa 2\0? 2 R. N... 1 1 1 a a R100 x\0\
+2 R. N... 100644 100644 100644 cc cc R100 last\0from\0";
+        assert_eq!(moved(status), ["a b", "last"]);
+        let raw = b":100644 100644 aa aa R100\0from\0to\0\
+:100644 100644 aa 00 R100\0from\0on disk only\0\
+:100644 100755 aa aa R100\0from\0made executable\0\
+:100644 100644 aa aa M\0:100644 100644 bb bb R100\0\
+:100644 100644 bb bb R090\0from\0last\0";
+        assert_eq!(moved(raw), ["last", "to"]);
+        assert_eq!(moved(b""), [""; 0]);
+    }
+
+    /// Every rule of the class (37.14) on a listing git made, against `HEAD` and a commit.
+    #[test]
+    fn a_listing_tells_each_files_class() {
+        let repo = tempfile::tempdir().unwrap();
+        let dir = repo.path();
+        run(dir, &["init", "-q", "-b", "main"]);
+        let write = |name: &str, bytes: &[u8]| {
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        };
+        let text = "one\ntwo\nthree\nfour\nfive\nsix\n";
+        write("moved.rs", text.as_bytes());
+        write("edited.rs", text.replace("one", "uno").as_bytes());
+        write("logo.png", b"\x89PNG\0picture");
+        write("gone.lock", b"x\n");
+        write("Cargo.lock", b"a\n");
+        write(
+            ".gitattributes",
+            b"api/** linguist-generated\napi/mine.rs -linguist-generated\n",
+        );
+        run(dir, &["add", "-A"]);
+        run(dir, &["commit", "-q", "-m", "first"]);
+        let first = rev(dir);
+        run(dir, &["mv", "moved.rs", "moved2.rs"]);
+        run(dir, &["mv", "edited.rs", "edited2.rs"]);
+        run(dir, &["mv", "logo.png", "logo2.png"]);
+        std::fs::remove_file(dir.join("gone.lock")).unwrap();
+        write("edited2.rs", text.replace("one", "eins").as_bytes());
+        write("Cargo.lock", b"b\n");
+        write("api/client.rs", b"fn a() {}\n");
+        write("api/mine.rs", b"// @generated\n");
+        write("src/schema.rs", b"// @generated by a tool\n");
+        write("src/schema_test.rs", b"#[test]\n");
+        write("README.md", b"# Hive\n");
+        let classes = |commit: Option<&str>| {
+            let listed = list(dir, commit, &git::FiltersOff::NONE).unwrap();
+            let class = |f: ChangedFile| (f.path, f.class);
+            listed.files.into_iter().map(class).collect::<Vec<_>>()
+        };
+        use FileClass::{Code, Docs, Generated, Renamed, Tests};
+        let want = [
+            ("Cargo.lock", Generated),
+            ("README.md", Docs),
+            ("api/client.rs", Generated),
+            ("api/mine.rs", Code),
+            ("edited2.rs", Code),
+            // No lockfile's name: only an ending.
+            ("gone.lock", Code),
+            ("logo2.png", Renamed),
+            ("moved2.rs", Renamed),
+            ("src/schema.rs", Generated),
+            ("src/schema_test.rs", Tests),
+        ];
+        let want = want.map(|(path, class)| (path.to_owned(), class));
+        assert_eq!(classes(None), want);
+        assert_eq!(classes(Some(&first)), want);
+        // The same once it is committed, against where it came from.
+        run(dir, &["add", "-A"]);
+        run(dir, &["commit", "-q", "-m", "second"]);
+        assert_eq!(classes(None), []);
+        assert_eq!(classes(Some(&first)), want);
+    }
+
+    /// Attributes git cannot tell fail no listing: the files keep the class of their names.
+    #[test]
+    fn files_have_their_names_class_without_attributes() {
+        let outside = tempfile::tempdir().unwrap();
+        let files = ["Cargo.lock", "a.md", "b.rs"].map(|name| {
+            let file = file(name, FileStatus::Modified, (None, None));
+            (file, name.as_bytes().to_vec())
+        });
+        let moved = HashSet::from([b"b.rs".to_vec()]);
+        let classed = classed(outside.path(), files.to_vec(), &moved);
+        let classes: Vec<_> = classed.iter().map(|f| f.class).collect();
+        use FileClass::{Docs, Generated, Renamed};
+        assert_eq!(classes, [Generated, Docs, Renamed]);
     }
 
     #[test]
@@ -1138,6 +1319,7 @@ garbage\0\
         );
         let mut renamed = file("s", FileStatus::Renamed, (Some(0), Some(0)));
         renamed.old_path = Some("r".into());
+        renamed.class = FileClass::Renamed;
         let mut modified = file("a", FileStatus::Modified, (Some(2), Some(1)));
         let mut untracked = file("u", FileStatus::Untracked, (Some(1), Some(0)));
         // Only what is left to commit can be staged: not the branch's commits (27.6).
@@ -1496,6 +1678,7 @@ garbage\0\
         let (listed, totals) = answer(&projects, &snapshots, path.clone(), &base, &titles, &seen);
         let mut renamed = file("s", FileStatus::Renamed, (Some(0), Some(0)));
         renamed.old_path = Some("r".into());
+        renamed.class = FileClass::Renamed;
         // What of each is staged (27.6), from `git status`: none of it; `gone` was untracked,
         // so nothing of it is left to commit.
         renamed.staged = Some(Staged::No);

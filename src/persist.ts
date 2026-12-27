@@ -1,4 +1,5 @@
 import type { DiffBase } from "./protocol";
+import type { FileOrder } from "./reading";
 import type { HiveState, PanelView, SpacePlace } from "./store";
 
 // The window's own preferences, kept in its `localStorage` between runs (not service data, #37).
@@ -96,6 +97,30 @@ export function saveUnseenOnly(s: HiveState, prev: HiveState): void {
   if (s.unseenOnly === prev.unseenOnly) return;
   try {
     safeStorage()?.setItem(UNSEEN_STORAGE, String(s.unseenOnly));
+  } catch {
+    // A full or blocked storage only loses the preference.
+  }
+}
+
+/** Where the Diff's file order (37.14) is remembered between runs: one for every worktree. */
+const FILE_ORDER_STORAGE = "hive.fileOrder";
+
+/** The Diff's file order in the last run; the reading order when none was picked or readable. */
+export function savedFileOrder(
+  storage: Pick<Storage, "getItem"> | null = safeStorage(),
+): FileOrder {
+  try {
+    return storage?.getItem(FILE_ORDER_STORAGE) === "path" ? "path" : "reading";
+  } catch {
+    return "reading";
+  }
+}
+
+/** Remembers the Diff's file order whenever it changes. */
+export function saveFileOrder(s: HiveState, prev: HiveState): void {
+  if (s.fileOrder === prev.fileOrder) return;
+  try {
+    safeStorage()?.setItem(FILE_ORDER_STORAGE, s.fileOrder);
   } catch {
     // A full or blocked storage only loses the preference.
   }

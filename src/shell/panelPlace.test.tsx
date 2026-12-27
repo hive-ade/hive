@@ -80,6 +80,8 @@ const changed = (path: string): ChangedFile => ({
 });
 
 test("the Diff tree keeps each worktree's active row and scroll", () => {
+  // By path, the list of before the reading order (37.14).
+  useHive.setState({ fileOrder: "path" });
   spyOn(transport, "listChanges").mockImplementation(async () => {});
   spyOn(transport, "listComments").mockImplementation(async () => {});
   apply({ type: "projects", projects: [shop, api] });
