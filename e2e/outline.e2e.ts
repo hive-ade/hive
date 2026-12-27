@@ -40,8 +40,7 @@ test("outline: @ in the palette lists the open file's symbols and goes to one", 
     "formatPrice",
   ]);
   await expect(symbols.getByRole("option", { name: /^add/ })).toContainText("method");
-  // The names only: the grey kind and the hints (`--text-3`) are 3.6:1, the human's to decide.
-  await expectNoAxeViolations(page, [".palette .picker-name"]);
+  await expectNoAxeViolations(page, [".palette"]);
   await field.fill("@total");
   await expect(symbols.locator(".picker-name")).toHaveText(["total"]);
   await page.keyboard.press("Enter");

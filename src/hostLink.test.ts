@@ -285,5 +285,9 @@ test("a remote's refusals show as toasts naming its host, shown or not (26.18 re
   showHost(HOST);
   remote({ type: "delete_session_failed", id: "s", message: "gone" });
   const texts = useHive.getState().notices.map((n) => n.text);
-  expect(texts).toEqual(["here", "gpu-box: in use", "gpu-box: Cannot delete the session: gone"]);
+  expect(texts).toEqual([
+    "Cannot remove the project: here",
+    "gpu-box: Cannot remove models: in use",
+    "gpu-box: Cannot delete the session: gone",
+  ]);
 });

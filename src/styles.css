@@ -4586,8 +4586,17 @@ input[type="checkbox"]:focus-visible {
   font-size: var(--fs-small);
 }
 
-.keymap-reset {
-  align-self: flex-start;
+.settings-body > .keymap-reset {
+  margin-top: var(--space-5);
+}
+
+.keymap-problems {
+  padding-bottom: var(--space-6);
+}
+
+/* What to do about a conflict: two choices, apart from the words and from each other. */
+.keymap-note .link {
+  margin-left: var(--space-3);
 }
 
 .settings-about {
@@ -4733,8 +4742,9 @@ input[type="checkbox"]:focus-visible {
   padding: var(--space-4) 0;
 }
 
-.settings-group > .secondary {
+:is(.settings-group, .settings-body) > .secondary {
   align-self: flex-start;
+  width: auto;
 }
 
 .terminal-permission {

@@ -625,7 +625,7 @@ test("removing a project asks first, Cancel does nothing, and its state goes wit
 
   // A refusal shows in the status bar and changes nothing.
   act(() => apply({ type: "remove_project_failed", id: shop.id, message: "in use by fish (1)" }));
-  expect(notice()).toBe("in use by fish (1)");
+  expect(notice()).toBe("Cannot remove shop: in use by fish (1)");
   expect(useHive.getState().projects?.[shop.id]).toBeDefined();
 
   act(() => apply({ type: "project_removed", id: shop.id }));

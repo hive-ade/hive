@@ -282,14 +282,14 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "update_failed":
       return {
         update: s.update && { phase: "ready", version: s.update.version },
-        ...withNotice(s, "error", `Update failed: ${m.error}`),
+        ...withNotice(s, "error", `Update failed: ${m.error}`, m.error),
       };
     case "update_checked":
       return {
         updateChecking: false,
         ...(m.error === null
           ? withNotice(s, "info", "Hive is up to date.")
-          : withNotice(s, "error", `Cannot check for updates: ${m.error}`)),
+          : withNotice(s, "error", `Cannot check for updates: ${m.error}`, m.error)),
       };
     case "version_mismatch": {
       const { type: _, ...versions } = m;
@@ -443,8 +443,10 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return { newDir: { parent: m.parent, name: m.name, error: m.message } };
     case "project_removed":
       return removedProject(s, m.id);
-    case "remove_project_failed":
-      return withNotice(s, "error", m.message);
+    case "remove_project_failed": {
+      const name = s.projects?.[m.id]?.name ?? "the project";
+      return withNotice(s, "error", `Cannot remove ${name}: ${m.message}`, m.message);
+    }
     case "spaces": {
       // The selection moved with the request (36.14): its answer keeps it, and so does one to an
       // earlier request, as the last one's is still coming.
@@ -698,7 +700,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "session_deleted":
       return { sessions: s.sessions?.filter((x) => x.id !== m.id) ?? null };
     case "delete_session_failed":
-      return withNotice(s, "error", `Cannot delete the session: ${m.message}`);
+      return withNotice(s, "error", `Cannot delete the session: ${m.message}`, m.message);
     case "line_author":
       return authorAnswered(s, m);
     case "session_files":
