@@ -8,7 +8,7 @@ import {
 } from "@phosphor-icons/react";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { awayLines, awayText } from "../away";
+import { awayLines, awayText, pullKey } from "../away";
 import { useShortcut } from "../keymap";
 import { goToMention, mentionText, spaceName } from "../notify";
 import type { Agent, AgentStatus, Stop } from "../protocol";
@@ -313,11 +313,7 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
       )}
       {lines.finished.map((item) => agentItem(item))}
       {lines.pulls.map((item) => (
-        <OfferItem
-          key={`${item.host ?? ""}\n${item.offer.worktree}\n${item.offer.number}`}
-          item={item}
-          onClose={onClose}
-        />
+        <OfferItem key={pullKey(item)} item={item} onClose={onClose} />
       ))}
     </StopGroup>
   );
