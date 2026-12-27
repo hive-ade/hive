@@ -188,7 +188,7 @@ fn short(text: &str) -> String {
     cut
 }
 
-/// The menu: the pending agents in the UI's order (tree order, at most [`MAX_AGENTS`], "N more
+/// The menu: the pending agents in the UI's order (the most urgent first, at most [`MAX_AGENTS`], "N more
 /// in Hive" for the rest) or "No agent needs you", the usage lines (at most [`MAX_USAGE`]), then
 /// "Show Hive".
 pub fn entries(agents: &[Agent], usage: &[String]) -> Vec<Entry> {

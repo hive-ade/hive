@@ -53,13 +53,13 @@ test("nothing to show without agents, but the icon stays while the setting is on
   expect(trayOf(useHive.getState())).toEqual({ shown: true, urgent: null, agents: [], usage: [] });
 });
 
-test("the tray lists the pending agents in tree order with the most urgent state", () => {
-  for (const [i, id] of ["work", "ask", "seen", "done"].entries()) detect(id, i + 1);
+test("the tray lists the pending agents, the most urgent first, with the most urgent state", () => {
+  for (const [i, id] of ["work", "done", "seen", "ask"].entries()) detect(id, i + 1);
   state("work", "working");
+  state("done", "waiting_you");
   state("ask", "waiting_permission");
   state("seen", "waiting_you", false); // 15.6: looked at, no longer pending
-  state("done", "waiting_you");
-  apply({ type: "agent_title", channel: 2, id: "ask", title: "fix login" });
+  apply({ type: "agent_title", channel: 4, id: "ask", title: "fix login" });
   apply({ type: "session_usage", usage: { used_percentage: 42, resets_at: resets }, week: null });
   expect(trayOf(useHive.getState())).toEqual({
     shown: true,

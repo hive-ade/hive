@@ -365,6 +365,31 @@ export type PaneId = number | string;
 /** Two tabs side by side (6.11, a pair: 20.5, any kind: 25.1), left and right, of one worktree. */
 export type Split = { left: PaneId; right: PaneId };
 
+/** A place to go back to (36.14): what was selected and shown on a host, and the focus. */
+export type ReturnPlace = {
+  host: string | null;
+  space: string | null;
+  selection: string | null;
+  /** The place whose tabs the bar showed (`tabsPlace`) and the selection's project. */
+  place: string | null;
+  project: string | null;
+  /** The pane that had the focus (`shownPane`): a terminal, a file or a plugin's tab. */
+  pane: PaneId | null;
+  /** The element that had the keyboard, null when none did. */
+  focus: HTMLElement | null;
+};
+
+/**
+ * A run of jumps to agents (36.14): from the first one until the user goes back or moves by hand
+ * (`followJumps` in `src/jumps.ts`).
+ */
+export type Jumps = {
+  /** Where the user was before the first one. */
+  from: ReturnPlace;
+  /** The agents visited in this round, each with its last call then (`agentCalls`, else 0). */
+  visited: Record<string, number>;
+};
+
 /** What Settings → Plugins shows (31.2a, 31.2i), from the service's messages. */
 export type PluginsState = {
   /** The last `plugins`. */
@@ -692,6 +717,8 @@ export type HiveState = {
    */
   callSeq: number;
   agentCalls: Record<string, number>;
+  /** The run of jumps to agents the user is in (36.14), null when none; one window's life. */
+  jumps: Jumps | null;
   /** Whether the app window has the focus (`watchFocus` in `src/window.ts`). */
   focused: boolean;
   /** The system's appearance (`watchColorScheme` in `src/window.ts`), for a System theme. */
@@ -770,6 +797,12 @@ export type HiveState = {
   /** Every space and the current one's id (whose projects show); null until the service sent them. */
   spaces: Space[] | null;
   currentSpace: string | null;
+  /**
+   * The space this app asked for last (`enterSpace`) while the service has not answered with it,
+   * and whether the selection already moved there (a jump, going back): then neither that answer
+   * nor an earlier one moves it (36.14).
+   */
+  spaceAsked: { id: string; moved: boolean } | null;
   /** Why the last space request was refused. */
   spaceError: string | null;
   /**
@@ -988,6 +1021,7 @@ export const initialState: HiveState = {
   pendingSeen: {},
   callSeq: 0,
   agentCalls: {},
+  jumps: null,
   focused: false,
   systemAppearance: "dark",
   themes: { themes: [], problems: [] },
@@ -1019,6 +1053,7 @@ export const initialState: HiveState = {
   newDir: null,
   spaces: null,
   currentSpace: null,
+  spaceAsked: null,
   spaceError: null,
   ghAccounts: {},
   ghIdentity: null,
@@ -1112,6 +1147,7 @@ export const HOST_FIELDS = [
   "projects",
   "spaces",
   "currentSpace",
+  "spaceAsked",
   "agents",
   "agentStates",
   "agentTitles",
@@ -2484,7 +2520,7 @@ export const remoteAccount = (s: HiveState): ClaudeLogin | "no-claude" | null =>
 export type SpacePlace = { place: string; project: string | null };
 
 /** The project of place `id`: a project, a worktree or an agent. */
-const placeProject = (s: HiveState, id: string | null): string | null =>
+export const placeProject = (s: HiveState, id: string | null): string | null =>
   s.agents[id ?? ""]?.project ?? owner(s.projects, id)?.id ?? null;
 
 /** Whether place `id` is in the current space. */
@@ -2547,12 +2583,20 @@ export function treeAgents(s: HiveState): Agent[] {
   return inAgentOrder(Object.values(s.agents), s.agentOrder).sort((a, b) => place(a) - place(b));
 }
 
-/** Agents that need the user, in tree order: the "N pending" counter and F8's cycle. */
+/**
+ * Agents that need the user, the most urgent first (`rankOf`), then the one waiting longest (the
+ * service's `since_ms`), then in tree order (36.14): the bell's list, the menu bar's and F8's.
+ */
 export function pendingAgents(s: HiveState): Agent[] {
   // Every host's (26.18): the bell, F8 and the menu bar icon go to any of them.
   const all = everyHost(s);
-  return treeAgents(all).filter((a) => all.agentStates[a.id]?.pending);
+  const waiting = treeAgents(all).flatMap((agent) => {
+    const status = all.agentStates[agent.id];
+    return status?.pending ? [{ agent, rank: rankOf(status), since: status.since_ms }] : [];
+  });
+  return waiting.sort((a, b) => b.rank - a.rank || a.since - b.since).map((w) => w.agent);
 }
+
 /** Every host's mentions of the user (29.17), the newest first, each with its host. */
 export function everyMention(
   s: Pick<HiveState, "mentions">,
@@ -2577,20 +2621,23 @@ export function unseenPending(s: HiveState): number {
 const WAITING_URGENCY = 4;
 
 /**
- * The status of highest `urgency` among `agents` (rule 1, for a collapsed node), a pending one
- * first at equal urgency (a seen 🟠 propagates as not pending, 15.6), or null. As the user asked
- * (36.9): one with a reminder last whatever its state (it is put off), and one pending while idle
- * as one that waits for them.
+ * How much `status` needs the user, the highest first: by the service's `urgency` (rule 1), a
+ * pending one first at equal urgency (a seen 🟠 propagates as not pending, 15.6). As the user
+ * asked (36.9): one with a reminder last whatever its state (it is put off), and one pending
+ * while idle as one that waits for them.
  */
+function rankOf(status: AgentStatus): number {
+  if (status.remind_at !== undefined) return -1;
+  const { pending, urgency } = status;
+  return pending ? Math.max(urgency, WAITING_URGENCY) * 2 + 1 : urgency * 2;
+}
+
+/** The status of highest rank (`rankOf`) among `agents` (a collapsed node's), or null. */
 export function mostUrgent(s: HiveState, agents: Agent[]): AgentStatus | null {
   let top: AgentStatus | undefined;
   for (const a of agents) {
     const status = s.agentStates[a.id];
-    const rank = (x: AgentStatus) => {
-      if (x.remind_at !== undefined) return -1;
-      return x.pending ? Math.max(x.urgency, WAITING_URGENCY) * 2 + 1 : x.urgency * 2;
-    };
-    if (status && (!top || rank(status) > rank(top))) top = status;
+    if (status && (!top || rankOf(status) > rankOf(top))) top = status;
   }
   return top ?? null;
 }
