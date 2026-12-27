@@ -1,15 +1,17 @@
 //! An agent's transcript, the JSONL conversation Claude Code writes (`transcript_path` in its
 //! hook payloads): its tokens (6.9) and whether it ends on an interrupt. Transcripts are only
-//! read, never written.
+//! read, never written. What its hooks say it runs with (36.18) is kept here too, beside the
+//! model its transcript gives.
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use hive_protocol::{Control, ListedUsage};
+use hive_protocol::{AgentEvent, Control, Effort, ListedUsage};
 use serde_json::Value;
 
 use crate::paths::canonical;
+use crate::running::{self, Running};
 
 /// Most bytes read at once: the tail at the first read, then the new bytes of each read.
 const READ_LIMIT: u64 = 8_388_608; // 8 MiB
@@ -153,8 +155,8 @@ impl Tokens {
         self.context = context;
         self.long |= context > CONTEXT_LIMIT;
         let model = record.pointer("/message/model").and_then(Value::as_str);
-        if let Some(model) = model.filter(|m| m.len() <= MESSAGE_ID_LIMIT) {
-            self.model = Some(model.to_owned());
+        if let Some(model) = model.and_then(running::model) {
+            self.model = Some(model);
         }
         let output = count("output_tokens");
         let id = record.pointer("/message/id").and_then(Value::as_str);
@@ -170,10 +172,10 @@ impl Tokens {
         }
     }
 
-    /// The context window: the window of the session's model ([`window_of`]), else
+    /// The context window guessed for `model`: the one known by its name ([`window_of`]), else
     /// [`CONTEXT_LIMIT`]; at least 1M once the context went past 200k.
-    pub fn limit(&self) -> u64 {
-        let window = self.model.as_deref().and_then(window_of);
+    fn limit(&self, model: Option<&str>) -> u64 {
+        let window = model.and_then(window_of);
         let window = window.unwrap_or(CONTEXT_LIMIT);
         match self.long {
             true => window.max(LONG_CONTEXT_LIMIT),
@@ -183,7 +185,7 @@ impl Tokens {
 }
 
 /// The window of `model` when it is known from its id: 1M for a `[1m]` variant or a model of
-/// [`LONG_MODELS`]; the transcripts and hook payloads do not carry it.
+/// [`LONG_MODELS`]; the transcripts do not carry it, nor do hook payloads before 2.1.345.
 fn window_of(model: &str) -> Option<u64> {
     let long = model.ends_with("[1m]") || LONG_MODELS.iter().any(|m| model.starts_with(m));
     long.then_some(LONG_CONTEXT_LIMIT)
@@ -197,21 +199,76 @@ pub struct Usage {
     /// Up to where the transcript was read (always the end of a line).
     offset: u64,
     tokens: Tokens,
-    /// The context, its limit and the output last sent to the app.
-    sent: Option<(u64, u64, u64)>,
+    /// The model its hooks last named and, once they gave it, that model's exact window (36.18).
+    told: Option<(String, Option<u64>)>,
+    /// The effort its hooks last gave.
+    effort: Option<Effort>,
+    /// A hook said what it runs with since the last read.
+    fresh: bool,
+    /// What the app was last sent.
+    sent: Option<Sent>,
     /// Read once: what was there before the agent was detected is not news.
     primed: bool,
     /// The last read ended the main conversation on an interrupt (see [`Usage::interrupted`]).
     interrupted: bool,
 }
 
+/// What an `agent_usage` says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Sent {
+    context: u64,
+    limit: u64,
+    output: u64,
+    model: Option<String>,
+    effort: Option<Effort>,
+}
+
 impl Usage {
+    /// Keeps what an `event` of the agent itself says it runs with (36.18), for the next read. A
+    /// window is its model's: another model has none until its own comes, and one that comes
+    /// without a model is no one's.
+    pub fn follow(&mut self, event: &AgentEvent) {
+        let said = Running::of(&event.raw);
+        self.fresh |= said.model.is_some() || said.effort.is_some();
+        self.effort = running::effort_after(event, said.effort, self.effort);
+        let Some(model) = said.model else { return };
+        let known = self.told.take().filter(|(told, _)| *told == model);
+        let window = said.window.or(known.and_then(|(_, window)| window));
+        self.told = Some((model, window));
+    }
+
+    /// The transcript went from a model `before` to another one: when no hook spoke since the
+    /// last read (a turn of text cut short after `/model` sends none), what they said is of the
+    /// model before, unless they named this one.
+    fn moved(&mut self, before: Option<&str>) {
+        let now = self.tokens.model.as_deref();
+        let told = self.told.as_ref();
+        let told = told.map(|(model, _)| model.trim_end_matches("[1m]"));
+        if before.is_some() && now != before && !self.fresh && told != now {
+            self.told = None;
+            self.effort = None;
+        }
+        self.fresh = false;
+    }
+
+    /// The model it runs, its hooks' before its transcript's, and its context window: exact when
+    /// a hook gave it, else guessed from the model ([`Tokens::limit`]).
+    fn running(&self) -> (Option<&String>, u64) {
+        let (model, exact) = match &self.told {
+            Some((model, window)) => (Some(model), *window),
+            None => (self.tokens.model.as_ref(), None),
+        };
+        let guess = || self.tokens.limit(model.map(String::as_str));
+        (model, exact.unwrap_or_else(guess))
+    }
+
     /// Reads what the transcript at `path` (inside `roots`) gained and returns the agent's new
     /// `agent_usage` when it changed. At first only the last [`READ_LIMIT`] bytes are read,
     /// so the output of a longer transcript's start is not counted.
     pub fn read(&mut self, id: &str, roots: &[PathBuf], path: &Path) -> Option<Control> {
         self.due = false;
         let (restarted, lines) = lines_since(roots, path, &mut self.offset).ok()?;
+        let before = self.tokens.model.clone();
         if restarted {
             self.tokens = Tokens::default();
         }
@@ -224,9 +281,16 @@ impl Usage {
         }
         self.interrupted = self.primed && end == Some(crate::sessions::Ending::Interrupted);
         self.primed = true;
-        let limit = self.tokens.limit();
-        let now = (self.tokens.context, limit, self.tokens.output);
-        if self.tokens.context == 0 || self.sent == Some(now) {
+        self.moved(before.as_deref());
+        let (model, limit) = self.running();
+        let now = Sent {
+            context: self.tokens.context,
+            limit,
+            output: self.tokens.output,
+            model: model.cloned(),
+            effort: self.effort,
+        };
+        if now.context == 0 || self.sent.as_ref() == Some(&now) {
             return None;
         }
         self.sent = Some(now);
@@ -242,22 +306,24 @@ impl Usage {
 
     /// The last tokens sent, for `hive agents` (28.10).
     pub fn listed(&self) -> Option<ListedUsage> {
-        let (context_tokens, context_limit, output_tokens) = self.sent?;
+        let sent = self.sent.as_ref()?;
         Some(ListedUsage {
-            context_tokens,
-            context_limit,
-            output_tokens,
+            context_tokens: sent.context,
+            context_limit: sent.limit,
+            output_tokens: sent.output,
         })
     }
 
     /// The last `agent_usage` sent, for a newly connected app.
     pub fn message(&self, id: &str) -> Option<Control> {
-        let (context_tokens, context_limit, output_tokens) = self.sent?;
+        let sent = self.sent.clone()?;
         Some(Control::AgentUsage {
             id: id.to_owned(),
-            context_tokens,
-            context_limit,
-            output_tokens,
+            context_tokens: sent.context,
+            context_limit: sent.limit,
+            output_tokens: sent.output,
+            model: sent.model,
+            effort: sent.effort,
         })
     }
 }
@@ -265,8 +331,16 @@ impl Usage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde::Deserialize;
     use serde_json::json;
     use std::io::Write;
+
+    impl Tokens {
+        /// The window guessed for its own model.
+        fn guess(&self) -> u64 {
+            self.limit(self.model.as_deref())
+        }
+    }
 
     fn line(record: Value) -> String {
         format!("{record}\n")
@@ -405,6 +479,8 @@ mod tests {
                 context_tokens: 10,
                 context_limit: CONTEXT_LIMIT,
                 output_tokens: kept as u64,
+                model: None,
+                effort: None,
             })
         );
         assert_eq!(usage.offset, text.len() as u64);
@@ -507,12 +583,12 @@ mod tests {
     fn the_context_limit_grows_once_the_context_passed_it() {
         let context = |n: u64| turn(None, json!({"input_tokens": n}));
         let at = counted(&[context(CONTEXT_LIMIT)]);
-        assert_eq!(at.limit(), CONTEXT_LIMIT);
+        assert_eq!(at.guess(), CONTEXT_LIMIT);
         let past = counted(&[context(CONTEXT_LIMIT + 1), context(10)]);
-        assert_eq!((past.context, past.limit()), (10, LONG_CONTEXT_LIMIT));
+        assert_eq!((past.context, past.guess()), (10, LONG_CONTEXT_LIMIT));
         // A 1M model stays at 1M.
         let long = counted(&[by("claude-opus-5", CONTEXT_LIMIT + 1)]);
-        assert_eq!(long.limit(), LONG_CONTEXT_LIMIT);
+        assert_eq!(long.guess(), LONG_CONTEXT_LIMIT);
     }
 
     fn by(model: &str, input: u64) -> Value {
@@ -523,24 +599,24 @@ mod tests {
     fn the_context_limit_is_the_window_of_the_sessions_model() {
         // Claude Code 2.1.283: an Opus 5.5 session at 52.9k is 5% of 1M, a Haiku one 200k.
         let opus = counted(&[by("claude-opus-5-5", 52_900)]);
-        assert_eq!(opus.limit(), LONG_CONTEXT_LIMIT);
-        assert_eq!(opus.context * 100 / opus.limit(), 5);
+        assert_eq!(opus.guess(), LONG_CONTEXT_LIMIT);
+        assert_eq!(opus.context * 100 / opus.guess(), 5);
         let haiku = counted(&[by("claude-haiku-4-5-20251001", 52_900)]);
-        assert_eq!(haiku.limit(), CONTEXT_LIMIT);
+        assert_eq!(haiku.guess(), CONTEXT_LIMIT);
         // The last counted message's model; a synthetic one without context is not counted.
         let switched = counted(&[
             by("claude-haiku-4-5-20251001", 10),
             by("claude-sonnet-5", 10),
             by("<synthetic>", 0),
         ]);
-        assert_eq!(switched.limit(), LONG_CONTEXT_LIMIT);
+        assert_eq!(switched.guess(), LONG_CONTEXT_LIMIT);
         // An id too long is not kept.
         let long = format!("claude-opus-5-{}", "x".repeat(MESSAGE_ID_LIMIT));
         let unknown = counted(&[by("claude-opus-5", 10), by(&long, 10)]);
-        assert_eq!(unknown.limit(), LONG_CONTEXT_LIMIT);
+        assert_eq!(unknown.guess(), LONG_CONTEXT_LIMIT);
         let longest = format!("claude-haiku-{}", "x".repeat(MESSAGE_ID_LIMIT - 13));
         let kept = counted(&[by("claude-opus-5", 10), by(&longest, 10)]);
-        assert_eq!(kept.limit(), CONTEXT_LIMIT);
+        assert_eq!(kept.guess(), CONTEXT_LIMIT);
     }
 
     #[test]
@@ -569,6 +645,8 @@ mod tests {
                 context_tokens,
                 context_limit,
                 output_tokens,
+                model: None,
+                effort: None,
             })
         };
         let spent = |id: &str, input: u64, output: u64| {
@@ -620,6 +698,138 @@ mod tests {
         assert_eq!(outside.read("s", &["/nope".into()], &f.log), None);
     }
 
+    /// The hook call `name` of the agent itself, with what it runs with (36.18).
+    fn told(usage: &mut Usage, name: &str, payload: Value) {
+        use crate::adapter::{Adapter, ClaudeCode};
+        usage.follow(&ClaudeCode.translate(name, None, payload));
+    }
+
+    /// What Claude Code 2.1.345 adds to a tool call.
+    fn runs(model: &str, window: u64, effort: &str) -> Value {
+        json!({"model": model, "context_window": {"context_window_size": window},
+               "effort": {"level": effort}})
+    }
+
+    /// The window, the model and the effort an `agent_usage` says.
+    type Runs = (u64, Option<String>, Option<Effort>);
+
+    fn said_by(usage: &Control) -> Runs {
+        let sent = serde_json::to_value(usage).unwrap();
+        let effort = Effort::deserialize(&sent["effort"]).ok();
+        let model = sent["model"].as_str().map(str::to_owned);
+        (sent["context_limit"].as_u64().unwrap(), model, effort)
+    }
+
+    /// What the next read sends, when it sends a new usage.
+    fn news(f: &Fixture, usage: &mut Usage) -> Option<Runs> {
+        let read = usage.read("s", std::slice::from_ref(&f.root), &f.log);
+        read.as_ref().map(said_by)
+    }
+
+    /// The runs of `model` with an exact or a guessed `window`.
+    fn exact(model: &str, window: u64, effort: Option<Effort>) -> Option<Runs> {
+        Some((window, Some(model.to_owned()), effort))
+    }
+
+    #[test]
+    fn without_hook_fields_the_model_and_the_window_are_the_transcripts() {
+        let f = fixture();
+        let mut usage = Usage::default();
+        append(&f.log, &line(by("claude-haiku-4-5", 10)));
+        told(&mut usage, "PreToolUse", json!({}));
+        let haiku = (CONTEXT_LIMIT, Some("claude-haiku-4-5".into()), None);
+        assert_eq!(news(&f, &mut usage), Some(haiku));
+        append(&f.log, &line(by("claude-opus-5", 10)));
+        let opus = (LONG_CONTEXT_LIMIT, Some("claude-opus-5".into()), None);
+        assert_eq!(news(&f, &mut usage), Some(opus));
+        // Shown now, so cleaned.
+        append(&f.log, &line(by("claude\u{202e}-x\n", 10)));
+        let clean = (CONTEXT_LIMIT, Some("claude-x".into()), None);
+        assert_eq!(news(&f, &mut usage), Some(clean));
+    }
+
+    #[test]
+    fn a_hooks_model_and_exact_window_win_over_the_transcript_and_the_guess() {
+        let f = fixture();
+        let mut usage = Usage::default();
+        // Past 200k the guess is 1M, and Opus 5's is 1M: the exact window overrides both.
+        append(&f.log, &line(by("claude-opus-5", CONTEXT_LIMIT + 1)));
+        told(
+            &mut usage,
+            "PreToolUse",
+            runs("vendor/opus", 500_000, "high"),
+        );
+        let high = Some(Effort::High);
+        assert_eq!(news(&f, &mut usage), exact("vendor/opus", 500_000, high));
+        // Kept by what the app is sent again on a reload.
+        let again = usage.message("s").as_ref().map(said_by);
+        assert_eq!(again, exact("vendor/opus", 500_000, high));
+        assert_eq!(usage.listed().unwrap().context_limit, 500_000);
+        // The same again is no news; an absurd window leaves the one known.
+        told(&mut usage, "PostToolUse", runs("vendor/opus", 0, "high"));
+        assert_eq!(news(&f, &mut usage), None);
+        // `/model` and `/effort` mid-session: the next hook says so. The window is the old
+        // model's, so the new one's is guessed until its own comes.
+        let mut switched = runs("claude-sonnet-4-6[1m]", 0, "max");
+        told(&mut usage, "PreToolUse", switched.clone());
+        let max = Some(Effort::Max);
+        let sonnet = "claude-sonnet-4-6[1m]";
+        assert_eq!(news(&f, &mut usage), exact(sonnet, LONG_CONTEXT_LIMIT, max));
+        switched["context_window"] = json!({"context_window_size": 900_000});
+        told(&mut usage, "PostToolUse", switched);
+        assert_eq!(news(&f, &mut usage), exact(sonnet, 900_000, max));
+        // A model without effort; a window without a model is no one's.
+        told(&mut usage, "Stop", json!({"model": sonnet}));
+        assert_eq!(news(&f, &mut usage), exact(sonnet, 900_000, None));
+        let window = json!({"context_window": {"context_window_size": 7}});
+        told(&mut usage, "Stop", window);
+        assert_eq!(news(&f, &mut usage), None);
+    }
+
+    #[test]
+    fn a_transcript_that_moves_to_another_model_with_no_hook_since_is_believed() {
+        let f = fixture();
+        let mut usage = Usage::default();
+        let opus = "claude-opus-5";
+        // The hook of a tool call comes before its transcript's first line is read.
+        told(
+            &mut usage,
+            "PreToolUse",
+            runs("claude-opus-5[1m]", 900_000, "high"),
+        );
+        assert_eq!(news(&f, &mut usage), None);
+        append(&f.log, &line(by("claude-sonnet-5", 10)));
+        let high = Some(Effort::High);
+        assert_eq!(
+            news(&f, &mut usage),
+            exact("claude-opus-5[1m]", 900_000, high)
+        );
+        // The one the hook named, without its suffix: nothing to correct.
+        append(&f.log, &line(by(opus, 10)));
+        assert_eq!(news(&f, &mut usage), None);
+        // A turn cut short after `/model` sends no hook: the transcript's own model, its guess.
+        append(&f.log, &line(by("claude-haiku-4-5", 10)));
+        let haiku = exact("claude-haiku-4-5", CONTEXT_LIMIT, None);
+        assert_eq!(news(&f, &mut usage), haiku);
+        // A hook since the last read is newer than the lines it finds.
+        told(&mut usage, "Stop", runs("vendor/opus", 300_000, "low"));
+        append(&f.log, &line(by(opus, 10)));
+        let low = Some(Effort::Low);
+        assert_eq!(news(&f, &mut usage), exact("vendor/opus", 300_000, low));
+        // With the model unchanged there, the hooks' stays.
+        append(&f.log, &line(by(opus, 20)));
+        assert_eq!(news(&f, &mut usage), exact("vendor/opus", 300_000, low));
+        // An older Claude Code gives the effort alone: also newer than the lines.
+        append(&f.log, &line(by("claude-sonnet-5", 20)));
+        let sonnet = |effort| exact("claude-sonnet-5", LONG_CONTEXT_LIMIT, effort);
+        assert_eq!(news(&f, &mut usage), sonnet(None));
+        let max = json!({"effort": {"level": "max"}});
+        told(&mut usage, "PreToolUse", max);
+        append(&f.log, &line(by(opus, 20)));
+        let opus = exact(opus, LONG_CONTEXT_LIMIT, Some(Effort::Max));
+        assert_eq!(news(&f, &mut usage), opus);
+    }
+
     #[test]
     fn a_1m_session_is_read_against_1m_from_its_first_message() {
         // The screenshot of 2026-09-26: 52.9k on Opus 5.5 showed "ctx 26%" (of 200k), 5% of 1M.
@@ -632,6 +842,8 @@ mod tests {
             context_tokens: 52_900,
             context_limit: LONG_CONTEXT_LIMIT,
             output_tokens: 0,
+            model: Some("claude-opus-5-5".into()),
+            effort: None,
         };
         assert_eq!(message, Some(expected));
     }

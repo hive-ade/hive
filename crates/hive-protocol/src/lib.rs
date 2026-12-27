@@ -463,12 +463,19 @@ pub enum Control {
     /// right after the app's `Welcome`. `context_tokens` is the last turn's input with cache
     /// writes and reads; `context_limit` the model's window: 1M for a `[1m]` variant of the
     /// transcript's model and the models known to be 1M, else 200k; at least 1M once the
-    /// context passed 200k. `output_tokens` the session's output so far.
+    /// context passed 200k; a hook that gives the model's exact window replaces all of that
+    /// (36.18). `output_tokens` the session's output so far. `model` (its id, cleaned, at most 128
+    /// bytes) and `effort` are what the agent runs with, from its hooks, the model else from its
+    /// transcript; left out when not known.
     AgentUsage {
         id: String,
         context_tokens: u64,
         context_limit: u64,
         output_tokens: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<Effort>,
     },
     /// The agent's prompt cache (36.17), from its statusline, on its terminal's channel: sent
     /// when it changes and, when there is one, right after the app's `Welcome`. `None` once its
@@ -4230,6 +4237,23 @@ pub struct SubagentState {
     pub activity: Option<String>,
     /// Wall clock (ms since the Unix epoch) when its `state` began.
     pub since_ms: u64,
+    /// The model (as in `agent_usage`) and the effort its own hooks say it runs with (36.18);
+    /// left out until one does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
+}
+
+/// A Claude Code effort level (36.18), as its hooks' `effort.level` names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
 }
 
 #[cfg(test)]
@@ -4829,6 +4853,8 @@ mod tests {
                 worktree: Some("/r/.claude/worktrees/w".into()),
                 activity: Some("Reading a.rs".into()),
                 since_ms: 7,
+                model: None,
+                effort: None,
             }],
             activity: None,
             since_ms: 5,
@@ -5583,6 +5609,8 @@ mod tests {
             context_tokens: 1,
             context_limit: 200_000,
             output_tokens: 2,
+            model: None,
+            effort: None,
         };
         assert_eq!(
             &Frame::control(0, &usage).payload[..],

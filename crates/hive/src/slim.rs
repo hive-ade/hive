@@ -8,6 +8,7 @@
 use serde_json::{Map, Value, json};
 
 use crate::anchor;
+use crate::running::Running;
 
 /// Top-level fields of a `PostToolUse` the service reads (`adapter`, `states`, `transcript`).
 const KEPT: &[&str] = &[
@@ -47,13 +48,16 @@ const ID_LIMIT: usize = 256;
 const MAX_RUNS: usize = 4096;
 
 /// The slimmed `PostToolUse` payload: [`KEPT`] fields, `tool_use_id` when it is a plain id,
-/// `tool_response`'s [`KEPT_RESPONSE`] fields, and `hive_edit` for a file edit. Anything that is
+/// what it runs with ([`Running`]), `tool_response`'s [`KEPT_RESPONSE`] fields, and `hive_edit`
+/// for a file edit. Anything that is
 /// not a JSON object is kept as it is (the adapter reads nothing from it).
 pub fn slim(payload: Value) -> Value {
+    let running = Running::of(&payload);
     let Value::Object(mut raw) = payload else {
         return payload;
     };
-    let mut out = Map::new();
+    // Its model, window and effort (36.18), already bounded.
+    let mut out = running.fields();
     for key in KEPT {
         if let Some(value) = raw.remove(*key) {
             out.insert((*key).to_owned(), value);
@@ -414,6 +418,32 @@ mod tests {
                     "user_modified": false
                 }
             })
+        );
+    }
+
+    #[test]
+    fn what_the_agent_runs_with_is_kept_bounded_and_without_its_other_fields() {
+        let mut payload = edit_payload(Value::Null);
+        payload["model"] = json!("claude-opus-5-5");
+        payload["context_window"] = json!({"context_window_size": 1_000_000, "more": "x"});
+        payload["effort"] = json!({"level": "xhigh", "more": "x"});
+        let slimmed = slim(payload.clone());
+        assert_eq!(slimmed["model"], "claude-opus-5-5");
+        assert_eq!(
+            slimmed["context_window"],
+            json!({"context_window_size": 1_000_000})
+        );
+        assert_eq!(slimmed["effort"], json!({"level": "xhigh"}));
+        payload["model"] = json!("m".repeat(100_000));
+        payload["context_window"] = json!("x".repeat(100_000));
+        payload["effort"] = json!({"level": "x".repeat(100_000)});
+        let slimmed = slim(payload);
+        for key in ["model", "context_window", "effort"] {
+            assert_eq!(slimmed.get(key), None, "{key}");
+        }
+        assert_eq!(
+            slimmed["session_id"],
+            "0b5c9e7e-1111-4c2d-9f00-aaaaaaaaaaaa"
         );
     }
 
