@@ -79,6 +79,7 @@ pub mod terminal_paths;
 pub mod theme;
 pub mod transcript;
 pub mod uninstall;
+pub mod usage_history;
 pub mod watch;
 #[cfg(windows)]
 pub mod windows;

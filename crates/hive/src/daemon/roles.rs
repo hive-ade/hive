@@ -242,6 +242,8 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::ResumeSession { .. }
         // The owner's prompts and notes (36.12).
         | Control::GetResumeCard { .. }
+        // What the owner spent, in every project and space (37.10).
+        | Control::GetUsageHistory { .. }
         | Control::SetNote { .. }
         | Control::ListDirs { .. }
         | Control::OpenInEditor { .. }
@@ -399,6 +401,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::LineAuthor { .. }
         | Control::SessionFiles { .. }
         | Control::ResumeCard { .. }
+        | Control::UsageHistory { .. }
         | Control::Notes { .. }
         | Control::NoteFailed { .. }
         | Control::SearchResults { .. }
@@ -555,6 +558,8 @@ tables! {
             | ListSessionFiles
             // The owner's prompts and notes (36.12).
             | GetResumeCard | ResumeCard | SetNote | Notes | NoteFailed
+            // What the owner used (37.10).
+            | GetUsageHistory | UsageHistory
             | SearchFiles | ListDirs | OpenFile | ReadFile | OpenTable | EditTable | SaveFile
             | CreateFile | RenameFile | MoveFile | CreateFolder | DeleteFile | OpenInEditor
             | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing

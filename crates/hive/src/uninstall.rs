@@ -31,13 +31,14 @@ const PROGRAM: [&str; 3] = ["bin", "shell", "hive-hooks.json"];
 /// What else Hive writes in its folder ([`Paths`]), and nothing else is removed from it: a
 /// `HIVE_HOME` naming another folder (`~/.claude`, a projects folder) loses nothing of its own.
 /// A name followed by a `.` and more is that file's own (`spaces.json.corrupt`, a `.tmp`).
-const DATA: [&str; 17] = [
+const DATA: [&str; 18] = [
     "settings.json",
     "spaces.json",
     "projects.json",
     "ports.json",
     "offered-pulls.json",
     "usage.json",
+    "usage-history.json",
     "open-sessions.json",
     "seen.json",
     "comments.json",
@@ -617,6 +618,7 @@ mod tests {
             "seen",
             "silences",
             "usage",
+            "usage-history",
         ];
         for name in own {
             std::fs::write(s.home().join(format!(".hive/{name}.json")), "{}").unwrap();

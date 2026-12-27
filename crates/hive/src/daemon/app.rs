@@ -1296,6 +1296,9 @@ pub(super) async fn app_frame(
                 state2.provenance.session_files(&projects.list(), id, now)
             })
         }
+        Ok(Control::GetUsageHistory { days, all_accounts }) => {
+            state.ask_usage(session, days, all_accounts);
+        }
         Ok(Control::GetResumeCard { id }) => state.resume_card(session, id),
         Ok(Control::SetNote { target, text }) => state.set_note(session, target, text),
         Ok(Control::LocateSession { id, target }) => {
@@ -1326,7 +1329,12 @@ pub(super) async fn app_frame(
                 let deleted = if running.contains(&id) {
                     Err(io::Error::other("the session is running: end it first"))
                 } else {
-                    sessions.delete(projects, &id)
+                    // Its tokens stay (37.10).
+                    let found = sessions.find(projects, &id);
+                    found.and_then(|session| {
+                        noted.finish_usage(&session.log);
+                        sessions.delete(projects, &id)
+                    })
                 };
                 match deleted {
                     Ok(()) => {
@@ -1354,6 +1362,10 @@ pub(super) async fn app_frame(
                         let records = sessions.records();
                         running.extend(procs::claude_sessions(procs.procs(), &records));
                         let dir = config_dir.as_deref();
+                        // What it used so far is the account's it leaves (37.10).
+                        if let Ok(session) = sessions.resumable(projects, &id) {
+                            procs.finish_usage(&session.log);
+                        }
                         sessions.move_to(projects, &id, dir, &running, &crate::sessions::System)
                     }
                 };

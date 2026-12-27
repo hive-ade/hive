@@ -112,6 +112,9 @@ mod uninstall;
 mod upgrade;
 #[cfg(unix)]
 #[cfg(test)]
+mod usage_history;
+#[cfg(unix)]
+#[cfg(test)]
 mod watch;
 #[cfg(windows)]
 #[cfg(test)]

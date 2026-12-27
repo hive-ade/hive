@@ -16,6 +16,9 @@
 //!   with `n` other terminals streaming meanwhile.
 //! - `refresh <worktrees> [runs]` (20, 30): `list_projects` until `projects`, for one repository
 //!   with that many linked worktrees (each with its health: `git status`, `git diff`, …).
+//! - `usage [MiB] [runs]` (2048, 20): the tokens used in 90 days (37.10), over so many MiB of
+//!   generated session logs of 4 MiB each: the first count until its first answer and its last,
+//!   then the same question again, and in a new service.
 //!
 //! CPU is the service process's own (user + system time over wall time, 100% = one core), from
 //! `ps` (macOS) or `/proc` (Linux); memory its RSS, and on macOS also `footprint`.
@@ -577,6 +580,130 @@ async fn refresh(worktrees: u32, runs: usize) -> Result<()> {
     service.stop()
 }
 
+/// `days` after 1970-01-01, as `YYYY-MM-DD`.
+#[cfg(unix)]
+fn date(days: u64) -> String {
+    let days = days + 719_468;
+    let (era, of_era) = (days / 146_097, days % 146_097);
+    let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year + year / 4 - year / 100);
+    let month = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * month + 2) / 5 + 1;
+    let (month, next) = if month < 10 {
+        (month + 3, 0)
+    } else {
+        (month - 9, 1)
+    };
+    format!("{:04}-{month:02}-{day:02}", year + era * 400 + next)
+}
+
+/// Session logs of 4 MiB in `projects`, `mib` in all, over the last 90 days: messages of three
+/// records of one usage, each answered by a tool's 6 KiB; how many messages.
+#[cfg(unix)]
+fn conversations(projects: &Path, cwd: &str, mib: u64) -> Result<u64> {
+    let folder: String = (cwd.chars())
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let dir = projects.join(folder);
+    std::fs::create_dir_all(&dir)?;
+    let today = hive::hook::now_ms() / 86_400_000;
+    let output = "x".repeat(6000);
+    let mut messages = 0;
+    for log in 0..mib / 4 {
+        let day = date(today - 1 - log % 89);
+        let mut text = String::new();
+        while text.len() < 4 << 20 {
+            messages += 1;
+            let time = format!("{day}T{:02}:{:02}:00.000Z", messages % 24, messages % 60);
+            for block in 1..=3 {
+                text += &format!(
+                    r#"{{"type":"assistant","timestamp":"{time}","cwd":"{cwd}","requestId":"req_{messages}","message":{{"id":"msg_{messages}","model":"claude-opus-5-5","content":[{{"type":"text","text":"{}"}}],"usage":{{"input_tokens":12,"output_tokens":{},"cache_read_input_tokens":84211,"cache_creation_input_tokens":1530}}}}}}{}"#,
+                    &output[..600],
+                    block * 40,
+                    '\n'
+                );
+            }
+            text += &format!(
+                r#"{{"type":"user","timestamp":"{time}","cwd":"{cwd}","message":{{"content":[{{"type":"tool_result","content":"{output}"}}]}}}}{}"#,
+                '\n'
+            );
+        }
+        std::fs::write(dir.join(format!("log-{log}.jsonl")), text)?;
+    }
+    Ok(messages)
+}
+
+/// Asks the 90 days' usage: how long until the first answer, and until the last, which is
+/// checked to count `messages`.
+#[cfg(unix)]
+async fn asked(service: &mut Service, messages: u64) -> Result<(Duration, Duration)> {
+    let today = hive::hook::now_ms() / 86_400_000;
+    let ask = Control::GetUsageHistory {
+        days: (today - 89..=today + 1).map(|d| d * 86_400_000).collect(),
+        all_accounts: false,
+    };
+    let start = Instant::now();
+    service.send(Frame::control(0, &ask)).await?;
+    let mut first = None;
+    loop {
+        let frame = service
+            .until(|f| matches!(f.to_control(), Ok(Control::UsageHistory { .. })))
+            .await?;
+        let first = *first.get_or_insert_with(|| start.elapsed());
+        if let Ok(Control::UsageHistory { days, counting, .. }) = frame.to_control()
+            && counting.is_none()
+        {
+            let output: u64 = days.iter().map(|d| d.tokens.output).sum();
+            if output != messages * 120 {
+                return Err(format!("{output} output tokens of {messages} messages").into());
+            }
+            return Ok((first, start.elapsed()));
+        }
+    }
+}
+
+#[cfg(unix)]
+async fn usage_history(mib: u64, runs: usize) -> Result<()> {
+    let env = Env::new()?;
+    let repo = env.path("work/repo");
+    repository(&env, &repo, 0)?;
+    let repo = repo.canonicalize()?.display().to_string();
+    let messages = conversations(&env.path("home/.claude/projects"), &repo, mib)?;
+    let mut service = Service::start(&env).await?;
+    let add = Control::AddProject { path: repo };
+    service.send(Frame::control(0, &add)).await?;
+    service
+        .until(|f| matches!(f.to_control(), Ok(Control::ProjectAdded { .. })))
+        .await?;
+    let before = footprint(service.pid());
+    let (first, whole) = asked(&mut service, messages).await?;
+    let counted = footprint(service.pid());
+    let mut samples = Vec::with_capacity(runs);
+    for _ in 0..runs {
+        samples.push(asked(&mut service, messages).await?.1);
+    }
+    let after = footprint(service.pid());
+    service.drain(Duration::from_secs(20)).await?;
+    let rested = footprint(service.pid());
+    service.stop()?;
+    let mut service = Service::start(&env).await?;
+    let restarted = asked(&mut service, messages).await?.1;
+    let kept = std::fs::metadata(env.path("data/hive/usage-history.json"))?.len();
+    println!(
+        r#"{{"scenario":"usage","mib":{mib},"messages":{messages},"first_answer_ms":{},"counted_ms":{},"runs":{runs},{},"restarted_ms":{},"file_mb":{},"footprint_mb":{{"before":{},"counted":{},"after":{},"rested":{}}}}}"#,
+        first.as_millis(),
+        whole.as_millis(),
+        percentiles("again", samples),
+        restarted.as_millis(),
+        mb(kept),
+        mb(before),
+        mb(counted),
+        mb(after),
+        mb(rested),
+    );
+    service.stop()
+}
+
 /// The app's first launch: `hive bridge` in a fresh folder until `welcome`.
 #[cfg(unix)]
 async fn startup(runs: usize) -> Result<()> {
@@ -631,6 +758,7 @@ async fn scenario(args: &[String]) -> Result<()> {
         Some("refresh") => {
             refresh(u32::try_from(num(1, 20)?)?, usize::try_from(num(2, 30)?)?).await
         }
+        Some("usage") => usage_history(num(1, 2048)?, usize::try_from(num(2, 20)?)?).await,
         Some(other) => Err(format!("unknown scenario {other}").into()),
         None => {
             startup(10).await?;
@@ -644,7 +772,8 @@ async fn scenario(args: &[String]) -> Result<()> {
             for n in [0, 10, 30] {
                 echo(n, 300).await?;
             }
-            refresh(20, 30).await
+            refresh(20, 30).await?;
+            usage_history(2048, 20).await
         }
     }
 }

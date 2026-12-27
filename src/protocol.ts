@@ -386,6 +386,8 @@ export type ServiceMessage =
   // A session's last turn (36.12), for its resume card; and the user's notes, all of them.
   | ({ type: "resume_card"; id: string } & ResumeTurn)
   | { type: "notes"; items: Note[] }
+  // The tokens used by day, project and worktree (37.10), for the dialog that asked.
+  | ({ type: "usage_history" } & UsageHistory)
   | { type: "note_failed"; message: string }
   | { type: "file_saved"; worktree: string; path: string; version: string }
   | { type: "save_failed"; worktree: string; path: string; error: SaveError; message: string }
@@ -1899,4 +1901,49 @@ export type ResolvedTheme = {
   problems: string[];
   hints: string[];
   warnings: { text: string; background: string; ratio: number | null; needs: number }[];
+};
+
+/** Token counts (37.10), as Claude Code's logs say them. */
+export type UsageTokens = {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_written: number;
+};
+
+/** What a model used; `model` is null for the unknown ones and those past the most listed. */
+export type UsageModel = { model: string | null; tokens: UsageTokens };
+
+/** What was used in a worktree (its folder `path`), maybe since `removed`. */
+export type UsageWorktree = {
+  path: string;
+  name: string;
+  removed: boolean;
+  tokens: UsageTokens;
+  models: UsageModel[];
+};
+
+/** What was used in a followed project; `others`: its worktrees not listed, the least used. */
+export type UsageProject = {
+  id: string;
+  name: string;
+  tokens: UsageTokens;
+  models: UsageModel[];
+  worktrees: UsageWorktree[];
+  others: { count: number; tokens: UsageTokens } | null;
+};
+
+/**
+ * The tokens used on some days (37.10), each since `from_ms`, by project, the most first; of the
+ * current space's `account`, or of all the `accounts` there are (`all_accounts`). `counting`: the bytes of logs read so far, while the
+ * numbers are only theirs.
+ */
+export type UsageHistory = {
+  days: { from_ms: number; tokens: UsageTokens }[];
+  all_accounts: boolean;
+  account: string;
+  accounts: number;
+  projects: UsageProject[];
+  counting: { done: number; total: number } | null;
+  error: string | null;
 };

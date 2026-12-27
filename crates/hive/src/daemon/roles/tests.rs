@@ -442,6 +442,13 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
         (Control::ListSessionFiles { id: "s".into() }, Viewer),
         (Control::GetResumeCard { id: "s".into() }, Owner),
         (
+            Control::GetUsageHistory {
+                days: vec![0, 1],
+                all_accounts: true,
+            },
+            Owner,
+        ),
+        (
             Control::SetNote {
                 target: hive_protocol::NoteTarget::Worktree { path: w() },
                 text: "n".into(),
@@ -887,6 +894,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "LineAuthor",
     "SessionFiles",
     "ResumeCard",
+    "UsageHistory",
     "Notes",
     "NoteFailed",
     "SearchResults",
@@ -1168,6 +1176,7 @@ fn a_teammate_is_sent_only_what_its_audience_lets_it_see() {
         "GhIdentity",
         "SessionUsage",
         "UsageAlert",
+        "UsageHistory",
         "Diagnostics",
         "Shared",
         "UninstallList",

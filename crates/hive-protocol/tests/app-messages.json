@@ -1842,6 +1842,84 @@
     ]
   },
   {
+    "type": "usage_history",
+    "days": [
+      {
+        "from_ms": 86400000,
+        "tokens": {
+          "input": 1,
+          "output": 2,
+          "cache_read": 3,
+          "cache_written": 4
+        }
+      }
+    ],
+    "all_accounts": false,
+    "account": "Work",
+    "accounts": 2,
+    "projects": [
+      {
+        "id": "/r",
+        "name": "r",
+        "tokens": {
+          "input": 1,
+          "output": 2,
+          "cache_read": 3,
+          "cache_written": 4
+        },
+        "models": [
+          {
+            "model": "claude-opus-5-5",
+            "tokens": {
+              "input": 1,
+              "output": 2,
+              "cache_read": 3,
+              "cache_written": 4
+            }
+          }
+        ],
+        "worktrees": [
+          {
+            "path": "/r/.claude/worktrees/a",
+            "name": "a",
+            "removed": true,
+            "tokens": {
+              "input": 1,
+              "output": 2,
+              "cache_read": 3,
+              "cache_written": 4
+            },
+            "models": [
+              {
+                "model": null,
+                "tokens": {
+                  "input": 1,
+                  "output": 2,
+                  "cache_read": 3,
+                  "cache_written": 4
+                }
+              }
+            ]
+          }
+        ],
+        "others": {
+          "count": 1,
+          "tokens": {
+            "input": 1,
+            "output": 2,
+            "cache_read": 3,
+            "cache_written": 4
+          }
+        }
+      }
+    ],
+    "counting": {
+      "done": 1,
+      "total": 2
+    },
+    "error": "m"
+  },
+  {
     "type": "uninstall_list",
     "keep_data": false,
     "accounts": true,

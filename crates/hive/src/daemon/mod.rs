@@ -14,6 +14,7 @@ mod app;
 mod claim;
 mod code;
 mod drive;
+mod history;
 mod hold;
 mod notes;
 mod paths;
@@ -378,6 +379,11 @@ async fn serve(
     let logs = tokio::spawn(watch_sessions(state.clone(), session_watch::Watch::new()));
     let provenance = tokio::spawn(keep_provenance(state.clone()));
     let code = tokio::spawn(code::drive(state.clone()));
+    let usage = tokio::spawn(history::drive(
+        state.clone(),
+        history::FIRST,
+        history::EVERY,
+    ));
     // The plugins' processes, none at start (31.2f); a remote service has no plugins.
     let plugin_tasks = (state.plugins_dir.is_some()).then(|| {
         state.serve_plugins();
@@ -465,12 +471,14 @@ async fn serve(
     state.plugin_hosts.shutdown();
     let files = watches_left(&state).await;
     let dev_plugins = std::mem::take(&mut *state.plugin_watches.lock().await).into_values();
-    for task in [watcher, health, registry, logs, provenance, code, plugins]
-        .into_iter()
-        .chain(themes)
-        .chain(files)
-        .chain(dev_plugins)
-        .chain(plugin_tasks.into_iter().flatten())
+    for task in [
+        watcher, health, registry, logs, provenance, code, usage, plugins,
+    ]
+    .into_iter()
+    .chain(themes)
+    .chain(files)
+    .chain(dev_plugins)
+    .chain(plugin_tasks.into_iter().flatten())
     {
         stop(task).await;
     }
@@ -702,6 +710,9 @@ struct State {
     /// The usage windows `hive statusline` reported (12.1, 15.3; kept across restarts, 21.8),
     /// and the ones the app has.
     usage: Mutex<usage::Usage>,
+    /// The tokens used by day, project and worktree (37.10), and the apps waiting for them.
+    usage_history: crate::usage_history::UsageHistory,
+    usage_asks: history::Asks,
     /// The power assertion held while agents work (17.17).
     awake: std::sync::Mutex<power::Awake>,
     /// Wakes the terminals' tick, asleep while [`State::ticking`] is false (19.3): a terminal
@@ -843,6 +854,10 @@ impl State {
                 crate::hook::now_ms(),
             ),
             silences_sent: tokio::sync::Mutex::default(),
+            usage_history: crate::usage_history::UsageHistory::new(
+                restore.file.with_file_name("usage-history.json"),
+            ),
+            usage_asks: Default::default(),
             silences: crate::silences::Silences::load(
                 restore.file.with_file_name("silences.json"),
                 crate::hook::now_ms(),
@@ -1871,6 +1886,7 @@ impl State {
                 let sessions = state.accounts_sessions(None);
                 let projects = state.projects.list();
                 let files = &sessions::System;
+                state.finish_usage(&found.log);
                 sessions.move_to(&projects, &found.id, to.as_deref(), &running, files)
             });
             moved_within(&self.moving, (id, MOVE_WAIT), job).await?;
@@ -4195,6 +4211,34 @@ mod tests {
         let unknown = "Cannot resume the session: No Claude account has the folder /nope";
         let asked = resumed(&state, (SESSION, false), Some("/nope")).await;
         assert_eq!(asked, failed(SESSION, unknown));
+    }
+
+    /// What a session used before its log moves to the account it goes on in stays the first
+    /// one's (37.10).
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_resumed_in_another_account_is_counted_before_its_log_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, cwd) = resumable(dir.path());
+        let work = dir.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        let work = work.display().to_string();
+        let mut settings = hive_protocol::Settings::default();
+        settings.claude.accounts.push(hive_protocol::Account {
+            name: "Work".into(),
+            config_dir: work.clone(),
+            hive_folder: false,
+        });
+        state.settings.set(settings).unwrap();
+        resumed(&state, (SESSION, false), Some(&work)).await;
+        let log = Path::new(&work)
+            .join("projects")
+            .join(sessions::normalized(&cwd))
+            .join(format!("{SESSION}.jsonl"));
+        assert!(log.exists());
+        let kept = std::fs::read_to_string(dir.path().join("hive/usage-history.json")).unwrap();
+        assert!(kept.contains(&format!("{SESSION}.jsonl")), "{kept}");
+        assert!(kept.contains("claude-projects"), "{kept}");
     }
 
     /// D22.5, as `src/sessions.test.ts` had it (32.8q): sessions shared, a space's account no
