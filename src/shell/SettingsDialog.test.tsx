@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeAll, expect, mock, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { version } from "../../package.json";
 import { asMac } from "../../test/mac";
@@ -27,8 +27,10 @@ import { isMac } from "../window";
 import { confirmClose } from "./CloseAppDialog";
 import {
   projectChoices,
+  requestSettings,
   SAVE_DELAY_MS,
   SECTIONS,
+  saveSettings,
   themeId,
   themeOptions,
   withMissing,
@@ -221,6 +223,58 @@ test("closing the window saves what was just typed, whether it asks first or not
   // Nothing typed, nothing sent.
   confirmClose();
   expect(set).toHaveBeenCalledTimes(1);
+  set.mockRestore();
+});
+
+test("closing the window waits for no answer: every field typed, and what waited its turn, is sent (37.21)", async () => {
+  open();
+  const set = spyOn(transport, "setSettings").mockImplementation(async () => {});
+  const last = () => set.mock.lastCall?.[0].terminal;
+  // A save on its way, a second one waiting for its answer, and two fields just typed in.
+  fireEvent.click(screen.getByLabelText("Copy on select"));
+  fireEvent.click(screen.getByLabelText("Blinking cursor"));
+  type("Font size", "16");
+  type("Font family", "Menlo");
+  expect(set).toHaveBeenCalledTimes(1);
+  expect(confirmClose()).toBe(false);
+  expect(last()).toMatchObject({
+    copy_on_select: true,
+    cursor_blink: true,
+    font_size: 16,
+    font_family: "Menlo",
+  });
+  const sent = set.mock.calls.length;
+  confirmClose();
+  expect(set).toHaveBeenCalledTimes(sent);
+  act(() => apply({ type: "settings", settings: set.mock.lastCall?.[0] ?? DEFAULT_SETTINGS }));
+
+  // An account being made is not undone by settings that do not have it: what waits is not sent.
+  const request = mock(async () => {});
+  requestSettings(request);
+  saveSettings((s) => {
+    s.terminal.font_size = 20;
+  });
+  confirmClose();
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(set).toHaveBeenCalledTimes(sent);
+  act(() => apply({ type: "settings", settings: DEFAULT_SETTINGS }));
+  expect(last()?.font_size).toBe(20);
+  set.mockRestore();
+});
+
+test("the old value typed again before the new one's answer is saved by closing (37.21)", async () => {
+  open();
+  const before = input("Scrollback lines").value;
+  const set = spyOn(transport, "setSettings").mockImplementation(async () => {});
+  const last = () => set.mock.lastCall?.[0] ?? DEFAULT_SETTINGS;
+  type("Scrollback lines", "2000");
+  await pause();
+  expect(last().terminal.scrollback).toBe(2000);
+  type("Scrollback lines", before);
+  closeButton();
+  act(() => apply({ type: "settings", settings: last() }));
+  expect(String(last().terminal.scrollback)).toBe(before);
+  expect(set).toHaveBeenCalledTimes(2);
   set.mockRestore();
 });
 

@@ -129,11 +129,21 @@ function send(): void {
   const first = queued[0];
   if (typeof first === "object") {
     queued.shift();
+    sentLast = null;
     void first.request();
     return;
   }
-  const next = structuredClone(useHive.getState().settings);
+  put(useHive.getState().settings);
+}
+
+/** The settings sent last; null when a request was (what its answer holds is not known). */
+let sentLast: Settings | null = null;
+
+/** Sends `base` with the changes that wait made to it, up to a request. */
+function put(base: Settings): void {
+  const next = structuredClone(base);
   while (typeof queued[0] === "function") (queued.shift() as (next: Settings) => void)(next);
+  sentLast = next;
   void transport.setSettings(next);
 }
 
@@ -144,9 +154,14 @@ useHive.subscribe((s, before) => {
 /** The fields whose text waits for the typing to pause, by id, each with what saves it now. */
 const waiting = new Map<string, () => void>();
 
-/** Saves what was typed and not saved yet (37.21: the window is about to close). */
-export function saveTyped(): void {
+/**
+ * The window is about to close (37.21): sends what was typed and not saved yet, and the saves that
+ * wait for an answer, which nobody will hear: built on the settings sent last. After a request
+ * (an account being made) they are not sent: they would undo what it makes.
+ */
+export function saveNow(): void {
   for (const save of [...waiting.values()]) save();
+  if (sentLast && typeof queued[0] === "function") put(sentLast);
 }
 
 /**
@@ -177,8 +192,10 @@ function Typed(props: {
     if (document.activeElement?.id !== props.id) setDraft(value);
   }, [value, props.id]);
   useEffect(() => {
-    if (draft === value || draft !== sent.current) sent.current = null;
-    if (draft === value || draft === sent.current) return;
+    // Its answer came; or it was refused, and the stored text is typed again.
+    const answered = value === sent.current || !useHive.getState().settingsPending;
+    if (draft === value && answered) sent.current = null;
+    if (draft === (sent.current ?? value)) return;
     const save = () => {
       stop();
       sent.current = draft;
