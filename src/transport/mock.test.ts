@@ -903,6 +903,27 @@ test("a silenced space's agents alert quietly, but one asking for an action (36.
   });
 });
 
+test("a typed stand-in makes an agent look stuck until its next state (37.6)", async () => {
+  const { transport, messages, id } = await opened();
+  // Not an agent's terminal yet: nothing.
+  await transport.writeTerminal(id, "stuck long 40\r");
+  await transport.writeTerminal(id, "claude\r");
+  const said = async (line: string) => {
+    await transport.writeTerminal(id, `${line}\r`);
+    await tick();
+    const states = messages.flatMap((m) => (m.type === "agent_state" ? [m] : []));
+    return states.at(-1);
+  };
+  const again = { kind: "repeating", tool: "Bash", times: 5, secs: 180 } as const;
+  expect(await said("stuck repeating 5")).toMatchObject({ stuck: again, alert: null });
+  const long = (await said("stuck long 40"))?.stuck;
+  if (long?.kind !== "long") throw new Error("not long");
+  expect(Math.round((Date.now() - long.since_ms) / 60_000)).toBe(40);
+  for (const line of ["stuck", "stuck long", "stuck odd 3", "hello"]) {
+    expect((await said(line))?.stuck).toBeUndefined();
+  }
+});
+
 test("typed stand-ins start and end an agent's background commands (28.8)", async () => {
   const { transport, messages, id } = await opened();
   // Not an agent's terminal yet: nothing.

@@ -673,6 +673,21 @@ test("the tab's tooltip has its agent's model and effort (36.18)", async () => {
   expect(tip()).toBe(fixLogin.path);
 });
 
+test("the tab's tooltip says that its agent or a subagent looks stuck (37.6)", async () => {
+  const { id } = await openShown();
+  const tip = () => screen.getByRole("tab", { name: /fix-login/ }).parentElement?.title;
+  const place = { project: shop.id, worktree: fixLogin.id, cwd: fixLogin.path };
+  const long = { kind: "long", tool: "Bash", since_ms: Date.now() - 40 * 60_000 } as const;
+  const status = { ...agentStatus("working"), subagents: [], stuck: long };
+  act(() => {
+    apply({ type: "agent_detected", channel: id, id: "s1", ...place });
+    apply({ type: "agent_state", id: "s1", ...status });
+  });
+  expect(tip()).toBe(`${fixLogin.path}\n40 min in the same command`);
+  act(() => void apply({ type: "agent_state", id: "s1", ...status, stuck: undefined }));
+  expect(tip()).toBe(fixLogin.path);
+});
+
 /** Four terminals of fix-login, 1 and 2 a pair, 3 and 4 the pair shown with 4 focused (20.5). */
 function twoPairs() {
   show();

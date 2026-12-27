@@ -37,6 +37,7 @@ import type {
   SpaceEnv,
   Stop,
   StopReason,
+  Stuck,
   Subagent,
   TableEdit,
   TableText,
@@ -1743,12 +1744,15 @@ export function createMockTransport(
     // An update waiting for the agents mid-turn looks again (33.17).
     setTimeout(updates.changed, 0);
   };
-  /** The agent's state again, its background commands changed (no alert). */
-  const resendState = (id: string) => {
+  /** The agent's state again, its background commands changed or it looks `stuck` (no alert). */
+  const resendState = (id: string, stuck?: Stuck) => {
     const state = states.get(id) ?? "idle";
     const background = backgrounds.get(id) ?? [];
     const listed = background.length ? { background } : {};
-    later({ type: "agent_state", id, ...agentStatus(state), subagents: [], ...listed });
+    // A stuck agent is doing something, longer than its row is wide.
+    const activity = "Run every test of the workspace again, then build it";
+    const sign = stuck ? { stuck, activity, since_ms: Date.now() } : {};
+    later({ type: "agent_state", id, ...agentStatus(state), subagents: [], ...listed, ...sign });
   };
   /**
    * Stand-ins for an agent's background commands (28.8), typed in its terminal: `bg-start <id>
@@ -3112,6 +3116,15 @@ export function createMockTransport(
           setState(terminal.agent, next, null, asks.join(" "));
         }
         if (terminal.agent && line.startsWith("bg-")) backgroundMarks(id, terminal.agent, line);
+        // `stuck repeating <times>` and `stuck long <minutes>` make it look stuck (37.6), until it is
+        // sent another state.
+        const [, kind, count] = line.match(/^stuck (repeating|long) (\d+)$/) ?? [];
+        if (terminal.agent && kind) {
+          const since_ms = Date.now() - Number(count) * 60_000;
+          const long = { kind: "long" as const, tool: "Bash", since_ms };
+          const again = { kind: "repeating" as const, tool: "Bash", secs: 180 };
+          resendState(terminal.agent, kind === "long" ? long : { ...again, times: Number(count) });
+        }
         // `title <name>` names its session, as Claude Code's own title would (`agent_title`).
         if (terminal.agent && line.startsWith("title ")) {
           later({ type: "agent_title", channel: id, id: terminal.agent, title: line.slice(6) });

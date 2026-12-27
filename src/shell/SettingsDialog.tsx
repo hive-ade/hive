@@ -607,6 +607,24 @@ const FIELDS: Field[] = [
   },
   {
     section: "Agents",
+    label: "Same command before it looks stuck (minutes)",
+    key: "agents.long_command_mins",
+    help: "5 to 240: an agent this long in one command gets a quiet sign on its row.",
+    control: (id, label) => (
+      <NumberSetting
+        id={id}
+        label={label}
+        min={5}
+        max={240}
+        get={(s) => s.agents.long_command_mins}
+        set={(s, n) => {
+          s.agents.long_command_mins = n;
+        }}
+      />
+    ),
+  },
+  {
+    section: "Agents",
     label: "Confirm closing Hive with agents running",
     key: "agents.confirm_close",
     check: true,

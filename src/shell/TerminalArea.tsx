@@ -93,6 +93,7 @@ import { PluginIcon } from "./pluginIcons";
 import { ResumeStrips } from "./ResumeStrip";
 import { closeFile, FileView } from "./RightPanel";
 import { ResizeHandle } from "./resize";
+import { useStuckLines } from "./Sidebar";
 import { StateCell, StateLegend, useArrival } from "./StateCell";
 import { TerminalSearch } from "./TerminalSearch";
 import { ContextMenu, fileSubject, MenuLabel, menuSize } from "./WorktreeMenu";
@@ -240,7 +241,10 @@ function TerminalTab(props: { tab: Tab; onMenu: (menu: TabMenu) => void; drag: D
   const paired = pair ? `Split with ${pair.partner}` : undefined;
   const account = useHive((s) => accountLine(s, tab.id));
   const runs = useHive((s) => runsWith(agent ? s.agentUsage[agent] : undefined));
-  const tip = [title, tab.cwd, account, runs, reminderLine(status)].filter(Boolean).join("\n");
+  const stuck = useStuckLines(status);
+  const tip = [title, tab.cwd, account, runs, stuck, reminderLine(status)]
+    .filter(Boolean)
+    .join("\n");
   const pinned = useHive((s) => isPinned(s, tab));
   return (
     <TabItem

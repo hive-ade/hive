@@ -362,7 +362,7 @@ export const DEFAULT_SETTINGS: Settings = {
     command_secs: 10,
     away_minutes: 10,
   },
-  agents: { silence_secs: 5, confirm_close: true, keep_awake: true },
+  agents: { silence_secs: 5, long_command_mins: 20, confirm_close: true, keep_awake: true },
   worktrees: { default_base: null },
   projects: {},
   claude: {

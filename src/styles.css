@@ -3317,6 +3317,21 @@ button.chevron:hover {
   font-variant-numeric: tabular-nums;
 }
 
+/* An agent, or a subagent, that looks stuck (37.6): a quiet mark beside the time, never cut and
+   with no colour, since it asks nothing of the user. */
+.stuck-sign {
+  flex: none;
+  align-self: center;
+  display: inline-flex;
+  margin-left: auto;
+  color: var(--text-2);
+}
+
+.stuck-sign ~ .state-time,
+.stuck-sign ~ .subagent-time {
+  margin-left: 0;
+}
+
 /* The state cell (`StateCell`): a box of the icon's size holding the still drawing, and over it
    the cores that breathe, each in a box of its own (33.23). */
 .state-icon {

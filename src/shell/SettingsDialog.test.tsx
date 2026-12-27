@@ -182,6 +182,9 @@ test("numbers and texts are saved once typing pauses; non-numbers are not sent",
     screen.getByRole("button", { name: "Increase Silence before waiting for you (seconds)" }),
   );
   await waitFor(() => expect(settings().agents.silence_secs).toBe(10));
+  const long = input("Same command before it looks stuck (minutes)");
+  fireEvent.change(long, { target: { value: "45" } });
+  await waitFor(() => expect(settings().agents.long_command_mins).toBe(45));
   set.mockRestore();
 });
 
@@ -1148,8 +1151,8 @@ test("the search lists every matching field across sections", () => {
   // Picking a section clears the search.
   section("Agents");
   expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("");
-  // Two agents' settings.
-  expect(labels()).toHaveLength(2);
+  // The three agents' settings.
+  expect(labels()).toHaveLength(3);
 });
 
 const fixedRows = () =>

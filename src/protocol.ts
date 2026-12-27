@@ -1119,8 +1119,18 @@ export type Subagent = {
   teammate_name: string | null;
   state: AgentState;
   worktree: string | null;
+  /** It looks stuck (37.6); absent when it does not. */
+  stuck?: Stuck;
 } & Running &
   Doing;
+
+/**
+ * Mirrors `hive_protocol::Stuck` (37.6): the same call `times` times in the last `secs` seconds, or
+ * one running since `since_ms` (ms since the epoch). It only informs: no alert, nothing pending.
+ */
+export type Stuck =
+  | { kind: "repeating"; tool: string; times: number; secs: number }
+  | { kind: "long"; tool: string; since_ms: number };
 
 /** A Claude Code effort level (36.18). */
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
@@ -1191,6 +1201,8 @@ export type AgentStatus = {
    * once Claude Code told of it idle (36.13). Absent otherwise.
    */
   failed?: boolean;
+  /** The agent itself looks stuck (37.6); absent when it does not. */
+  stuck?: Stuck;
 } & Doing;
 
 /** Mirrors `hive_protocol::StopReason` (36.11). */
@@ -1309,7 +1321,12 @@ export type Settings = {
     command_secs: number;
     away_minutes: number;
   };
-  agents: { silence_secs: number; confirm_close: boolean; keep_awake: boolean };
+  agents: {
+    silence_secs: number;
+    long_command_mins: number;
+    confirm_close: boolean;
+    keep_awake: boolean;
+  };
   worktrees: { default_base: string | null };
   /**
    * By project id. `code` (30.2a, Q4): whether its language servers may run (they run its
