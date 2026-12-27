@@ -1,12 +1,13 @@
 import { afterEach, expect, mock, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { initialState, openModal, useHive } from "../store";
-import { CANCEL, Dialog, showModal } from "./Dialog";
+import { keyText } from "../window";
+import { CANCEL, Dialog, Fact, SUBMIT, showModal } from "./Dialog";
 
 // R32.4.2: one dialog shell. It opens as a native modal, focuses what it is told (Cancel for a
 // destructive one, again after a refusal), keeps Esc from closing while busy, and closes
-// through its header's button, its Cancel and Esc alike.
+// through its Cancel and Esc alike, and as React takes it away.
 
 afterEach(() => {
   cleanup();
@@ -90,7 +91,7 @@ test("without onSubmit there is no form: header, body and footer are the dialog'
   expect(button("Close").matches(CANCEL)).toBe(true);
 });
 
-test("the header's button, Cancel and Esc each close it, through openModal(null) by default", () => {
+test("Cancel and Esc each close it, through openModal(null) by default", () => {
   const shown = () => (
     <Dialog>
       <Dialog.Header>Push</Dialog.Header>
@@ -100,7 +101,6 @@ test("the header's button, Cancel and Esc each close it, through openModal(null)
     </Dialog>
   );
   for (const close of [
-    () => fireEvent.click(screen.getByTitle("Close (Esc)")),
     () => fireEvent.click(button("Cancel")),
     () => {
       expect(esc().defaultPrevented).toBe(false);
@@ -126,10 +126,9 @@ test("its own onClose replaces openModal(null)", () => {
       </Dialog.Footer>
     </Dialog>,
   );
-  fireEvent.click(screen.getByTitle("Close (Esc)"));
   fireEvent.click(button("Cancel"));
   fireEvent(dialog(), new Event("close"));
-  expect(onClose).toHaveBeenCalledTimes(3);
+  expect(onClose).toHaveBeenCalledTimes(2);
   expect(useHive.getState().modal).toBe("push");
 });
 
@@ -149,13 +148,12 @@ function Busy() {
   );
 }
 
-test("busy: Esc does not close it, its header has no close button and Cancel is off", () => {
+test("busy: Esc does not close it, and Cancel, its only button that does, is off", () => {
   render(<Busy />);
-  expect(screen.getByTitle("Close (Esc)")).toBeDefined();
+  expect(document.querySelector("header button")).toBeNull();
   expect(button("Cancel").disabled).toBe(false);
   fireEvent.click(button("Go"));
   expect(esc().defaultPrevented).toBe(true);
-  expect(screen.queryByTitle("Close (Esc)")).toBeNull();
   expect(button("Cancel").disabled).toBe(true);
 });
 
@@ -198,4 +196,125 @@ test("a destructive dialog with no Cancel (its last step) focuses nothing of its
   );
   expect(dialog().open).toBe(true);
   expect(document.activeElement).not.toBe(button("Quit"));
+});
+
+// 36.1: closed by its submit, its Cancel or the service's answer, React takes the dialog out of
+// the page: the focus goes back where it was, not to the page.
+test("a dialog taken away gives the focus back to what had it, however it closes", () => {
+  const shown = (open: boolean) => (
+    <StrictMode>
+      <button type="button">Opener</button>
+      {open && (
+        <Dialog focus="input">
+          <Dialog.Header>Rename</Dialog.Header>
+          <input aria-label="Name" />
+        </Dialog>
+      )}
+    </StrictMode>
+  );
+  const { rerender } = render(shown(false));
+  button("Opener").focus();
+  rerender(shown(true));
+  expect(document.activeElement).toBe(screen.getByLabelText("Name"));
+  // The page's own close is no "close" of the user's: nothing asks to close what is open since.
+  act(() => openModal("push"));
+  rerender(shown(false));
+  expect(document.activeElement).toBe(button("Opener"));
+  expect(useHive.getState().modal).toBe("push");
+});
+
+test("one dialog in another's place gives the focus back to what opened the first", () => {
+  const shown = (title: string | null) => (
+    <>
+      <button type="button">Opener</button>
+      {title && (
+        <Dialog key={title} focus="button">
+          <Dialog.Header>{title}</Dialog.Header>
+          <Dialog.Cancel />
+        </Dialog>
+      )}
+    </>
+  );
+  const { rerender } = render(shown(null));
+  button("Opener").focus();
+  rerender(shown("Edit space"));
+  rerender(shown("Switch gh's active account?"));
+  rerender(shown("Edit space"));
+  expect(dialog().contains(document.activeElement)).toBe(true);
+  rerender(shown(null));
+  expect(document.activeElement).toBe(button("Opener"));
+});
+
+test("the header says what it is about, the foot what will exist, and each button its key", () => {
+  render(
+    <Dialog onSubmit={() => {}}>
+      <Dialog.Header subject="shop">New worktree</Dialog.Header>
+      <Dialog.Footer
+        line={
+          <>
+            <Fact name="folder">.claude/worktrees/fix-cart/</Fact>
+            <Fact name="branch" note="(from main)">
+              worktree-fix-cart
+            </Fact>
+          </>
+        }
+      >
+        <Dialog.Cancel />
+        <Dialog.Submit disabled>Create worktree</Dialog.Submit>
+      </Dialog.Footer>
+    </Dialog>,
+  );
+  // The subject is not the dialog's name, nor a key its buttons'.
+  expect(screen.getByRole("dialog", { name: "New worktree" })).toBeDefined();
+  expect(dialog().querySelector("header")?.textContent).toBe("New worktreeshop");
+  const line = dialog().querySelector("footer > .fact");
+  expect(line?.textContent).toBe(
+    "folder .claude/worktrees/fix-cart/branch worktree-fix-cart (from main)",
+  );
+  expect(line?.querySelectorAll("b")[1]?.title).toBe("worktree-fix-cart");
+  expect(button("Cancel").querySelector(".key-cap")?.getAttribute("data-key")).toBe(keyText("Esc"));
+  const submit = button("Create worktree");
+  expect([submit.type, submit.disabled]).toEqual(["submit", true]);
+  expect(submit.querySelector(".key-cap")?.getAttribute("data-key")).toBe(keyText("Enter"));
+});
+
+test("a dialog opened on Cancel names no key on its action: Enter there cancels", () => {
+  render(
+    <Dialog destructive onSubmit={() => {}}>
+      <Dialog.Header>Delete worktree</Dialog.Header>
+      <Dialog.Footer>
+        <Dialog.Cancel />
+        <Dialog.Submit>Delete</Dialog.Submit>
+      </Dialog.Footer>
+    </Dialog>,
+  );
+  expect(button("Delete").querySelector(".key-cap")).toBeNull();
+  expect(button("Cancel").querySelector(".key-cap")).not.toBeNull();
+});
+
+/** A dialog that waits for the service's answer before it can go on. */
+function Asking({ ready, focus }: { ready: boolean; focus?: string }) {
+  return (
+    <Dialog onSubmit={() => {}} focus={focus}>
+      <Dialog.Header>Push</Dialog.Header>
+      <Dialog.Footer>
+        <Dialog.Cancel />
+        <Dialog.Submit disabled={!ready}>Push</Dialog.Submit>
+      </Dialog.Footer>
+    </Dialog>
+  );
+}
+
+test("one opened on its submit gets the focus there once it can be pressed (36.1)", () => {
+  const { rerender } = render(<Asking ready={false} focus={SUBMIT} />);
+  // The browser puts the focus on the first button that can have it.
+  button("Cancel").focus();
+  rerender(<Asking ready focus={SUBMIT} />);
+  expect(document.activeElement).toBe(button("Push"));
+  cleanup();
+  // One opened elsewhere leaves the focus where the user has it.
+  const other = render(<Asking ready={false} />);
+  button("Cancel").focus();
+  other.rerender(<Asking ready />);
+  expect(document.activeElement).toBe(button("Cancel"));
 });

@@ -99,6 +99,26 @@ export function AddProjectDialog() {
     },
     placeholder: backslash ? "C:\\Users\\you\\projects\\shop" : homeText("/home/you/projects/shop"),
   };
+  const refusal = error && (
+    <span className="field-error" role="alert">
+      {error}
+    </span>
+  );
+  const aboutFolder = (
+    <>
+      {/* A network or cloud folder (D18.9): it can still be added. */}
+      {target && listing?.warning && (
+        <p className="field-warning" role="status">
+          {listing.warning}
+        </p>
+      )}
+      {windows && (
+        <p className="field-help">
+          Windows folders are slower and don't update live; WSL folders are recommended.
+        </p>
+      )}
+    </>
+  );
   return (
     <Dialog
       // The browser would focus the first control; the field is what the user needs.
@@ -111,21 +131,24 @@ export function AddProjectDialog() {
     >
       <Dialog.Header>Add project</Dialog.Header>
       <Dialog.Body>
-        <fieldset className="segmented add-project-mode" aria-label="Project">
-          {(["add", "new"] as const).map((m) => (
-            <button
-              type="button"
-              key={m}
-              aria-pressed={mode === m}
-              onClick={() => {
-                setMode(m);
-                clearAddProjectError();
-              }}
-            >
-              {m === "add" ? "Existing folder" : "New project"}
-            </button>
-          ))}
-        </fieldset>
+        <div className="field">
+          <span id="add-project-mode">Project</span>
+          <fieldset className="segmented" aria-labelledby="add-project-mode">
+            {(["add", "new"] as const).map((m) => (
+              <button
+                type="button"
+                key={m}
+                aria-pressed={mode === m}
+                onClick={() => {
+                  setMode(m);
+                  clearAddProjectError();
+                }}
+              >
+                {m === "add" ? "Existing folder" : "New project"}
+              </button>
+            ))}
+          </fieldset>
+        </div>
         {creating ? (
           <>
             <div className="field">
@@ -141,6 +164,7 @@ export function AddProjectDialog() {
                 home
                 newFolder
               />
+              {aboutFolder}
             </div>
             <div className="field">
               <label htmlFor="add-project-name">Name</label>
@@ -156,6 +180,7 @@ export function AddProjectDialog() {
                 autoComplete="off"
                 aria-invalid={error !== null}
               />
+              {refusal}
             </div>
           </>
         ) : (
@@ -173,25 +198,14 @@ export function AddProjectDialog() {
               newFolder
               invalid={error !== null}
             />
+            {refusal}
+            {aboutFolder}
+            <p className="field-help">
+              A git repository, or any folder inside one: the whole repository is added.
+            </p>
           </div>
         )}
-        {error && (
-          <span className="field-error" role="alert">
-            {error}
-          </span>
-        )}
-        {/* A network or cloud folder (D18.9): it can still be added. */}
-        {target && listing?.warning && (
-          <p className="field-warning" role="status">
-            {listing.warning}
-          </p>
-        )}
-        {windows && (
-          <p className="field-help">
-            Windows folders are slower and don't update live; WSL folders are recommended.
-          </p>
-        )}
-        {creating ? (
+        {creating && (
           <>
             <label className="checkbox">
               <input type="checkbox" checked={git} onChange={(e) => setGit(e.target.checked)} />
@@ -206,17 +220,13 @@ export function AddProjectDialog() {
               Open a terminal running claude
             </label>
           </>
-        ) : (
-          <p className="field-help">
-            A git repository, or any folder inside one: the whole repository is added.
-          </p>
         )}
       </Dialog.Body>
       <Dialog.Footer>
         <Dialog.Cancel />
-        <button type="submit" className="primary" disabled={!canSubmit}>
+        <Dialog.Submit disabled={!canSubmit}>
           {creating ? "Create project" : "Add project"}
-        </button>
+        </Dialog.Submit>
       </Dialog.Footer>
     </Dialog>
   );

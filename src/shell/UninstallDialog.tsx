@@ -135,19 +135,13 @@ export function UninstallDialog() {
       )}
       <Dialog.Footer>
         {failed ? (
-          <button type="submit" className="primary">
-            Quit
-          </button>
+          <Dialog.Submit>Quit</Dialog.Submit>
         ) : (
           <>
             <Dialog.Cancel />
-            <button
-              type="submit"
-              className="primary danger"
-              disabled={sent || !current || current.items.length === 0}
-            >
+            <Dialog.Submit disabled={sent || !current || current.items.length === 0}>
               {sent ? "Uninstalling…" : "Uninstall"}
-            </button>
+            </Dialog.Submit>
           </>
         )}
       </Dialog.Footer>

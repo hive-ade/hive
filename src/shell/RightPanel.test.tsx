@@ -311,7 +311,7 @@ test("the changes compare with HEAD, the main branch, a turn or a commit, as pic
       error: null,
     }),
   );
-  fireEvent.click(screen.getByRole("button", { name: /Fix/ }));
+  fireEvent.click(screen.getByRole("option", { name: /Fix/ }));
   expect(screen.queryByRole("dialog", { name: "Compare with a commit" })).toBeNull();
   expect(useHive.getState().diffBases[fixLogin.path]).toEqual({ commit: { id } });
   act(() => apply({ type: "changes", ...onBranch, base: { commit: { id } } }));

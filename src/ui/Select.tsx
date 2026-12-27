@@ -1,4 +1,4 @@
-import { CaretDownIcon } from "@phosphor-icons/react";
+import { CaretUpDownIcon } from "@phosphor-icons/react";
 import {
   Fragment,
   type KeyboardEvent,
@@ -35,17 +35,18 @@ export type ListPlace = { left: number; top?: number; bottom?: number; maxHeight
 
 /**
  * Where a select's list fits, from its trigger's rect, the list's width and the window's size:
- * under the trigger and left-aligned to it, right-aligned when it would pass the window's right
- * edge, above when there is more room there (e.g. near the window's bottom), and never outside
+ * under the trigger and left-aligned to it, right-aligned when asked (`end`) or when it would pass
+ * the window's right edge, above when there is more room there (e.g. near the window's bottom), and never outside
  * the window.
  */
 export function placeList(
   box: Pick<DOMRect, "left" | "right" | "top" | "bottom">,
   width: number,
   view: { width: number; height: number },
+  end = false,
 ): ListPlace {
   let left = box.left;
-  if (left + width > view.width - EDGE) left = box.right - width;
+  if (end || left + width > view.width - EDGE) left = box.right - width;
   left = Math.max(EDGE, Math.min(left, view.width - EDGE - width));
   const below = view.height - box.bottom - EDGE;
   const above = box.top - EDGE;
@@ -105,7 +106,11 @@ export function Select<V extends string>(props: {
     el.style.left = "0px";
     el.style.minWidth = `${box.width}px`;
     el.style.maxWidth = `${view.width - 2 * EDGE}px`;
-    const place = placeList(box, el.offsetWidth, view);
+    // As it will scroll: its scroll bar is part of its width.
+    el.style.maxHeight = `${LIST_MAX}px`;
+    // A form's value is at its row's end, over its list (36.1).
+    const end = getComputedStyle(el.parentElement as HTMLElement).justifyContent === "flex-end";
+    const place = placeList(box, el.offsetWidth, view, end);
     el.style.left = `${place.left}px`;
     if (place.top === undefined) el.style.bottom = `${place.bottom}px`;
     else el.style.top = `${place.top}px`;
@@ -215,7 +220,7 @@ export function Select<V extends string>(props: {
         onBlur={() => setOpen(false)}
       >
         <span className="select-value">{options[current]?.label}</span>
-        <CaretDownIcon className="select-caret" size={12} aria-hidden="true" />
+        <CaretUpDownIcon className="select-caret" size={12} aria-hidden="true" />
       </button>
       {open && (
         <div

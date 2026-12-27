@@ -173,10 +173,10 @@ test("a teammate edits no space, a Viewer opens no tab, touches no file, resumes
     apply({ type: "sessions", sessions: [session], error: null, truncated: false, host: HOST });
     openSessionMenu({ session: session.id, x: 1, y: 1 });
   });
-  expect(items()).not.toContain("Resume in Worktree");
-  expect(items()).not.toContain("Continue in New Session");
-  expect(items()).not.toContain("Delete");
-  expect(items()).toContain("Copy Session ID");
+  expect(items()).not.toContain("Resume in worktree");
+  expect(items()).not.toContain("Continue in new session");
+  expect(items()).not.toContain("Delete…");
+  expect(items()).toContain("Copy session ID");
 });
 
 test("a Collaborator neither resumes nor deletes a session: the owner's alone (32.8q)", () => {
@@ -187,10 +187,10 @@ test("a Collaborator neither resumes nor deletes a session: the owner's alone (3
     openSessionMenu({ session: session.id, x: 1, y: 1 });
   });
   // `resume_session` opens its terminal as an account the service picks: the owner's request.
-  expect(items()).not.toContain("Resume in Worktree");
-  expect(items()).not.toContain("Continue in New Session");
-  expect(items()).not.toContain("Delete");
-  expect(items()).toContain("Copy Session ID");
+  expect(items()).not.toContain("Resume in worktree");
+  expect(items()).not.toContain("Continue in new session");
+  expect(items()).not.toContain("Delete…");
+  expect(items()).toContain("Copy session ID");
 });
 
 test("a new space made while alice's Hive shows goes to the user's own: this Mac shows", () => {

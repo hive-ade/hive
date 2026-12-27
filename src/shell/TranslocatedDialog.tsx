@@ -38,9 +38,7 @@ export function TranslocatedDialog() {
         >
           Copy command
         </button>
-        <button type="submit" className="primary">
-          OK
-        </button>
+        <Dialog.Submit>OK</Dialog.Submit>
       </Dialog.Footer>
     </Dialog>
   );

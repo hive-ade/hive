@@ -147,6 +147,8 @@ test("a list that fits opens under the trigger, left-aligned to it", () => {
 
 test("a list that would pass the right edge is right-aligned to the trigger", () => {
   // The trigger ends at 990; a 300 px list from 870 would end at 1170.
+  // One at the end of its row (Settings) opens leftwards from there (36.1).
+  expect(placeList(rect(500, 50), 200, VIEW, true).left).toBe(420);
   expect(placeList(rect(870, 50), 300, VIEW)).toEqual({ left: 690, top: 82, maxHeight: 240 });
   // A trigger at the very edge: the list keeps the window's margin.
   expect(placeList(rect(960, 50, 40), 300, VIEW).left).toBe(692);

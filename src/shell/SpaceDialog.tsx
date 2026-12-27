@@ -276,6 +276,7 @@ export function SpaceDialog({ editing }: { editing: boolean }) {
   const host = useHive((s) => s.host);
   return (
     <Dialog
+      focus="input"
       onSubmit={() => {
         if (space) void transport.updateSpace(space.id, name, env);
         else void transport.createSpace(name, env);
@@ -343,9 +344,7 @@ export function SpaceDialog({ editing }: { editing: boolean }) {
           </button>
         )}
         <Dialog.Cancel />
-        <button type="submit" className="primary">
-          {editing ? "Save" : "Create space"}
-        </button>
+        <Dialog.Submit>{editing ? "Save" : "Create space"}</Dialog.Submit>
       </Dialog.Footer>
     </Dialog>
   );

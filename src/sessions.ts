@@ -60,8 +60,8 @@ export async function restore(sessions: OpenSession[]): Promise<void> {
       await resumeTerminal({ id, fork: false, cwd, account: { config_dir } }, undefined, false);
     } catch (error) {
       resumeFailed(id);
-      const reason = resumeRefused(error) ? error.message : error;
-      showNotice("error", `Cannot resume the session in ${cwd}: ${reason}`);
+      const reason = resumeRefused(error) ? error.message : String(error);
+      showNotice("error", `Cannot resume the session in ${cwd}`, reason);
     }
   }
 }
@@ -95,7 +95,7 @@ export const copy = (text: string, what: string) =>
   navigator.clipboard
     .writeText(text)
     .then(() => showNotice("info", `Copied the ${what}`))
-    .catch((error) => showNotice("error", `Cannot copy the ${what}: ${error}`));
+    .catch((error) => showNotice("error", `Cannot copy the ${what}`, String(error)));
 
 /** A session's name: its title, else its id. */
 export const sessionName = (session: Session) => session.title ?? session.id;

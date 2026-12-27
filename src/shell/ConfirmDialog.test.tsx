@@ -28,15 +28,19 @@ test("the question shows in the app, Cancel focused, with no key hints", () => {
   expect(asked.open).toBe(true);
   expect(asked.textContent).toContain("Your unsaved changes to TODO.md will be lost.");
   expect(document.activeElement).toBe(button("Cancel"));
-  expect(asked.querySelector("kbd")).toBeNull();
+  // Enter is Cancel's here: the action names no key.
+  expect([...asked.querySelectorAll(".key-cap")].map((k) => k.parentElement)).toEqual([
+    button("Cancel"),
+  ]);
   expect(native).not.toHaveBeenCalled();
   native.mockRestore();
 });
 
-test("a destructive action is red; one that loses nothing is the primary (35.1)", () => {
+test("every question's action is the primary's plain ink, no red, and opens on Cancel (36.1)", () => {
   asking();
-  expect(button("Discard").className).toBe("primary danger");
-  act(() => ask({ title: "Commit?", text: "t", action: "Commit", run: () => {}, safe: true }));
+  expect(button("Discard").className).toBe("primary");
+  expect(document.activeElement).toBe(button("Cancel"));
+  act(() => ask({ title: "Commit?", text: "t", action: "Commit", run: () => {} }));
   expect(button("Commit").className).toBe("primary");
   expect(document.activeElement).toBe(button("Cancel"));
 });
@@ -71,7 +75,7 @@ test("Cancel, the header button and Esc do nothing", () => {
   fireEvent.click(button("Cancel"));
   expect(dialog("Discard changes?")).toBeNull();
   act(() => askDiscard("TODO.md", run));
-  fireEvent.click(screen.getByTitle("Close (Esc)"));
+  fireEvent.click(button("Cancel"));
   expect(dialog("Discard changes?")).toBeNull();
   act(() => askDiscard("TODO.md", run));
   act(() => dialog("Discard changes?").close());

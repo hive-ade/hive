@@ -37,7 +37,7 @@ const rows = () =>
   [...document.querySelectorAll(".picker-row")].map((r) => [
     r.querySelector(".picker-name")?.textContent,
     r.querySelector(".picker-project")?.textContent,
-    r.getAttribute("aria-pressed"),
+    r.getAttribute("aria-selected"),
   ]);
 const key = (key: string) => fireEvent.keyDown(field(), { key });
 
@@ -52,7 +52,7 @@ test("lists every worktree of every project, the first one picked", () => {
     ["refactor-auth", "api", "false"],
   ]);
   expect(document.querySelector(".picker-path")?.textContent).toBe(shop.worktrees[0].path);
-  expect(dialog.querySelector("footer")?.textContent).toBe("↑↓navigate");
+  expect(dialog.querySelector("footer")?.textContent).toBe("↑↓navigateEnteropenEscclose");
 });
 
 test("filters by worktree or project name; arrows move within the list", () => {
@@ -110,7 +110,7 @@ test("a terminal that cannot be opened is shown as an error toast, with no tab (
   await waitFor(() => expect(notice()).toBe(`Cannot open a terminal: ${LINK_DOWN}`));
   restore();
   const toasts = screen.getByRole("status", { name: "Messages" });
-  expect(within(toasts).getByText(`Cannot open a terminal: ${LINK_DOWN}`)).toBeDefined();
+  expect(within(toasts).getByText("Cannot open a terminal")).toBeDefined();
   expect(useHive.getState().tabs).toEqual([]);
   // Retrying from the picker opens it once the link is back.
   act(() => openModal("worktree-picker"));
@@ -119,8 +119,11 @@ test("a terminal that cannot be opened is shown as an error toast, with no tab (
 });
 
 test("hovering picks a row and a click opens it", async () => {
-  const row = within(open()).getByRole("button", { name: /refactor-auth/ });
+  const row = within(open()).getByRole("option", { name: /refactor-auth/ });
+  // At rest where the list opened, the pointer picks nothing (36.16); it does as it moves.
   fireEvent.mouseEnter(row);
+  expect(rows()[4][2]).toBe("false");
+  fireEvent.mouseMove(row);
   expect(rows()[4][2]).toBe("true");
   fireEvent.click(row);
   await waitFor(() =>

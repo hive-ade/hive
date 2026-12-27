@@ -89,7 +89,7 @@ test("a stopped server restarts, and its log shows until closed", () => {
   shown("stopped", "Rust server stopped: used 3.1 GiB");
   act(() => apply({ type: "code_log", worktree, language: "rust", text: "panic" }));
   expect(screen.getByText("panic")).toBeDefined();
-  fireEvent.click(screen.getByTitle("Close (Esc)"));
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(useHive.getState().codeLog).toBeNull();
 });
 

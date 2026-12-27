@@ -117,7 +117,7 @@ export async function openFolder(target: EditorTarget, tauri = isTauri()): Promi
       : target.reveal || target.path === ""
         ? manager
         : "the file's default app";
-  if (!tauri) return showNotice("error", `Only the Hive app opens ${what}: ${target.windows_path}`);
+  if (!tauri) return showNotice("error", `Only the Hive app opens ${what}`, target.windows_path);
   try {
     await openPath(target.windows_path, target.reveal);
   } catch (error) {

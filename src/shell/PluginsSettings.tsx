@@ -60,8 +60,7 @@ export function PluginsSettings() {
   const [adding, setAdding] = useState<"folder" | "git" | null>(null);
   const folderProblems = view.problems.filter((p) => p.plugin === "");
   return (
-    <section className="field settings-group plugins" aria-labelledby="plugins-title">
-      <h3 id="plugins-title">Plugins</h3>
+    <section className="field settings-group plugins" aria-label="Plugins">
       <p className="field-help">
         A plugin adds languages, themes, commands, views or layout changes. It gets only the
         permissions you grant it, each shown here and revocable.
@@ -152,7 +151,7 @@ function FolderInstall({ close }: { close: () => void }) {
         <button type="button" className="secondary" onClick={close}>
           Cancel
         </button>
-        <button type="submit" disabled={path.trim() === ""}>
+        <button type="submit" className="primary" disabled={path.trim() === ""}>
           Check…
         </button>
       </div>
@@ -196,7 +195,7 @@ function GitInstall({ close }: { close: () => void }) {
         <button type="button" className="secondary" onClick={close}>
           Cancel
         </button>
-        <button type="submit" disabled={url.trim() === ""}>
+        <button type="submit" className="primary" disabled={url.trim() === ""}>
           Fetch…
         </button>
       </div>
@@ -243,8 +242,8 @@ function PluginRow(props: {
         </span>
         {plugin.version && <span className="plugin-version">{plugin.version}</span>}
         {plugin.source?.kind === "dev" && <span className="badge">dev</span>}
-        {!plugin.usable && <span className="badge badge-error">can't be used</span>}
-        {plugin.stopped !== null && <span className="badge badge-error">turned off</span>}
+        {!plugin.usable && <span className="badge">can't be used</span>}
+        {plugin.stopped !== null && <span className="badge">turned off</span>}
         <label className="checkbox plugin-switch">
           <input
             type="checkbox"

@@ -271,13 +271,12 @@ test("a refused path is explained under the field until the dialog reopens", () 
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-test("close, cancel and Esc close the dialog", () => {
-  for (const how of ["Close (Esc)", "Cancel", "Escape"]) {
+test("Cancel and Esc close the dialog", () => {
+  for (const how of ["Cancel", "Escape"]) {
     const dialog = open();
     expect(dialog.querySelector("button kbd")).toBeNull();
     if (how === "Escape") fireEvent(dialog, new Event("close"));
-    else if (how === "Cancel") fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    else fireEvent.click(screen.getByTitle(how));
+    else fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(useHive.getState().modal).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     cleanup();

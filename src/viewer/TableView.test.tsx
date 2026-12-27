@@ -519,12 +519,12 @@ const item = (name: string) => screen.getByRole("menuitem", { name }) as HTMLBut
 test("the context menu adds and removes rows and columns at the cell", () => {
   const edits = editing();
   const expected: [string, TableEdit][] = [
-    ["Insert Row Above", { op: "insert_row", at: 1 }],
-    ["Insert Row Below", { op: "insert_row", at: 2 }],
-    ["Delete Row", { op: "remove_row", at: 1 }],
-    ["Insert Column Left", { op: "insert_column", at: 1 }],
-    ["Insert Column Right", { op: "insert_column", at: 2 }],
-    ["Delete Column", { op: "remove_column", at: 1 }],
+    ["Insert row above", { op: "insert_row", at: 1 }],
+    ["Insert row below", { op: "insert_row", at: 2 }],
+    ["Delete row", { op: "remove_row", at: 1 }],
+    ["Insert column left", { op: "insert_column", at: 1 }],
+    ["Insert column right", { op: "insert_column", at: 2 }],
+    ["Delete column", { op: "remove_column", at: 1 }],
   ];
   for (const [name, edit] of expected) {
     const unhandled = fireEvent.contextMenu(at(1, 1));
@@ -540,8 +540,8 @@ test("the context menu adds and removes rows and columns at the cell", () => {
 test("a table's only column cannot be removed; the menu closes without an edit", () => {
   const edits = editing([["a"], ["b"]]);
   fireEvent.contextMenu(at(1, 0));
-  expect(item("Delete Column").disabled).toBe(true);
-  expect(item("Delete Row").disabled).toBe(false);
+  expect(item("Delete column").disabled).toBe(true);
+  expect(item("Delete row").disabled).toBe(false);
   key(menu() as HTMLElement, { key: "Escape" });
   expect(menu()).toBeNull();
   expect(edits).toEqual([]);
@@ -553,7 +553,7 @@ test("the Menu key's event, on the table itself, opens at the selected cell, or 
   expect(menu()).toBeNull();
   fireEvent.click(at(2, 1));
   expect(fireEvent.contextMenu(view())).toBe(false);
-  fireEvent.click(item("Delete Row"));
+  fireEvent.click(item("Delete row"));
   expect(edits).toEqual([{ op: "remove_row", at: 2 }]);
 });
 

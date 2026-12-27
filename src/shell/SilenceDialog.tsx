@@ -62,9 +62,7 @@ export function SilenceDialog() {
       </Dialog.Body>
       <Dialog.Footer>
         <Dialog.Cancel />
-        <button type="submit" className="primary">
-          Silence
-        </button>
+        <Dialog.Submit>Silence</Dialog.Submit>
       </Dialog.Footer>
     </Dialog>
   );

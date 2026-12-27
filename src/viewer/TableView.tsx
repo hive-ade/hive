@@ -409,13 +409,13 @@ function SheetGrid(props: SheetGridProps) {
       {menu &&
         createPortal(
           <ContextMenu at={menu} label="Table" onClose={() => setMenu(null)}>
-            {menuItem("Insert Row Above", { op: "insert_row", at: menu.at[0] })}
-            {menuItem("Insert Row Below", { op: "insert_row", at: menu.at[0] + 1 })}
-            {menuItem("Delete Row", { op: "remove_row", at: menu.at[0] }, true)}
-            {menuItem("Insert Column Left", { op: "insert_column", at: menu.at[1] })}
-            {menuItem("Insert Column Right", { op: "insert_column", at: menu.at[1] + 1 })}
+            {menuItem("Insert row above", { op: "insert_row", at: menu.at[0] })}
+            {menuItem("Insert row below", { op: "insert_row", at: menu.at[0] + 1 })}
+            {menuItem("Delete row", { op: "remove_row", at: menu.at[0] }, true)}
+            {menuItem("Insert column left", { op: "insert_column", at: menu.at[1] })}
+            {menuItem("Insert column right", { op: "insert_column", at: menu.at[1] + 1 })}
             {menuItem(
-              "Delete Column",
+              "Delete column",
               cols.length > 1 ? { op: "remove_column", at: menu.at[1] } : null,
               true,
             )}

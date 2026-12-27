@@ -1,12 +1,3 @@
-import {
-  ArrowSquareOutIcon,
-  FilePlusIcon,
-  FolderOpenIcon,
-  FolderPlusIcon,
-  type Icon,
-  PencilSimpleIcon,
-  TrashIcon,
-} from "@phosphor-icons/react";
 import { useState } from "react";
 import {
   ask,
@@ -20,10 +11,9 @@ import {
   within,
 } from "../store";
 import { transport } from "../transport";
-import { Dialog } from "../ui/Dialog";
+import { Dialog, Fact } from "../ui/Dialog";
 import { openInEditor } from "../viewer/external";
 import { isMac } from "../window";
-import { ICON } from "./icons";
 import { ContextMenu } from "./WorktreeMenu";
 
 const closeMenu = () => openFileMenu(null);
@@ -38,7 +28,7 @@ export function FileMenu() {
   const change = useHive(mayChange);
   if (!menu || !change) return null;
   const { x, y, ...target } = menu;
-  const item = (Shape: Icon, label: string, kind: FileDialogKind) => (
+  const item = (label: string, kind: FileDialogKind) => (
     <button
       type="button"
       role="menuitem"
@@ -47,13 +37,12 @@ export function FileMenu() {
         openFileDialog(target, kind);
       }}
     >
-      <Shape {...ICON} />
       {label}
     </button>
   );
   const { worktree, path } = target;
   // The service checks what may be revealed or opened (D19.1); a folder is its own `folder`.
-  const outside = (Shape: Icon, label: string, reveal: boolean) =>
+  const outside = (label: string, reveal: boolean) =>
     path !== null &&
     !remote && (
       <button
@@ -64,17 +53,21 @@ export function FileMenu() {
           openInEditor(worktree, path, reveal, false);
         }}
       >
-        <Shape {...ICON} />
         {label}
       </button>
     );
   return (
-    <ContextMenu at={menu} label={path ?? "Files"} onClose={closeMenu}>
-      {item(FilePlusIcon, "New File…", "file")}
-      {item(FolderPlusIcon, "New Folder…", "folder")}
-      {outside(FolderOpenIcon, isMac() ? "Reveal in Finder" : "Show in Explorer", true)}
-      {path !== target.folder && outside(ArrowSquareOutIcon, "Open with Default App", false)}
-      {target.path !== null && item(PencilSimpleIcon, "Rename…", "rename")}
+    <ContextMenu
+      at={menu}
+      label={path ?? "Files"}
+      onClose={closeMenu}
+      subject={path === null ? null : { name: path, literal: true }}
+    >
+      {item("New file…", "file")}
+      {item("New folder…", "folder")}
+      {outside(isMac() ? "Reveal in Finder" : "Show in Explorer", true)}
+      {path !== target.folder && outside("Open with default app", false)}
+      {target.path !== null && item("Rename…", "rename")}
       {target.path !== null && (
         <button
           type="button"
@@ -85,7 +78,6 @@ export function FileMenu() {
             askDelete(target);
           }}
         >
-          <TrashIcon {...ICON} />
           Delete…
         </button>
       )}
@@ -156,7 +148,7 @@ export function FileNameDialog() {
         else void transport.createFile(worktree, folder, name);
       }}
     >
-      <Dialog.Header>{title}</Dialog.Header>
+      <Dialog.Header subject={current || undefined}>{title}</Dialog.Header>
       <Dialog.Body>
         <div className="field">
           <label htmlFor="file-name">Name</label>
@@ -178,16 +170,10 @@ export function FileNameDialog() {
             </span>
           )}
         </div>
-        <div className="plan">
-          <span className="plan-label">Folder: </span>
-          {folder || "(worktree root)"}
-        </div>
       </Dialog.Body>
-      <Dialog.Footer>
+      <Dialog.Footer line={<Fact name="folder">{folder || "(worktree root)"}</Fact>}>
         <Dialog.Cancel />
-        <button type="submit" className="primary" disabled={!canSubmit}>
-          {action}
-        </button>
+        <Dialog.Submit disabled={!canSubmit}>{action}</Dialog.Submit>
       </Dialog.Footer>
     </Dialog>
   );

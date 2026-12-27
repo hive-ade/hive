@@ -503,7 +503,13 @@ export type ResumeCard = { expanded: boolean; asked: boolean; turn: ResumeTurn |
  * A message shown as a toast (10.3): an `error` (why something failed, 9.21) stays until
  * dismissed; an `info` confirmation ("Copied …") fades after `INFO_MS` (`Toasts`).
  */
-export type Notice = { id: number; kind: "error" | "info"; text: string };
+export type Notice = {
+  id: number;
+  kind: "error" | "info";
+  text: string;
+  /** What `text` ends with that is not Hive's words: a reason the system gave, a path (36.1). */
+  detail?: string;
+};
 
 /**
  * A newer release in the title bar (33.17): downloading, downloaded (the restart button),
@@ -534,11 +540,6 @@ export type Question = {
    * only while that host shows. Showing another host closes the question.
    */
   host?: string | null;
-  /**
-   * Its action loses nothing (35.1: a commit): the primary's look, not the danger red. Cancel
-   * still has the focus, as for every question.
-   */
-  safe?: boolean;
 };
 /** An agent's context menu (36.9), by its key in the store, at the pointer. */
 export type AgentMenuAt = { agent: string; x: number; y: number };
@@ -1941,13 +1942,25 @@ export const markInboxRead = () =>
 /** At most this many toasts show; a new one drops the oldest (10.3). */
 export const NOTICE_LIMIT = 3;
 let lastNotice = 0;
-/** `s`'s toasts with `text` added as the newest (for `reduce`). */
-export const withNotice = (s: Pick<HiveState, "notices">, kind: Notice["kind"], text: string) => ({
-  notices: [...s.notices, { id: ++lastNotice, kind, text }].slice(-NOTICE_LIMIT),
+/** `s`'s toasts with `notice` added as the newest (for `reduce`). */
+export const withNotice = (
+  s: Pick<HiveState, "notices">,
+  kind: Notice["kind"],
+  text: string,
+  detail?: string,
+) => ({
+  notices: [...s.notices, { id: ++lastNotice, kind, text, ...(detail && { detail }) }].slice(
+    -NOTICE_LIMIT,
+  ),
 });
-/** Shows `text` as a toast: an error stays until dismissed, a confirmation ("info") fades. */
-export const showNotice = (kind: Notice["kind"], text: string) =>
-  useHive.setState((s) => withNotice(s, kind, text));
+/**
+ * Shows `what` as a toast, then its `detail`, if any, set apart as a literal: an error ("Cannot
+ * copy the path: denied") stays until dismissed, a confirmation ("Copied /w") fades.
+ */
+export const showNotice = (kind: Notice["kind"], what: string, detail?: string) => {
+  const text = detail ? `${what}${kind === "error" ? ":" : ""} ${detail}` : what;
+  useHive.setState((s) => withNotice(s, kind, text, detail));
+};
 /** A plugin grammar the app stopped (31.2b): which one (`stopKey`), and why, in words. */
 export type GrammarStop = { key: string; plugin: string; file: string; message: string };
 /** What a stop names: the grammar as it was sent, so a changed one is on again. */
@@ -1967,7 +1980,9 @@ export const dismissNotice = (id: number) =>
  * so a failed request is never swallowed. Returns `action` with the failure handled.
  */
 export const showFailure = <T>(action: Promise<T>, what = ""): Promise<T> => {
-  action.catch((error: unknown) => showNotice("error", what ? `${what}: ${error}` : String(error)));
+  action.catch((error: unknown) =>
+    what ? showNotice("error", what, String(error)) : showNotice("error", String(error)),
+  );
   return action;
 };
 export const clearAddProjectError = () => useHive.setState({ addProjectError: null });

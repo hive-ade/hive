@@ -52,9 +52,9 @@ const nameField = () => screen.getByLabelText("Worktree name") as HTMLInputEleme
 const filter = () => screen.getByLabelText("Base branch") as HTMLInputElement;
 const create = () => screen.getByRole("button", { name: "Create worktree" }) as HTMLButtonElement;
 const picked = () =>
-  document.querySelector(".branch-row[aria-pressed=true] .branch-name")?.textContent;
+  document.querySelector('.branch-row[aria-selected="true"] .branch-name')?.textContent;
 const branchNames = () => [...document.querySelectorAll(".branch-name")].map((b) => b.textContent);
-const plan = () => document.querySelector(".plan")?.textContent;
+const plan = () => document.querySelector(".fact")?.textContent;
 const type = (value: string) => fireEvent.change(nameField(), { target: { value } });
 
 test("the project's menu opens the dialog for that project, with its branches", async () => {
@@ -83,7 +83,7 @@ test("the project's menu opens the dialog for that project, with its branches", 
   ]);
   // The empty name gets no error, only the service's placeholder preview.
   await waitFor(() =>
-    expect(plan()).toBe("Folder: .claude/worktrees/<name>/Branch: worktree-<name> (from main)"),
+    expect(plan()).toBe("folder .claude/worktrees/<name>/branch worktree-<name> (from main)"),
   );
   expect(screen.queryByRole("alert")).toBeNull();
 });
@@ -104,7 +104,7 @@ test("the service's verdict on the name is shown as the user types", async () =>
   type("fix-cart");
   await waitFor(() => expect(create().disabled).toBe(false));
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(plan()).toBe("Folder: .claude/worktrees/fix-cart/Branch: worktree-fix-cart (from main)");
+  expect(plan()).toBe("folder .claude/worktrees/fix-cart/branch worktree-fix-cart (from main)");
 });
 
 test("an answer for an older name, arriving late, is ignored", async () => {
@@ -165,7 +165,7 @@ test("arrow keys and clicks pick the base branch", async () => {
   expect(picked()).toBe("fix-login");
   fireEvent.keyDown(filter(), { key: "a" });
   expect(picked()).toBe("fix-login");
-  fireEvent.click(screen.getByRole("button", { name: "origin/main" }));
+  fireEvent.click(screen.getByRole("option", { name: "origin/main" }));
   expect(picked()).toBe("origin/main");
 });
 
@@ -175,7 +175,7 @@ test("create asks the service, opens a terminal in the new worktree and updates 
   const write = spyOn(transport, "writeTerminal");
   open();
   await waitFor(() => expect(picked()).toBe("main"));
-  fireEvent.click(screen.getByRole("button", { name: "develop" }));
+  fireEvent.click(screen.getByRole("option", { name: "develop" }));
   type("fix-cart");
   await waitFor(() => expect(create().disabled).toBe(false));
   fireEvent.click(create());
@@ -313,13 +313,12 @@ test("another project asks for its branches; a failure to list them is shown", a
   expect(plan()).not.toContain("(from");
 });
 
-test("close, cancel and Esc close the dialog; it needs a project and a connection", () => {
-  for (const how of ["Close (Esc)", "Cancel", "Escape"]) {
+test("Cancel and Esc close the dialog; it needs a project and a connection", () => {
+  for (const how of ["Cancel", "Escape"]) {
     const dialog = open();
     expect(dialog.querySelector("button kbd")).toBeNull();
     if (how === "Escape") fireEvent(dialog, new Event("close"));
-    else if (how === "Cancel") fireEvent.click(screen.getByRole("button", { name: how }));
-    else fireEvent.click(screen.getByTitle(how));
+    else fireEvent.click(screen.getByRole("button", { name: how }));
     expect(useHive.getState().modal).toBeNull();
     cleanup();
   }
@@ -355,7 +354,7 @@ test("From issue asks the service for the issue's worktree; no claude is started
   expect(issueMode.getAttribute("aria-pressed")).toBe("true");
   expect(screen.queryByLabelText("Worktree name")).toBeNull();
   expect(screen.queryByLabelText("Start claude in the terminal")).toBeNull();
-  expect(plan()).toBe("Branch: named from the issue's number and title (from main)");
+  expect(plan()).toBe("branch named from the issue's number and title (from main)");
   const field = screen.getByLabelText("Issue number") as HTMLInputElement;
   expect(create().disabled).toBe(true);
   fireEvent.change(field, { target: { value: "4x" } });
@@ -365,7 +364,7 @@ test("From issue asks the service for the issue's worktree; no claude is started
   expect(createIssueWorktree).not.toHaveBeenCalled();
   fireEvent.change(field, { target: { value: "42" } });
   expect(screen.queryByRole("alert")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "develop" }));
+  fireEvent.click(screen.getByRole("option", { name: "develop" }));
   fireEvent.click(create());
   expect(createIssueWorktree).toHaveBeenCalledWith(shop.id, 42, "develop");
   await waitFor(() => expect(useHive.getState().modal).toBeNull());

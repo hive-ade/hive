@@ -474,7 +474,7 @@ export function HostsSettings() {
   };
   return (
     <section className="field settings-group" aria-labelledby="hosts-title">
-      <h3 id="hosts-title">Remote hosts</h3>
+      <h4 id="hosts-title">Remote hosts</h4>
       <p className="field-help">
         Linux hosts reached with your own <code>ssh</code>, by their alias in{" "}
         <code>~/.ssh/config</code>. Hive runs its service there; each host keeps its own spaces.
@@ -573,7 +573,7 @@ export function JoinHive() {
         setOwner("");
       }}
     >
-      <h4 id="join-title">Join someone's Hive</h4>
+      <h5 id="join-title">Join someone's Hive</h5>
       <p className="field-help">
         A teammate shares their Hive on a host you log in to as yourself (their Settings → Sharing).
         It runs as them; you see the spaces they share.

@@ -137,7 +137,7 @@
   --error: #eff0f1;
   --merged: #c89bea; /* a merged pull request */
   --match: #8ec2fd4d; /* search result highlights in lists */
-  --backdrop: #00000073; /* behind a modal dialog */
+  --backdrop: #1b1c1c; /* behind a modal dialog, at 78% */
   --shadow: #00000059; /* shadow colours; their geometry is the rule's */
   --shadow-picker: #00000059;
   --shadow-toast: #00000040;
@@ -290,9 +290,8 @@
   --indent-step: 14px;
   --list-indent: 20px; /* a list's items past their marker */
   --traffic-lights-w: 70px; /* macOS' window buttons, left of the title bar */
-  --dialog-top: 120px; /* a dialog's place from the top (Settings and the picker set theirs) */
-  --dialog-top-settings: 80px;
-  --dialog-top-picker: 44px; /* where the worktree picker always was, whatever its height */
+  --dialog-top: 88px; /* where a dialog, the palette and the pickers all open, from the top */
+  --dialog-label-w: 136px; /* a dialog's column of names, left of their values */
   --stepper-w: 22px; /* a number field's up and down buttons' column */
   --tree-line-x: 5px; /* a subagent's tree line, right of its agent's indent */
   --row-pad: 1px; /* a completion row: its code line and 1px above and below */
@@ -320,11 +319,9 @@
 
   /* Motion (33.23, docs/review/design/motion.md): what the app brings to you arrives (a call, the
      bell's count); what leaves, or a short move, is quicker; only work moves without end (the
-     working cell's breath, the busy bar's sweep); every finite motion on one curve. The
-     confirmation toast's end-of-life fade keeps its own until the toasts' pass (36.1). */
+     working cell's breath, the busy bar's sweep); every finite motion on one curve. */
   --duration-arrive: 140ms;
   --duration-quick: 120ms;
-  --duration-fade: 300ms;
   --duration-busy: 1.2s;
   --duration-breath: 2.8s;
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
@@ -1890,19 +1887,32 @@ button.presence-chip:focus-visible {
   color: var(--text);
 }
 
+.segmented button:hover:not(:disabled, [aria-pressed="true"]) {
+  background: var(--hover);
+  color: var(--text);
+}
+
 .segmented button:disabled {
   cursor: default;
   opacity: 0.5;
 }
 
-/* The new worktree dialog's "New branch / From issue" choice, and the add-project dialog's
-   "Existing folder / New project" (23.2). */
-.new-worktree-from,
-.add-project-mode {
+/* A dialog's or a setting's fixed choice, every option on show. */
+.field > .segmented {
+  height: var(--button-ghost-h);
   margin: 0;
   padding: 0;
   min-width: 0;
   width: fit-content;
+}
+
+.field > .segmented button {
+  padding: 0 var(--space-5);
+  font-size: var(--fs-small);
+}
+
+.field > .segmented button[aria-pressed="true"] {
+  font-weight: 600;
 }
 
 /* The Changes panel's base menu (9.11, 27.2), at the end of its summary line. */
@@ -2215,7 +2225,6 @@ button.presence-chip:focus-visible {
   width: 12px;
   height: 12px;
   margin: 0;
-  accent-color: var(--accent);
 }
 
 .seen-changed {
@@ -2981,18 +2990,57 @@ div.media-view {
   margin-left: var(--space-4);
 }
 
-.primary {
+/* Buttons (R's, 36.1): weight, an outline and the key carry the order, in every theme; no filled
+   white, no hue. What deletes is plain ink too: its question opens on Cancel. */
+.primary,
+.secondary {
   height: var(--button-h);
-  padding: 0 var(--space-6);
-  border: none;
-  border-radius: var(--radius);
-  background: var(--accent);
-  color: var(--on-accent);
-  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 0 var(--space-5);
+  border: var(--border-w) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  white-space: nowrap;
 }
 
-.primary:hover {
-  background: var(--accent-hover);
+.primary {
+  border-color: var(--text-3);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.primary:hover:not(:disabled) {
+  background: var(--selected);
+  border-color: var(--text);
+}
+
+.secondary:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+:is(.primary, .secondary):active:not(:disabled) {
+  background: var(--selected-hover);
+}
+
+:is(.primary, .secondary):disabled {
+  opacity: 1;
+  border-color: var(--border);
+  color: color-mix(in srgb, var(--text-3) 75%, transparent);
+}
+
+/* A dialog's way out: words and its key, no box. */
+.secondary[data-cancel] {
+  border-color: transparent;
+}
+
+.primary:focus-visible,
+.secondary:focus-visible {
+  outline: var(--focus-w) solid var(--focus);
+  outline-offset: var(--ring-gap);
 }
 
 kbd {
@@ -3005,41 +3053,22 @@ kbd {
   color: var(--text-3);
 }
 
-.primary kbd {
-  border-color: var(--on-accent-border);
+/* The key a dialog's button answers to (`KeyCap`, src/ui/Dialog.tsx). */
+.key-cap::after {
+  content: attr(data-key);
+  display: block;
+  padding: 0 var(--space-2);
+  border: var(--border-w) solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-kbd);
+  font-weight: 400;
+  line-height: 14px;
+}
+
+:disabled > .key-cap::after {
   color: inherit;
-}
-
-.primary:disabled {
-  opacity: 1;
-  background: var(--accent-disabled);
-  color: var(--text-3);
-}
-
-.primary,
-.secondary {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-}
-
-.secondary {
-  height: var(--button-h);
-  padding: 0 var(--space-6);
-  border-radius: var(--radius);
-  background: var(--selected);
-  color: var(--text);
-}
-
-.secondary:hover {
-  background: var(--selected-hover);
-}
-
-.primary:focus-visible,
-.secondary:focus-visible {
-  box-shadow:
-    0 0 0 var(--ring-gap) var(--panel),
-    0 0 0 calc(var(--ring-gap) + var(--focus-w)) var(--accent);
 }
 
 /* Project tree (#22) */
@@ -3830,9 +3859,9 @@ button.chevron:hover {
   white-space: nowrap;
 }
 
-/* Dialogs (screens 1c/1d) */
+/* Dialogs (R's, 36.1): a small pane over the frame's own colour. */
 .dialog::backdrop {
-  background: var(--backdrop);
+  background: color-mix(in srgb, var(--backdrop) 78%, transparent);
 }
 
 /* Placed (23.9): a short dialog sits `--dialog-top` from the top; one taller than the room under
@@ -3841,21 +3870,26 @@ button.chevron:hover {
    so its top only ever moves up while open, gliding: a folder list filtered as one types, or a
    warning that comes and goes, never makes it bob. */
 .dialog {
-  width: 520px;
+  width: 600px;
   max-width: calc(100% - 32px);
   margin: max(var(--space-8), min(var(--dialog-top), (100vh - var(--dialog-height, 0px)) / 2)) auto
     auto;
   max-height: calc(100vh - 48px);
   padding: 0;
   color: var(--text);
-  background: var(--panel);
+  background: var(--pane);
   border: var(--border-w) solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--elevation-dialog);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+/* With nothing in it focused the dialog itself holds the focus: it is not a control. */
+.dialog:focus {
+  outline: none;
 }
 
 .dialog[data-placed] {
-  transition: margin-top var(--duration-quick) ease-out;
+  transition: margin-top var(--duration-quick) var(--ease-out);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3865,29 +3899,95 @@ button.chevron:hover {
 }
 
 .dialog header {
-  height: 42px;
+  height: 40px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 var(--space-5) 0 var(--space-7);
-  border-bottom: var(--border-w) solid var(--border-subtle);
+  align-items: baseline;
+  gap: var(--space-4);
+  padding: 0 var(--space-7);
 }
 
 .dialog h2 {
+  line-height: 40px;
+  flex: none;
+  max-width: 100%;
   margin: 0;
   font-size: var(--fs-body);
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.dialog header .ghost {
-  width: 24px;
+/* What a dialog is about (a project, a branch), beside its title. */
+.dialog-subject {
+  min-width: 0;
+  line-height: 40px;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-small);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .dialog-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-7);
+  padding: 0 var(--space-7) var(--space-6);
+}
+
+.dialog-body > :not(.field, .checkbox) + :not(.field, .checkbox) {
+  margin-top: var(--space-4);
+}
+
+/* A form is rows of a name and its value, a hairline between them. */
+.dialog-body > :is(.field, .checkbox) {
+  min-height: 40px;
+  padding: var(--space-3) 0;
+  border-top: var(--border-w) solid var(--border-subtle);
+}
+
+.dialog-body > :not(.field, .checkbox) + :is(.field, .checkbox) {
+  margin-top: var(--space-4);
+}
+
+.dialog-body > :is(.field, .checkbox) + :not(.field, .checkbox) {
+  padding-top: var(--space-4);
+  border-top: var(--border-w) solid var(--border-subtle);
+}
+
+.dialog-body > .field {
+  display: grid;
+  grid-template-columns: var(--dialog-label-w) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2) var(--space-6);
+}
+
+.dialog-body > .field > * {
+  grid-column: 2;
+  min-width: 0;
+}
+
+.dialog-body > .field > :is(label, span):first-child {
+  grid-column: 1;
+  align-self: start;
+  line-height: var(--field-h);
+  font-size: var(--fs-body);
+  color: var(--text-2);
+}
+
+/* A yes or no is a row too: its words where the names are, its box at the row's end. */
+.dialog-body > .checkbox {
+  align-self: stretch;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  gap: var(--space-6);
+  color: var(--text-2);
+}
+
+.dialog-body > .checkbox > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .field {
@@ -3900,13 +4000,13 @@ button.chevron:hover {
 
 .field input {
   height: var(--field-h);
-  padding: 0 var(--space-5);
-  background: var(--bg);
+  padding: 0 var(--space-4);
+  background: transparent;
   border: var(--border-w) solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: var(--fs-mono);
+  font-size: var(--fs-small);
   outline: none;
 }
 
@@ -3917,6 +4017,7 @@ button.chevron:hover {
   box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--focus);
 }
 
+/* A value the service refuses: its border in ink, and the reason in words under it. */
 .field input[aria-invalid="true"] {
   border-color: var(--error);
   box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--error);
@@ -3926,6 +4027,14 @@ button.chevron:hover {
 .stepper {
   position: relative;
   display: flex;
+}
+
+.setting > .stepper {
+  width: 96px;
+}
+
+.setting > .stepper input {
+  text-align: right;
 }
 
 .stepper input {
@@ -3969,13 +4078,19 @@ button.chevron:hover {
   border-top: var(--border-w) solid var(--border-subtle);
 }
 
+.stepper-button:disabled {
+  color: color-mix(in srgb, var(--text-3) 50%, transparent);
+}
+
 .stepper-button:hover:not(:disabled) {
   background: var(--hover);
   color: var(--text);
 }
 
+/* What the service refuses is Hive's own word, not an agent's error: ink, set apart by weight. */
 .field-error {
-  color: var(--error);
+  color: var(--text);
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 
@@ -3990,20 +4105,57 @@ button.chevron:hover {
   color: var(--text-3);
 }
 
-/* A network or cloud folder at Add project (D18.9): the warning colour. */
+/* What to know before going on (a network or cloud folder at Add project, D18.9). */
 .field-warning {
   margin: 0;
   font-size: var(--fs-small);
-  color: var(--warning);
+  font-weight: 500;
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 
+/* The foot is on the frame: the plain line (what will exist, where), then the actions. */
 .dialog footer {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
-  gap: var(--space-4);
-  padding: var(--space-6) var(--space-7);
-  border-top: var(--border-w) solid var(--border-subtle);
+  gap: var(--space-3);
+  min-height: 48px;
+  padding: var(--space-4) var(--space-5) var(--space-4) var(--space-7);
+  background: var(--window);
+}
+
+.dialog footer > :is(.primary, .secondary) {
+  flex: none;
+}
+
+.fact {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: var(--space-4);
+  min-width: 0;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  line-height: 16px;
+}
+
+.dialog footer > .fact {
+  margin-right: auto;
+}
+
+.fact > b {
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fact i {
+  color: var(--text-2);
+  font-style: normal;
+  font-weight: 400;
 }
 
 /* An open dialog is a column whose body scrolls between its header and footer (23.9); the
@@ -4078,74 +4230,259 @@ button.chevron:hover {
   color: var(--text);
 }
 
-.checkbox input {
+/* Every yes or no, drawn by the app (36.1): the box in the field's ink, filled when on. */
+input[type="checkbox"] {
+  appearance: none;
+  flex: none;
+  display: grid;
+  place-content: center;
   width: 14px;
   height: 14px;
   margin: 0;
-  accent-color: var(--accent);
+  padding: 0;
+  background: transparent;
+  border: var(--border-w) solid var(--text-3);
+  border-radius: var(--radius-sm);
 }
 
-.dialog-body.wide {
-  gap: var(--space-7);
+input[type="checkbox"]:is(:checked, :indeterminate) {
+  background: var(--text);
+  border-color: var(--text);
 }
 
-/* Settings (6.2): sections on the left, the fields of one (or the search's) on the right. */
+input[type="checkbox"]:checked::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  background: var(--pane);
+  clip-path: polygon(14% 47%, 5% 57%, 38% 88%, 95% 23%, 85% 14%, 37% 69%);
+}
+
+/* Some of what it stands for: a bar. */
+input[type="checkbox"]:indeterminate::before {
+  content: "";
+  width: 8px;
+  height: 2px;
+  background: var(--pane);
+}
+
+input[type="checkbox"]:disabled {
+  border-color: var(--border);
+}
+
+input[type="checkbox"]:is(:checked, :indeterminate):disabled {
+  background: var(--text-3);
+  border-color: var(--text-3);
+}
+
+input[type="checkbox"]:focus-visible {
+  outline: var(--focus-w) solid var(--focus);
+  outline-offset: var(--ring-gap);
+}
+
+/* Settings (6.2, 36.1): a view of the window, not a card over it. Its sections are on the frame where
+   the tree is, its fields in the pane, between the title bar and the status bar; the first row is the
+   title bar's, seen through, and still moves the window. */
 .dialog.settings {
-  --dialog-top: var(--dialog-top-settings);
-  width: 760px;
+  inset: 0 0 var(--status-h);
+  width: auto;
+  max-width: none;
+  height: auto;
+  max-height: none;
+  margin: 0;
+  padding: 0 var(--space-4) 0 0;
+  background: linear-gradient(var(--window) 0 0) 0 var(--bar-h) no-repeat;
+  border: 0;
+  border-radius: 0;
+}
+
+.dialog.settings[open] {
+  display: grid;
+  grid-template:
+    "drag drag" var(--bar-h)
+    "nav title" auto
+    "nav body" minmax(0, 1fr)
+    "nav foot" auto / clamp(168px, 24vw, 264px) minmax(0, 1fr);
+}
+
+.dialog.settings::backdrop {
+  background: transparent;
+}
+
+.settings-drag {
+  grid-area: drag;
+}
+
+.dialog.settings > header {
+  grid-area: title;
+  align-items: center;
+  height: 32px;
+  padding: 0 var(--space-8);
+  background: var(--pane);
+  border: var(--border-w) solid var(--border-subtle);
+  border-bottom: 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 }
 
 .settings-main {
-  display: flex;
-  height: min(520px, calc(100vh - 240px));
+  display: contents;
 }
 
 .settings-nav {
-  flex: none;
-  width: 190px;
+  grid-area: nav;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  padding: var(--space-5) var(--space-4);
-  border-right: var(--border-w) solid var(--border-subtle);
+  padding: var(--space-1) var(--space-4) var(--space-4);
+  overflow-y: auto;
 }
 
 .settings-section {
-  display: flex;
-  align-items: center;
-  gap: var(--space-4);
-  height: 26px;
+  flex: none;
+  height: 24px;
   padding: 0 var(--space-4);
   border-radius: var(--radius);
   color: var(--text-2);
   text-align: left;
   font-size: var(--fs-body);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .settings-section:hover {
-  background: var(--hover);
+  background: color-mix(in srgb, var(--text) 4%, var(--window));
   color: var(--text);
 }
 
 .settings-section[aria-current="page"] {
-  background: var(--selected);
+  background: color-mix(in srgb, var(--text) 8%, var(--window));
+  color: var(--text);
+  font-weight: 500;
+}
+
+.dialog-body.settings-body {
+  grid-area: body;
+  min-width: 0;
+  padding: var(--space-3) var(--space-8) var(--space-8);
+  overflow-y: auto;
+  background: var(--pane);
+  border: var(--border-w) solid var(--border-subtle);
+  border-width: 0 var(--border-w);
+}
+
+.dialog.settings > footer {
+  grid-area: foot;
+  padding-left: var(--space-8);
+  border: var(--border-w) solid var(--border-subtle);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
+
+.settings-title {
+  margin: 0 0 var(--space-3);
+  font-size: var(--fs-title);
+  font-weight: 600;
+  line-height: 24px;
   color: var(--text);
 }
 
-.settings-body {
-  flex: 1;
+/* Its rows and groups are no wider than reads well. */
+.settings-body > * {
+  flex: none;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 720px;
+}
+
+/* A setting: its name, its key in the file and what it does, its value at the row's end. */
+.settings-body .setting {
+  align-content: start;
+  min-height: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0 var(--space-8);
+  padding: var(--space-5) 0;
+  border-top: var(--border-w) solid var(--border-subtle);
+}
+
+.settings-body .settings-title + .setting,
+.settings-body h4 + .setting {
+  padding-top: var(--space-2);
+  border-top: 0;
+}
+
+.settings-body .setting > * {
+  grid-column: 1 / -1;
   min-width: 0;
-  overflow-y: auto;
-  gap: var(--space-7);
+}
+
+.settings-body .setting > label:not(.checkbox) {
+  grid-column: 1;
+  line-height: var(--field-h);
+  font-size: var(--fs-body);
+  color: var(--text);
+}
+
+.settings-body .setting > .setting-key,
+.settings-body .setting > .field-help {
+  grid-column: 1;
+}
+
+.settings-body .setting > :is(.select, .stepper, .segmented, input) {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  justify-self: end;
+}
+
+.settings-body .setting > input {
+  width: clamp(150px, 22vw, 280px);
+}
+
+.settings-body .setting > .segmented {
+  margin-top: var(--space-1);
+}
+
+.settings-body .setting > .checkbox {
+  align-self: stretch;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  min-height: var(--field-h);
+}
+
+.setting-key {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--fs-small);
+  line-height: var(--lh-body);
+  color: var(--text-3);
+  text-overflow: ellipsis;
+}
+
+.settings-body .setting > .field-help {
+  max-width: 520px;
+}
+
+.settings-body .setting > :is(.theme-system, .theme-actions, .theme-new, .theme-warnings) {
+  margin-top: var(--space-4);
 }
 
 .settings-body .field input[type="range"] {
-  height: auto;
+  height: var(--field-h);
   padding: 0;
   border: none;
-  box-shadow: none;
   background: none;
   accent-color: var(--accent);
+}
+
+.settings-body .field input[type="range"]:focus {
+  border-radius: var(--radius-sm);
+  box-shadow:
+    0 0 0 var(--ring-gap) var(--pane),
+    0 0 0 calc(var(--ring-gap) + var(--focus-w)) var(--focus);
 }
 
 .settings-keys {
@@ -4185,6 +4522,11 @@ button.chevron:hover {
   align-items: center;
   gap: var(--space-3);
   min-width: 0;
+}
+
+/* As light as the key it takes away. */
+.keymap-remove:not(:hover, :focus-visible) {
+  color: var(--text-3);
 }
 
 /* A command whose chords are not Hive's defaults. */
@@ -4244,25 +4586,41 @@ button.chevron:hover {
 
 .settings-about {
   margin: 0;
-  display: grid;
-  gap: var(--space-5);
   font-size: var(--fs-body);
 }
 
+.settings-about > div {
+  display: grid;
+  grid-template-columns: minmax(120px, 200px) minmax(0, 1fr);
+  gap: 0 var(--space-6);
+  padding: var(--space-4) 0;
+  border-top: var(--border-w) solid var(--border-subtle);
+}
+
+.settings-about > div:first-child {
+  border-top: 0;
+}
+
 .settings-about dt {
-  color: var(--text-3);
-  font-size: var(--fs-small);
+  color: var(--text-2);
 }
 
 .settings-about dd {
-  margin: var(--space-1) 0 0;
+  margin: 0;
   font-family: var(--font-mono);
   font-size: var(--fs-mono);
   overflow-wrap: anywhere;
+  user-select: text;
 }
 
+/* Beside the file it opens. */
 .dialog footer .settings-file {
   margin-right: auto;
+}
+
+.settings > footer > .fact {
+  flex: 0 1 auto;
+  margin-right: var(--space-4);
 }
 
 /* Settings → Appearance's theme (30.5): System's two selects, the theme's buttons, a new theme's
@@ -4305,13 +4663,14 @@ button.chevron:hover {
    description (9.31) */
 .settings-body .field textarea,
 .dialog-body .field textarea {
-  padding: var(--space-3) var(--space-5);
-  background: var(--bg);
+  padding: var(--space-3) var(--space-4);
+  background: transparent;
   border: var(--border-w) solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: var(--fs-mono);
+  font-size: var(--fs-small);
+  line-height: var(--lh-body);
   outline: none;
   resize: vertical;
 }
@@ -4347,9 +4706,29 @@ button.chevron:hover {
   color: var(--text-2);
 }
 
-.settings-group + .settings-group {
-  padding-top: var(--space-7);
+.settings-body > .settings-group {
+  display: flex;
+  align-items: stretch;
+  margin: 0;
+  padding: var(--space-7) 0 0;
   border-top: var(--border-w) solid var(--border-subtle);
+}
+
+.settings-body > :is(.setting, .settings-group) + .settings-group {
+  margin-top: var(--space-5);
+}
+
+.settings-body > .settings-title + .settings-group {
+  padding-top: var(--space-1);
+  border-top: 0;
+}
+
+.settings-group .setting {
+  padding: var(--space-4) 0;
+}
+
+.settings-group > .secondary {
+  align-self: flex-start;
 }
 
 .terminal-permission {
@@ -4364,12 +4743,11 @@ button.chevron:hover {
   color: var(--text-3);
 }
 
-.settings-group h3 {
+.settings-group h4 {
   margin: 0;
-  font-size: var(--fs-meta);
+  font-size: var(--fs-body);
   font-weight: 600;
-  text-transform: uppercase;
-  color: var(--text-3);
+  color: var(--text);
 }
 
 .accounts {
@@ -4558,13 +4936,13 @@ button.chevron:hover {
   margin-top: var(--space-7);
 }
 
-.host-join h4,
+.host-join h5,
 .host-join .field-help {
   flex-basis: 100%;
   margin: 0;
 }
 
-.host-join h4 {
+.host-join h5 {
   font-size: var(--fs-small);
   font-weight: 600;
   color: var(--text-2);
@@ -4575,6 +4953,13 @@ button.chevron:hover {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
+}
+
+/* One choice: its name, and what is chosen across from it, as a setting's row. */
+.sharing-choice {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .sharing fieldset {
@@ -4761,20 +5146,33 @@ button.chevron:hover {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: var(--space-4);
-  padding: 0 var(--space-4) 0 var(--space-5);
-  background: var(--bg);
-  border: var(--border-w) solid var(--border);
-  border-radius: var(--radius);
+  gap: var(--space-3);
+  padding: 0 var(--space-3) 0 var(--space-4);
+  background: transparent;
+  border: var(--border-w) solid transparent;
+  border-radius: var(--radius-sm);
   color: var(--text);
   font-size: var(--fs-body);
   text-align: left;
+}
+
+:where(.select-trigger):hover:not(:disabled) {
+  background: var(--hover);
 }
 
 .select-trigger:focus-visible,
 .select-trigger[aria-expanded="true"] {
   border-color: var(--focus);
   box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--focus);
+}
+
+/* In a form the value is at its row's end, over its list. */
+.field .select {
+  justify-content: flex-end;
+}
+
+.field .select-trigger {
+  flex: 0 1 auto;
 }
 
 .select-caret {
@@ -4796,7 +5194,7 @@ button.chevron:hover {
   padding: var(--space-2);
   list-style: none;
   overflow-y: auto;
-  background: var(--panel);
+  background: var(--pane);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
   box-shadow: var(--elevation-popover);
@@ -4808,7 +5206,7 @@ button.chevron:hover {
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  padding: 0 var(--space-5);
+  padding: 0 var(--space-4);
   border-radius: var(--radius-sm);
   color: var(--text);
   cursor: pointer;
@@ -4816,13 +5214,18 @@ button.chevron:hover {
 }
 
 .select-list [role="option"][data-active="true"] {
-  background: var(--hover);
+  background: var(--selected);
+}
+
+.select-list [role="option"][aria-disabled="true"] {
+  color: var(--text-3);
+  cursor: default;
 }
 
 .select-check {
   display: flex;
   flex: none;
-  color: var(--accent);
+  color: var(--text);
 }
 
 /* A group's label in a select's list (28.18): not an option, like the commit picker's headings. */
@@ -4997,14 +5400,15 @@ button.chevron:hover {
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
-  background: var(--bg);
   border: var(--border-w) solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   overflow: hidden;
 }
 
+/* The ring is on what holds the field, as thick as a field's own (2px, 36.1). */
 .branch-picker:focus-within {
   border-color: var(--focus);
+  box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--focus);
 }
 
 .field .branch-filter,
@@ -5049,10 +5453,14 @@ button.chevron:hover {
   height: var(--row-branch-h);
   gap: var(--space-4);
   border-radius: var(--radius-sm);
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
-.branch-row[aria-pressed="true"] {
+.branch-row:hover {
+  background: var(--hover);
+}
+
+.branch-row[aria-selected="true"] {
   background: var(--selected);
   color: var(--text);
 }
@@ -5075,24 +5483,16 @@ button.chevron:hover {
 
 .branch-empty {
   padding: var(--space-4);
-  color: var(--text-3);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 
-.plan {
-  padding: var(--space-4) var(--space-5);
-  background: var(--bg);
-  border: var(--border-w) solid var(--border-subtle);
-  border-radius: var(--radius);
-  font-family: var(--font-mono);
-  font-size: var(--fs-small);
-  line-height: 19px;
-  white-space: pre;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.plan-label {
-  color: var(--text-3);
+/* In its list's place, as tall. */
+.branch-picker > .branch-empty {
+  grid-column: 1 / -1;
+  height: 156px;
+  overflow-y: auto;
+  border-top: var(--border-w) solid var(--border-subtle);
 }
 
 .created {
@@ -5112,24 +5512,29 @@ button.chevron:hover {
   font-size: var(--fs-small);
 }
 
-/* Worktree picker (Ctrl+Shift+T) */
+/* The pickers and the palette: a dialog that asks from the same place, at the same width. */
 .dialog.picker {
-  width: 560px;
-  --dialog-top: var(--dialog-top-picker);
   margin-top: var(--dialog-top);
-  max-height: calc(100vh - 144px);
-  background: var(--panel);
+  max-height: calc(100vh - 2 * var(--dialog-top));
   box-shadow: var(--elevation-picker);
-  overflow: hidden;
+}
+
+.dialog.picker[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.dialog.picker > :not(.picker-list) {
+  flex: none;
 }
 
 .picker-search {
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  height: 38px;
+  height: 40px;
   padding: 0 var(--space-6);
-  border-bottom: var(--border-w) solid var(--border);
+  border-bottom: var(--border-w) solid var(--border-subtle);
   color: var(--text-3);
 }
 
@@ -5144,8 +5549,12 @@ button.chevron:hover {
   font-size: var(--fs-body);
 }
 
+.picker-list:empty {
+  display: none;
+}
+
 .picker-list {
-  max-height: 300px;
+  max-height: 420px;
   overflow-y: auto;
   padding: var(--space-2);
 }
@@ -5157,20 +5566,36 @@ button.chevron:hover {
   width: 100%;
   height: var(--row-picker-h);
   padding: 0 var(--space-4);
-  border-radius: var(--radius);
-  color: var(--text-3);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
   text-align: left;
 }
 
-.picker-row[aria-pressed="true"] {
+.picker-row[aria-selected="true"] {
   background: var(--selected);
+  color: var(--text);
 }
 
-/* The commit picker's sections (27.2): the branch's commits, then the older ones. */
+/* A group's name: the palette's kinds, the commit picker's sections (27.2). */
 .picker-heading {
   padding: var(--space-3) var(--space-4) var(--space-1);
-  font-size: var(--fs-meta);
+  font-size: var(--fs-small);
   color: var(--text-2);
+}
+
+.picker-list > [role="group"] + [role="group"] {
+  margin-top: var(--space-2);
+}
+
+/* Said under the rows, or in their place. */
+.picker-note {
+  padding: var(--space-4) var(--space-6);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.picker-list:not(:empty) + .picker-note {
+  border-top: var(--border-w) solid var(--border-subtle);
 }
 
 .picker-name {
@@ -5210,10 +5635,11 @@ button.chevron:hover {
 
 .dialog footer.picker-hints {
   justify-content: flex-start;
+  min-height: 0;
   gap: var(--space-7);
   padding: var(--space-4) var(--space-6);
   font-size: var(--fs-button-small);
-  color: var(--text-3);
+  color: var(--text-2);
 }
 
 .dialog footer.picker-hints > span {
@@ -5228,25 +5654,6 @@ button.chevron:hover {
 }
 
 /* Command palette (Ctrl+Shift+P): the picker's look, rows in named groups */
-.dialog.palette {
-  width: 640px;
-}
-
-.palette .picker-list {
-  max-height: 420px;
-}
-
-.palette-group {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  margin: 0;
-  padding: var(--space-4) var(--space-4) var(--space-2);
-  font-size: var(--fs-meta);
-  font-weight: 500;
-  color: var(--text-3);
-}
-
 .palette .picker-name {
   font-family: inherit;
   font-size: var(--fs-body);
@@ -5278,23 +5685,22 @@ button.chevron:hover {
 }
 
 /* The picked agent's state and keys, on the selection's surface, in the text's ink (AA). */
-.palette .picker-row[data-agent][aria-pressed="true"] > :is(.picker-path, kbd) {
+.palette .picker-row[data-agent][aria-selected="true"] > :is(.picker-path, kbd) {
   color: var(--text);
-}
-
-.dialog.picker::backdrop {
-  background: transparent;
 }
 
 /* A worktree row's context menu */
 .context-menu {
   position: fixed;
   z-index: 20;
-  min-width: 180px;
+  min-width: 212px;
+  max-width: min(320px, calc(100vw - 2 * var(--space-4)));
+  max-height: calc(100vh - 2 * var(--space-4));
   padding: var(--space-2);
   display: flex;
   flex-direction: column;
-  background: var(--panel);
+  overflow-y: auto;
+  background: var(--pane);
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
   box-shadow: var(--elevation-popover);
@@ -5322,16 +5728,13 @@ button.chevron:hover {
 .context-menu [role="menuitem"]:focus-visible,
 .context-menu [role="menuitemcheckbox"]:hover,
 .context-menu [role="menuitemcheckbox"]:focus-visible {
-  background: var(--hover);
+  background: var(--selected);
   outline: none;
 }
 
 .context-menu [role="menuitem"]:disabled {
-  color: var(--text-4);
-}
-
-.context-menu .danger:not(:disabled) {
-  color: var(--error);
+  opacity: 1;
+  color: color-mix(in srgb, var(--text-3) 75%, transparent);
 }
 
 .context-menu [role="menuitem"] kbd {
@@ -5345,21 +5748,17 @@ button.chevron:hover {
   font-size: var(--fs-small);
 }
 
-/* A menu item's leading icon (7.7), muted; agent state cells keep their color. */
+/* A kind's mark (a file, a terminal in "Replace with"), muted; agent state cells keep their colour. */
 .context-menu [role="menuitem"] > svg:not(.state-icon),
 .context-menu [role="menuitemcheckbox"] > svg:not(.state-icon) {
   flex: none;
   color: var(--text-2);
 }
 
-.context-menu .danger:not(:disabled) > svg {
-  color: inherit;
-}
-
 /* A line that only informs (21.7: the terminal's Claude account), not an item. */
 .context-menu .menu-note {
   padding: var(--space-2) var(--space-5);
-  color: var(--text-3);
+  color: var(--text-2);
   font-size: var(--fs-small);
 }
 
@@ -5402,19 +5801,62 @@ button.chevron:hover {
   visibility: hidden;
 }
 
+/* What was clicked, first: its name, and where it is as the plain line. */
+.menu-subject {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-3);
+  align-items: center;
+  margin-bottom: var(--space-2);
+  padding: var(--space-1) var(--space-5) var(--space-3);
+  border-bottom: var(--border-w) solid var(--border-subtle);
+}
+
+.menu-subject > .menu-name {
+  grid-column: 2;
+  overflow: hidden;
+  font-weight: 600;
+  line-height: var(--lh-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu-subject > .menu-name:first-child {
+  grid-column: 1 / -1;
+}
+
+.menu-subject > .menu-name[data-literal] {
+  font-family: var(--font-mono);
+  font-size: var(--fs-mono);
+  font-weight: 500;
+}
+
+/* A path is cut at its start: its end tells it apart. */
+.menu-subject > .menu-path {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  direction: rtl;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  line-height: 16px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A literal an item names (a script, an application), as the terminal's font sets it. */
+.context-menu code {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--fs-small);
+  text-overflow: ellipsis;
+}
+
 .context-menu hr {
-  margin: var(--space-2) 0;
+  margin: var(--space-2) var(--space-3);
   border: none;
   border-top: var(--border-w) solid var(--border-subtle);
-}
-
-/* Disabled, a danger button is a disabled `.primary` (16.1). */
-.primary.danger:not(:disabled) {
-  background: var(--git-deleted);
-}
-
-.primary.danger:not(:disabled):hover {
-  background: var(--danger-hover);
 }
 
 .dialog-body p {
@@ -5435,18 +5877,6 @@ button.chevron:hover {
 /* Uninstall Hive (23.5): what goes, grouped by kind, one path per line. */
 .dialog.uninstall {
   width: 560px;
-}
-
-/* On One Light's dialog the warning colour (3.8:1) and the danger button's (4.4:1) miss WCAG AA's
-   4.5:1, as the plugins' and the close question's did (33.18): here the warning is drawn a quarter
-   of the way to the text's ink (4.8:1), and Uninstall's red at rest a tenth (4.9:1); unchanged
-   under Hive's themes, where the warning is the ink already. 36.1 settles every dialog's (34.2). */
-.uninstall .field-warning {
-  color: color-mix(in srgb, var(--warning) 75%, var(--text));
-}
-
-.uninstall .primary.danger:not(:disabled, :hover) {
-  background: color-mix(in srgb, var(--git-deleted) 90%, var(--text));
 }
 
 .uninstall-kind {
@@ -5486,37 +5916,62 @@ button.chevron:hover {
   pointer-events: none;
 }
 
+/* One object of the menus' family (R's, 36.1): the pane's surface and a hairline, no stripe, no
+   icon, no tint. An error is told by its title's weight and by staying. */
 .toast {
   width: 360px;
   max-width: calc(100vw - 24px);
   display: flex;
   align-items: flex-start;
   gap: var(--space-4);
-  padding: var(--space-4) var(--space-3) var(--space-4) var(--space-5);
-  background: var(--panel);
+  padding: var(--space-4) var(--space-3) var(--space-4) var(--space-6);
+  background: var(--pane);
   border: var(--border-w) solid var(--border);
-  border-left: var(--border-w-thick) solid var(--accent);
   border-radius: var(--radius-md);
   box-shadow: var(--elevation-popover);
   color: var(--text);
-  font-size: var(--fs-small);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
   pointer-events: auto;
   user-select: text;
+  /* It arrives with a short rise; the others glide to their place (`moveToasts`). */
+  transition:
+    opacity var(--duration-arrive) var(--ease-out),
+    translate var(--duration-arrive) var(--ease-out),
+    transform var(--duration-quick) var(--ease-out);
 }
 
-.toast[data-kind="error"] {
-  border-left-color: var(--git-deleted);
+@starting-style {
+  .toast {
+    opacity: 0;
+    translate: 0 var(--space-2);
+  }
 }
 
-/* A confirmation fades out over the last `--duration-fade` of its life, `INFO_MS` (Toasts.tsx). */
+/* A confirmation fades out over the last `--duration-quick` of its life, `INFO_MS`. */
 .toast[data-kind="info"] {
-  animation: toast-fade var(--duration-fade) ease-in calc(var(--toast-life) - var(--duration-fade))
-    forwards;
+  animation: toast-fade var(--duration-quick) var(--ease-out)
+    calc(var(--toast-life) - var(--duration-quick)) forwards;
+}
+
+/* The picture of one taken away, where it was. */
+.toast.leaving {
+  position: fixed;
+  z-index: 30;
+  pointer-events: none;
+  transition: none;
+  animation: toast-fade var(--duration-quick) var(--ease-out) forwards;
 }
 
 @keyframes toast-fade {
   to {
     opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    transition: opacity var(--duration-arrive) var(--ease-out);
   }
 }
 
@@ -5527,6 +5982,23 @@ button.chevron:hover {
   overflow-wrap: anywhere;
 }
 
+.toast[data-kind="error"] .toast-text {
+  font-weight: 600;
+}
+
+/* What the system said, or a path: a literal, under an error's title. */
+.toast-detail {
+  font-family: var(--font-mono);
+  font-size: var(--fs-small);
+}
+
+.toast[data-kind="error"] .toast-detail {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--text-2);
+  font-weight: 400;
+}
+
 .toast-close {
   flex: none;
   width: 22px;
@@ -5534,12 +6006,12 @@ button.chevron:hover {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   color: var(--text-2);
 }
 
 .toast-close:hover {
-  background: var(--selected);
+  background: var(--hover);
   color: var(--text);
 }
 
@@ -5556,18 +6028,20 @@ button.chevron:hover {
   border: 0;
 }
 
-/* The update countdown's "Not now" (33.17). */
+/* A notice's one action: the update countdown's "Not now" (33.17), a closed tab's "Undo". */
 .toast-action {
   flex: none;
   height: 22px;
   padding: 0 var(--space-4);
-  border-radius: var(--radius);
-  color: var(--accent);
+  border: var(--border-w) solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
   font-size: var(--fs-small);
+  font-weight: 500;
 }
 
 .toast-action:hover {
-  background: var(--selected);
+  background: var(--hover);
 }
 
 /* The sidebar's Files: search by name or contents */
@@ -5630,7 +6104,8 @@ button.chevron:hover {
   padding: 0 var(--space-5);
 }
 
-.settings .files-search-field input {
+:is(.settings, .field) .files-search-field input,
+:is(.settings, .field) .files-search-field input:focus {
   height: auto;
   padding: 0;
   box-shadow: none;
@@ -6260,14 +6735,14 @@ fieldset.new-account {
 }
 
 .folder-picker {
-  background: var(--bg);
   border: var(--border-w) solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   overflow: hidden;
 }
 
 .folder-picker:focus-within {
   border-color: var(--focus);
+  box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--focus);
 }
 
 .folder-path {
@@ -6655,22 +7130,10 @@ fieldset.new-account {
   width: calc((1 - var(--drop)) * 100% - 2 * var(--space-2));
 }
 
-/* "Replace with ▸" (20.5): its submenu beside the menu, on its left without room on its right. */
+/* "Replace with ▸" (20.5): its submenu is fixed beside the item that opens it (`Submenu`). */
 .submenu-anchor {
-  position: relative;
   display: flex;
   flex-direction: column;
-}
-
-.context-menu.submenu {
-  position: absolute;
-  top: -4px;
-  left: calc(100% + 4px);
-}
-
-.context-menu.submenu[data-flip] {
-  left: auto;
-  right: calc(100% + 4px);
 }
 
 .submenu-caret {
@@ -7906,7 +8369,6 @@ button.link:hover {
   width: var(--stage-w);
   height: var(--stage-w);
   margin: 0 calc(var(--space-3) + var(--depth) * var(--indent-step)) 0 0;
-  accent-color: var(--accent);
 }
 
 /* A row with no box (a folder, a file with nothing to stage): the box's room and the indent. */
@@ -8082,6 +8544,14 @@ button.link:hover {
   align-items: baseline;
 }
 
+/* Too narrow for four columns: where the server is goes under its name. */
+@media (max-width: 860px) {
+  .code-server-where {
+    grid-column: 1 / span 3;
+    margin-bottom: var(--space-4);
+  }
+}
+
 .code-server {
   display: contents;
 }
@@ -8201,10 +8671,6 @@ button.link:hover {
   color: var(--text-2);
 }
 
-.plugin .badge-error {
-  color: var(--git-deleted);
-}
-
 .plugin-description {
   margin: 0;
   color: var(--text-2);
@@ -8228,7 +8694,8 @@ button.link:hover {
 }
 
 .plugin-problems li {
-  color: var(--git-deleted);
+  color: var(--text);
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -8244,23 +8711,6 @@ button.link:hover {
 .plugin-log summary {
   cursor: pointer;
   color: var(--text-2);
-}
-
-/* On the dialog's background `--text-3` (3.6:1) and `--state-error` (3.8:1) miss WCAG AA's
-   4.5:1: the plugins' section and dialog use `--text-2` and `--danger-hover` instead, as does the
-   close and update question (33.18). */
-.plugins h3,
-.plugins .field-help,
-.plugin-install .field-help,
-.close-app .field-help {
-  color: var(--text-2);
-}
-
-.plugins .field-error,
-.plugin-problems li,
-.plugin .badge-error,
-.plugin-install .field-error {
-  color: var(--danger-hover);
 }
 
 .layout-row {

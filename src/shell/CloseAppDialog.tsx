@@ -283,9 +283,9 @@ export function CloseAppDialog({ updating = false }: { updating?: boolean }) {
             Update now
           </button>
         )}
-        <button type="submit" className="primary">
+        <Dialog.Submit>
           {updating ? (whenSaved ? "Update when saved" : "Update when they finish") : "Close Hive"}
-        </button>
+        </Dialog.Submit>
       </Dialog.Footer>
     </Dialog>
   );

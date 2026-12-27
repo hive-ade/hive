@@ -1,10 +1,8 @@
 import { useState } from "react";
-import type { Worktree } from "../protocol";
 import { openModal, useHive } from "../store";
 import { openTerminal, showOpenFailure } from "../terminals";
-import { showModal } from "../ui/Dialog";
-import { composing } from "../window";
-import { BranchIcon, SearchIcon } from "./icons";
+import { Picker, PickerRow } from "../ui/Picker";
+import { BranchIcon } from "./icons";
 
 const close = () => openModal(null);
 
@@ -22,64 +20,38 @@ export function WorktreePicker() {
       .filter((w) => `${w.name} ${project.name}`.toLowerCase().includes(q))
       .map((worktree) => ({ worktree, project })),
   );
-  const pick = (worktree: Worktree | undefined) => {
-    if (!worktree) return;
+  const pick = (i: number) => {
+    const picked = items[i];
+    if (!picked) return;
     close();
-    showOpenFailure(openTerminal(worktree.path));
+    showOpenFailure(openTerminal(picked.worktree.path));
   };
   return (
-    // A native modal dialog: the page behind is inert and Esc closes it.
-    <dialog
-      className="dialog picker"
-      aria-label="Open a terminal in worktree"
-      ref={showModal()}
-      onClose={close}
-      // A click outside the picker lands on the dialog itself (its backdrop): it closes.
-      onClick={(e) => e.target === e.currentTarget && close()}
-      onKeyDown={(e) => {
-        if (e.key === "ArrowDown") setIndex(Math.min(items.length - 1, index + 1));
-        else if (e.key === "ArrowUp") setIndex(Math.max(0, index - 1));
-        else if (e.key === "Enter" && !composing(e.nativeEvent)) pick(items[index]?.worktree);
-        else return;
-        e.preventDefault();
+    <Picker
+      label="Open a terminal in worktree"
+      placeholder="Open a terminal in worktree…"
+      query={query}
+      onQuery={(next) => {
+        setQuery(next);
+        setIndex(0);
       }}
+      index={index}
+      count={items.length}
+      onMove={setIndex}
+      onHover={setIndex}
+      onPick={pick}
+      onClose={close}
+      action="open"
+      note={items.length === 0 && "No worktrees found"}
     >
-      <label className="picker-search">
-        <SearchIcon />
-        <input
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setIndex(0);
-          }}
-          placeholder="Open a terminal in worktree…"
-          spellCheck={false}
-        />
-      </label>
-      <div className="picker-list">
-        {items.map(({ worktree, project }, i) => (
-          <button
-            key={worktree.id}
-            type="button"
-            className="picker-row"
-            aria-pressed={i === index}
-            ref={i === index ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
-            onMouseEnter={() => setIndex(i)}
-            onClick={() => pick(worktree)}
-          >
-            <BranchIcon />
-            <span className="picker-name">{worktree.name}</span>
-            <span className="picker-project">{project.name}</span>
-            <span className="picker-path">{worktree.path}</span>
-          </button>
-        ))}
-        {items.length === 0 && <div className="branch-empty">No worktrees found</div>}
-      </div>
-      <footer className="picker-hints">
-        <span>
-          <kbd>↑↓</kbd>navigate
-        </span>
-      </footer>
-    </dialog>
+      {items.map(({ worktree, project }, i) => (
+        <PickerRow key={worktree.id} i={i}>
+          <BranchIcon />
+          <span className="picker-name">{worktree.name}</span>
+          <span className="picker-project">{project.name}</span>
+          <span className="picker-path">{worktree.path}</span>
+        </PickerRow>
+      ))}
+    </Picker>
   );
 }

@@ -31,10 +31,10 @@ test("the first UI of a translocated run opens the notice once; OK closes it", (
   expect(useHive.getState().translocated).toBe(true);
 });
 
-test("the header button and Esc close the notice", () => {
+test("OK and Esc close the notice", () => {
   render(<App />);
   act(() => apply({ type: "translocated", notice: true }));
-  fireEvent.click(screen.getByTitle("Close (Esc)"));
+  fireEvent.click(screen.getByRole("button", { name: "OK" }));
   expect(dialog()).toBeNull();
   act(() => apply({ type: "translocated", notice: true }));
   act(() => (dialog() as HTMLDialogElement).close());

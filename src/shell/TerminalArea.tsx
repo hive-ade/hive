@@ -1,15 +1,8 @@
 import {
-  ArrowsLeftRightIcon,
   CaretRightIcon,
-  ClipboardTextIcon,
-  CopyIcon,
-  EraserIcon,
-  FilePlusIcon,
   PushPinIcon,
-  PushPinSlashIcon,
   SquareSplitHorizontalIcon,
   TerminalWindowIcon,
-  XIcon,
 } from "@phosphor-icons/react";
 import {
   type CSSProperties,
@@ -464,19 +457,27 @@ function SplitItem(props: { tab: PaneId; onClose: () => void; keys?: boolean }) 
   const splitKeys = useShortcut("split-terminal");
   return (
     <MenuItem onClose={onClose} action={() => showOpenFailure(splitTerminal(tab))}>
-      <SquareSplitHorizontalIcon {...ICON} />
       {split ? "Unsplit" : "Split right"}
       <Keys keys={(props.keys && splitKeys) || undefined} />
     </MenuItem>
   );
 }
 
+/** Between a submenu and its item, and the least between it and the window's edges. */
+const SUBMENU_GAP = 4;
+
 /** A submenu beside its menu (on its left without room on its right), its first item focused. */
 export function Submenu({ label, children }: { label: string; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  // Fixed in the window, so a menu that scrolls does not cut it (36.1).
   useLayoutEffect(() => {
     const el = ref.current as HTMLDivElement;
-    if (el.getBoundingClientRect().right > window.innerWidth) el.dataset.flip = "";
+    const item = (el.parentElement as HTMLElement).getBoundingClientRect();
+    const left = item.right + SUBMENU_GAP;
+    const fits = left + el.offsetWidth + SUBMENU_GAP <= window.innerWidth;
+    el.style.left = `${fits ? left : Math.max(SUBMENU_GAP, item.left - SUBMENU_GAP - el.offsetWidth)}px`;
+    const lowest = window.innerHeight - el.offsetHeight - 2 * SUBMENU_GAP;
+    el.style.top = `${Math.max(SUBMENU_GAP, Math.min(item.top - SUBMENU_GAP, lowest))}px`;
     el.querySelector<HTMLElement>("[role=menuitem]")?.focus();
   }, []);
   return (
@@ -535,7 +536,6 @@ function PairItems({ tab, onClose }: { tab: PaneId; onClose: () => void }) {
             setOpen(true);
           }}
         >
-          <SquareSplitHorizontalIcon {...ICON} />
           Replace with
           <CaretRightIcon className="submenu-caret" {...ICON} />
         </button>
@@ -553,7 +553,6 @@ function PairItems({ tab, onClose }: { tab: PaneId; onClose: () => void }) {
         )}
       </div>
       <MenuItem onClose={onClose} action={() => swapSides(tab)}>
-        <ArrowsLeftRightIcon {...ICON} />
         Swap sides
       </MenuItem>
     </>
@@ -587,7 +586,6 @@ function PinAndClose(props: {
   return (
     <>
       <MenuItem onClose={onClose} action={() => togglePin(item)}>
-        {pinned ? <PushPinSlashIcon {...ICON} /> : <PushPinIcon {...ICON} />}
         {pinned ? "Unpin tab" : "Pin tab"}
       </MenuItem>
       <MenuItem
@@ -595,7 +593,6 @@ function PinAndClose(props: {
         action={() => closeRefused(item) || props.close()}
         disabled={pinned}
       >
-        <XIcon {...ICON} />
         {props.label}
         {pinned && <span className="menu-item-note">Unpin to close</span>}
       </MenuItem>
@@ -608,9 +605,11 @@ function TerminalTabMenu(props: { tab: number; at: TabMenu; onClose: () => void 
   const { tab, at, onClose } = props;
   const item = useHive((s) => s.tabs.find((t) => t.id === tab));
   const agent = useHive((s) => Object.values(s.agents).find((a) => a.terminal === tab)?.id);
-  if (!item) return null;
+  const name = useHive((s) => item && itemLabel(s, item));
+  const state = useHive((s) => (agent ? (s.agentStates[agent]?.state ?? "idle") : undefined));
+  if (!item || name === undefined) return null;
   return (
-    <ContextMenu at={at} label="Terminal" onClose={onClose}>
+    <ContextMenu at={at} label="Terminal" onClose={onClose} subject={{ name, state }}>
       <AccountNote tab={tab} />
       {agent && <RemindItems agent={agent} onClose={onClose} divided />}
       <SplitItem tab={tab} onClose={onClose} />
@@ -630,7 +629,12 @@ function FileTabMenu({ at, onClose }: { at: TabMenu; onClose: () => void }) {
   const file = useHive((s) => paneFile(s, at.tab));
   if (!file) return null;
   return (
-    <ContextMenu at={at} label="File" onClose={onClose}>
+    <ContextMenu
+      at={at}
+      label="File"
+      onClose={onClose}
+      subject={{ name: file.path, literal: true }}
+    >
       <SplitItem tab={at.tab} onClose={onClose} />
       <PairItems tab={at.tab} onClose={onClose} />
       <PinAndClose item={file} label="Close file" close={() => closeFile(file)} onClose={onClose} />
@@ -651,17 +655,14 @@ function TerminalPaneMenu({ menu, onClose }: { menu: PaneMenu; onClose: () => vo
     <ContextMenu at={menu} label="Terminal" onClose={onClose}>
       <AccountNote tab={menu.tab} />
       <MenuItem onClose={onClose} action={run("copy")} disabled={!menu.selection}>
-        <CopyIcon {...ICON} />
         Copy
         <Keys keys={mac ? "⌘C" : "Ctrl+Shift+C"} />
       </MenuItem>
       <MenuItem onClose={onClose} action={run("paste")}>
-        <ClipboardTextIcon {...ICON} />
         Paste
         <Keys keys={mac ? "⌘V" : "Ctrl+Shift+V"} />
       </MenuItem>
       <MenuItem onClose={onClose} action={run("clear")}>
-        <EraserIcon {...ICON} />
         Clear
         <Keys keys={mac ? "⌘K" : undefined} />
       </MenuItem>
@@ -845,7 +846,6 @@ function NewTabButton({ worktree }: { worktree: string | null }) {
             role="menuitem"
             onClick={act((w) => showOpenFailure(openTerminal(w)))}
           >
-            <TerminalWindowIcon {...ICON} />
             Terminal
           </button>
           <button
@@ -853,7 +853,6 @@ function NewTabButton({ worktree }: { worktree: string | null }) {
             role="menuitem"
             onClick={act((w) => openFileDialog({ worktree: w, folder: "", path: null }))}
           >
-            <FilePlusIcon {...ICON} />
             New file…
           </button>
         </ContextMenu>

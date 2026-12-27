@@ -1,11 +1,9 @@
-import { BellRingingIcon, BellSlashIcon, ClockIcon } from "@phosphor-icons/react";
 import { agentIn, placeOf, putInPlace } from "../agentPlaces";
 import { useShortcut } from "../keymap";
 import { PLACE_NUMBERS } from "../persist";
 import type { AgentMark } from "../protocol";
 import { markAgent, REMIND_CHOICES, reminderTime, rests } from "../remind";
 import { everyHost, openAgentMenu, useHive } from "../store";
-import { ICON } from "./icons";
 import { ContextMenu } from "./WorktreeMenu";
 
 const closeMenu = () => openAgentMenu(null);
@@ -32,7 +30,6 @@ export function RemindItems(props: { agent: string; onClose: () => void; divided
         title={kept ? undefined : "It counts as pending, seen or not, until its state changes"}
         onClick={item(() => ({ kind: kept ? "clear" : "keep" }))}
       >
-        {kept ? <BellSlashIcon {...ICON} /> : <BellRingingIcon {...ICON} />}
         {kept ? "Stop keeping pending" : "Keep pending"}
       </button>
       {REMIND_CHOICES.map(({ label, at }) => (
@@ -43,13 +40,11 @@ export function RemindItems(props: { agent: string; onClose: () => void; divided
           title={`Not pending until then: ${reminderTime(at(new Date()))}`}
           onClick={item(() => ({ kind: "remind", at_ms: at(new Date()) }))}
         >
-          <ClockIcon {...ICON} />
           {label}
         </button>
       ))}
       {remind_at !== undefined && (
         <button type="button" role="menuitem" onClick={item(() => ({ kind: "clear" }))}>
-          <BellSlashIcon {...ICON} />
           Cancel reminder
           <span className="menu-item-note">{reminderTime(remind_at)}</span>
         </button>
@@ -116,6 +111,7 @@ export function AgentMenu() {
   const menu = useHive((s) => s.agentMenu);
   const runs = useHive((s) => !!menu && !!everyHost(s).agents[menu.agent]);
   const name = useHive((s) => (menu && everyHost(s).agentTitles[menu.agent]) || "Claude");
+  const state = useHive((s) => (menu && everyHost(s).agentStates[menu.agent]?.state) || "idle");
   const waits = useHive((s) => !!menu && rests(everyHost(s).agentStates[menu.agent]));
   // Only an agent in a tab of this app can be gone to (36.16).
   const places = useHive((s) => {
@@ -128,6 +124,7 @@ export function AgentMenu() {
       at={menu}
       label={`Agent ${name}`}
       onClose={closeMenu}
+      subject={{ name, state }}
       describedBy={waits ? undefined : "agent-menu-note"}
     >
       <RemindItems agent={menu.agent} onClose={closeMenu} />

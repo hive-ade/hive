@@ -105,10 +105,9 @@ test("a required input left empty, no branch, no workflow or why none, and closi
   expect(dialog.textContent).toContain("No workflow of this repository can be run by hand");
   listed([], "fatal: bad object HEAD");
   expect(within(dialog).getByRole("alert").textContent).toBe("fatal: bad object HEAD");
+  // Not read is not "none".
+  expect(dialog.textContent).not.toContain("No workflow of this repository");
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-  expect(useHive.getState().modal).toBeNull();
-  act(() => openRunWorkflow(shop.id, login));
-  fireEvent.click(within(screen.getByRole("dialog")).getByTitle("Close (Esc)"));
   expect(useHive.getState().modal).toBeNull();
   // A worktree that is gone shows nothing.
   act(() => openRunWorkflow(shop.id, { id: "/gone", path: "/gone" }));

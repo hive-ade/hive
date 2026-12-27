@@ -67,3 +67,12 @@ test("a blank or non-numeric text steps from the nearer bound", () => {
   fireEvent.click(down);
   expect(onChange).toHaveBeenLastCalledWith("60");
 });
+
+test("a number the setting cannot be is marked; an empty field, or one inside the bounds, is not", () => {
+  const marks = ["1", "2", "60", "61", "2.5", ""].map((value) => {
+    const mark = field(value).input.getAttribute("aria-invalid");
+    cleanup();
+    return mark;
+  });
+  expect(marks).toEqual(["true", "false", "false", "true", "true", "false"]);
+});

@@ -49,16 +49,16 @@ function open() {
   return screen.getByRole("dialog", { name: "Command palette" }) as HTMLDialogElement;
 }
 
-const field = () => screen.getByRole("textbox", { name: /Search commands/ });
+const field = () => screen.getByRole("combobox", { name: /Search commands/ });
 const type = (value: string) => fireEvent.change(field(), { target: { value } });
 const key = (key: string) => fireEvent.keyDown(field(), { key });
 /** Each group's name and its rows' labels. */
 const groups = () =>
-  [...document.querySelectorAll(".palette section")].map((g) => [
-    g.getAttribute("aria-label"),
+  [...document.querySelectorAll(".palette [role=group]")].map((g) => [
+    g.querySelector(".picker-heading")?.textContent,
     [...g.querySelectorAll(".picker-name")].map((n) => n.textContent),
   ]);
-const picked = () => document.querySelector('.picker-row[aria-pressed="true"] .picker-name');
+const picked = () => document.querySelector('.picker-row[aria-selected="true"] .picker-name');
 
 test("fuzzy matches a subsequence in any case, favouring runs and word starts", () => {
   expect(fuzzy("", "anything")).toBe(0);
@@ -162,11 +162,11 @@ test("the mouse picks and runs a row; a click outside closes", () => {
   // At rest where the list opened, the pointer picks nothing (36.16); it does as it moves.
   const second = dialog.querySelectorAll(".picker-row")[1] as Element;
   fireEvent.mouseEnter(second);
-  expect(second.getAttribute("aria-pressed")).toBe("false");
+  expect(second.getAttribute("aria-selected")).toBe("false");
   fireEvent.mouseMove(second);
-  expect(second.getAttribute("aria-pressed")).toBe("true");
+  expect(second.getAttribute("aria-selected")).toBe("true");
   type("remove merged");
-  const row = screen.getByRole("button", { name: /Remove merged worktrees…/ });
+  const row = screen.getByRole("option", { name: /Remove merged worktrees…/ });
   fireEvent.click(row);
   expect(useHive.getState()).toMatchObject({ modal: "remove-merged", modalProject: shop.id });
   act(() => openModal("palette"));
@@ -284,11 +284,11 @@ test("the selected worktree's run scripts are commands that type them into a new
   };
   act(() => apply({ type: "settings", settings }));
   open();
-  expect(screen.queryByRole("button", { name: /^Run: dev/ })).toBeNull();
+  expect(screen.queryByRole("option", { name: /^Run dev/ })).toBeNull();
   act(() => useHive.setState({ selection: fixLogin.id }));
   act(() => openModal("palette"));
   type("run dev");
-  expect(picked()?.textContent).toBe("Run: dev");
+  expect(picked()?.textContent).toBe("Run dev");
   key("Enter");
   expect(terminal.mock.calls[0]?.[0]).toBe(fixLogin.path);
   await waitFor(() => expect(write).toHaveBeenCalledWith(8, "bun dev\r"));
@@ -304,7 +304,7 @@ test("the palette asks for the shown worktree's scripts, the repository's too (2
   const scripts = [{ name: "up", command: "task up", source: "taskfile" as const }];
   act(() => apply({ type: "scripts", path: fixLogin.path, scripts, problems: [], port: null }));
   type("run up");
-  expect(picked()?.textContent).toBe("Run: up");
+  expect(picked()?.textContent).toBe("Run up");
   list.mockRestore();
 });
 
@@ -341,7 +341,7 @@ test("the palette renders only when what it shows changes; a row runs as the sto
     scripts: { ...NO_SCRIPTS, run: [{ name: "dev", command: "bun run dev" }] },
   };
   act(() => apply({ type: "settings", settings: changed }));
-  expect([commits, picked()?.textContent]).toEqual([1, "Run: dev"]);
+  expect([commits, picked()?.textContent]).toEqual([1, "Run dev"]);
   key("Enter");
   await waitFor(() => expect(write).toHaveBeenCalledWith(8, "bun run dev\r"));
   terminal.mockRestore();
@@ -392,7 +392,7 @@ test("agents show their name, state and worktree; Enter goes to the agent", () =
     apply({ type: "agent_title", channel: 7, id: "s1", title: "Fix the login" });
     apply({ type: "agent_state", id: "s1", ...agentStatus("waiting_you"), subagents: [] });
   });
-  const details = [...document.querySelectorAll(".palette section")][1]?.querySelectorAll(
+  const details = [...document.querySelectorAll(".palette [role=group]")][1]?.querySelectorAll(
     ".picker-path",
   );
   expect(details?.[0]?.textContent).toBe("waiting for you · fix-login");
@@ -432,15 +432,15 @@ test("Send open comments shows once the shown worktree has some and an agent", (
     }),
   );
   type("send open comments");
-  expect(screen.queryByRole("button", { name: /^Send open comments/ })).toBeNull();
+  expect(screen.queryByRole("option", { name: /^Send open comments/ })).toBeNull();
   // Open comments, but only a plain terminal: still nothing to send them to.
   act(() => useHive.setState({ comments: { [fixLogin.path]: [comment] } }));
   type("send open comment");
-  expect(screen.queryByRole("button", { name: /^Send open comments/ })).toBeNull();
+  expect(screen.queryByRole("option", { name: /^Send open comments/ })).toBeNull();
   const agent = { id: "a", terminal: 3, project: shop.id, worktree: fixLogin.id, cwd: null };
   act(() => useHive.setState({ agents: { a: agent } }));
   type("send open comments");
-  fireEvent.click(screen.getByRole("button", { name: /^Send open comments/ }));
+  fireEvent.click(screen.getByRole("option", { name: /^Send open comments/ }));
   expect(useHive.getState().modal).toBeNull();
 });
 
@@ -619,7 +619,7 @@ test("Theme: Select… previews each theme the arrows reach; Esc puts the one be
   // A plugin's theme says whose it is (31.2c).
   const dawn = themeItems(useHive.getState()).find((t) => t.label === "Dawn");
   expect(dawn?.detail).toBe("Dusk Pack (dusk-pack), light");
-  const themes = () => screen.getByRole("textbox", { name: "Search themes" });
+  const themes = () => screen.getByRole("combobox", { name: "Search themes" });
   const arrow = (key: string) => fireEvent.keyDown(themes(), { key });
   const theme = () => useHive.getState().settings.appearance.theme;
   arrow("ArrowDown");
@@ -631,7 +631,7 @@ test("Theme: Select… previews each theme the arrows reach; Esc puts the one be
   arrow("ArrowDown");
   await waitFor(() => expect(theme()).toBe("one-light"));
   // The mouse only moves the highlight.
-  fireEvent.mouseMove(screen.getByRole("button", { name: /^Dusk/ }));
+  fireEvent.mouseMove(screen.getByRole("option", { name: /^Dusk/ }));
   expect(theme()).toBe("one-light");
   // Back to a new install's Hive Dark (33.20).
   act(() => dialog.close());
@@ -736,7 +736,7 @@ test("@ in Theme: Select… asks for no symbols: it filters the themes", () => {
   render(<App />);
   act(() => apply(mockThemes().themes()));
   act(() => openModal("themes"));
-  fireEvent.change(screen.getByRole("textbox", { name: "Search themes" }), {
+  fireEvent.change(screen.getByRole("combobox", { name: "Search themes" }), {
     target: { value: "@" },
   });
   expect(asked).toEqual([]);

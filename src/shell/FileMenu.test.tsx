@@ -15,10 +15,10 @@ test("a file is revealed or opened with its default app, a folder only revealed"
   fireEvent.click(screen.getByRole("menuitem", { name: "Reveal in Finder" }));
   expect(useHive.getState().fileMenu).toBeNull();
   act(() => openFileMenu({ worktree: "/w", folder: "src", path: "src/a.pdf", x: 1, y: 2 }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Open with Default App" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Open with default app" }));
   expect(useHive.getState().fileMenu).toBeNull();
   act(() => openFileMenu({ worktree: "/w", folder: "src", path: "src", x: 1, y: 2 }));
-  expect(screen.queryByRole("menuitem", { name: "Open with Default App" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Open with default app" })).toBeNull();
   fireEvent.click(screen.getByRole("menuitem", { name: "Reveal in Finder" }));
   expect(asked.mock.calls).toEqual([
     ["/w", "src/a.pdf", true],
@@ -27,7 +27,7 @@ test("a file is revealed or opened with its default app, a folder only revealed"
   ]);
   // A deleted file (no path) and the tree's background have neither.
   act(() => openFileMenu({ worktree: "/w", folder: "src", path: null, x: 1, y: 2 }));
-  expect(items()).toEqual(["New File…", "New Folder…"]);
+  expect(items()).toEqual(["New file…", "New folder…"]);
 });
 
 afterEach(() => {
@@ -58,10 +58,10 @@ test("a file's menu renames it in its folder; the service's refusal shows until 
   expect(items()).toEqual([]);
   act(() => openFileMenu({ worktree: "/w", folder: "src", path: "src/a.ts", x: 1, y: 2 }));
   expect(items()).toEqual([
-    "New File…",
-    "New Folder…",
+    "New file…",
+    "New folder…",
     "Show in Explorer",
-    "Open with Default App",
+    "Open with default app",
     "Rename…",
     "Delete…",
   ]);
@@ -94,7 +94,7 @@ test("a folder's menu renames it where it is", () => {
   const rename = spyOn(transport, "renameFile").mockResolvedValue();
   render(<Shown />);
   act(() => openFileMenu({ worktree: "/w", folder: "src/lib", path: "src/lib", x: 1, y: 2 }));
-  expect(items()).toEqual(["New File…", "New Folder…", "Show in Explorer", "Rename…", "Delete…"]);
+  expect(items()).toEqual(["New file…", "New folder…", "Show in Explorer", "Rename…", "Delete…"]);
   fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
   expect(screen.getByRole("heading").textContent).toBe("Rename folder");
   expect(field().value).toBe("lib");
@@ -114,7 +114,7 @@ test("a folder's menu creates in that folder; the root is named as such and has 
   const create = spyOn(transport, "createFile").mockResolvedValue();
   render(<Shown />);
   act(() => openFileMenu({ worktree: "/w", folder: "src", path: "src", x: 1, y: 2 }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "New File…" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "New file…" }));
   expect(screen.getByRole("heading").textContent).toBe("New file");
   expect(screen.getByText("src")).toBeTruthy();
   expect([field().value, submit().disabled]).toEqual(["", true]);
@@ -125,10 +125,10 @@ test("a folder's menu creates in that folder; the root is named as such and has 
   expect(useHive.getState()).toMatchObject({ modal: null, fileDialog: null });
 
   act(() => openFileMenu({ worktree: "/w", folder: "", path: null, x: 1, y: 2 }));
-  expect(items()).toEqual(["New File…", "New Folder…"]);
-  fireEvent.click(screen.getByRole("menuitem", { name: "New File…" }));
+  expect(items()).toEqual(["New file…", "New folder…"]);
+  fireEvent.click(screen.getByRole("menuitem", { name: "New file…" }));
   expect(screen.getByText("(worktree root)")).toBeTruthy();
-  fireEvent.click(screen.getByTitle("Close (Esc)"));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(useHive.getState().modal).toBeNull();
 });
 
@@ -138,7 +138,7 @@ test("Delete… asks first, naming the entry and a folder's files; Cancel delete
   apply({ type: "files", path: "/w", files, ignored: ["node_modules/"], truncated: false });
   render(<Shown />);
   act(() => openFileMenu({ worktree: "/w", folder: "src", path: "src", x: 1, y: 2 }));
-  expect(items()).toEqual(["New File…", "New Folder…", "Show in Explorer", "Rename…", "Delete…"]);
+  expect(items()).toEqual(["New file…", "New folder…", "Show in Explorer", "Rename…", "Delete…"]);
   fireEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
   expect(useHive.getState().fileMenu).toBeNull();
   expect(screen.getByRole("heading").textContent).toBe("Delete folder?");
@@ -190,11 +190,11 @@ test("on macOS Delete… says the entry goes to the Trash", () => {
   });
 });
 
-test("New Folder… asks for a name and creates it in the menu's folder", () => {
+test("New folder… asks for a name and creates it in the menu's folder", () => {
   const create = spyOn(transport, "createFolder").mockResolvedValue();
   render(<Shown />);
   act(() => openFileMenu({ worktree: "/w", folder: "src", path: "src/a.ts", x: 1, y: 2 }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "New Folder…" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "New folder…" }));
   expect(screen.getByRole("heading").textContent).toBe("New folder");
   expect([field().value, submit().disabled]).toEqual(["", true]);
   type("lib");
@@ -210,5 +210,5 @@ test("in a remote space a file is neither revealed nor opened here (26.18)", () 
   render(<Shown />);
   act(() => useHive.setState({ host: "gpu-box" }));
   act(() => openFileMenu({ worktree: "/w", folder: "src", path: "src/a.ts", x: 1, y: 2 }));
-  expect(items()).toEqual(["New File…", "New Folder…", "Rename…", "Delete…"]);
+  expect(items()).toEqual(["New file…", "New folder…", "Rename…", "Delete…"]);
 });

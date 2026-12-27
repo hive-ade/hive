@@ -43,7 +43,7 @@ export async function openLink(
   url: string,
   { markdown = false, tauri = isTauri() }: { markdown?: boolean; tauri?: boolean } = {},
 ): Promise<void> {
-  if (!tauri) return showNotice("error", `Only the Hive app opens links: ${url}`);
+  if (!tauri) return showNotice("error", "Only the Hive app opens links", url);
   try {
     await invoke("open_url", { url, markdown });
   } catch (error) {
@@ -197,7 +197,7 @@ function CodeBlock({ text, lines, children }: { text: string; lines: Lines; chil
         clearTimeout(timer.current);
         timer.current = setTimeout(() => setCopied(false), COPIED_MS);
       })
-      .catch((error) => showNotice("error", `Cannot copy the code: ${error}`));
+      .catch((error) => showNotice("error", "Cannot copy the code", String(error)));
   return (
     <div className="md-code" {...lines}>
       <pre>{children}</pre>

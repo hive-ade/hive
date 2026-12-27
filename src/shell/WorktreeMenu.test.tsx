@@ -53,10 +53,13 @@ test("a worktree's right click opens its menu at the pointer; main and foreign o
     ["Rename…", false],
     ["Delete…", false],
   ]);
-  // Each item leads with a decorative icon (7.7): its name stays the text.
-  for (const i of screen.getAllByRole("menuitem")) {
-    expect(i.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
-  }
+  // Words alone, under what was clicked and where it is (R's menus, 36.1), which it is read with.
+  expect(menu()?.querySelector("svg")).toBeNull();
+  const subject = document.getElementById(menu()?.getAttribute("aria-describedby") as string);
+  expect([...(subject?.children ?? [])].map((e) => e.textContent)).toEqual([
+    "fix-login",
+    shop.worktrees[1].path,
+  ]);
   expect(document.activeElement).toBe(item("New terminal here"));
   expect((menu() as HTMLElement).style.left).toBe("40px");
   expect((menu() as HTMLElement).style.top).toBe("60px");
@@ -199,9 +202,9 @@ test("each run script of the project is a menu item typing it into a new termina
   act(() => apply({ type: "settings", settings }));
   rightClick("fix-login");
   const items = screen.getAllByRole("menuitem").map((i) => i.textContent);
-  expect(items.slice(0, 4)).toEqual(["New terminal here", "Run: dev", "Run: test", "Copy path"]);
-  expect(item("Run: dev").title).toBe("bun dev --port $HIVE_PORT");
-  fireEvent.click(item("Run: dev"));
+  expect(items.slice(0, 4)).toEqual(["New terminal here", "Run dev", "Run test", "Copy path"]);
+  expect(item("Run dev").title).toBe("bun dev --port $HIVE_PORT");
+  fireEvent.click(item("Run dev"));
   expect(menu()).toBeNull();
   expect(open.mock.calls[0]?.[0]).toBe(login.path);
   await waitFor(() => expect(write).toHaveBeenCalledWith(8, "bun dev --port $HIVE_PORT\r"));
@@ -222,8 +225,8 @@ test("the menu asks for the worktree's scripts and lists the repository's too (2
   ];
   act(() => apply({ type: "scripts", path: login.path, scripts, problems: [], port: 20_000 }));
   const items = screen.getAllByRole("menuitem").map((i) => i.textContent);
-  expect(items.slice(0, 4)).toEqual(["New terminal here", "Run: dev", "Run: up", "Copy path"]);
-  fireEvent.click(item("Run: up"));
+  expect(items.slice(0, 4)).toEqual(["New terminal here", "Run dev", "Run up", "Copy path"]);
+  fireEvent.click(item("Run up"));
   await waitFor(() => expect(write).toHaveBeenCalledWith(8, "task up\r"));
   // Remembered as running in that worktree, for the Scripts tab.
   expect(useHive.getState().scriptRuns[8]).toEqual({
@@ -335,8 +338,8 @@ test("rename checks the name with the service and moves the selection along", ()
 
   fireEvent.change(field, { target: { value: "auth" } });
   check("auth", null);
-  expect(dialog.querySelector(".plan")?.textContent).toBe(
-    "Folder: .claude/worktrees/auth/Branch: worktree-auth",
+  expect(dialog.querySelector(".fact")?.textContent).toBe(
+    "folder .claude/worktrees/auth/branch worktree-auth",
   );
   expect(submit.disabled).toBe(false);
   fireEvent.click(submit);
@@ -357,16 +360,16 @@ test("rename checks the name with the service and moves the selection along", ()
   // Another worktree's rename leaves the selection and an open dialog alone.
   act(() => openModal("rename-worktree", null, detached.id));
   const again = screen.getByRole("dialog", { name: "Rename worktree" });
-  expect(again.querySelector(".plan")?.textContent).toContain("Branch: detached (unchanged)");
+  expect(again.querySelector(".fact")?.textContent).toContain("branch detached (unchanged)");
   act(() => apply({ type: "worktree_renamed", project: updated, from: "/x", path: "/y" }));
   expect(useHive.getState().selection).toBe(path);
   expect(useHive.getState().modal).toBe("rename-worktree");
-  fireEvent.click(within(again).getByTitle("Close (Esc)"));
+  fireEvent.click(within(again).getByRole("button", { name: "Cancel" }));
   expect(useHive.getState().modal).toBeNull();
 
   // A worktree on another branch keeps it.
   act(() => openModal("rename-worktree", null, outside.id));
-  expect(document.querySelector(".plan")?.textContent).toContain(`${outside.branch} (unchanged)`);
+  expect(document.querySelector(".fact")?.textContent).toContain(`${outside.branch} (unchanged)`);
   validate.mockRestore();
   rename.mockRestore();
 });

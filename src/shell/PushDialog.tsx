@@ -1,6 +1,6 @@
 import { push } from "../git";
 import { findWorktree, useHive } from "../store";
-import { Dialog } from "../ui/Dialog";
+import { Dialog, SUBMIT } from "../ui/Dialog";
 
 /**
  * "Push…" (27.6, D27.3) for the dialog's worktree: where its branch goes, as the service says
@@ -17,14 +17,14 @@ export function PushDialog() {
   const ahead = target?.ahead;
   return (
     <Dialog
-      focus="button.primary"
+      focus={SUBMIT}
       onSubmit={() => {
         if (target?.branch && target.at) {
           push({ ...target, branch: target.branch, at: target.at });
         }
       }}
     >
-      <Dialog.Header>Push</Dialog.Header>
+      <Dialog.Header subject={w.name}>Push</Dialog.Header>
       <Dialog.Body>
         {!target && <p className="field-help">Looking for where {w.branch ?? "it"} goes…</p>}
         {target?.error && (
@@ -53,13 +53,9 @@ export function PushDialog() {
       </Dialog.Body>
       <Dialog.Footer>
         <Dialog.Cancel />
-        <button
-          type="submit"
-          className="primary"
-          disabled={busy || !target || target.error !== null}
-        >
+        <Dialog.Submit disabled={busy || !target || target.error !== null}>
           {busy ? "Pushing…" : "Push"}
-        </button>
+        </Dialog.Submit>
       </Dialog.Footer>
     </Dialog>
   );

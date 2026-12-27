@@ -111,9 +111,7 @@ export function UpdateWaitingDialog() {
         <button type="button" className="secondary" data-cancel="" onClick={cancelUpdate}>
           Don't update yet
         </button>
-        <button type="submit" className="primary">
-          Update now
-        </button>
+        <Dialog.Submit>Update now</Dialog.Submit>
       </Dialog.Footer>
     </Dialog>
   );

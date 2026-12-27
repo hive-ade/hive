@@ -73,7 +73,7 @@ test("says where the branch goes, then pushes once asked", () => {
   push.mockRestore();
 });
 
-test("a branch that cannot be pushed says why; Cancel and the X close", () => {
+test("a branch that cannot be pushed says why; Cancel closes", () => {
   const ask = spyOn(transport, "getPushTarget").mockResolvedValue();
   const dialog = open();
   const why = "This worktree is on no branch (a detached HEAD): nothing to push";
@@ -88,7 +88,7 @@ test("a branch that cannot be pushed says why; Cancel and the X close", () => {
   expect(useHive.getState().modal).toBeNull();
   act(() => openPush(shop.id, login));
   const again = screen.getByRole("dialog", { name: "Push" });
-  fireEvent.click(within(again).getByTitle("Close (Esc)"));
+  fireEvent.click(within(again).getByRole("button", { name: "Cancel" }));
   expect(useHive.getState().modal).toBeNull();
   // A worktree that is gone shows nothing.
   act(() => openPush(shop.id, { id: "/gone", path: "/gone" }));

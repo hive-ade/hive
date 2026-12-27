@@ -112,8 +112,9 @@ test("the menu of an agent at work says there is nothing, and one that ends clos
   open({ ...agentStatus("working") });
   fireEvent.contextMenu(row());
   expect(within(menu()).queryAllByRole("menuitem")).toEqual([]);
-  const said = document.getElementById(menu().getAttribute("aria-describedby") ?? "");
-  expect(said?.textContent).toBe(NOTE);
+  // Read after what the menu is about: the agent, its state's cell (36.1).
+  const said = (menu().getAttribute("aria-describedby") ?? "").split(" ");
+  expect(said.map((id) => document.getElementById(id)?.textContent)).toEqual(["fix login", NOTE]);
   // What it offers at any time: its numbered place (36.16).
   expect(document.activeElement).toBe(
     within(menu()).getByRole("menuitemcheckbox", { name: "Place 1" }),
@@ -121,7 +122,9 @@ test("the menu of an agent at work says there is nothing, and one that ends clos
   // It waits meanwhile: the menu offers it.
   says({});
   expect(items()).toEqual(["Keep pending", ...REMIND]);
-  expect(menu().getAttribute("aria-describedby")).toBeNull();
+  expect(document.getElementById(menu().getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+    "fix login",
+  );
   act(() => apply({ type: "agent_removed", channel: 1, id: "s1" }));
   expect(screen.queryByRole("menu")).toBeNull();
 });
