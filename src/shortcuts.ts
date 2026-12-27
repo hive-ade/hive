@@ -14,6 +14,7 @@ import {
 import { PLACE_NUMBERS } from "./persist";
 import { closeViewTab, runPluginCommand } from "./pluginViews";
 import type { Agent, PluginInfo } from "./protocol";
+import { openResources } from "./resources";
 import { cardAgent, toggleCard } from "./resumeCard";
 import { closeFile } from "./shell/RightPanel";
 import { findInTerminal } from "./shell/TerminalSearch";
@@ -230,6 +231,8 @@ const NEEDS: Partial<Record<string, (s: HiveState) => boolean>> = {
   "add-project": mayOwn,
   // Only over an agent, and never a teammate's (36.12): its prompts are the owner's.
   "resume-card": (s) => cardAgent(s) !== null,
+  // The owner's processes, never a teammate's to see (37.7).
+  resources: mayOwn,
 };
 
 /** Whether the command `c` may run now, in its context and the user's role. */
@@ -271,6 +274,7 @@ const RUNS: Record<string, () => void> = {
   "switch-agent": () => openModal("agents"),
   "find-in-terminal": findInTerminal,
   "resume-card": showCard,
+  resources: () => openResources(useHive.getState().host),
   "toggle-markdown": () => setRendered(!renderedShown(useHive.getState())),
   "close-tab": closeActiveTab,
   "pin-tab": pinShownTab,

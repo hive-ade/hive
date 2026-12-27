@@ -393,6 +393,16 @@ test("a card and a note are asked of the host named (36.12)", async () => {
   expect(await answers(() => transport.setNote(target, "x", null))).toEqual([
     [undefined, "note_failed"],
   ]);
+  for (const [host, from] of [
+    [null, undefined],
+    [MOCK_HOST, MOCK_HOST],
+  ] as const) {
+    expect(await answers(() => transport.watchResources(host))).toEqual([[from, "resources"]]);
+    expect(await answers(() => transport.unwatchResources(host))).toEqual([]);
+    expect(await answers(() => transport.endProcess(1, 2, host))).toEqual([
+      [from, "process_ended"],
+    ]);
+  }
   expect(await answers(() => transport.setNote(target, "x", MOCK_HOST))).toEqual([
     [MOCK_HOST, "note_failed"],
   ]);

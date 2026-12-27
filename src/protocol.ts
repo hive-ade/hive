@@ -387,6 +387,10 @@ export type ServiceMessage =
   | ({ type: "resume_card"; id: string } & ResumeTurn)
   | { type: "notes"; items: Note[] }
   | { type: "note_failed"; message: string }
+  // What the terminals take of the machine (37.7), sent while the dialog asks for it; and a
+  // process that was ended, or why it was not.
+  | ({ type: "resources" } & Resources)
+  | { type: "process_ended"; pid: number; started: number; error: string | null }
   | { type: "file_saved"; worktree: string; path: string; version: string }
   | { type: "save_failed"; worktree: string; path: string; error: SaveError; message: string }
   | { type: "file_created"; worktree: string; path: string }
@@ -990,6 +994,41 @@ export type NoteTarget = { kind: "session"; id: string } | { kind: "worktree"; p
 
 /** A note of the user's (36.12): one plain line. */
 export type Note = { target: NoteTarget; text: string };
+
+/** One process in `resources` (37.7); `pid` and `started` name it. */
+export type ProcessUse = {
+  pid: number;
+  started: number;
+  /** Its program, and the script an interpreter runs; never its arguments. */
+  name: string;
+  /** In thousandths of one core; null until it was read twice. */
+  cpu: number | null;
+  /** In bytes. */
+  memory: number;
+};
+/** An open terminal in `resources` (37.7), its sums and its busiest processes. */
+export type TerminalUse = {
+  id: number;
+  cwd: string;
+  worktree: string | null;
+  /** The teammate who opened it; null: the user. */
+  opener: string | null;
+  agent: { id: string; title: string | null } | null;
+  cpu: number | null;
+  memory: number;
+  processes: ProcessUse[];
+  more: number;
+};
+/** What each terminal's processes use, and those closed terminals left behind (37.7). */
+export type Resources = {
+  /** False on native Windows, which reads none. */
+  available: boolean;
+  /** macOS's physical footprint, or Linux's resident memory. */
+  memory: "footprint" | "resident";
+  terminals: TerminalUse[];
+  left: (ProcessUse & { cwd: string | null; worktree: string | null })[];
+  left_more: number;
+};
 
 /** A session's last turn (36.12), each part null when its service has none. */
 export type ResumeTurn = {

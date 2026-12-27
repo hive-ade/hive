@@ -332,15 +332,22 @@ test("what this app is alerted for reaches alice's Hive, or the remote's, for ev
   expect(refusals(got)).toEqual([]);
 });
 
-test("alice's prompts and notes are hers: a teammate's request is refused (36.12)", async () => {
+test("alice's prompts, notes and processes are hers: a teammate's request is refused (36.12)", async () => {
   const { transport, got } = await joined("collaborator");
   got.length = 0;
   await transport.getResumeCard("s", ALICE);
   await transport.setNote({ kind: "session", id: "s" }, "x", ALICE);
+  await transport.watchResources(ALICE);
+  await transport.unwatchResources(ALICE);
+  await transport.endProcess(7, 8, ALICE);
   await settle();
   expect(refusals(got)).toEqual([
     [ALICE, "get_resume_card"],
     [ALICE, "set_note"],
+    [ALICE, "watch_resources"],
+    [ALICE, "unwatch_resources"],
+    [ALICE, "end_process"],
   ]);
-  expect(got.filter((m) => m.type === "resume_card" || m.type === "notes")).toEqual([]);
+  const hers = ["resume_card", "notes", "resources", "process_ended"];
+  expect(got.filter((m) => hers.includes(m.type))).toEqual([]);
 });

@@ -11,6 +11,7 @@ import type {
   WorktreeFiles,
 } from "./protocol";
 import { authorAnswered } from "./provenance";
+import { processKey } from "./resources";
 import {
   codeKey,
   type FileTab,
@@ -720,6 +721,27 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     }
     case "note_failed":
       return withNotice(s, "error", m.message);
+    // The CPU and memory dialog's host only (37.7): one that comes late is of no one's.
+    case "resources": {
+      const { resources } = s;
+      if (!resources || hostKey(resources.host) !== hostKey(m.host)) return {};
+      const { available, memory, terminals, left, left_more } = m;
+      const listed = new Set(left.map(processKey));
+      const ending = Object.entries(resources.ending).filter(([key]) => listed.has(key));
+      const sent = { available, memory, terminals, left, left_more };
+      return { resources: { ...resources, sent, ending: Object.fromEntries(ending) } };
+    }
+    case "process_ended": {
+      const { resources } = s;
+      if (!resources?.sent || hostKey(resources.host) !== hostKey(m.host)) return {};
+      const { sent, ending } = resources;
+      const key = processKey(m);
+      if (m.error !== null) {
+        return { resources: { ...resources, ending: { ...ending, [key]: m.error } } };
+      }
+      const left = sent.left.filter((p) => processKey(p) !== key);
+      return { resources: { ...resources, sent: { ...sent, left } } };
+    }
     case "search_results": {
       const { type: _, ...searchResults } = m;
       return { searchResults };
@@ -1205,6 +1227,8 @@ const SHARED_FIELDS = [
   // The user's notes, by host, and the open resume cards, their agents keyed by host (36.12).
   "notes",
   "resumeCards",
+  // The CPU and memory dialog (37.7), of the one host it names.
+  "resources",
   "links",
   // A query's answer (30.2b): its editor takes it by its id, whichever host is shown.
   "occurrences",

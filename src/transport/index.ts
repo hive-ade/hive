@@ -395,6 +395,17 @@ export interface Transport {
    */
   getResumeCard(id: string, host: string | null): Promise<void>;
   /**
+   * What the terminals of `host` (null: this Mac's) take of it (37.7): `resources` comes every two
+   * seconds, until `unwatchResources` or the end of its connection. The owner's only.
+   */
+  watchResources(host: string | null): Promise<void>;
+  unwatchResources(host: string | null): Promise<void>;
+  /**
+   * Ends one process a closed terminal of `host` left behind (37.7), which the service checks
+   * again; answered by `process_ended`. The owner's only.
+   */
+  endProcess(pid: number, started: number, host: string | null): Promise<void>;
+  /**
    * The user's note on a session or a worktree of `host` (null: this Mac's) is now `text`, none
    * when empty (36.12); answered by `notes` or `note_failed`. The owner's only.
    */

@@ -75,6 +75,7 @@ import type {
   ProjectScripts,
   PromptCache,
   ReferenceFile,
+  Resources,
   ResumeTurn,
   ReviewComment,
   SearchResults,
@@ -472,6 +473,7 @@ export type Modal =
   | "remove-worktree"
   | "rename-worktree"
   | "note"
+  | "resources"
   | "review-worktree"
   | "bring-back"
   | "discard-review"
@@ -491,6 +493,18 @@ export type Modal =
   | null;
 /** What the note dialog edits (36.12). */
 export type NoteDialog = { target: NoteTarget; host: string | null; name: string };
+
+/**
+ * What the CPU and memory dialog shows (37.7): the processes of `host` (null: this Mac's), as last
+ * `sent`, the terminal of `agent` (its key) unfolded; and, by process (`processKey`), those asked
+ * to end: null until the service answers, then why one was not.
+ */
+export type ResourcesView = {
+  host: string | null;
+  agent: string | null;
+  sent: Resources | null;
+  ending: Record<string, string | null>;
+};
 
 /**
  * An agent's resume card (36.12): one line, or the whole of it (`expanded`); whether the user
@@ -903,6 +917,8 @@ export type HiveState = {
   notes: Record<string, Record<string, string>>;
   /** What the note dialog edits (36.12), of which host, and its name. */
   noteDialog: NoteDialog | null;
+  /** The CPU and memory dialog's (37.7), the last one opened; null when none was. */
+  resources: ResourcesView | null;
   /** The resume cards open over their terminals (36.12), by agent (`src/resumeCard.ts`). */
   resumeCards: Record<string, ResumeCard>;
   /** The project a dialog opened for (e.g. the row's "New worktree"). */
@@ -1149,6 +1165,7 @@ export const initialState: HiveState = {
   mentions: {},
   notes: {},
   noteDialog: null,
+  resources: null,
   resumeCards: {},
   modalProject: null,
   settingsSection: null,
