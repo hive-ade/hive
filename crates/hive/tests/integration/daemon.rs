@@ -12,12 +12,18 @@ fn mode(path: std::path::PathBuf) -> u32 {
     std::fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
+/// Fails unless the socket becomes 0600: it accepts connections from its `bind`, just before the
+/// service sets its mode (its folder is 0700, so nobody else reaches it meanwhile).
+fn assert_socket_private(env: &Env) {
+    common::wait_until(|| mode(env.socket()) == 0o600);
+}
+
 #[tokio::test]
 async fn socket_and_lockfile_are_private() {
     let env = Env::new();
     let daemon = env.daemon();
     assert_eq!(mode(env.path("run/hive")), 0o700);
-    assert_eq!(mode(env.socket()), 0o600);
+    assert_socket_private(&env);
     assert_eq!(mode(env.path("run/hive/hive.lock")), 0o600);
     stop(daemon);
 }
@@ -266,7 +272,7 @@ async fn a_socket_and_lock_removed_while_the_service_runs_are_put_back() {
         env.path("run/hive/hive.lock").exists()
             && std::os::unix::net::UnixStream::connect(env.socket()).is_ok()
     });
-    assert_eq!(mode(env.socket()), 0o600);
+    assert_socket_private(&env);
     // No second service starts: the lock is taken again.
     let out = env.hive().arg("daemon").output().unwrap();
     assert!(!out.status.success());
