@@ -1002,6 +1002,70 @@ test("exit ends the terminal with code 0 and close with no code", async () => {
   ]);
 });
 
+test("a held terminal comes back with its agent, or ends: its time over, ten newer, its worktree removed", async () => {
+  const messages: ServiceMessage[] = [];
+  const transport = createMockTransport("normal", undefined, { hold: 40 });
+  await transport.connect((m) => messages.push(m));
+  const [shop] = MOCK_REPOS;
+  const W = shop.worktrees[1].path;
+  const open = (cwd = "/w") => transport.openTerminal(cwd, 80, 24, () => {});
+  const told = async (id: number) => {
+    await tick();
+    const of = messages
+      .splice(0)
+      .filter((m) => m.type === "agent_state" || ("channel" in m && m.channel === id));
+    return of.map((m) =>
+      m.type === "terminal_held" ? m.held : m.type === "agent_state" ? m.state : m.type,
+    );
+  };
+  const agent = await open(W);
+  await transport.writeTerminal(agent, "claude\r");
+  await transport.writeTerminal(agent, "hi\r");
+  await tick();
+  messages.length = 0;
+  await transport.holdTerminal(agent);
+  expect((await told(agent)).sort()).toEqual(["agent_removed", true]);
+  await transport.undoClose(agent);
+  const back = await told(agent);
+  expect(back).toEqual(["agent_detected", "working"]);
+  // One without an agent says nothing; one not held, or not open, neither.
+  const plain = await open();
+  await told(plain);
+  await transport.holdTerminal(plain);
+  await transport.undoClose(plain);
+  await transport.undoClose(plain);
+  await transport.undoClose(999);
+  expect(await told(plain)).toEqual([true]);
+  await transport.holdTerminal(999);
+  expect(await told(999)).toEqual([false]);
+  // Taken back, its time is no more.
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect(await told(plain)).toEqual([]);
+  await transport.holdTerminal(plain);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect(await told(plain)).toEqual([true, false, "terminal_exited"]);
+  // A new connection has none of the one before: they are over, and nothing is said of them.
+  const lost = await open();
+  await transport.holdTerminal(lost);
+  await transport.connect((m) => messages.push(m));
+  await transport.holdTerminal(lost);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect(await told(lost)).toEqual(["terminal_opened", true, false]);
+  // The oldest ends once ten newer ones are held.
+  const many = [];
+  for (let i = 0; i < 11; i++) many.push(await open());
+  for (const id of many.slice(0, 10)) await transport.holdTerminal(id);
+  expect(await told(many[0] as number)).toEqual(["terminal_opened", true]);
+  await transport.holdTerminal(many[10] as number);
+  expect(await told(many[0] as number)).toEqual([false, "terminal_exited"]);
+  // One held in a worktree ends before it goes.
+  await transport.closeTerminal(agent);
+  const inside = await open(W);
+  await transport.holdTerminal(inside);
+  await transport.removeWorktree(W, false);
+  expect(await told(inside)).toEqual(["terminal_opened", true, false, "terminal_exited"]);
+});
+
 test("claude detects an idle agent where the terminal is; lines set it working; exit removes it first", async () => {
   const { transport, messages } = await connected();
   const [shop] = MOCK_REPOS;

@@ -11,6 +11,7 @@ import { hostView, reattachDone, reattachStarted, useHive } from "./store";
 import { pathsAnswered } from "./terminalPaths";
 import {
   applyDriving,
+  closedTerminal,
   dropFiles,
   followWatched,
   onExited,
@@ -40,6 +41,8 @@ export function onMessage(received: HostMessage): void {
   if (message.type === "session_located") void openLocated(message);
   // An ended program's pane loses its cursor (34.2).
   if (message.type === "terminal_exited") onExited(message.channel);
+  // A closed terminal's Undo is offered, or over (36.20).
+  closedTerminal(message);
   // What settles a waiting resume (32.8q).
   switch (message.type) {
     case "terminal_opened":

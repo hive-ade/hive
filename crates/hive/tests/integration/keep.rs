@@ -48,7 +48,7 @@ async fn kept_app(
 }
 
 /// Connects with `hello(keep_secs, app_id)` and reads the `welcome`.
-async fn welcomed(env: &Env, keep_secs: Option<u64>, app_id: Option<&str>) -> Conn {
+pub(crate) async fn welcomed(env: &Env, keep_secs: Option<u64>, app_id: Option<&str>) -> Conn {
     let mut conn = env.raw().await;
     conn.send(0, hello(keep_secs, app_id)).await;
     let welcome = Control::Welcome {

@@ -14,6 +14,7 @@ mod app;
 mod claim;
 mod code;
 mod drive;
+mod hold;
 mod paths;
 mod plugins;
 mod presence;
@@ -583,6 +584,8 @@ struct State {
     issued: std::sync::Mutex<HashSet<u32>>,
     /// Who drives each terminal, and the asks to (29.14b).
     drives: drive::Drives,
+    /// The closed terminals held for their Undo (36.20).
+    holds: hold::Holds,
     /// Where the sessions list reads which `claude` runs: this machine's processes, else (tests)
     /// a `/proc`-shaped folder, never the real process table.
     procs_dir: Option<PathBuf>,
@@ -797,6 +800,7 @@ impl State {
             listed: Default::default(),
             issued: Default::default(),
             drives: Default::default(),
+            holds: Default::default(),
             in_scope: Default::default(),
             procs_dir: None,
             life: Default::default(),
@@ -1313,8 +1317,12 @@ impl State {
     }
 
     /// Sends a message of the service's terminal `channel` (0: of the service) to every session:
-    /// the shared state (spike §4), each session as it may see it ([`Session::deliver`]).
+    /// the shared state (spike §4), each session as it may see it ([`Session::deliver`]). Of a
+    /// closed terminal held for its Undo (36.20), only its badge, kept by its app.
     async fn to_app(&self, channel: u32, message: &Control) {
+        if self.holds.has(channel) && !matches!(message, Control::Badge { .. }) {
+            return;
+        }
         let sessions = self.apps.all();
         let scope = self.scope(&sessions);
         let taken = self.held_terminals(&sessions);
@@ -1749,8 +1757,24 @@ impl State {
         session: &Arc<Session>,
         request: impl FnOnce(&Projects) -> Control + Send + 'static,
     ) {
+        let never = |_: &Projects| Err(io::Error::other("no worktree goes"));
+        self.change_worktrees_going(session, never, request);
+    }
+
+    /// [`State::change_worktrees`] for a request that takes worktrees away: the closed terminals
+    /// held there (36.20) end first. `going` names them, or fails as the request will by what it
+    /// is refused for whatever runs there: then none ends.
+    fn change_worktrees_going(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        going: impl FnOnce(&Projects) -> io::Result<Vec<String>> + Send + 'static,
+        request: impl FnOnce(&Projects) -> Control + Send + 'static,
+    ) {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
+            if let Ok(going) = tokio::task::block_in_place(|| going(&state.projects)) {
+                state.end_held_in(&going).await;
+            }
             let _turn = state.changing.lock().await;
             state.answer(&session, request).await;
         });

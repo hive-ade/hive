@@ -2,7 +2,7 @@
 //! daemon feeds events and the clock in, and sends the resulting `agent_state` messages.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use hive_protocol::{
@@ -57,6 +57,9 @@ struct Stopped {
     /// The group it is in for each person it alerted, connected or not. A group is over once no
     /// agent holds it, so nothing else may keep one.
     groups: HashMap<Who, Arc<Group>>,
+    /// The groups it was in when its terminal was closed (36.20), which it holds no more: it is
+    /// in them again after an Undo, those not over meanwhile.
+    aside: Option<HashMap<Who, Weak<Group>>>,
 }
 
 /// A detected agent: its terminal and the state of it and its live subagents.
@@ -249,6 +252,9 @@ impl Agent {
         (self.marks).retain(|who, _| who.as_deref().is_none_or(listed));
         if let Some(stop) = &mut self.stopped {
             (stop.groups).retain(|who, _| who.as_deref().is_none_or(listed));
+            if let Some(aside) = &mut stop.aside {
+                aside.retain(|who, _| who.as_deref().is_none_or(listed));
+            }
         }
     }
 
@@ -431,6 +437,7 @@ impl Agent {
                         agent.stopped = Some(Stopped {
                             reason: stop_reason(error.as_deref()),
                             groups: HashMap::new(),
+                            aside: None,
                         });
                     }
                     agent.state = state;
@@ -593,6 +600,28 @@ impl Agent {
     /// It is in these groups, one for each person its stop alerts.
     pub fn grouped(&mut self, groups: HashMap<Who, Arc<Group>>) {
         self.stopped = self.stopped.take().map(|stop| Stopped { groups, ..stop });
+    }
+
+    /// Its closed terminal is held for its Undo (36.20): it is in no group.
+    pub fn leave_groups(&mut self) {
+        if let Some(stop) = &mut self.stopped {
+            let weak = |(who, group): (Who, Arc<Group>)| (who, Arc::downgrade(&group));
+            stop.aside = Some(stop.groups.drain().map(weak).collect());
+        }
+    }
+
+    /// Its terminal is taken back: it is in its groups again, but those over meanwhile. True when
+    /// it stopped since that terminal was closed, so that it is in none yet.
+    pub fn back_in_groups(&mut self) -> bool {
+        let Some(stop) = &mut self.stopped else {
+            return false;
+        };
+        let Some(aside) = stop.aside.take() else {
+            return true;
+        };
+        let live = |(who, group): (Who, Weak<Group>)| Some((who, group.upgrade()?));
+        stop.groups = aside.into_iter().filter_map(live).collect();
+        false
     }
 
     /// `who`'s group it stopped in, while that is what it shows.
@@ -1312,8 +1341,18 @@ mod tests {
         agent.grouped(HashMap::from(groups));
         agent.forget_people(&|login| login == "bob");
         assert!(agent.group(&bob).is_some());
+        // So is it while its closed terminal is held (36.20), someone else in the group.
+        let others = [None, bob.clone()].map(|who| bursts.join(who, &cause, 2, 6));
+        agent.leave_groups();
+        assert!(agent.group(&bob).is_none() && agent.group(&None).is_none());
         agent.forget_people(&|_| false);
+        assert!(!agent.back_in_groups());
         assert!(agent.group(&bob).is_none() && agent.group(&None).is_some());
+        agent.grouped(HashMap::from(
+            [bob.clone()].map(|who| (who, others[1].clone())),
+        ));
+        agent.forget_people(&|_| false);
+        assert!(agent.group(&bob).is_none());
     }
 
     #[test]

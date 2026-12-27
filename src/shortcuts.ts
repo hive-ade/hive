@@ -1,4 +1,5 @@
 import { agentIn, putHere } from "./agentPlaces";
+import { undoClose } from "./closed";
 import { agentHost } from "./hosts";
 import { currentAgent, enterSpace, goBack, jumped, jumpsFrom } from "./jumps";
 import {
@@ -262,6 +263,7 @@ const RUNS: Record<string, () => void> = {
   "toggle-markdown": () => setRendered(!renderedShown(useHive.getState())),
   "close-tab": closeActiveTab,
   "pin-tab": pinShownTab,
+  "undo-close": undoClose,
   "next-tab": () => cycleTab(1),
   "previous-tab": () => cycleTab(-1),
   ...Object.fromEntries(

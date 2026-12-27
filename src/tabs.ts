@@ -30,6 +30,18 @@ export function patchEdits(
   };
 }
 
+/** The closed tabs (36.20) after the `answer` to a save of file `f` that one of them waits for. */
+export const closedAnswered = (
+  s: HiveState,
+  f: OpenFile,
+  answer: (b: EditBuffer) => EditBuffer,
+): HiveState["closed"] =>
+  s.closed.map((c) => {
+    if (!("file" in c.was) || c.host !== s.host || !isFor(c.was.file, f)) return c;
+    const { edit } = c.was.file;
+    return edit?.saving ? { ...c, was: { file: { ...c.was.file, edit: answer(edit) } } } : c;
+  });
+
 /** The key of a file's tab in `tabOrder`. */
 export const fileKey = (f: OpenFile) => `file:${f.worktree}\n${f.path}`;
 
@@ -61,7 +73,7 @@ export function opened(s: HiveState, file: OpenFile, editing: boolean, line?: nu
   if (s.openFile && isFor(file, s.openFile)) return shown;
   // The file shown until now keeps its live state in its tab; in a pair, its answers too, as its
   // pane still shows them (25.1).
-  const openFiles = s.openFiles.map((f) => (s.openFile && isFor(f, s.openFile) ? left(s, f) : f));
+  const openFiles = s.openFiles.map((f) => leftFile(s, f));
   const tab = openFiles.find((f) => isFor(f, file));
   // A new tab is the preview tab (11.1): it takes the old preview's place in its worktree's bar;
   // one of another worktree closes. One with unsaved edits is kept, whatever its flag says.
@@ -89,6 +101,10 @@ export function opened(s: HiveState, file: OpenFile, editing: boolean, line?: nu
     ...(tab?.table ? { table: tab.table } : {}),
   };
 }
+
+/** File tab `f` with its state as it is now: live for the open file, else kept in its tab. */
+export const leftFile = (s: HiveState, f: FileTab): FileTab =>
+  s.openFile && isFor(f, s.openFile) ? left(s, f) : f;
 
 /** The tab of `f`, the open file until now: its live state, and in a pair its last answers. */
 function left(s: HiveState, f: FileTab): FileTab {

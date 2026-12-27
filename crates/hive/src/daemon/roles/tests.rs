@@ -52,6 +52,7 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
         ),
         (Control::Resize { cols: 80, rows: 24 }, Collaborator),
         (Control::CloseTerminal, Collaborator),
+        (Control::HoldTerminal, Collaborator),
         (Control::Ack { bytes: 1 }, Viewer),
         (Control::AttachTerminal { from: 0 }, Collaborator),
         (
@@ -795,6 +796,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "VersionMismatch",
     "TerminalOpened",
     "TerminalExited",
+    "TerminalHeld",
     "TerminalsKept",
     "TerminalReset",
     "Driving",

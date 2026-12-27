@@ -816,6 +816,68 @@ async fn a_burst_is_over_once_none_of_its_agents_is_still_stopped() {
     assert_eq!(heard(&mut owner), [(1, Loud, Some(AT + 4))]);
 }
 
+impl Stops {
+    /// The terminal `channel` is closed, and held for its Undo (36.20).
+    fn closes(&mut self, channel: u32) {
+        self.state.holds.keep(channel);
+        self.agents.get_mut(&channel).unwrap().leave_groups();
+    }
+
+    /// It is taken back at `at`: the owner's group its agent is in then.
+    fn back(&mut self, channel: u32, at: u64) -> Option<u64> {
+        self.state.holds.give(channel);
+        let agent = self.agents.get_mut(&channel).unwrap();
+        self.state.regroup(&channel.to_string(), agent, at);
+        agent.group(&None).map(|group| group.id)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_terminal_held_for_its_undo_keeps_no_group_alive_and_is_in_it_again_once_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut stops, mut owner, _bob, _carol) = stops(tmp.path());
+    stops.fails(1, AT, "rate_limit");
+    stops.fails(2, AT, "rate_limit");
+    stops.closes(2);
+    assert_eq!(
+        stops.back(2, AT + 120_000),
+        Some(AT),
+        "its own, however late"
+    );
+    // Both closed: the burst is over, so the next stop alerts and begins another.
+    stops.closes(1);
+    stops.closes(2);
+    heard(&mut owner);
+    stops.fails(3, AT + 1, "rate_limit");
+    assert_eq!(heard(&mut owner), [(3, Loud, Some(AT + 1))]);
+    assert_eq!(stops.back(1, AT + 2), None, "its group is over");
+    assert_eq!(heard(&mut owner), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_stops_while_held_begins_no_burst_and_joins_one_once_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut stops, mut owner, _bob, _carol) = stops(tmp.path());
+    for channel in 1..=3 {
+        stops.closes(channel);
+    }
+    stops.fails(1, AT, "rate_limit");
+    stops.fails(2, AT, "its own fault");
+    assert_eq!(heard(&mut owner), []);
+    // It was no part of a burst: the next one is the first.
+    stops.fails(4, AT + 1, "rate_limit");
+    assert_eq!(heard(&mut owner), [(4, Loud, Some(AT + 1))]);
+    assert_eq!(stops.back(1, AT + 2), Some(AT + 1));
+    // One that failed for a reason of its own, and one that did not stop.
+    assert_eq!(stops.back(2, AT + 2), None);
+    assert_eq!(stops.back(3, AT + 2), None);
+    assert_eq!(heard(&mut owner), []);
+    // The other's alert stands for it, as for any other of the burst.
+    stops.answered(1, AT + 3);
+    stops.fails(1, AT + 4, "rate_limit");
+    assert_eq!(heard(&mut owner), [(1, Quiet, Some(AT + 1))]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_burst_alerts_again_ten_minutes_after_the_last_sound() {
     let tmp = tempfile::tempdir().unwrap();
