@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use hive_protocol::{Control, LeftProcess, Role, TERMINAL_KEY, TerminalUse};
 
@@ -60,6 +61,19 @@ async fn end(app: &mut Conn, (pid, started): (u32, u64)) -> Option<String> {
         if let (0, Control::ProcessEnded { pid: of, error, .. }) = app.control().await {
             assert_eq!(of, pid);
             return error;
+        }
+    }
+}
+
+/// How many `resources` came before the answer to ending `process`, which is gone already.
+async fn sent_until_ended(app: &mut Conn, (pid, started): (u32, u64)) -> usize {
+    app.send(0, Control::EndProcess { pid, started }).await;
+    let mut sent = 0;
+    loop {
+        match app.control().await {
+            (0, Control::Resources { .. }) => sent += 1,
+            (0, Control::ProcessEnded { .. }) => return sent,
+            _ => {}
         }
     }
 }
@@ -170,6 +184,14 @@ async fn what_a_closed_terminal_leaves_is_listed_and_ended_and_an_open_ones_is_n
     let process = (left[0].process.pid, left[0].process.started);
     assert_eq!(end(&mut app, process).await, None);
     wait_until(|| gone(open));
+
+    // Shown no more, they are read no more. One being read as it is asked may still come; then
+    // none does, for longer than the two seconds between two.
+    app.send(0, Control::UnwatchResources).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    sent_until_ended(&mut app, process).await;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert_eq!(sent_until_ended(&mut app, process).await, 0);
     drop(app);
     stop(daemon);
 }
