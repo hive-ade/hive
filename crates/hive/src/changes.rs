@@ -257,14 +257,11 @@ fn marked(
             });
             let totals = totals.filter(|_| against.base == DiffBase::Head);
             let turns = turns(kept, titles);
-            let mut message = message(path, Some(against), listed, (turns, seen_by));
-            if let Control::Changes { not_marked, .. } = &mut message {
-                *not_marked = moved;
-            }
-            (message, totals)
+            let told = (turns, seen_by, moved);
+            (message(path, Some(against), listed, told), totals)
         }
         Err(err) => (
-            message(path, None, Err(err), (Vec::new(), Vec::new())),
+            message(path, None, Err(err), (Vec::new(), Vec::new(), None)),
             None,
         ),
     }
@@ -559,12 +556,16 @@ pub fn parse_raw(out: &[u8]) -> Vec<Entry> {
 }
 
 /// The `changes` answer for `path`, listed against `against` when the worktree was found, with
-/// the `turns` it can be compared with.
+/// the `turns` it can be compared with, who has seen what, and the file that was not marked.
 pub fn message(
     path: String,
     against: Option<Against>,
     listed: io::Result<Changes>,
-    (turns, seen_by): (Vec<TurnBase>, Vec<hive_protocol::multiplayer::SeenBy>),
+    (turns, seen_by, not_marked): (
+        Vec<TurnBase>,
+        Vec<hive_protocol::multiplayer::SeenBy>,
+        Option<String>,
+    ),
 ) -> Control {
     let (changes, error) = match listed {
         Ok(changes) => {
@@ -586,7 +587,7 @@ pub fn message(
         error,
         turns,
         seen_by,
-        not_marked: None,
+        not_marked,
     }
 }
 
@@ -2185,7 +2186,7 @@ garbage\0\
                 "/w".into(),
                 Some(against),
                 Ok(changes),
-                (turns.clone(), vec![])
+                (turns.clone(), vec![], None)
             ),
             Control::Changes {
                 path: "/w".into(),
@@ -2211,7 +2212,7 @@ garbage\0\
             ..Against::default()
         };
         assert_eq!(
-            message("/w".into(), Some(head), Ok(cut), (vec![], vec![])),
+            message("/w".into(), Some(head), Ok(cut), (vec![], vec![], None)),
             Control::Changes {
                 path: "/w".into(),
                 base: DiffBase::Head,
@@ -2231,7 +2232,7 @@ garbage\0\
                 "/w".into(),
                 None,
                 Err(io::Error::other("nope")),
-                (vec![], vec![])
+                (vec![], vec![], None)
             ),
             Control::Changes {
                 path: "/w".into(),
