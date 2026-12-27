@@ -359,6 +359,16 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// For `snapshot`: `renameatx_np` in the open folder `folder`, with `flags` (`RENAME_SWAP`,
+/// `RENAME_EXCL`): 0, or -1 with the reason in `errno`.
+pub fn rename_in(folder: std::os::fd::BorrowedFd, from: &CStr, to: &CStr, flags: u32) -> i32 {
+    use std::os::fd::AsRawFd;
+    let folder = folder.as_raw_fd();
+    // SAFETY: the folder is open, and both names are NUL-terminated strings that live until the
+    // call returns.
+    unsafe { libc::renameatx_np(folder, from.as_ptr(), folder, to.as_ptr(), flags) }
+}
+
 /// For `cow`: clones the open file `src` into the new path `dst` with `fclonefileat` (APFS),
 /// which makes `dst` itself, atomically, so a failure leaves nothing behind. Mode, ACLs and
 /// extended attributes come with the clone; the owner is the caller. An existing `dst` is

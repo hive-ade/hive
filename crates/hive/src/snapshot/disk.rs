@@ -10,6 +10,7 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 
+use nix::NixPath;
 use nix::errno::Errno;
 use nix::fcntl::{self, AtFlags, OFlag, openat, renameat};
 use nix::sys::stat::{FileStat, Mode, SFlag, fstat, fstatat, mkdirat};
@@ -64,6 +65,15 @@ impl Seen {
                 stat.st_ctime_nsec.into(),
             ],
         }
+    }
+}
+
+impl Seen {
+    /// Whether this is what was `seen` before it was renamed, which changes only when it itself
+    /// last changed.
+    fn moved(&self, seen: &Self) -> bool {
+        let same = |a: &Self| (a.kind, a.perm, a.size, a.id, [a.times[0], a.times[1]]);
+        same(self) == same(seen)
     }
 }
 
@@ -162,12 +172,7 @@ impl Disk {
 
     /// The regular file at `path`, `seen` there, opened for reading.
     fn file(&self, path: &str, seen: &Seen) -> io::Result<File> {
-        let flags = OFlag::O_RDONLY
-            .union(OFlag::O_CLOEXEC)
-            .union(OFlag::O_NOFOLLOW)
-            // A FIFO put there meanwhile opens at once, then is not what was seen.
-            .union(OFlag::O_NONBLOCK);
-        let file = openat(self.there(path)?, split(path).0, flags, Mode::empty())?;
+        let file = openat(self.there(path)?, split(path).0, READ, Mode::empty())?;
         same(&Seen::of(&fstat(&file)?), seen)?;
         Ok(File::from(file))
     }
@@ -231,52 +236,59 @@ impl Disk {
             Parent::Blocked(by) => return Err(io::Error::other(format!("{by} is in the way"))),
             Parent::Missing => return Err(io::Error::other(CHANGED)),
         };
-        let name = split(path).0;
-        let temp = temp(id);
-        if kept.link {
-            let target = std::fs::read(saved)?;
-            let target = OsStr::from_bytes(&target);
-            if seen.is_none() {
-                // Fails when there is something there.
-                return Ok(symlinkat(target, &folder, name)?);
-            }
-            symlinkat(target, &folder, temp.as_str())?;
+        let (name, temp) = (split(path).0, temp(id));
+        // What the file replaced may tell of itself still, once it is gone.
+        #[cfg(target_os = "macos")]
+        let old = seen.and_then(|seen| self.file(path, seen).ok());
+        let made = made(&folder, &temp, kept, saved)?;
+        let placed = match seen {
+            Some(seen) => replace(&folder, &temp, name, seen),
+            None => put_new(&folder, &temp, name),
+        };
+        // Its own file only: by that name there may be what it replaced.
+        if there(&folder, &temp, |now| now.id == made.id) {
+            let _ = unlinkat(&folder, temp.as_str(), UnlinkatFlags::NoRemoveDir);
         }
-        let placed = (|| {
-            if !kept.link {
-                written(&folder, &temp, kept, saved)?;
-            }
-            let Some(seen) = seen else {
-                // Unlike a rename, fails when there is something there.
-                let linked = linkat(&folder, temp.as_str(), &folder, name, AtFlags::empty());
-                return placed_new(linked, || claim(&folder, &temp, name));
-            };
-            // ponytail: a writer between this check and the rename is lost, as in `file::save`.
-            let now = stat(&folder, name)?.ok_or_else(|| io::Error::other(CHANGED))?;
-            same(&now, seen)?;
-            Ok(renameat(&folder, temp.as_str(), &folder, name)?)
-        })();
-        // Gone already when it was renamed.
-        let _ = unlinkat(&folder, temp.as_str(), UnlinkatFlags::NoRemoveDir);
+        #[cfg(target_os = "macos")]
+        if let (Some(old), Ok(())) = (old, &placed)
+            && let Ok(new) = openat(&folder, name, READ, Mode::empty())
+        {
+            crate::macos::copy_access(&old, &File::from(new));
+        }
         placed
     }
 
-    /// Removes what [`Disk::put`] left beside `path` when it was stopped for good.
-    pub fn clear(&self, path: &str, id: u64) -> io::Result<()> {
-        let folder = self.there(path)?;
-        let flag = UnlinkatFlags::NoRemoveDir;
-        Ok(unlinkat(&folder, temp(id).as_str(), flag)?)
+    /// Removes what [`Disk::put`] or [`Disk::remove`] left beside `path` when it was stopped for
+    /// good: only what is wholly in the saved files `before` or `after`. Anything else is what
+    /// somebody wrote meanwhile, and stays.
+    pub fn clear(&self, path: &str, id: u64, before: &Path, after: &Path) -> io::Result<()> {
+        let (folder, temp) = (self.there(path)?, temp(id));
+        let bytes = match stat(&folder, &temp)?.map(|seen| (seen.kind, seen.size)) {
+            Some((Kind::Link, _)) => fcntl::readlinkat(&folder, temp.as_str())?.into_vec(),
+            Some((Kind::File, size)) => {
+                let file = File::from(openat(&folder, temp.as_str(), READ, Mode::empty())?);
+                crate::git::read_limited(&mut &file, size)?
+            }
+            _ => return Ok(()),
+        };
+        let is = |saved: &Path, half: bool| {
+            let saved = std::fs::read(saved);
+            saved.is_ok_and(|saved| saved == bytes || half && saved.starts_with(&bytes))
+        };
+        if is(before, false) || is(after, true) {
+            unlinkat(&folder, temp.as_str(), UnlinkatFlags::NoRemoveDir)?;
+        }
+        Ok(())
     }
 
     /// Deletes the file or link `seen` at `path`, unless it changed since, then the folders over
-    /// it that this leaves empty, as git does.
-    pub fn remove(&self, path: &str, seen: &Seen) -> io::Result<()> {
+    /// it that this leaves empty, as git does. It is moved aside first, as [`temp`] names it for
+    /// the restore `id`.
+    pub fn remove(&self, path: &str, seen: &Seen, id: u64) -> io::Result<()> {
         let (folder, name) = (self.there(path)?, split(path).0);
-        // ponytail: what is written between this check and the next line is lost, as in `put`: no
-        // system call deletes a file only if it is still the same.
-        let now = stat(&folder, name)?.ok_or_else(|| io::Error::other(CHANGED))?;
+        let now = stat(&folder, name)?.ok_or_else(changed)?;
         same(&now, seen)?;
-        unlinkat(&folder, name, UnlinkatFlags::NoRemoveDir)?;
+        take_out(&folder, name, &temp(id), seen)?;
         let mut folder = path;
         while let Some((over, _)) = folder.rsplit_once('/') {
             // One that still holds something is not removed; the file is deleted all the same.
@@ -299,17 +311,136 @@ fn temp(id: u64) -> String {
     format!(".hive-restore-{id}.tmp")
 }
 
+fn changed() -> io::Error {
+    io::Error::other(CHANGED)
+}
+
+/// Why a file is not where it was: taken out in the very moment it changed, it could not go back.
+pub(super) fn left(temp: &str) -> io::Error {
+    io::Error::other(format!("{CHANGED}, and is now beside it as {temp}"))
+}
+
+/// Puts `temp`, new in `folder`, in the place of `name`, unless that is not what was `seen`. The
+/// two are swapped, and what comes out is looked at again: what was written between the check
+/// and the swap goes back.
+fn replace(folder: &OwnedFd, temp: &str, name: &str, seen: &Seen) -> io::Result<()> {
+    let now = stat(folder, name)?.ok_or_else(changed)?;
+    same(&now, seen)?;
+    let swap = || renamed(folder, temp, name, SWAP);
+    swapped(folder, (temp, name), seen, swap(), swap)
+}
+
+/// The rest of [`replace`], once `temp` and `name` are swapped, or not (`swap`); `back` swaps them
+/// again.
+// ponytail: a program that still writes through a file it had open loses that. Without a swap
+// (some network volumes) so does one that writes after the check.
+pub(super) fn swapped(
+    folder: &OwnedFd,
+    (temp, name): (&str, &str),
+    seen: &Seen,
+    swap: nix::Result<()>,
+    back: impl FnOnce() -> nix::Result<()>,
+) -> io::Result<()> {
+    match swap {
+        Ok(()) => {}
+        Err(Errno::ENOENT) => return Err(changed()),
+        Err(_) => return Ok(renameat(folder, temp, folder, name)?),
+    }
+    if there(folder, temp, |out| out.moved(seen)) {
+        // It is replaced, whatever happens to it now.
+        let _ = unlinkat(folder, temp, UnlinkatFlags::NoRemoveDir);
+        return Ok(());
+    }
+    back().map_err(|_| left(temp))?;
+    Err(changed())
+}
+
+/// Deletes `name` in `folder`, unless it is not what was `seen`: it is moved to `temp` and looked
+/// at there, so what was written since the last look goes back.
+pub(super) fn take_out(folder: &OwnedFd, name: &str, temp: &str, seen: &Seen) -> io::Result<()> {
+    renameat(folder, name, folder, temp).map_err(|err| match err {
+        Errno::ENOENT => changed(),
+        err => err.into(),
+    })?;
+    let deleted = if there(folder, temp, |out| out.moved(seen)) {
+        unlinkat(folder, temp, UnlinkatFlags::NoRemoveDir).map_err(io::Error::from)
+    } else {
+        Err(changed())
+    };
+    if deleted.is_err() {
+        put_new(folder, temp, name).map_err(|_| left(temp))?;
+    }
+    deleted
+}
+
+/// Whether what is named `name` in `folder` can be looked at and `is` so.
+fn there(folder: &OwnedFd, name: &str, is: impl FnOnce(&Seen) -> bool) -> bool {
+    stat(folder, name).is_ok_and(|seen| seen.is_some_and(|seen| is(&seen)))
+}
+
+/// Moves `temp` in `folder` to `name`, where nothing is: unlike a rename, it fails when there is
+/// something.
+pub(super) fn put_new(folder: &OwnedFd, temp: &str, name: &str) -> io::Result<()> {
+    let linked = linkat(folder, temp, folder, name, AtFlags::empty()).inspect(|()| {
+        // In place, whatever happens to its first name.
+        let _ = unlinkat(folder, temp, UnlinkatFlags::NoRemoveDir);
+    });
+    let rename = || renamed(folder, temp, name, NEW);
+    placed_new(linked, rename, || claim(folder, temp, name))
+}
+
 /// Whether `linked` put a new file in place; where the disk has no hard links (exFAT, some
-/// network volumes), `claim` does.
+/// network volumes), or it is a folder, `rename` does, or at last `claim`.
 pub(super) fn placed_new(
     linked: nix::Result<()>,
+    rename: impl FnOnce() -> nix::Result<()>,
     claim: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
-    match linked {
-        Err(Errno::EEXIST) => Err(Errno::EEXIST.into()),
-        Err(_) => claim(),
-        Ok(()) => Ok(()),
+    let taken = |err: &Errno| *err == Errno::EEXIST;
+    let placed = linked.or_else(|err| if taken(&err) { Err(err) } else { rename() });
+    match placed {
+        Err(err) if !taken(&err) => claim(),
+        placed => Ok(placed?),
     }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) const SWAP: u32 = nix::libc::RENAME_SWAP;
+#[cfg(target_os = "macos")]
+const NEW: u32 = nix::libc::RENAME_EXCL;
+#[cfg(target_os = "linux")]
+pub(super) const SWAP: u32 = nix::libc::RENAME_EXCHANGE;
+#[cfg(target_os = "linux")]
+const NEW: u32 = nix::libc::RENAME_NOREPLACE;
+
+/// Renames `from` in `folder` to `to`: the two swapped ([`SWAP`]), or only where nothing is
+/// ([`NEW`]). Some file systems have neither.
+pub(super) fn renamed(folder: &OwnedFd, from: &str, to: &str, flags: u32) -> nix::Result<()> {
+    let folder = folder.as_fd();
+    let done = from.with_nix_path(|from| {
+        // Two names: each may be refused.
+        to.with_nix_path(|to| rename_in(folder, from, to, flags))
+    })??;
+    Errno::result(done).map(drop)
+}
+
+#[cfg(target_os = "macos")]
+use crate::macos::rename_in;
+
+/// The system call itself, as `file::rename_new`: musl has no function for it.
+#[cfg(target_os = "linux")]
+fn rename_in(
+    folder: std::os::fd::BorrowedFd,
+    from: &std::ffi::CStr,
+    to: &std::ffi::CStr,
+    flags: u32,
+) -> std::ffi::c_long {
+    use nix::libc;
+    use std::os::fd::AsRawFd;
+    let (folder, call) = (folder.as_raw_fd(), libc::SYS_renameat2);
+    // SAFETY: the folder is open, and both names are NUL-terminated strings that live until the
+    // call returns.
+    unsafe { libc::syscall(call, folder, from.as_ptr(), folder, to.as_ptr(), flags) }
 }
 
 /// Renames `temp` in `folder` to `name`, where nothing is: an empty file, made only if so, takes
@@ -322,6 +453,11 @@ pub(super) fn claim(folder: &OwnedFd, temp: &str, name: &str) -> io::Result<()> 
     })
 }
 
+/// To read a file, never through a link; a FIFO put there meanwhile opens at once.
+const READ: OFlag = OFlag::O_RDONLY
+    .union(OFlag::O_CLOEXEC)
+    .union(OFlag::O_NOFOLLOW)
+    .union(OFlag::O_NONBLOCK);
 /// A new file, never one that is there.
 const CREATE: OFlag = OFlag::O_WRONLY
     .union(OFlag::O_CREAT)
@@ -329,15 +465,29 @@ const CREATE: OFlag = OFlag::O_WRONLY
     .union(OFlag::O_CLOEXEC);
 const OWNER_ONLY: Mode = Mode::S_IRUSR.union(Mode::S_IWUSR);
 
-/// Writes `saved`'s bytes into the new file `temp` of `folder`, with its extended attributes, and
-/// `kept`'s permissions once they are there.
-fn written(folder: &OwnedFd, temp: &str, kept: &Kept, saved: &Path) -> io::Result<()> {
-    let mut file = File::from(openat(folder, temp, CREATE, OWNER_ONLY)?);
+/// Makes `temp`, new in `folder`: what `kept` tells, whose bytes are in `saved`. Half made it is
+/// removed.
+fn made(folder: &OwnedFd, temp: &str, kept: &Kept, saved: &Path) -> io::Result<Seen> {
+    if kept.link {
+        let target = std::fs::read(saved)?;
+        symlinkat(OsStr::from_bytes(&target), folder, temp)?;
+    } else {
+        let mut file = File::from(openat(folder, temp, CREATE, OWNER_ONLY)?);
+        written(&mut file, kept, saved).inspect_err(|_| {
+            let _ = unlinkat(folder, temp, UnlinkatFlags::NoRemoveDir);
+        })?;
+    }
+    stat(folder, temp)?.ok_or_else(changed)
+}
+
+/// Writes `saved`'s bytes into the new file `file`, with its extended attributes, and `kept`'s
+/// permissions once they are there.
+fn written(file: &mut File, kept: &Kept, saved: &Path) -> io::Result<()> {
     let mut saved = File::open(saved)?;
-    io::copy(&mut saved, &mut file)?;
-    crate::cow::copy_attributes(&saved, &file);
-    crate::mode::set(&file, kept.perm)?;
-    Ok(fsync(&file)?)
+    io::copy(&mut saved, file)?;
+    crate::cow::copy_attributes(&saved, file);
+    crate::mode::set(file, kept.perm)?;
+    Ok(fsync(file)?)
 }
 
 /// What is named `name` in `folder`, a link not followed.

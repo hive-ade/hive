@@ -823,7 +823,7 @@ impl Held<'_> {
             let changed = match &saved.after {
                 Some(after) => self.disk.put(path, seen, (after, &bytes), id),
                 // Nothing there and nothing wanted is never a step.
-                None => seen.map_or(Ok(()), |seen| self.disk.remove(path, seen)),
+                None => seen.map_or(Ok(()), |seen| self.disk.remove(path, seen, id)),
             };
             if let Err(err) = changed {
                 journal.end();

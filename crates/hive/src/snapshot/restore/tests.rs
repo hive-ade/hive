@@ -1043,11 +1043,11 @@ fn a_file_swapped_after_it_was_looked_at_is_not_touched() {
     };
     changed(disk.put("d/a", Some(&seen), (&file, &saved), 1));
     changed(disk.put("d/a", Some(&seen), (&link, &saved), 1));
-    changed(disk.remove("d/a", &seen));
+    changed(disk.remove("d/a", &seen, 1));
     changed(disk.copy("d/a", &seen, &copy));
     s.remove("d/a");
     changed(disk.put("d/a", Some(&seen), (&file, &saved), 1));
-    changed(disk.remove("d/a", &seen));
+    changed(disk.remove("d/a", &seen, 1));
     std::fs::remove_dir(s.root.join("d")).unwrap();
     changed(disk.put("d/a", Some(&seen), (&file, &saved), 1));
     changed(disk.copy("d/a", &seen, &copy));
@@ -1169,7 +1169,7 @@ fn a_linked_worktree_is_restored_alone() {
 
 #[test]
 fn a_new_file_takes_its_name_only_where_nothing_is_with_hard_links_or_without() {
-    use super::super::disk::{claim, placed_new};
+    use super::super::disk::{claim, placed_new, put_new};
     use nix::errno::Errno;
     let tmp = tempfile::tempdir().unwrap();
     let path = |name: &str| tmp.path().join(name);
@@ -1177,25 +1177,208 @@ fn a_new_file_takes_its_name_only_where_nothing_is_with_hard_links_or_without() 
     std::fs::write(path("temp"), "new").unwrap();
     std::fs::write(path("there"), "theirs").unwrap();
     // Nothing is written over, nor taken away.
-    let refused = claim(&folder, "temp", "there").unwrap_err();
-    assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
-    assert_eq!(std::fs::read(path("there")).unwrap(), b"theirs");
-    claim(&folder, "temp", "name").unwrap();
-    assert_eq!(std::fs::read(path("name")).unwrap(), b"new");
-    assert!(!path("temp").exists());
-    // Without what it was to put there, the name is free again.
-    assert!(claim(&folder, "temp", "other").is_err());
-    assert!(!path("other").exists());
-    // Only a disk without hard links needs it.
-    let claimed = |linked| {
-        let mut asked = false;
-        let placed = placed_new(linked, || {
-            asked = true;
-            Ok(())
-        });
-        (placed.is_ok(), asked)
+    for put in [put_new, claim] {
+        let refused = put(&folder, "temp", "there").unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(path("there")).unwrap(), b"theirs");
+        put(&folder, "temp", "name").unwrap();
+        assert_eq!(std::fs::read(path("name")).unwrap(), b"new");
+        assert!(!path("temp").exists());
+        std::fs::rename(path("name"), path("temp")).unwrap();
+        // Without what it was to put there, the name is free again.
+        assert!(put(&folder, "gone", "other").is_err());
+        assert!(!path("other").exists());
+    }
+    // A folder has no hard links: it is renamed.
+    std::fs::create_dir_all(path("folder/in")).unwrap();
+    assert!(put_new(&folder, "folder", "there").is_err());
+    put_new(&folder, "folder", "elsewhere").unwrap();
+    assert!(path("elsewhere/in").exists() && !path("folder").exists());
+    // Only a disk without hard links needs a rename, and only one without either needs a claim.
+    let asked = |linked, renamed| {
+        let (mut rename, mut claim) = (false, false);
+        let placed = placed_new(
+            linked,
+            || {
+                rename = true;
+                renamed
+            },
+            || {
+                claim = true;
+                Ok(())
+            },
+        );
+        (placed.is_ok(), rename, claim)
     };
-    assert_eq!(claimed(Ok(())), (true, false));
-    assert_eq!(claimed(Err(Errno::EEXIST)), (false, false));
-    assert_eq!(claimed(Err(Errno::ENOTSUP)), (true, true));
+    let (taken, cannot) = (Err(Errno::EEXIST), Err(Errno::ENOTSUP));
+    assert_eq!(asked(Ok(()), cannot), (true, false, false));
+    assert_eq!(asked(taken, Ok(())), (false, false, false));
+    assert_eq!(asked(cannot, Ok(())), (true, true, false));
+    assert_eq!(asked(cannot, taken), (false, true, false));
+    assert_eq!(asked(cannot, cannot), (true, true, true));
+}
+
+/// What a program writes between the last look at a file and the moment it is replaced or deleted
+/// is still there after.
+#[test]
+fn what_is_written_in_between_is_neither_replaced_nor_deleted() {
+    use super::super::disk::{SWAP, left, renamed, swapped, take_out};
+    use nix::errno::Errno;
+    let s = setup();
+    let disk = Disk::open(&s.root).unwrap();
+    let folder = std::fs::File::open(&s.root).unwrap().into();
+    let swap = || renamed(&folder, "temp", "a", SWAP);
+    let look = |path: &str| match disk.look(path).unwrap() {
+        Look::There(seen) => seen,
+        _ => panic!("{path} is there"),
+    };
+    let message = |done: io::Result<()>| done.unwrap_err().to_string();
+    let start = || {
+        for (path, text) in [("a", "old"), ("temp", "new")] {
+            let _ = std::fs::remove_file(s.root.join(path));
+            s.write(path, text);
+        }
+        look("a")
+    };
+    let changed = "it changed meanwhile";
+    let place = |seen: &Seen, swap: nix::Result<()>, back: &dyn Fn() -> nix::Result<()>| {
+        swapped(&folder, ("temp", "a"), seen, swap, back)
+    };
+
+    // Nothing in between.
+    let seen = start();
+    place(&seen, swap(), &swap).unwrap();
+    assert_eq!((s.read("a"), s.gone("temp")), (b"new".to_vec(), true));
+    let seen = start();
+    s.remove("temp");
+    take_out(&folder, "a", "temp", &seen).unwrap();
+    assert!(s.gone("a") && s.gone("temp"));
+
+    // Another program writes, through the file or in its place, even as many bytes; makes it a
+    // program, a link or a folder; or renames another over it.
+    let writes: [&dyn Fn(); 6] = [
+        &|| s.write("a", "mine"),
+        &|| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            s.write("a", "own");
+        },
+        &|| {
+            s.write("other", "old");
+            std::fs::rename(s.root.join("other"), s.root.join("a")).unwrap();
+        },
+        &|| chmod(&s.root.join("a"), 0o755),
+        &|| {
+            s.remove("a");
+            symlink("old", s.root.join("a")).unwrap();
+        },
+        &|| {
+            s.remove("a");
+            std::fs::create_dir(s.root.join("a")).unwrap();
+        },
+    ];
+    for (i, write) in writes.iter().enumerate() {
+        let seen = start();
+        write();
+        let theirs = look("a");
+        assert_eq!(message(place(&seen, swap(), &swap)), changed, "{i}");
+        assert!(
+            look("a").id == theirs.id && look("a").perm == theirs.perm,
+            "{i}"
+        );
+        assert_eq!(s.read("temp"), b"new", "{i}");
+        s.remove("temp");
+        assert_eq!(
+            message(take_out(&folder, "a", "temp", &seen)),
+            changed,
+            "{i}"
+        );
+        assert!(
+            look("a").id == theirs.id && look("a").perm == theirs.perm,
+            "{i}"
+        );
+        assert!(s.gone("temp"), "{i}");
+        let _ = std::fs::remove_dir(s.root.join("a"));
+    }
+
+    // Deleted in between, it stays so.
+    let seen = start();
+    s.remove("a");
+    assert_eq!(message(place(&seen, swap(), &swap)), changed);
+    assert_eq!(message(take_out(&folder, "a", "gone", &seen)), changed);
+    assert!(s.gone("a"));
+    // A disk that swaps nothing renames.
+    let seen = start();
+    place(&seen, Err(Errno::ENOTSUP), &swap).unwrap();
+    assert_eq!((s.read("a"), s.gone("temp")), (b"new".to_vec(), true));
+    // It could not go back: it says where it is.
+    let seen = start();
+    s.write("a", "mine");
+    let stuck = place(&seen, swap(), &|| Err(Errno::EIO));
+    assert_eq!(message(stuck), left("temp").to_string());
+    assert_eq!(
+        (s.read("temp"), s.read("a")),
+        (b"mine".to_vec(), b"new".to_vec())
+    );
+    assert_eq!(
+        left("temp").to_string(),
+        "it changed meanwhile, and is now beside it as temp"
+    );
+    // What the disk refuses is said as it is, and nothing is left beside the file.
+    let long = "n".repeat(300);
+    let refused = take_out(&folder, &long, "gone", &seen).unwrap_err();
+    assert_eq!(refused.raw_os_error(), Some(Errno::ENAMETOOLONG as i32));
+    let file = Kept {
+        perm: 0o644,
+        link: false,
+    };
+    let nowhere = s.root.join("nowhere");
+    assert!(
+        disk.put("a", Some(&look("a")), (&file, &nowhere), 5)
+            .is_err()
+    );
+    assert_eq!(
+        (s.read("a"), s.gone(".hive-restore-5.tmp")),
+        (b"new".to_vec(), true)
+    );
+    assert!(renamed(&folder, "a", "no\0", SWAP).is_err());
+    assert!(renamed(&folder, "no\0", "a", SWAP).is_err());
+}
+
+/// An access control list is no extended attribute on macOS: a file written over keeps it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_file_written_over_keeps_its_access_control_list() {
+    let s = setup();
+    s.write("a", "1");
+    s.take("s");
+    s.write("a", "2");
+    let path = s.root.join("a");
+    let entry = "everyone allow readattr";
+    let mut acl = std::process::Command::new("/bin/chmod");
+    assert!(
+        acl.args(["+a", entry])
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    s.restore(&turn("s"), None);
+    assert_eq!(s.read("a"), b"1");
+    let listed = std::process::Command::new("/bin/ls")
+        .arg("-le")
+        .arg(&path)
+        .output();
+    let listed = String::from_utf8(listed.unwrap().stdout).unwrap();
+    assert!(listed.contains(entry), "{listed}");
+}
+
+#[test]
+fn a_restore_of_nothing_saves_nothing() {
+    let s = setup();
+    s.write("a", "1");
+    s.take("s");
+    let token = s.try_plan(&turn("s"), None).unwrap().token;
+    let failed = s.run((&turn("s"), None), &token, &nobody).unwrap_err();
+    assert_eq!(failed.message, "There is nothing to restore");
+    assert_eq!((failed.save, s.saves()), (None, vec![]));
 }
