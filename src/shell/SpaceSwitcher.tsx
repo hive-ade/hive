@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { spaceLabel } from "../hosts";
+import { enterSpace } from "../jumps";
 import {
   type HiveState,
   hostKey,
@@ -21,7 +22,6 @@ import {
   showHost,
   useHive,
 } from "../store";
-import { transport } from "../transport";
 import { HostDot, hostName, hostStatus, linkText, MANY_HOSTS, matches } from "./Hosts";
 import { CheckIcon } from "./icons";
 import { useKept } from "./panelPlace";
@@ -113,7 +113,7 @@ const itemKey = (item: Item) =>
 /** Shows space `id` of `host` (26.18): its host's spaces, then that space there. */
 function pickSpace(host: string | null, id: string): void {
   showHost(host);
-  if (useHive.getState().currentSpace !== id) void transport.selectSpace(id);
+  enterSpace(id, false);
 }
 
 /** The space switcher: a combobox named "Space" whose listbox is grouped by host. */

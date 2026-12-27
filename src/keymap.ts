@@ -549,6 +549,13 @@ export const COMMAND_TABLE: readonly Bindable[] = [
     defaults: { windows: ["F8"], mac: ["Shift+Cmd+J", "F8"] },
   },
   {
+    // 36.14: from a run of jumps to agents (R: return). Shift+F8 stays free (the human).
+    id: "go-back",
+    label: "Go back to where you were before visiting agents",
+    context: "any",
+    defaults: { windows: ["Ctrl+Shift+R"], mac: ["Shift+Cmd+R"] },
+  },
+  {
     // 17.21: ⌘F on macOS (D17.2); elsewhere Ctrl+F is the shell's, so #35's Ctrl+Shift+F.
     id: "find-in-terminal",
     label: "Search the terminal",

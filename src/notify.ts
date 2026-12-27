@@ -1,4 +1,5 @@
 import { agentHost, spaceLabel } from "./hosts";
+import { enterSpace } from "./jumps";
 import type {
   AgentState,
   BackgroundStatus,
@@ -15,7 +16,6 @@ import {
   findWorktree,
   type HiveState,
   hostView,
-  leaveSpace,
   owner,
   select,
   setOpenFile,
@@ -253,11 +253,7 @@ export function goToMention(host: string | null, worktree: string, file: string,
   const s = useHive.getState();
   const project = owner(s.projects, worktree);
   const space = spaceOf(s, project?.id ?? null);
-  const away = space && space.id !== s.currentSpace;
-  if (away) {
-    void transport.selectSpace(space.id);
-    useHive.setState(leaveSpace(s));
-  }
+  enterSpace(space?.id);
   if (findWorktree(s.projects, worktree)) select(worktree);
   setOpenFile({ worktree, path: file }, false, line);
   showPanelView("comments");
