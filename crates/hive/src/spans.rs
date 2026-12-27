@@ -92,7 +92,7 @@ pub struct Call {
     /// nothing says since when it does.
     pub asked: bool,
     /// When it asked for a permission.
-    permission: Option<At>,
+    pub permission: Option<At>,
     /// Which call it is, once its start came.
     print: Option<Fingerprint>,
     /// The same one again counts as repeating ([`repeats`]).
@@ -140,6 +140,12 @@ impl Span {
     /// Whether `at` falls in it.
     fn during(&self, at: At) -> bool {
         self.start.sent_ns <= at.sent_ns && (self.end).is_none_or(|end| at.sent_ns < end.at.sent_ns)
+    }
+
+    /// Whether this call asked for its permission while the dialog `wait`, its own, was open.
+    pub fn asked_in(&self, wait: &Span) -> bool {
+        let asked = self.call().and_then(|call| call.permission);
+        self.who == wait.who && asked.is_some_and(|at| wait.during(at))
     }
 
     pub fn turn(&self) -> bool {
@@ -455,8 +461,7 @@ impl Spans {
             return;
         };
         let wait = &self.spans[index];
-        let asked = |call: &Call| call.permission.is_some_and(|at| wait.during(at));
-        let calls = self.of(who).filter(|span| span.call().is_some_and(asked));
+        let calls = self.iter().filter(|span| span.asked_in(wait));
         let Some(ran) = calls.map(Span::ran).collect::<Option<Vec<At>>>() else {
             return;
         };

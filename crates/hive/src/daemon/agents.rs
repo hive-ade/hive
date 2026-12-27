@@ -132,6 +132,7 @@ impl State {
         }
         self.plugin_agent_changed(id, agent, Some(before));
         if event.subagent.is_none() && matches!(event.kind, EventKind::SessionEnded { .. }) {
+            self.send_timelines(&agents, crate::hook::now_ms());
             agents.remove(id);
             self.forget_marks(id);
             let id = id.clone();

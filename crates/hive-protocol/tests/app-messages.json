@@ -1051,7 +1051,8 @@
         "partial": true,
         "waited": {
           "ms": 3,
-          "running": true
+          "running": true,
+          "unsure": true
         },
         "lanes": [
           {
@@ -1059,15 +1060,18 @@
             "name": "Bash",
             "total": {
               "ms": 3,
-              "running": true
+              "running": true,
+              "unsure": true
             },
             "calls": 1,
             "bars": [
               {
+                "n": 2,
                 "start": 4,
                 "end": 5,
                 "how": "ok",
-                "by": "Explore"
+                "by": "Explore",
+                "unsure": true
               }
             ]
           }

@@ -24,7 +24,7 @@ use tokio::sync::{Notify, mpsc};
 
 use super::Watching;
 use super::roles::{self, Audience};
-use super::timeline::Shown;
+use super::timeline::View;
 
 /// The most frames waiting to be written to a teammate's app (D29.10, as the app's own
 /// `QUEUE_FRAMES`, 26.19). Teammates join a remote Linux service only, so the caps are Unix's.
@@ -181,7 +181,7 @@ pub(super) struct Session {
     /// The worktree of its files panel, while one is watched.
     pub(super) watching: tokio::sync::Mutex<Option<Watching>>,
     /// The timeline its app shows (37.8), while it does.
-    timeline: Mutex<Option<Shown>>,
+    timeline: Mutex<View>,
     /// The terminal (by the service's id) in view in its focused window; 0 when none.
     watched: AtomicU32,
     /// Its latest search's turn ([`Session::new_search`]): one search at a time (R32.2.7).
@@ -447,7 +447,7 @@ impl Session {
     }
 
     /// The timeline its app shows (37.8).
-    pub(super) fn timeline(&self) -> MutexGuard<'_, Option<Shown>> {
+    pub(super) fn timeline(&self) -> MutexGuard<'_, View> {
         lock(&self.timeline)
     }
 

@@ -790,9 +790,9 @@ fn a_remotes_timeline_is_capped_and_names_no_disguised_tool() {
 
     let name = format!("Ba\u{202E}sh\n{}", "x".repeat(LANE));
     let shown = format!("Bash {}", "x".repeat(LANE - 5));
-    let total = json!({"ms": 1, "running": false});
-    let bar = json!({"start": 0, "end": 1, "how": "ok", "by": name});
-    let own = json!({"start": 0, "end": null, "how": "running"});
+    let total = json!({"ms": 1, "running": false, "unsure": false});
+    let bar = json!({"n": 1, "start": 0, "end": 1, "how": "ok", "by": name});
+    let own = json!({"n": 2, "start": 0, "end": null, "how": "running"});
     let lane =
         json!({"kind": "tool", "name": name, "total": total, "calls": 1, "bars": [bar, own]});
     let message = json!({"type": "timeline", "id": "s", "timeline": {
@@ -802,6 +802,29 @@ fn a_remotes_timeline_is_capped_and_names_no_disguised_tool() {
     assert_eq!(lane["name"], *shown);
     assert_eq!(lane["bars"][0]["by"], *shown);
     assert_eq!(lane["bars"][1]["by"], Value::Null);
+}
+
+#[test]
+fn a_remotes_timeline_holds_no_time_a_date_cannot() {
+    let sent = |ms: u64| {
+        let total = json!({"ms": ms, "running": false, "unsure": false});
+        let bars = json!([{"n": 1, "start": ms, "end": ms, "how": "ok"},
+                          {"n": 2, "start": ms, "end": null, "how": "running"}]);
+        let lane =
+            json!({"kind": "tool", "name": "Bash", "total": total, "calls": 1, "bars": bars});
+        let turn = json!({"n": 1, "start_ms": ms, "ms": ms, "how": "ok", "prompted": true,
+                          "calls": 1});
+        json!({"type": "timeline", "id": "s", "timeline": {
+            "at_ms": ms, "turns": [turn], "earlier": false,
+            "shown": {"n": 1, "ms": ms, "partial": false, "waited": total, "lanes": [lane]}}})
+    };
+    for (ms, shown) in [(u64::MAX, TIME), (TIME + 1, TIME), (TIME, TIME), (7, 7)] {
+        let typed = typed(sent(ms)).unwrap();
+        assert_eq!(typed["timeline"], sent(shown)["timeline"]);
+    }
+    // The sums the app makes of them, a turn's start and a bar's end or its length, fit a date.
+    let most = 8_640_000_000_000_000;
+    assert_eq!((3 * TIME).max(most), most);
 }
 
 #[test]

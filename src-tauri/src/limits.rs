@@ -55,6 +55,9 @@ pub(crate) const PATH: usize = 4096;
 /// The most turns, lanes and bars together in a remote's `timeline` (37.8: its service keeps 2,500
 /// spans an agent, each a turn or a bar, and no lane without a bar).
 pub(crate) const TIMELINE: usize = 5000;
+/// The latest a time in it, and the longest a length: a date holds no more than 8.64e15 ms, and a
+/// time past it would bring the page down, so neither does the sum of two of them (year 65,000).
+pub(crate) const TIME: u64 = 2_000_000_000_000_000;
 /// The most characters of a tool's or a subagent's name there (its service keeps 64).
 pub(crate) const LANE: usize = 64;
 /// The columns and rows a shared terminal's size is kept within (29.14a): a watched tab is
@@ -306,10 +309,24 @@ pub(crate) fn typed(message: Value) -> Result<Value, String> {
         // The tools and subagents of a timeline (37.8), as its service cleans them.
         Control::Timeline { timeline, .. } => {
             let clean = |name: &mut String| *name = crate::remote::shown_text(name, LANE);
-            for lane in timeline.shown.iter_mut().flat_map(|shown| &mut shown.lanes) {
-                lane.name.iter_mut().for_each(clean);
-                let by = lane.bars.iter_mut().filter_map(|bar| bar.by.as_mut());
-                by.for_each(clean);
+            let cap = |ms: &mut u64| *ms = TIME.min(*ms);
+            cap(&mut timeline.at_ms);
+            for turn in &mut timeline.turns {
+                cap(&mut turn.start_ms);
+                cap(&mut turn.ms);
+            }
+            if let Some(shown) = &mut timeline.shown {
+                cap(&mut shown.ms);
+                cap(&mut shown.waited.ms);
+                for lane in &mut shown.lanes {
+                    lane.name.iter_mut().for_each(clean);
+                    cap(&mut lane.total.ms);
+                    for bar in &mut lane.bars {
+                        cap(&mut bar.start);
+                        bar.end.iter_mut().for_each(cap);
+                        bar.by.iter_mut().for_each(clean);
+                    }
+                }
             }
         }
         Control::Presence { people } => {

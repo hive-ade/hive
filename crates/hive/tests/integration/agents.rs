@@ -2190,11 +2190,32 @@ async fn an_agents_timeline_is_sent_while_an_app_shows_it() {
             .collect();
     }
     app.send(0, Control::UnwatchTimeline).await;
-    hook(&repo, &mut app, "1", "PreToolUse", call).await;
+    hook(&repo, &mut app, "1", "PreToolUse", call.clone()).await;
     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
     let later = settled(&mut app).await;
     let told = |(_, message): &(u32, Control)| matches!(message, Control::Timeline { .. });
     assert!(!later.iter().any(told), "{later:?}");
+    // Its terminal closes right after a call: that is told before the agent goes.
+    let watch = Control::WatchTimeline {
+        id: "s".into(),
+        turn: None,
+    };
+    app.send(0, watch).await;
+    let mut calls = 0;
+    let mut count = |message: &Control| {
+        if let Control::Timeline { timeline, .. } = message {
+            calls = timeline.turns[0].calls;
+        }
+        matches!(message, Control::AgentRemoved { .. })
+    };
+    let mut last = call;
+    last["tool_use_id"] = json!("last");
+    for (_, message) in hook(&repo, &mut app, "1", "PreToolUse", last).await {
+        count(&message);
+    }
+    app.input(1, "exit\r").await;
+    while !count(&app.control().await.1) {}
+    assert_eq!(calls, 2);
     drop(app);
     assert!(daemon.wait_exit().success());
 }

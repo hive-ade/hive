@@ -1028,6 +1028,7 @@ fn samples() -> Vec<Control> {
                     waited: Total {
                         ms: 3,
                         running: true,
+                        unsure: true,
                     },
                     lanes: vec![Lane {
                         kind: LaneKind::Permission,
@@ -1035,13 +1036,16 @@ fn samples() -> Vec<Control> {
                         total: Total {
                             ms: 3,
                             running: true,
+                            unsure: true,
                         },
                         calls: 1,
                         bars: vec![Bar {
+                            n: 2,
                             start: 4,
                             end: Some(5),
                             how: BarState::Ok,
                             by: Some(s("Explore")),
+                            unsure: true,
                         }],
                     }],
                 }),

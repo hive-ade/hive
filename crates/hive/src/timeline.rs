@@ -6,7 +6,8 @@
 //! - **A total** counts overlapping things once, so an agent's own is never more than its turn. What
 //!   ended with nobody saying when ([`BarState::Unfinished`]) is in none.
 //! - **A call** counts while it ran: its own `duration_ms` back from its end, else from the end
-//!   of the dialogs it waited in, so the time spent waiting for the user is counted once.
+//!   of the dialogs it waited in, so the time spent waiting for the user is counted once. No hook
+//!   tells when a permission was given, so in between the two are only bounds ([`Bar::unsure`]).
 //! - **A subagent** is in the turn it started in, and may outlive it. What the agent did between
 //!   two turns (a `/compact` typed by the user) is in none.
 
@@ -90,6 +91,10 @@ enum Key<'a> {
 /// A dialog's time, its end `None` while it is open.
 type Wait = (u64, Option<u64>);
 
+/// When the next of its own thing began that shows a bar was over, and, of a dialog, whether how
+/// long it took is not known.
+type Known = (Option<u64>, bool);
+
 /// A turn's own clock: ms from its start.
 #[derive(Clone, Copy)]
 struct Clock {
@@ -153,6 +158,7 @@ impl Turn<'_> {
         let mut lanes: Vec<Lane> = Vec::new();
         let mut places: HashMap<Key, usize> = HashMap::new();
         for (span, next) in self.spans.iter().zip(self.nexts(clock)) {
+            let known = (next, self.unsure(span));
             let who = span.who.as_deref();
             let (key, kind, name) = match (&span.what, who) {
                 (What::Call(_), Some(id)) => {
@@ -195,7 +201,7 @@ impl Turn<'_> {
             let lane = &mut lanes[lane];
             lane.calls += u32::from(kind == LaneKind::Tool);
             let waits = waits.get(&who).map_or(&[][..], Vec::as_slice);
-            let mut bar = bar(span, next, waits, clock);
+            let mut bar = bar(span, known, waits, clock);
             // A tool's and a subagent's lanes say whose they are.
             if !matches!(kind, LaneKind::Tool | LaneKind::Subagent) {
                 bar.by = who.map(|id| (*names.get(id).unwrap_or(&NAMELESS)).to_owned());
@@ -219,28 +225,59 @@ impl Turn<'_> {
         }
     }
 
-    /// For each span, when the same one of them did its next thing: a call or a compaction
-    /// after a call or a compaction, a run after a run.
+    /// For each span, when the next thing of the same one began that shows it was over: a run after
+    /// a run, anything after a compaction, and a compaction after a call. A call shows nothing of
+    /// another: the two may have run side by side.
     fn nexts(&self, clock: Clock) -> Vec<Option<u64>> {
-        let mut after: HashMap<(Option<&str>, bool), u64> = HashMap::new();
-        let nexts = self.spans.iter().rev().map(|span| match span.what {
-            What::Waiting(_) => None,
-            _ => {
-                let key = (span.who.as_deref(), span.turn());
-                after.insert(key, clock.since(span.start.ms))
+        #[derive(Default)]
+        struct Next {
+            run: Option<u64>,
+            thing: Option<u64>,
+            compaction: Option<u64>,
+        }
+        let mut after: HashMap<Option<&str>, Next> = HashMap::new();
+        let nexts = self.spans.iter().rev().map(|span| {
+            let next = after.entry(span.who.as_deref()).or_default();
+            let start = Some(clock.since(span.start.ms));
+            match span.what {
+                What::Waiting(_) => None,
+                What::Turn { .. } => std::mem::replace(&mut next.run, start),
+                What::Call(_) => {
+                    next.thing = start;
+                    next.compaction
+                }
+                What::Compaction => {
+                    next.compaction = start;
+                    std::mem::replace(&mut next.thing, start)
+                }
             }
         });
         let mut nexts: Vec<_> = nexts.collect();
         nexts.reverse();
         nexts
     }
+
+    /// Whether `span` waited for a permission for a time that is not known: until each of the calls
+    /// that asked in it ended and said since when it ran.
+    fn unsure(&self, span: &Span) -> bool {
+        if span.what != What::Waiting(AgentState::WaitingPermission) {
+            return false;
+        }
+        // Given at once: nobody waited.
+        if (span.end).is_some_and(|end| end.at.ms == span.start.ms) {
+            return false;
+        }
+        let asked = self.spans.iter().filter(|call| call.asked_in(span));
+        let ran: Vec<bool> = asked.map(|call| call.ran().is_some()).collect();
+        ran.is_empty() || ran.contains(&false)
+    }
 }
 
 /// How a subagent whose hooks gave no name is called.
 const NAMELESS: &str = "subagent";
 
-/// `span` as a bar; `next` when its own did the next thing, `waits` its own dialogs.
-fn bar(span: &Span, next: Option<u64>, waits: &[Wait], clock: Clock) -> Bar {
+/// `span` as a bar, with what else is [`Known`] of it and its own dialogs, `waits`.
+fn bar(span: &Span, (next, mut unsure): Known, waits: &[Wait], clock: Clock) -> Bar {
     // The agent's own is within its turn; a subagent may outlive it.
     let (limit, over) = match span.who {
         None => (clock.end, clock.over),
@@ -257,14 +294,20 @@ fn bar(span: &Span, next: Option<u64>, waits: &[Wait], clock: Clock) -> Bar {
         What::Waiting(_) if end.is_some() => state = BarState::Ok,
         What::Call(call) => match span.ran() {
             Some(ran) => start = start.max(clock.since(ran.ms)),
-            None if call.asked => {
-                let begun = start;
+            // Cut, it ran for no longer than since it began, its waits included.
+            None if call.asked && state != BarState::Unfinished => {
                 for &(from, to) in waits {
-                    let during = to.is_none_or(|to| to > begun) && end.is_none_or(|end| from < end);
-                    if during && to.is_none() && end.is_none() {
-                        (end, state) = (Some(start), BarState::Asking);
-                    } else if during {
-                        start = start.max(to.unwrap_or(limit));
+                    match (end, to) {
+                        (None, None) => {
+                            (end, state, unsure) = (Some(start), BarState::Asking, false);
+                        }
+                        (Some(end), _) if end <= from => {}
+                        _ => {
+                            let closed = to.unwrap_or(limit);
+                            if closed > start {
+                                (start, unsure) = (closed, call.permission.is_some());
+                            }
+                        }
                     }
                 }
             }
@@ -277,10 +320,12 @@ fn bar(span: &Span, next: Option<u64>, waits: &[Wait], clock: Clock) -> Bar {
     }
     let start = start.min(end.unwrap_or(limit)).min(limit);
     Bar {
+        n: span.n,
         start,
         end: end.map(|end| end.clamp(start, limit)),
         how: state,
         by: None,
+        unsure,
     }
 }
 
@@ -308,6 +353,7 @@ fn total<'a>(bars: impl IntoIterator<Item = &'a Bar>, now: u64) -> Total {
     Total {
         ms,
         running: bars.iter().any(|bar| bar.how == BarState::Running),
+        unsure: bars.iter().any(|bar| bar.unsure),
     }
 }
 

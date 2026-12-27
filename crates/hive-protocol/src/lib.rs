@@ -4537,7 +4537,7 @@ pub struct TimelineTurn {
     /// How long the agent's own turn took, or has so far.
     pub ms: u64,
     pub how: BarState,
-    /// False when no prompt began it: a background task woke the agent.
+    /// False when Hive saw no prompt begin it: a background task did, or the prompt is gone.
     pub prompted: bool,
     /// Its tool calls, its subagents' too.
     pub calls: u32,
@@ -4564,6 +4564,8 @@ pub struct Total {
     pub ms: u64,
     /// It still grows.
     pub running: bool,
+    /// Some of it is a guess ([`Bar::unsure`]).
+    pub unsure: bool,
 }
 
 /// A lane of a turn (37.8).
@@ -4599,6 +4601,8 @@ pub enum LaneKind {
 /// its wait for a permission where that is known.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bar {
+    /// What names it in this agent's timeline.
+    pub n: u64,
     pub start: u64,
     /// `None` while it runs. Of an [`BarState::Unfinished`] one, the latest it can have ended.
     pub end: Option<u64>,
@@ -4606,13 +4610,18 @@ pub struct Bar {
     /// The subagent whose dialog or compaction it is; left out for the agent's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
+    /// How much of it was a wait for a permission and how much the command's run is not known, no
+    /// hook telling when the permission was given: a wait took this long at most, a call at least.
+    /// Left out when it is known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsure: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BarState {
     Running,
-    /// A call that waits for the user's permission: it has not run yet.
+    /// A call that asked for the user's permission: not known to run yet.
     Asking,
     Ok,
     Failed,
@@ -6165,10 +6174,12 @@ mod tests {
     #[test]
     fn a_timeline_round_trips() {
         let bar = |end, how, by: Option<&str>| Bar {
+            n: 6,
             start: 1,
             end,
             how,
             by: by.map(str::to_owned),
+            unsure: by.is_some(),
         };
         let lanes = [
             (LaneKind::Tool, "tool", Some("Bash")),
@@ -6211,6 +6222,7 @@ mod tests {
                             total: Total {
                                 ms: 6,
                                 running: true,
+                                unsure: true,
                             },
                             calls: 7,
                             bars: vec![bar(None, how, None), bar(Some(8), how, Some("Explore"))],
@@ -6224,10 +6236,10 @@ mod tests {
                     r#"{{"type":"timeline","id":"s","timeline":{{"at_ms":9,"turns":["#,
                     r#"{{"n":1,"start_ms":2,"ms":3,"how":"{how}","prompted":true,"calls":4}}],"#,
                     r#""earlier":false,"shown":{{"n":1,"ms":5,"partial":true,"#,
-                    r#""waited":{{"ms":0,"running":false}},"lanes":[{{"kind":"{kind}","#,
-                    r#""name":{name},"total":{{"ms":6,"running":true}},"calls":7,"bars":["#,
-                    r#"{{"start":1,"end":null,"how":"{how}"}},"#,
-                    r#"{{"start":1,"end":8,"how":"{how}","by":"Explore"}}]}}]}}}}}}"#
+                    r#""waited":{{"ms":0,"running":false,"unsure":false}},"lanes":[{{"kind":"{kind}","#,
+                    r#""name":{name},"total":{{"ms":6,"running":true,"unsure":true}},"calls":7,"bars":["#,
+                    r#"{{"n":6,"start":1,"end":null,"how":"{how}"}},"#,
+                    r#"{{"n":6,"start":1,"end":8,"how":"{how}","by":"Explore","unsure":true}}]}}]}}}}}}"#
                 ),
                 how = how_word,
                 kind = kind_word,

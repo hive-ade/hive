@@ -672,7 +672,7 @@ pub(super) async fn app_frame(
         }
         Ok(Control::Resync) => {
             // The page that showed a timeline (37.8) is gone.
-            *session.timeline() = None;
+            session.timeline().close();
             resync(state).await;
             // A reloaded UI cleared its lists with the welcome replayed: the mentions (29.17; the
             // owner's are from memory, a teammate's `resync` is answered in `share`), the notes
@@ -1300,7 +1300,7 @@ pub(super) async fn app_frame(
         }
         Ok(Control::GetResumeCard { id }) => state.resume_card(session, id),
         Ok(Control::WatchTimeline { id, turn }) => state.watch_timeline(session, id, turn).await,
-        Ok(Control::UnwatchTimeline) => *session.timeline() = None,
+        Ok(Control::UnwatchTimeline) => session.timeline().close(),
         Ok(Control::SetNote { target, text }) => state.set_note(session, target, text),
         Ok(Control::LocateSession { id, target }) => {
             state.sessions(session, move |projects, sessions, _| {
