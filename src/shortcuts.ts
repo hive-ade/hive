@@ -1,4 +1,5 @@
 import { agentHost } from "./hosts";
+import { currentAgent, enterSpace, goBack, jumped, jumpsFrom } from "./jumps";
 import {
   altGr,
   type Bindable,
@@ -17,7 +18,6 @@ import {
   closeRefused,
   endRestore,
   type HiveState,
-  leaveSpace,
   markdownShown,
   mayChange,
   mayOwn,
@@ -46,7 +46,6 @@ import {
   splitTerminal,
   zoomTerminals,
 } from "./terminals";
-import { transport } from "./transport";
 import { completeHere } from "./viewer/completion";
 import { goToDiagnostic } from "./viewer/diagnostics";
 import { goToOccurrence } from "./viewer/occurrences";
@@ -67,38 +66,48 @@ export function currentProject(s: HiveState): string | null {
 }
 
 /**
- * F8: selects the pending agent after the current one (the selected agent, else the one whose
- * terminal is shown) in tree order, wrapping; expands its project and worktree and shows its
- * terminal. Does nothing when no agent is pending.
+ * F8: goes to the first pending agent (`pendingAgents`: the most urgent, then the one waiting
+ * longest) but the one shown; expands its project and worktree and shows its terminal. In a run
+ * of jumps (36.14) the ones not visited yet come first, so each is visited once a round, also
+ * when looking at one ends its wait and when a more urgent one arrives meanwhile; one that
+ * called again since its visit counts as not visited. Does nothing when no agent is pending.
  */
 export function nextPending(): void {
   const s = useHive.getState();
   const pending = pendingAgents(s);
   if (pending.length === 0) return;
-  const selected = pending.findIndex((a) => a.id === s.selection);
-  const at = selected >= 0 ? selected : pending.findIndex((a) => a.terminal === s.activeTab);
-  goToAgent(pending[(at + 1) % pending.length] as Agent);
+  const here = currentAgent(s);
+  const run = s.jumps;
+  // What the agent shown asked while the user was there is seen: no new call of it.
+  if (run && here !== null && here in run.visited) {
+    useHive.setState({ jumps: jumped(s, run, here) });
+  }
+  const visited = useHive.getState().jumps?.visited ?? {};
+  const others = pending.filter((a) => a.id !== here);
+  const fresh = others.find((a) => visited[a.id] !== (s.agentCalls[a.id] ?? 0));
+  // Each was visited: a new round.
+  if (run && !fresh) useHive.setState({ jumps: { ...run, visited: {} } });
+  goToAgent(fresh ?? others[0] ?? (pending[0] as Agent));
 }
 
 /**
  * Selects `agent`, opening its project and worktree, and shows its terminal; when it runs in
- * another space, that space becomes the current one (6.14).
+ * another space, that space becomes the current one (6.14). A jump (36.14): `goBack` returns to
+ * where the user was before the first of the run.
  */
 export function goToAgent(agent: Agent): void {
   // The user's move: the launch restore ends (28.27).
   endRestore();
+  const run = jumpsFrom(useHive.getState());
   // Another host's agent (26.18): its host's spaces show first.
   showHost(agentHost(agent.id));
+  // The place left behind is the one its space shows again (11.5).
+  enterSpace(spaceOf(useHive.getState(), agent.project)?.id);
   const s = useHive.getState();
-  const space = spaceOf(s, agent.project);
-  const away = space && space.id !== s.currentSpace;
-  if (away) void transport.selectSpace(space.id);
   const tab = s.tabs.find((t) => t.id === agent.terminal);
   // A group's repository opens its group too (14.1).
   const group = s.projects?.[agent.project ?? ""]?.parent ?? "";
   useHive.setState({
-    // The place left behind is the one that space shows again (11.5).
-    ...(away ? leaveSpace(s) : {}),
     collapsed: withCollapsed(s.collapsed, {
       [group]: false,
       [agent.project ?? ""]: false,
@@ -108,6 +117,7 @@ export function goToAgent(agent: Agent): void {
     activeTab: tab?.id ?? s.activeTab,
     fileShown: tab ? false : s.fileShown,
     openView: tab ? null : s.openView,
+    jumps: jumped(s, run, agent.id),
   });
 }
 
@@ -223,6 +233,7 @@ const RUNS: Record<string, () => void> = {
   "send-reference": () => sendReference(),
   comment: startComment,
   "next-pending": nextPending,
+  "go-back": goBack,
   "find-in-terminal": findInTerminal,
   "toggle-markdown": () => setRendered(!renderedShown(useHive.getState())),
   "close-tab": closeActiveTab,

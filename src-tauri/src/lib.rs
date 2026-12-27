@@ -21,10 +21,10 @@ use hive_protocol::multiplayer::ViewAt;
 use hive_protocol::plugin::view::ShownView;
 use hive_protocol::plugin::{PluginFrom, PluginPermission};
 use hive_protocol::{
-    AccountDir, AgentState, CodeChange, Control, DiffBase, Frame, FrameCodec, FrameError,
-    FrameType, GhAccount, LineSide, PullAction, PullForm, PushAt, Resume, Role, RunAction,
-    SessionTarget, Settings, SpaceEnv, TableEdit, WorkflowValue, MAX_PAYLOAD, PROTOCOL_VERSION,
-    READ_LIMIT,
+    AccountDir, AgentMark, AgentState, CodeChange, Control, DiffBase, Frame, FrameCodec,
+    FrameError, FrameType, GhAccount, LineSide, PullAction, PullForm, PushAt, Resume, Role,
+    RunAction, SessionTarget, Settings, SpaceEnv, TableEdit, WorkflowValue, MAX_PAYLOAD,
+    PROTOCOL_VERSION, READ_LIMIT,
 };
 use serde_json::{json, Value};
 use tauri::http::Response;
@@ -2499,6 +2499,12 @@ impl Host {
         self.link().send(0, &Control::AlertFor { every })
     }
 
+    /// Keeps the agent `id` pending, sets its reminder, or neither again (36.9); the answer
+    /// arrives as its `agent_state`, or as an `error`.
+    pub fn mark_agent(&self, id: String, mark: AgentMark) -> Result<(), String> {
+        self.link().send(0, &Control::MarkAgent { id, mark })
+    }
+
     /// Edits a review comment of the user's own (29.17); the answer arrives as `comments`.
     pub fn edit_comment(&self, path: String, id: u64, body: String) -> Result<(), String> {
         self.link()
@@ -4569,6 +4575,16 @@ pub mod commands {
         every: bool,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.alert_for(every)
+    }
+
+    #[tauri::command]
+    pub fn mark_agent(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: String,
+        mark: AgentMark,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.mark_agent(id, mark)
     }
 
     #[tauri::command]

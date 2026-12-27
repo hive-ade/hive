@@ -366,6 +366,31 @@ export type PaneId = number | string;
 /** Two tabs side by side (6.11, a pair: 20.5, any kind: 25.1), left and right, of one worktree. */
 export type Split = { left: PaneId; right: PaneId };
 
+/** A place to go back to (36.14): what was selected and shown on a host, and the focus. */
+export type ReturnPlace = {
+  host: string | null;
+  space: string | null;
+  selection: string | null;
+  /** The place whose tabs the bar showed (`tabsPlace`) and the selection's project. */
+  place: string | null;
+  project: string | null;
+  /** The pane that had the focus (`shownPane`): a terminal, a file or a plugin's tab. */
+  pane: PaneId | null;
+  /** The element that had the keyboard, null when none did. */
+  focus: HTMLElement | null;
+};
+
+/**
+ * A run of jumps to agents (36.14): from the first one until the user goes back or moves by hand
+ * (`followJumps` in `src/jumps.ts`).
+ */
+export type Jumps = {
+  /** Where the user was before the first one. */
+  from: ReturnPlace;
+  /** The agents visited in this round, each with its last call then (`agentCalls`, else 0). */
+  visited: Record<string, number>;
+};
+
 /** What Settings → Plugins shows (31.2a, 31.2i), from the service's messages. */
 export type PluginsState = {
   /** The last `plugins`. */
@@ -468,6 +493,8 @@ export type Question = {
    */
   safe?: boolean;
 };
+/** An agent's context menu (36.9), by its key in the store, at the pointer. */
+export type AgentMenuAt = { agent: string; x: number; y: number };
 /** A worktree row's context menu, at the pointer. */
 export type WorktreeMenu = { worktree: string; x: number; y: number };
 /** A project row's context menu, at the pointer. */
@@ -506,6 +533,8 @@ export type HiveState = {
   modal: Modal;
   menu: WorktreeMenu | null;
   projectMenu: ProjectMenu | null;
+  /** The menu of an agent (36.9), by its key in the store, at the pointer. */
+  agentMenu: AgentMenuAt | null;
   sessionMenu: SessionMenu | null;
   fileMenu: (FileTarget & { x: number; y: number }) | null;
   /** The editor's line number menu (27.5), at the pointer. */
@@ -679,7 +708,7 @@ export type HiveState = {
   /**
    * The pending agents seen when the bell was last opened, with the state they were pending in
    * (8.5): the bell's badge counts the others. An agent leaves it when it stops being pending in
-   * that state, so a new alert counts again.
+   * that state, so a new alert counts again. One the user keeps pending (36.9) is never in it.
    */
   pendingSeen: Record<string, AgentState>;
   /**
@@ -689,6 +718,8 @@ export type HiveState = {
    */
   callSeq: number;
   agentCalls: Record<string, number>;
+  /** The run of jumps to agents the user is in (36.14), null when none; one window's life. */
+  jumps: Jumps | null;
   /** Whether the app window has the focus (`watchFocus` in `src/window.ts`). */
   focused: boolean;
   /** The system's appearance (`watchColorScheme` in `src/window.ts`), for a System theme. */
@@ -767,6 +798,12 @@ export type HiveState = {
   /** Every space and the current one's id (whose projects show); null until the service sent them. */
   spaces: Space[] | null;
   currentSpace: string | null;
+  /**
+   * The space this app asked for last (`enterSpace`) while the service has not answered with it,
+   * and whether the selection already moved there (a jump, going back): then neither that answer
+   * nor an earlier one moves it (36.14).
+   */
+  spaceAsked: { id: string; moved: boolean } | null;
   /** Why the last space request was refused. */
   spaceError: string | null;
   /**
@@ -931,6 +968,7 @@ export const initialState: HiveState = {
   modal: null,
   menu: null,
   projectMenu: null,
+  agentMenu: null,
   sessionMenu: null,
   fileMenu: null,
   fileDialog: null,
@@ -986,6 +1024,7 @@ export const initialState: HiveState = {
   pendingSeen: {},
   callSeq: 0,
   agentCalls: {},
+  jumps: null,
   focused: false,
   systemAppearance: "dark",
   themes: { themes: [], problems: [] },
@@ -1017,6 +1056,7 @@ export const initialState: HiveState = {
   newDir: null,
   spaces: null,
   currentSpace: null,
+  spaceAsked: null,
   spaceError: null,
   ghAccounts: {},
   ghIdentity: null,
@@ -1111,6 +1151,7 @@ export const HOST_FIELDS = [
   "projects",
   "spaces",
   "currentSpace",
+  "spaceAsked",
   "agents",
   "agentStates",
   "agentTitles",
@@ -1763,6 +1804,7 @@ export const openModal = (
 export const openMenu = (menu: WorktreeMenu | null) => useHive.setState({ menu });
 export const openProjectMenu = (projectMenu: ProjectMenu | null) =>
   useHive.setState({ projectMenu });
+export const openAgentMenu = (agentMenu: AgentMenuAt | null) => useHive.setState({ agentMenu });
 export const openSessionMenu = (sessionMenu: SessionMenu | null) =>
   useHive.setState({ sessionMenu });
 export const openFileMenu = (fileMenu: HiveState["fileMenu"]) => useHive.setState({ fileMenu });
@@ -1782,14 +1824,19 @@ export const addToInbox = (
   useHive.setState((s) => ({
     inbox: [{ ...item, id: (s.inbox[0]?.id ?? 0) + 1 }, ...s.inbox].slice(0, INBOX_LIMIT),
   }));
-/** Opening the inbox marks every alert read and the pending agents seen (8.5). */
+/**
+ * Opening the inbox marks every alert read and the pending agents seen (8.5), but the ones the
+ * user keeps pending: they count until their state changes (36.9).
+ */
 export const markInboxRead = () =>
-  useHive.setState((s) => ({
-    inboxSeen: s.inbox[0]?.id ?? 0,
-    pendingSeen: Object.fromEntries(
-      pendingAgents(s).map((a) => [a.id, everyHost(s).agentStates[a.id]?.state as AgentState]),
-    ),
-  }));
+  useHive.setState((s) => {
+    const states = everyHost(s).agentStates;
+    const seen = pendingAgents(s).flatMap((a): [string, AgentState][] => {
+      const status = states[a.id];
+      return status && !status.kept ? [[a.id, status.state]] : [];
+    });
+    return { inboxSeen: s.inbox[0]?.id ?? 0, pendingSeen: Object.fromEntries(seen) };
+  });
 /** At most this many toasts show; a new one drops the oldest (10.3). */
 export const NOTICE_LIMIT = 3;
 let lastNotice = 0;
@@ -2127,7 +2174,14 @@ export function switchedHost(s: HiveState, host: string | null): Partial<HiveSta
   const { [hostKey(host)]: data = hostStart(hostKey(host)), ...stash } = all;
   // A dialog, a question or a menu asked on the host left would act on the one shown now: they
   // close (26.18 review).
-  const closed = { modal: null, question: null, menu: null, projectMenu: null, sessionMenu: null };
+  const closed = {
+    modal: null,
+    question: null,
+    menu: null,
+    projectMenu: null,
+    agentMenu: null,
+    sessionMenu: null,
+  };
   const shown = { ...left, ...data, host, stash, ...closed };
   return { ...shown, ...selected({ ...s, ...shown }, spacePlace({ ...s, ...shown })) };
 }
@@ -2471,7 +2525,7 @@ export const remoteAccount = (s: HiveState): ClaudeLogin | "no-claude" | null =>
 export type SpacePlace = { place: string; project: string | null };
 
 /** The project of place `id`: a project, a worktree or an agent. */
-const placeProject = (s: HiveState, id: string | null): string | null =>
+export const placeProject = (s: HiveState, id: string | null): string | null =>
   s.agents[id ?? ""]?.project ?? owner(s.projects, id)?.id ?? null;
 
 /** Whether place `id` is in the current space. */
@@ -2534,12 +2588,27 @@ export function treeAgents(s: HiveState): Agent[] {
   return inAgentOrder(Object.values(s.agents), s.agentOrder).sort((a, b) => place(a) - place(b));
 }
 
-/** Agents that need the user, in tree order: the "N pending" counter and F8's cycle. */
+/**
+ * Since when `status` has waited for the user (ms since the epoch): the dialog shown opened
+ * (36.10), else the state began. The bell's row counts from it and F8's order compares it.
+ */
+export const waitingSince = (status: AgentStatus): number =>
+  status.asks_since_ms ?? status.since_ms;
+
+/**
+ * Agents that need the user, the most urgent first (`rankOf`), then the one waiting longest
+ * (`waitingSince`), then in tree order (36.14): the bell's list, the menu bar's and F8's.
+ */
 export function pendingAgents(s: HiveState): Agent[] {
   // Every host's (26.18): the bell, F8 and the menu bar icon go to any of them.
   const all = everyHost(s);
-  return treeAgents(all).filter((a) => all.agentStates[a.id]?.pending);
+  const waiting = treeAgents(all).flatMap((agent) => {
+    const status = all.agentStates[agent.id];
+    return status?.pending ? [{ agent, rank: rankOf(status), since: waitingSince(status) }] : [];
+  });
+  return waiting.sort((a, b) => b.rank - a.rank || a.since - b.since).map((w) => w.agent);
 }
+
 /** Every host's mentions of the user (29.17), the newest first, each with its host. */
 export function everyMention(
   s: Pick<HiveState, "mentions">,
@@ -2560,23 +2629,37 @@ export function unseenPending(s: HiveState): number {
   return pendingAgents(s).filter((a) => s.pendingSeen[a.id] !== states[a.id]?.state).length;
 }
 
+/** `AgentState::urgency` of waiting for you: the least of a state that needs the user. */
+const WAITING_URGENCY = 4;
+
 /**
- * The status of highest `urgency` among `agents` (rule 1, for a collapsed node), a pending one
- * first at equal urgency (a seen 🟠 propagates as not pending, 15.6), or null.
+ * How much `status` needs the user, the highest first: by the service's `urgency` (rule 1), a
+ * pending one first at equal urgency (a seen 🟠 propagates as not pending, 15.6). As the user
+ * asked (36.9): one with a reminder last whatever its state (it is put off), and one pending
+ * while idle as one that waits for them.
  */
+function rankOf(status: AgentStatus): number {
+  if (status.remind_at !== undefined) return -1;
+  const { pending, urgency } = status;
+  return pending ? Math.max(urgency, WAITING_URGENCY) * 2 + 1 : urgency * 2;
+}
+
+/** The status of highest rank (`rankOf`) among `agents` (a collapsed node's), or null. */
 export function mostUrgent(s: HiveState, agents: Agent[]): AgentStatus | null {
   let top: AgentStatus | undefined;
   for (const a of agents) {
     const status = s.agentStates[a.id];
-    const rank = (x: AgentStatus) => x.urgency * 2 + Number(x.pending);
-    if (status && (!top || rank(status) > rank(top))) top = status;
+    if (status && (!top || rankOf(status) > rankOf(top))) top = status;
   }
   return top ?? null;
 }
 
-/** Waiting for you yet not pending (seen, interrupted, 13.3's quiet 🟠): drawn muted (15.6). */
+/**
+ * Waiting for you yet not pending (seen, interrupted, 13.3's quiet 🟠), or in any state with a
+ * reminder set (36.9): drawn muted (15.6).
+ */
 export const muted = (status: AgentStatus | null | undefined): boolean =>
-  status?.state === "waiting_you" && !status.pending;
+  !!status && !status.pending && (status.state === "waiting_you" || status.remind_at !== undefined);
 
 /**
  * What outlines terminal `id`'s pane in a split (17.26): its agent's state while the service

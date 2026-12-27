@@ -373,6 +373,13 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
         (Control::ReadMention { id: "1".into() }, Viewer),
         (Control::AlertFor { every: true }, Viewer),
         (
+            Control::MarkAgent {
+                id: "s".into(),
+                mark: hive_protocol::AgentMark::Keep,
+            },
+            Viewer,
+        ),
+        (
             Control::EditComment {
                 path: w(),
                 id: 1,
@@ -1003,7 +1010,11 @@ fn every_place_a_request_names_is_checked() {
         let json = serde_json::to_value(&request).unwrap();
         let fields = ["path", "worktree", "project", "cwd", "token", "id"];
         // A session's id is no place: its files are filtered on the way out (D29.9).
-        let session = matches!(request, Control::ListSessionFiles { .. });
+        // An agent's, marked, neither: it is one the session is sent, or an error (36.9).
+        let session = matches!(
+            request,
+            Control::ListSessionFiles { .. } | Control::MarkAgent { .. }
+        );
         // A terminal watched by its id is a place; a mention's id is its person's own, the
         // person from the session (29.17).
         let watched = matches!(request, Control::WatchTerminal { .. });

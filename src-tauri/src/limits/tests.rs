@@ -136,6 +136,20 @@ fn what_the_ui_takes_of_a_remote_is_read_as_its_type() {
 }
 
 #[test]
+fn what_a_remote_s_agent_asks_is_shown_without_control_or_invisible_characters() {
+    let state = |asks: Value| {
+        json!({"type": "agent_state", "id": "a", "state": "waiting_permission", "urgency": 8,
+            "pending": true, "interrupted": false, "alert": null, "notify": false,
+            "subagents": [], "activity": null, "since_ms": 1, "asks": asks, "asks_since_ms": 1})
+    };
+    let read = typed(state(json!("make\u{1b}[2J\nx\u{202E}y\u{2066}\u{200B}z"))).unwrap();
+    assert_eq!(read["asks"], "make [2J xyz");
+    let long = typed(state(json!("é".repeat(TEXT + 1)))).unwrap();
+    assert_eq!(long["asks"], "é".repeat(TEXT));
+    assert!(typed(state(json!({"x": 1}))).is_err());
+}
+
+#[test]
 fn a_remote_s_queue_holds_so_many_frames_and_bytes_the_local_one_any() {
     let queue = Queue::new(true);
     for _ in 0..QUEUE_FRAMES {
@@ -290,6 +304,10 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
     check(&mut state).unwrap();
     assert_eq!(state["background"][0]["command"], clipped);
     assert_eq!(state["background"][0]["description"], clipped);
+    // What its dialog asks (36.10).
+    let mut asking = json!({"type": "agent_state", "asks": long});
+    check(&mut asking).unwrap();
+    assert_eq!(asking["asks"], clipped);
     let mut ended = json!({"type": "background_finished", "command": long, "description": long});
     check(&mut ended).unwrap();
     assert_eq!(

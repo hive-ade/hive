@@ -188,7 +188,7 @@ fn short(text: &str) -> String {
     cut
 }
 
-/// The menu: the pending agents in the UI's order (tree order, at most [`MAX_AGENTS`], "N more
+/// The menu: the pending agents in the UI's order (the most urgent first, at most [`MAX_AGENTS`], "N more
 /// in Hive" for the rest) or "No agent needs you", the usage lines (at most [`MAX_USAGE`]), then
 /// "Show Hive".
 pub fn entries(agents: &[Agent], usage: &[String]) -> Vec<Entry> {
@@ -238,21 +238,22 @@ const AMBER: [u8; 3] = [0xa3, 0x6a, 0x00];
 const RED: [u8; 3] = [0xcc, 0x32, 0x3e];
 
 /// The colour of a state on the icon, or `None` for a state drawn as a template, in the menu
-/// bar's own colour (33.20, identity.md §5.1): amber when an agent needs you (a request, or
-/// waiting for you while pending), red on error; neutral while agents only work, are idle or
-/// ended, and for a waiting for you once seen (drawn muted in the sidebar, 15.6).
+/// bar's own colour (33.20, identity.md §5.1): amber when an agent needs you (`pending`: a
+/// request, waiting for you, or an idle one you asked for, 36.9), red on error; neutral while
+/// agents only work or ended, and in any state that is not pending, as the bell's count: a waiting
+/// for you once seen (15.6), one put off with a reminder (36.9), a teammate's (29.16).
 pub fn tint(state: AgentState, pending: bool) -> Option<[u8; 3]> {
+    if !pending {
+        return None;
+    }
     match state {
-        AgentState::WaitingPermission | AgentState::WaitingPlan | AgentState::WaitingAnswer => {
-            Some(AMBER)
-        }
-        AgentState::WaitingYou if pending => Some(AMBER),
+        AgentState::WaitingPermission
+        | AgentState::WaitingPlan
+        | AgentState::WaitingAnswer
+        | AgentState::WaitingYou
+        | AgentState::Idle => Some(AMBER),
         AgentState::Error => Some(RED),
-        AgentState::WaitingYou
-        | AgentState::Working
-        | AgentState::WithSubagents
-        | AgentState::Idle
-        | AgentState::Ended => None,
+        AgentState::Working | AgentState::WithSubagents | AgentState::Ended => None,
     }
 }
 

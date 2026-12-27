@@ -1,4 +1,5 @@
 import { agentHost, spaceLabel } from "./hosts";
+import { enterSpace } from "./jumps";
 import type {
   AgentState,
   BackgroundStatus,
@@ -15,7 +16,6 @@ import {
   findWorktree,
   type HiveState,
   hostView,
-  leaveSpace,
   owner,
   select,
   setOpenFile,
@@ -109,7 +109,8 @@ export type AlertText = { agent: string; title: string; body: string };
  */
 export function alertText(s: HiveState, message: AgentStateMessage): AlertText {
   const { id, state, alert } = message;
-  const what = alert === "finished" ? "finished" : ALERT_TEXT[state];
+  // A reminder of a resumed session, idle, alerts too (36.9).
+  const what = alert === "finished" ? "finished" : (ALERT_TEXT[state] ?? ALERT_TEXT.waiting_you);
   const title = `${everyHost(s).agentTitles[id] ?? "Claude"} ${what}`;
   return { agent: id, title, body: agentPlace(s, id) };
 }
@@ -252,11 +253,7 @@ export function goToMention(host: string | null, worktree: string, file: string,
   const s = useHive.getState();
   const project = owner(s.projects, worktree);
   const space = spaceOf(s, project?.id ?? null);
-  const away = space && space.id !== s.currentSpace;
-  if (away) {
-    void transport.selectSpace(space.id);
-    useHive.setState(leaveSpace(s));
-  }
+  enterSpace(space?.id);
   if (findWorktree(s.projects, worktree)) select(worktree);
   setOpenFile({ worktree, path: file }, false, line);
   showPanelView("comments");

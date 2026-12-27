@@ -525,6 +525,11 @@ impl Session {
         }
     }
 
+    /// Whose app it is (36.9).
+    pub(super) fn person(&self) -> crate::reminders::Who {
+        self.who.as_ref().map(|guest| guest.name.clone())
+    }
+
     pub(super) fn owner(&self) -> bool {
         self.who.is_none()
     }

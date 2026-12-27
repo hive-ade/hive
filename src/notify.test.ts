@@ -31,6 +31,7 @@ import {
 } from "./store";
 import { transport } from "./transport";
 import { agentStatus, MOCK_REPOS } from "./transport/mock";
+import { trayOf } from "./tray";
 
 const g = globalThis as Record<string, unknown>;
 let tones = 0;
@@ -139,6 +140,18 @@ test("an agent that alerts someone else gives this app no tone, inbox item, bell
   expect(useHive.getState().agentStates.a?.state).toBe("error");
 });
 
+test("what an agent asks is in no OS notification, inbox item nor the tray (36.10)", async () => {
+  apply({ type: "agent_detected", channel: 1, id: "a", project: null, worktree: null, cwd: null });
+  const asking = { ...state("a", "waiting_permission", "action"), asks: "deploy --token MARKER" };
+  notify(asking, useHive.getState(), clock);
+  apply(asking);
+  await settle();
+  const s = useHive.getState();
+  expect(s.agentStates.a?.asks).toBe("deploy --token MARKER");
+  expect([shown.length, s.inbox.length, trayOf(s).agents.length]).toEqual([1, 1, 1]);
+  expect(JSON.stringify([shown, s.inbox, trayOf(s)])).not.toContain("MARKER");
+});
+
 test("the tone follows the volume setting; 0 plays none", () => {
   feed("a", "error", "action");
   const settings = structuredClone(DEFAULT_SETTINGS);
@@ -241,6 +254,9 @@ test("every alert the service marks notifies with the agent's name, what happene
     title: "fix login finished",
     body: "shop · feat",
   });
+  // A reminder of a resumed session comes while it is idle (36.9).
+  const idle = alertText(useHive.getState(), state("a", "idle", "waiting"));
+  expect(idle.title).toBe("fix login is waiting for you");
 });
 
 test("an alert the service does not mark (in view of the focused window) is not notified", async () => {

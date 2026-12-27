@@ -162,6 +162,8 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.editComment("/r", 3, "b2");
   await tauriTransport.readMention("7", null);
   await tauriTransport.alertFor(true, "gpu");
+  await tauriTransport.markAgent("s", { kind: "remind", at_ms: 9 }, "gpu");
+  await tauriTransport.markAgent("s", { kind: "keep" }, null);
   await tauriTransport.listScripts("/r");
   await tauriTransport.listSessions();
   await tauriTransport.locateSession("s", "log");
@@ -283,6 +285,8 @@ test("terminal and project actions call their commands", async () => {
     ["edit_comment", { path: "/r", id: 3, body: "b2" }],
     ["read_mention", { id: "7", host: undefined }],
     ["alert_for", { every: true, host: "gpu" }],
+    ["mark_agent", { id: "s", mark: { kind: "remind", at_ms: 9 }, host: "gpu" }],
+    ["mark_agent", { id: "s", mark: { kind: "keep" }, host: undefined }],
     ["list_scripts", { path: "/r" }],
     ["list_sessions", {}],
     ["locate_session", { id: "s", target: "log" }],

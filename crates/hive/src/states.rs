@@ -10,6 +10,8 @@ use hive_protocol::{
 };
 use serde_json::Value;
 
+use crate::reminders::{Mark, Marks, Who};
+
 /// The apps an agent remembers having seen it (29.16): past it, the oldest is forgotten.
 pub const SEEN_MOST: usize = 64;
 
@@ -33,6 +35,16 @@ const MAX_PATH: usize = 4096;
 
 /// Background launches remembered per subagent; the oldest is forgotten first.
 const MAX_LAUNCHED: usize = 32;
+
+/// What a dialog asks (36.10).
+#[derive(Debug)]
+struct Asked {
+    /// The state it is of: the question goes when the one that asks leaves it.
+    state: AgentState,
+    text: String,
+    /// Wall clock (ms since the epoch) when it opened.
+    since_ms: u64,
+}
 
 /// A detected agent: its terminal and the state of it and its live subagents.
 #[derive(Debug)]
@@ -92,6 +104,8 @@ pub struct Agent {
     /// The apps that saw it waiting for you in their own view (15.6, 29.16), by key, oldest
     /// first, at most [`SEEN_MOST`], until its state changes.
     seen_by: Vec<String>,
+    /// What each person asked of it (36.9): kept pending, or reminded of later.
+    marks: Marks,
     /// Its turn ended with subagents still at work, so the "finished" alert was held back: the
     /// next `Stop` with none at work gives it, even with nothing shown changing in between.
     held: bool,
@@ -101,6 +115,9 @@ pub struct Agent {
     interrupted: bool,
     /// What the agent itself is doing, from its last tool call; cleared when its turn ends.
     activity: Option<String>,
+    /// What the dialog of the agent itself (key `None`) and of each subagent on one asks
+    /// (36.10): forgotten when that one leaves its state.
+    asks: HashMap<Option<String>, Asked>,
     /// Its state and activity when a compaction began (`PreCompact`), back at `PostCompact`.
     compacting: Option<(AgentState, Option<String>)>,
     /// Wall clock (ms since the epoch) when the displayed state began.
@@ -139,10 +156,12 @@ impl Agent {
             seen: false,
             seen_by_all: false,
             seen_by: Vec::new(),
+            marks: Marks::new(),
             held: false,
             turn_ended: false,
             interrupted: false,
             activity: None,
+            asks: HashMap::new(),
             compacting: None,
             since_ms: wall_ms,
             background: Default::default(),
@@ -206,6 +225,75 @@ impl Agent {
     /// list).
     pub fn forget_seen(&mut self, keep: &dyn Fn(&str) -> bool) {
         self.seen_by.retain(|k| keep(k));
+    }
+
+    /// Forgets what the teammates `listed` refuses asked of it (36.9).
+    pub fn forget_people(&mut self, listed: &dyn Fn(&str) -> bool) {
+        (self.marks).retain(|who, _| who.as_deref().is_none_or(listed));
+    }
+
+    /// What each person asked of it (36.9).
+    pub fn marks(&self) -> &Marks {
+        &self.marks
+    }
+
+    /// The marks its session had before the service or the session started again (36.9).
+    pub fn restore(&mut self, marks: Marks) {
+        self.marks = marks;
+    }
+
+    /// Whether it waits for someone, or is idle (a resumed session): it may be kept pending or
+    /// reminded of (36.9), and an agent at work may not.
+    pub fn rests(&self) -> bool {
+        !matches!(
+            self.displayed(),
+            AgentState::Working | AgentState::WithSubagents | AgentState::Ended
+        )
+    }
+
+    /// `who` asked for `mark`, or for none.
+    pub fn mark(&mut self, who: Who, mark: Option<Mark>) {
+        match mark {
+            Some(mark) => self.marks.insert(who, mark),
+            None => self.marks.remove(&who),
+        };
+    }
+
+    /// `people` have its terminal in view: one whose reminder came has seen it, as a new waiting
+    /// for you is (15.6). A dialog or an error stays pending, and so does a kept one. Whether
+    /// that changed something.
+    pub fn looked_at(&mut self, people: &HashSet<Who>) -> bool {
+        let before = self.marks.len();
+        if self.quiet() {
+            (self.marks).retain(|who, mark| *mark != Mark::Due || !people.contains(who));
+        }
+        self.marks.len() != before
+    }
+
+    /// The people whose reminder's time came by `now_ms`, each with that time.
+    pub fn due(&self, now_ms: u64) -> impl Iterator<Item = (&Who, u64)> {
+        self.marks.iter().filter_map(move |(who, mark)| match mark {
+            Mark::Remind { at_ms } if *at_ms <= now_ms => Some((who, *at_ms)),
+            _ => None,
+        })
+    }
+
+    /// `who`'s reminder came: it is pending for them again, unless they have it in view
+    /// (`viewing`).
+    pub fn remind(&mut self, who: &Who, viewing: &HashSet<Who>) {
+        self.mark(who.clone(), Some(Mark::Due));
+        self.looked_at(viewing);
+    }
+
+    /// The `agent_state` of a reminder that came: it alerts as a new pending agent.
+    pub fn reminder(&self, id: &str) -> Control {
+        let alert = Alert::entering(self.displayed()).unwrap_or(Alert::Waiting);
+        self.status(id, Some(alert))
+    }
+
+    /// Waiting for you or idle: nothing on screen asks for an answer.
+    fn quiet(&self) -> bool {
+        matches!(self.displayed(), AgentState::Idle | AgentState::WaitingYou)
     }
 
     /// The clocks agree again: `now` is `wall_ms` on the wall clock. The monotonic clock stops
@@ -316,6 +404,7 @@ impl Agent {
                 }
                 if let Some(state) = state_of(&event.kind, agent.state) {
                     agent.state = state;
+                    agent.asking(None, state, event, now);
                 }
                 return follow(&mut agent.activity, event);
             };
@@ -377,6 +466,9 @@ impl Agent {
                     i = agent.subagents.len() - 1;
                 }
             }
+            if !stale {
+                agent.asking(Some(&sub.id), state, event, now);
+            }
             let known = &mut agent.subagents[i];
             if !stale {
                 known.state = state;
@@ -411,6 +503,54 @@ impl Agent {
             *last = sent_ns.max(*last);
         }
         message
+    }
+
+    /// The agent itself (`who` none) or a subagent goes to `state` with `event`: what it asks now
+    /// (36.10), if anything. A `Notification` only reminds of a dialog already open; what one that
+    /// left its dialog asked goes with [`Agent::forget_answered`]. The same text again is the
+    /// same dialog (its `PermissionRequest` after its `PreToolUse`), open since it first came.
+    fn asking(
+        &mut self,
+        who: Option<&String>,
+        state: AgentState,
+        event: &AgentEvent,
+        now: Instant,
+    ) {
+        if !dialog(state) || matches!(event.kind, EventKind::Notification { .. }) {
+            return;
+        }
+        let last = self.asks.remove(&who.cloned());
+        if let Some(text) = event.asks.clone() {
+            let same = last.filter(|last| last.text == text);
+            let since_ms = same.map_or_else(|| self.wall(now), |last| last.since_ms);
+            let asked = Asked {
+                state,
+                text,
+                since_ms,
+            };
+            self.asks.insert(who.cloned(), asked);
+        }
+    }
+
+    /// Forgets what each one that left its dialog asked (36.10); a compaction gives the agent its
+    /// dialog back.
+    fn forget_answered(&mut self) {
+        let saved = self.compacting.as_ref().map(|(state, _)| *state);
+        self.asks.retain(|who, asked| match who {
+            None => self.state == asked.state || saved == Some(asked.state),
+            Some(id) => (self.subagents.iter()).any(|s| s.id == *id && s.state == asked.state),
+        });
+    }
+
+    /// What the dialog `shown` asks (36.10): the agent's own first, then its subagents' in order.
+    fn asked(&self, shown: AgentState) -> Option<&Asked> {
+        let own = (self.state == shown).then_some(None);
+        let subagents = self.subagents.iter().filter(|s| s.state == shown);
+        (own.into_iter())
+            .chain(subagents.map(|s| Some(s.id.clone())))
+            .filter_map(|who| self.asks.get(&who))
+            // Not the one a compaction set aside.
+            .find(|asked| asked.state == shown)
     }
 
     /// The background commands an event tells of (28.8), whatever its order: a launch, a
@@ -623,6 +763,7 @@ impl Agent {
 
     fn status(&self, id: &str, alert: Option<Alert>) -> Control {
         let state = self.displayed();
+        let asked = self.asked(state);
         Control::AgentState {
             id: id.to_owned(),
             state,
@@ -634,8 +775,13 @@ impl Agent {
             notify: alert.is_some() && !self.watched,
             subagents: self.subagents.clone(),
             activity: self.activity.clone(),
+            asks: asked.map(|asked| asked.text.clone()),
+            asks_since_ms: asked.map(|asked| asked.since_ms),
             since_ms: self.since_ms,
             background: self.background.listed(),
+            // Each session's own (`daemon::alerting`).
+            kept: false,
+            remind_at: None,
         }
     }
 
@@ -673,6 +819,9 @@ impl Agent {
     /// state); an interrupt or a turn ended with subagents still at work never does. A later
     /// `Stop` with none at work gives the alert held back, even if nothing shown changes (a wake
     /// that only answers in text sends no other hook).
+    /// What a person asked of it (36.9) ends with the change; a reminder only when it worked, or
+    /// asks for something else (a dialog, an error), so it outlives an idle notice or a dialog
+    /// the user declined.
     /// A state that changed (the displayed one, or a subagent's) begins at `now`.
     fn changed(
         &mut self,
@@ -689,6 +838,7 @@ impl Agent {
             .map(|s| (s.id.clone(), s.state))
             .collect();
         update(self);
+        self.forget_answered();
         let shown = self.displayed();
         let wall = self.wall(now);
         let mut alert = None;
@@ -704,6 +854,8 @@ impl Agent {
             self.seen = self.seen_by_all || self.watched && waits;
             self.seen_by = (self.watchers.iter()).filter(|_| waits).cloned().collect();
             self.since_ms = wall;
+            let stays = self.quiet() && !late;
+            (self.marks).retain(|_, mark| stays && matches!(mark, Mark::Remind { .. }));
             // One expression: every instantiation of `changed` runs each of its lines.
             alert = if finished {
                 Some(Alert::Finished)
@@ -1063,6 +1215,226 @@ mod tests {
         assert!(pending(&agent));
     }
 
+    /// What the agent's message says is asked.
+    fn asked(agent: &Agent) -> Option<String> {
+        match agent.message("s") {
+            Control::AgentState { asks, .. } => asks,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A permission for `command`, of the agent or of its subagent.
+    fn permission(sub: Option<&str>, command: &str) -> AgentEvent {
+        let input = json!({"command": command, "description": "Described"});
+        let call = json!({"tool_name": "Bash", "tool_input": input});
+        hook("PermissionRequest", sub, call)
+    }
+
+    fn asking_for(sub: Option<&str>, text: &str) -> AgentEvent {
+        let input = json!({"questions": [{"question": text}]});
+        let call = json!({"tool_name": "AskUserQuestion", "tool_input": input});
+        hook("PreToolUse", sub, call)
+    }
+
+    /// The question and the alert of a message sent.
+    fn sent_asks(sent: Option<Control>) -> (Option<String>, Option<Alert>) {
+        match sent {
+            Some(Control::AgentState { asks, alert, .. }) => (asks, alert),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_dialog_says_what_it_asks_until_the_agent_leaves_it() {
+        let now = Instant::now();
+        let plan = json!({"tool_name": "ExitPlanMode", "tool_input": {"plan": "Do it"}});
+        let dialogs = [
+            (permission(None, "make deploy"), "make deploy"),
+            (asking_for(None, "Red?"), "Red?"),
+            (hook("PreToolUse", None, plan), "Do it"),
+            (
+                hook("Elicitation", None, json!({"message": "Name?"})),
+                "Name?",
+            ),
+        ];
+        let answers = [
+            hook("PostToolUse", None, json!({"tool_name": "Bash"})),
+            hook("UserPromptSubmit", None, json!({})),
+            hook("Stop", None, json!({})),
+            hook("StopFailure", None, json!({})),
+            notification("elicitation_response"),
+            notification("idle_prompt"),
+        ];
+        for (dialog, text) in &dialogs {
+            for answer in &answers {
+                let mut agent = Agent::new(1, now, 0);
+                assert_eq!(asked(&agent), None);
+                let sent = sent_asks(agent.feed("s", dialog, now));
+                assert_eq!(sent, (Some((*text).to_owned()), Some(Alert::Action)));
+                // The late reminder and an event that changes no state keep it.
+                agent.feed("s", &notification("permission_prompt"), now);
+                agent.feed("s", &notification("auth_success"), now);
+                agent.feed("s", &hook("PostCompact", None, json!({})), now);
+                assert_eq!(asked(&agent).as_deref(), Some(*text));
+                agent.feed("s", answer, now);
+                assert_eq!(asked(&agent), None, "{text} {:?}", answer.kind);
+                assert!(agent.asks.is_empty());
+            }
+            // Interrupted: declined, it is not asked any more.
+            let mut agent = Agent::new(1, now, 0);
+            agent.feed("s", dialog, now);
+            agent.interrupt("s", now);
+            assert_eq!(asked(&agent), None);
+        }
+    }
+
+    #[test]
+    fn a_new_dialog_replaces_what_the_last_one_asked() {
+        let now = Instant::now();
+        let mut agent = Agent::new(1, now, 0);
+        agent.feed("s", &permission(None, "make a"), now);
+        // The same state, another question: sent, with no alert.
+        let sent = agent.feed("s", &permission(None, "make b"), now);
+        assert_eq!(sent_asks(sent), (Some("make b".into()), None));
+        // A dialog whose text is missing does not show the last one's.
+        let blank = hook("PermissionRequest", None, json!({"tool_name": "\u{200B}"}));
+        agent.feed("s", &blank, now);
+        assert_eq!((shown(&agent).0, asked(&agent)), (WaitingPermission, None));
+        // Nor does another kind of dialog known by its notification only.
+        agent.feed("s", &permission(None, "make c"), now);
+        agent.feed("s", &notification("agent_needs_input"), now);
+        assert_eq!((shown(&agent).0, asked(&agent)), (WaitingAnswer, None));
+    }
+
+    #[test]
+    fn a_question_that_arrives_late_does_not_replace_the_later_one() {
+        let now = Instant::now();
+        let mut agent = Agent::new(1, now, 0);
+        let at = |agent: &mut Agent, event: &AgentEvent, sent| {
+            agent.apply("s", event, sent, now, &|_| None)
+        };
+        at(&mut agent, &permission(None, "make b"), 20);
+        assert_eq!(at(&mut agent, &permission(None, "make a"), 10), None);
+        assert_eq!(asked(&agent).as_deref(), Some("make b"));
+        at(&mut agent, &permission(Some("a"), "sub b"), 20);
+        assert_eq!(at(&mut agent, &permission(Some("a"), "sub a"), 10), None);
+        let done = hook("PostToolUse", None, json!({"tool_name": "Bash"}));
+        at(&mut agent, &done, 21);
+        assert_eq!(asked(&agent).as_deref(), Some("sub b"));
+    }
+
+    #[test]
+    fn the_question_shown_is_that_of_the_state_shown_the_agents_own_first() {
+        let now = Instant::now();
+        let mut agent = Agent::new(1, now, 0);
+        agent.feed("s", &asking_for(None, "Red?"), now);
+        // A subagent's permission is more urgent: its state shows, and so does its question.
+        agent.feed("s", &permission(Some("a"), "make a"), now);
+        agent.feed("s", &permission(Some("b"), "make b"), now);
+        assert_eq!(asked(&agent).as_deref(), Some("make a"));
+        // Answered, the next one's.
+        let done = hook("PostToolUse", Some("a"), json!({"tool_name": "Bash"}));
+        assert!(agent.feed("s", &done, now).is_some());
+        assert_eq!(asked(&agent).as_deref(), Some("make b"));
+        // One that leaves takes its question with it: the agent's own again.
+        agent.feed("s", &hook("SubagentStop", Some("b"), json!({})), now);
+        assert_eq!(asked(&agent).as_deref(), Some("Red?"));
+        assert_eq!(agent.asks.len(), 1);
+        // The reminder of a subagent's dialog names no subagent: the agent waits too, with no
+        // text of its own.
+        let mut agent = Agent::new(1, now, 0);
+        agent.feed("s", &permission(Some("b"), "make b"), now);
+        agent.feed("s", &notification("permission_prompt"), now);
+        assert_eq!(asked(&agent).as_deref(), Some("make b"));
+        // Its own first, once it has one.
+        agent.feed("s", &permission(None, "make own"), now);
+        assert_eq!(asked(&agent).as_deref(), Some("make own"));
+    }
+
+    #[test]
+    fn the_wait_of_a_question_is_that_of_its_own_dialog() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let mut agent = Agent::new(1, start, 0);
+        // The question shown and since when, with since when the state shown lasts.
+        let waits = |agent: &Agent| match agent.message("s") {
+            Control::AgentState {
+                asks,
+                asks_since_ms,
+                since_ms,
+                ..
+            } => (asks.unwrap_or_default(), asks_since_ms, since_ms),
+            other => panic!("{other:?}"),
+        };
+        let says = |text: &str, asked, state| (text.to_owned(), asked, state);
+        assert_eq!(waits(&agent), says("", None, 0));
+        agent.feed("s", &permission(Some("a"), "make a"), at(1));
+        assert_eq!(waits(&agent), says("make a", Some(1_000), 1_000));
+        agent.feed("s", &permission(Some("b"), "make b"), at(9));
+        assert_eq!(waits(&agent), says("make a", Some(1_000), 1_000));
+        // a's answered: b's has waited since it came, the state since a's did.
+        let done = hook("PostToolUse", Some("a"), json!({"tool_name": "Bash"}));
+        agent.feed("s", &done, at(10));
+        assert_eq!(waits(&agent), says("make b", Some(9_000), 1_000));
+        // The agent's own comes first, then another in the same state.
+        agent.feed("s", &permission(None, "make c"), at(20));
+        assert_eq!(waits(&agent), says("make c", Some(20_000), 1_000));
+        agent.feed("s", &permission(None, "make d"), at(30));
+        assert_eq!(waits(&agent), says("make d", Some(30_000), 1_000));
+        // Its late reminder, or the same dialog's second event, does not start it again.
+        agent.feed("s", &notification("permission_prompt"), at(36));
+        agent.feed("s", &permission(None, "make d"), at(37));
+        assert_eq!(waits(&agent), says("make d", Some(30_000), 1_000));
+        // Answered and asked again, it is a new one.
+        agent.feed("s", &hook("Stop", None, json!({})), at(40));
+        agent.feed("s", &permission(None, "make d"), at(41));
+        assert_eq!(waits(&agent), says("make d", Some(41_000), 1_000));
+    }
+
+    #[test]
+    fn at_most_one_question_is_kept_for_the_agent_and_each_listed_subagent() {
+        let now = Instant::now();
+        let mut agent = Agent::new(1, now, 0);
+        agent.feed("s", &permission(None, "make"), now);
+        for i in 0..=MAX_SUBAGENTS {
+            agent.feed("s", &permission(Some(&format!("n{i}")), "make"), now);
+        }
+        assert_eq!(agent.asks.len(), MAX_SUBAGENTS + 1);
+        agent.feed("s", &hook("SessionEnd", None, json!({})), now);
+        assert!(!agent.asks.contains_key(&None));
+    }
+
+    #[test]
+    fn a_compaction_gives_back_the_dialog_with_what_it_asks() {
+        let now = Instant::now();
+        let mut agent = Agent::new(1, now, 0);
+        agent.feed("s", &permission(None, "make deploy"), now);
+        agent.feed("s", &hook("PreCompact", None, json!({})), now);
+        assert_eq!((shown(&agent).0, asked(&agent)), (Working, None));
+        // A subagent's dialog meanwhile shows its own, not the one set aside.
+        agent.feed("s", &permission(Some("a"), "make a"), now);
+        assert_eq!(asked(&agent).as_deref(), Some("make a"));
+        agent.feed("s", &hook("SubagentStop", Some("a"), json!({})), now);
+        agent.feed("s", &hook("PostCompact", None, json!({})), now);
+        assert_eq!(asked(&agent).as_deref(), Some("make deploy"));
+        // Another event ends the compaction, and the dialog with it.
+        agent.feed("s", &hook("PreCompact", None, json!({})), now);
+        agent.feed("s", &hook("UserPromptSubmit", None, json!({})), now);
+        assert!(agent.asks.is_empty());
+    }
+
+    #[test]
+    fn what_is_asked_is_not_in_what_hive_agents_prints() {
+        let now = Instant::now();
+        let mut agent = Agent::new(1, now, 0);
+        agent.feed("s", &permission(None, "deploy --token MARKER"), now);
+        agent.feed("s", &permission(Some("a"), "deploy --token MARKER"), now);
+        assert!(asked(&agent).unwrap().contains("MARKER"));
+        let listed = agent.listed("s");
+        assert!(!serde_json::to_string(&listed).unwrap().contains("MARKER"));
+        assert_eq!(listed.activity.as_deref(), Some("Described"));
+    }
+
     #[test]
     fn a_compaction_works_then_gives_back_what_it_interrupted() {
         let now = Instant::now();
@@ -1236,8 +1608,12 @@ mod tests {
                 notify: false,
                 subagents: vec![],
                 activity: None,
+                asks: None,
+                asks_since_ms: None,
                 since_ms: 1_005,
                 background: vec![],
+                kept: false,
+                remind_at: None,
             })
         );
     }
@@ -1522,8 +1898,12 @@ mod tests {
                     since_ms: 0,
                 }],
                 activity: None,
+                asks: None,
+                asks_since_ms: None,
                 since_ms: 0,
                 background: vec![],
+                kept: false,
+                remind_at: None,
             })
         );
         agent.feed("s", &hook("SubagentStart", Some("b"), json!({})), now);
@@ -1783,8 +2163,12 @@ mod tests {
                 notify: false,
                 subagents: listed.subagents.clone(),
                 activity: listed.activity.clone(),
+                asks: None,
+                asks_since_ms: None,
                 since_ms: listed.since_ms,
                 background: vec![],
+                kept: false,
+                remind_at: None,
             }
         );
         assert_eq!(listed, expected);
@@ -2697,5 +3081,180 @@ mod tests {
             matches!(end, Some(Control::AgentState { ref background, .. }) if background.is_empty())
         );
         assert!(agent.finished("s").is_empty());
+    }
+
+    /// The owner.
+    const ME: Who = None;
+
+    fn bob() -> Who {
+        Some("bob".into())
+    }
+
+    fn people(who: &[Who]) -> HashSet<Who> {
+        who.iter().cloned().collect()
+    }
+
+    /// An agent that just finished its turn, unseen.
+    fn waiting(now: Instant) -> Agent {
+        let mut agent = Agent::working(1, now);
+        agent.feed("s", &hook("Stop", None, json!({})), now);
+        assert_eq!(shown(&agent).0, WaitingYou);
+        agent
+    }
+
+    #[test]
+    fn a_mark_ends_when_the_agent_works_or_asks_and_only_a_reminder_outlives_a_quiet_change() {
+        let now = Instant::now();
+        let remind = Mark::Remind { at_ms: 10 };
+        // The state it rests in, by the event that led there; what comes next; and whether its
+        // reminder stays. A kept or due one never does.
+        let stop = || hook("Stop", None, json!({}));
+        let failed = || hook("StopFailure", None, json!({}));
+        let ask = || hook("PermissionRequest", None, json!({"tool_name": "Bash"}));
+        let prompt = || hook("UserPromptSubmit", None, json!({}));
+        let idle = || notification("idle_prompt");
+        let table = [
+            (stop(), prompt(), false),
+            (stop(), ask(), false),
+            (stop(), failed(), false),
+            (failed(), idle(), true),
+            (failed(), prompt(), false),
+            (ask(), call("PostToolUse", "Bash", json!({})), false),
+            // Resumed (idle), then an idle notice.
+            (notification("other"), idle(), true),
+        ];
+        for (rests, next, stays) in table {
+            for mark in [Mark::Kept, Mark::Due, remind] {
+                let mut agent = Agent::new(1, now, 0);
+                agent.feed("s", &rests, now);
+                assert!(agent.rests());
+                agent.mark(ME, Some(mark));
+                agent.feed("s", &next, now);
+                let left = stays && mark == remind;
+                let want = left.then_some(&mark);
+                assert_eq!(agent.marks().get(&ME), want, "{rests:?} {next:?} {mark:?}");
+            }
+        }
+        // The dialog declined: the reminder of it stays.
+        let mut agent = Agent::new(1, now, 0);
+        agent.feed("s", &ask(), now);
+        agent.mark(ME, Some(remind));
+        agent.interrupt("s", now).unwrap();
+        assert_eq!(agent.marks().get(&ME), Some(&remind));
+        // Nothing shown changed: every mark stays.
+        let mut agent = waiting(now);
+        agent.mark(ME, Some(Mark::Kept));
+        assert_eq!(agent.feed("s", &idle(), now), None);
+        assert_eq!(agent.marks().get(&ME), Some(&Mark::Kept));
+    }
+
+    #[test]
+    fn a_turn_that_really_finished_ends_the_marks_even_when_nothing_shown_changed() {
+        let now = Instant::now();
+        let mut agent = Agent::working(1, now);
+        agent.feed("s", &hook("SubagentStart", Some("a"), json!({})), now);
+        // Its turn ends with the subagent at work: the alert is held back (13.3).
+        let stop = hook("Stop", None, json!({}));
+        agent.feed("s", &stop, now);
+        agent.mark(ME, Some(Mark::Remind { at_ms: 10 }));
+        agent.feed("s", &hook("SubagentStop", Some("a"), json!({})), now);
+        assert_eq!(agent.marks().len(), 1);
+        let Some(Control::AgentState { alert, .. }) = agent.feed("s", &stop, now) else {
+            panic!("no message")
+        };
+        assert_eq!(alert, Some(Alert::Finished));
+        assert!(agent.marks().is_empty());
+    }
+
+    #[test]
+    fn only_an_agent_that_does_not_work_may_be_marked() {
+        let now = Instant::now();
+        assert!(Agent::new(1, now, 0).rests());
+        assert!(waiting(now).rests());
+        assert!(!Agent::working(1, now).rests());
+        let mut agent = Agent::new(1, now, 0);
+        agent.feed("s", &hook("SubagentStart", Some("a"), json!({})), now);
+        assert!(!agent.rests());
+        let mut agent = Agent::new(1, now, 0);
+        agent.feed("s", &hook("SessionEnd", None, json!({})), now);
+        assert!(!agent.rests());
+    }
+
+    #[test]
+    fn each_person_has_their_own_mark_the_last_they_asked_for() {
+        let mut agent = waiting(Instant::now());
+        agent.mark(ME, None);
+        agent.mark(ME, Some(Mark::Kept));
+        agent.mark(ME, Some(Mark::Remind { at_ms: 11 }));
+        agent.mark(bob(), Some(Mark::Kept));
+        let both = [(ME, Mark::Remind { at_ms: 11 }), (bob(), Mark::Kept)];
+        assert_eq!(*agent.marks(), Marks::from(both));
+        agent.mark(ME, None);
+        assert_eq!(*agent.marks(), Marks::from([(bob(), Mark::Kept)]));
+        agent.mark(ME, Some(Mark::Kept));
+        agent.mark(Some("carol".into()), Some(Mark::Kept));
+        agent.forget_people(&|login| login == "bob");
+        let left = Marks::from([(bob(), Mark::Kept), (ME, Mark::Kept)]);
+        assert_eq!(*agent.marks(), left);
+    }
+
+    #[test]
+    fn a_reminder_is_due_from_its_time_until_it_came() {
+        let mut agent = waiting(Instant::now());
+        agent.mark(ME, Some(Mark::Remind { at_ms: 10 }));
+        agent.mark(bob(), Some(Mark::Remind { at_ms: 20 }));
+        agent.mark(Some("carol".into()), Some(Mark::Kept));
+        let due = |agent: &Agent, now_ms| {
+            let due = agent.due(now_ms).map(|(who, at_ms)| (who.clone(), at_ms));
+            due.collect::<Vec<_>>()
+        };
+        assert_eq!(due(&agent, 9), []);
+        assert_eq!(due(&agent, 10), [(ME, 10)]);
+        assert_eq!(due(&agent, 20), [(ME, 10), (bob(), 20)]);
+        agent.remind(&ME, &people(&[]));
+        assert_eq!(agent.marks().get(&ME), Some(&Mark::Due));
+        assert_eq!(due(&agent, 20), [(bob(), 20)]);
+        // Bob has it in view: seen as it comes.
+        agent.remind(&bob(), &people(&[bob()]));
+        assert_eq!(agent.marks().get(&bob()), None);
+        assert_eq!(agent.marks().get(&ME), Some(&Mark::Due));
+    }
+
+    #[test]
+    fn a_reminder_that_came_is_pending_until_looked_at_but_a_dialog_stays() {
+        let now = Instant::now();
+        let mut agent = waiting(now);
+        let set = |agent: &mut Agent| {
+            agent.mark(ME, Some(Mark::Due));
+            agent.mark(bob(), Some(Mark::Kept));
+        };
+        set(&mut agent);
+        assert!(!agent.looked_at(&people(&[bob()])));
+        assert!(agent.looked_at(&people(&[ME, bob()])));
+        assert_eq!(*agent.marks(), Marks::from([(bob(), Mark::Kept)]));
+        // Idle (a resumed session) as well.
+        let mut agent = Agent::new(1, now, 0);
+        set(&mut agent);
+        assert!(agent.looked_at(&people(&[ME])));
+        let ask = hook("PermissionRequest", None, json!({"tool_name": "Bash"}));
+        let mut agent = Agent::new(1, now, 0);
+        agent.feed("s", &ask, now);
+        set(&mut agent);
+        assert!(!agent.looked_at(&people(&[ME])));
+        assert_eq!(agent.marks().get(&ME), Some(&Mark::Due));
+    }
+
+    #[test]
+    fn a_reminder_alerts_as_entering_the_state_does_and_an_idle_one_as_waiting() {
+        let now = Instant::now();
+        let alert = |agent: &Agent| match agent.reminder("s") {
+            Control::AgentState { alert, .. } => alert,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(alert(&waiting(now)), Some(Alert::Waiting));
+        assert_eq!(alert(&Agent::new(1, now, 0)), Some(Alert::Waiting));
+        let mut failed = Agent::new(1, now, 0);
+        failed.feed("s", &hook("StopFailure", None, json!({})), now);
+        assert_eq!(alert(&failed), Some(Alert::Action));
     }
 }

@@ -1168,6 +1168,7 @@ test("Keyboard lists every command with its chords, then the fixed keys", () => 
   expect(rows).toHaveLength(COMMANDS.length);
   expect(chips("Command palette")).toEqual(["Ctrl+Shift+P"]);
   expect(chips("Go to the next pending agent")).toEqual(["F8"]);
+  expect(chips("Go back to where you were before visiting agents")).toEqual(["Ctrl+Shift+R"]);
   expect(chips("Keyboard shortcuts")).toEqual(["Ctrl+Shift+/"]);
   // macOS' own commands exist here too, with no default.
   expect(chips("Close the tab")).toEqual([]);
@@ -1186,6 +1187,7 @@ test("on macOS the chords are named with ⌘, with the terminal's own fixed keys
   section("Keyboard");
   expect(chips("Command palette")).toEqual(["⇧⌘P"]);
   expect(chips("Go to the next pending agent")).toEqual(["⇧⌘J", "F8"]);
+  expect(chips("Go back to where you were before visiting agents")).toEqual(["⇧⌘R"]);
   expect(chips("New worktree")).toEqual(["⌘N", "⇧⌘N"]);
   expect(chips("Show the previous tab")).toEqual(["⌃⇧Tab", "⇧⌘["]);
   expect(chips("Make the terminal font smaller")).toEqual(["⌘-"]);

@@ -143,23 +143,25 @@ fn the_icon_is_amber_when_an_agent_needs_you_red_on_error_else_a_template() {
         AgentState::WaitingPermission,
         AgentState::WaitingPlan,
         AgentState::WaitingAnswer,
+        AgentState::WaitingYou,
+        // One the user keeps pending, or whose reminder came (36.9).
+        AgentState::Idle,
     ] {
-        assert_eq!(tint(state, true), Some(AMBER));
-        assert_eq!(tint(state, false), Some(AMBER));
+        assert_eq!(tint(state, true), Some(AMBER), "{state:?}");
+        // Seen (15.6), put off (36.9) or a teammate's (29.16): as the bell's count, nothing.
+        assert_eq!(tint(state, false), None, "{state:?}");
     }
-    assert_eq!(tint(AgentState::WaitingYou, true), Some(AMBER));
     assert_eq!(tint(AgentState::Error, true), Some(RED));
-    // Working, with subagents, idle and ended are calm; so is a seen 🟠, drawn muted (15.6).
+    assert_eq!(tint(AgentState::Error, false), None);
+    // Working, with subagents and ended are calm.
     for state in [
         AgentState::Working,
         AgentState::WithSubagents,
-        AgentState::Idle,
         AgentState::Ended,
     ] {
         assert_eq!(tint(state, true), None, "{state:?}");
         assert_eq!(tint(state, false), None, "{state:?}");
     }
-    assert_eq!(tint(AgentState::WaitingYou, false), None);
 }
 
 /// The alpha of the pixel at (`x`, `y`).
@@ -193,6 +195,7 @@ fn a_calm_icon_is_the_anel_as_a_template() {
         None,
         Some((AgentState::Idle, false)),
         Some((AgentState::Working, true)),
+        Some((AgentState::WaitingPermission, false)),
     ] {
         let icon = icon(calm);
         assert!(icon.template);
@@ -259,6 +262,7 @@ fn an_urgent_icon_is_the_same_anel_only_in_its_colour() {
         (AgentState::WaitingPlan, true, AMBER),
         (AgentState::WaitingAnswer, true, AMBER),
         (AgentState::WaitingYou, true, AMBER),
+        (AgentState::Idle, true, AMBER),
         (AgentState::Error, true, RED),
     ];
     for (state, pending, colour) in urgent {

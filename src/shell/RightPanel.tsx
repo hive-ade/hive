@@ -1473,6 +1473,12 @@ function focusFile(el: HTMLElement) {
   (editor ?? view)?.focus();
 }
 
+/** Puts the focus in the file shown, when one is and it is alone (a pair's pane takes its own). */
+export function focusShownFile(): void {
+  const el = document.querySelector<HTMLElement>(".file-view:not([data-pane])");
+  if (el) focusFile(el);
+}
+
 /**
  * The open file's header and, under it, its diff against HEAD when it is among the changes,
  * else its text (CodeMirror, `src/viewer/`), shown in the open file's tab of the terminal area

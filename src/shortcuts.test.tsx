@@ -178,7 +178,7 @@ test("F8 does nothing while no agent is pending", () => {
   expect(useHive.getState()).toBe(before);
 });
 
-test("F8 cycles through pending agents in tree order, revealing and showing each", () => {
+test("F8 cycles through pending agents by urgency, revealing and showing each", () => {
   app();
   const agent = (id: string, terminal: number, worktree: string | null, state: AgentState) => {
     const project = [shop, api].find((p) => p.worktrees.some((w) => w.id === worktree));
@@ -195,7 +195,7 @@ test("F8 cycles through pending agents in tree order, revealing and showing each
       ],
       collapsed: { [shop.id]: true, [api.id]: true, [`worktree:${api.worktrees[0].id}`]: true },
     });
-    // Arrival order is not tree order.
+    // Arrival order is neither the order of urgency nor the tree's.
     agent("s1", 1, fixLogin, "waiting_you");
     agent("s2", 5, api.worktrees[0].id, "error");
     agent("s3", 2, shop.path, "waiting_permission");
@@ -209,21 +209,21 @@ test("F8 cycles through pending agents in tree order, revealing and showing each
   };
   expect(step()).toEqual(["s3", 2]);
   expect(useHive.getState().collapsed[shop.id]).toBe(false);
-  expect(step()).toEqual(["s1", 1]);
   // No tab: the shown terminal stays.
-  expect(step()).toEqual(["s2", 1]);
+  expect(step()).toEqual(["s2", 2]);
   expect(useHive.getState().collapsed).toMatchObject({
     [api.id]: false,
     [`worktree:${api.worktrees[0].id}`]: false,
   });
+  expect(step()).toEqual(["s1", 1]);
   expect(step()).toEqual(["s4", 1]);
   expect(step()).toEqual(["s3", 2]);
   // With a worktree selected, the agent whose terminal is shown is the current one.
   act(() => {
-    select(fixLogin);
-    useHive.setState({ activeTab: 1 });
+    select(shop.id);
+    useHive.setState({ activeTab: 2 });
   });
-  expect(step()).toEqual(["s2", 1]);
+  expect(step()).toEqual(["s2", 2]);
 });
 
 test("other keys are not shortcuts", () => {
