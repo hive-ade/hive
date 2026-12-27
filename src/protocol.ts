@@ -164,10 +164,24 @@ export type ServiceMessage =
   | { type: "terminal_progress"; channel: number; state: ProgressState; value: number }
   // 17.25: a shell command longer than `notifications.command_secs` ended in a terminal with
   // no agent, out of view of the focused window (the service decided).
-  | { type: "command_finished"; channel: number; exit: number | null; secs: number }
+  // `quiet` here and below (36.15): held back in a silenced space, an inbox item alone.
+  | {
+      type: "command_finished";
+      channel: number;
+      exit: number | null;
+      secs: number;
+      quiet?: boolean;
+    }
   // 17.25: a program's OSC 9 / 777 notification, cleaned by the service; `notify`: also an
   // OS notification (out of view).
-  | { type: "terminal_notification"; channel: number; title: string; body: string; notify: boolean }
+  | {
+      type: "terminal_notification";
+      channel: number;
+      title: string;
+      body: string;
+      notify: boolean;
+      quiet?: boolean;
+    }
   | ({ type: "agent_detected"; channel: number } & Omit<Agent, "terminal">)
   | { type: "agent_removed"; channel: number; id: string }
   | { type: "agent_title"; channel: number; id: string; title: string }
@@ -183,6 +197,7 @@ export type ServiceMessage =
       secs: number;
       alert: BackgroundAlert;
       notify: boolean;
+      quiet?: boolean;
     } & Omit<BackgroundCommand, "since_ms" | "ended">)
   | ({ type: "agent_usage"; id: string } & AgentUsage)
   // The current account's 5-hour window (12.1); null when none came yet or it reset.
@@ -208,6 +223,8 @@ export type ServiceMessage =
   | { type: "project_removed"; id: string }
   | { type: "remove_project_failed"; id: string; message: string }
   | { type: "spaces"; spaces: Space[]; current: string }
+  // 36.15: every silenced space of that service, by id.
+  | { type: "silences"; spaces: Record<string, Silence> }
   | { type: "space_failed"; message: string }
   | ({ type: "gh_accounts" } & GhAccounts)
   | { type: "gh_identity"; account: GhAccount; name: string; email: string }
@@ -722,6 +739,13 @@ export type Space = {
   env: SpaceEnv;
 };
 
+/**
+ * Mirrors `hive_protocol::Silence` (36.15): a space whose alerts are held back until `until_ms`
+ * (ms since the epoch; null: until turned on again), but those of an agent that asks for an
+ * action (a permission, a plan, a question, an error) when `except_actions`.
+ */
+export type Silence = { until_ms: number | null; except_actions: boolean };
+
 /** A project's branches; `current` is checked out in its main worktree (the "default"). */
 export type Branches = {
   project: string;
@@ -812,6 +836,8 @@ export type Mention = {
   by: string;
   ms: number;
   read: boolean;
+  /** Its worktree's space is silenced (36.15): it plays and shows nothing. Absent when not. */
+  quiet?: boolean;
 };
 
 /** Mirrors `hive_protocol::multiplayer::SeenBy`: how many of a diff's files another person saw. */
@@ -1107,6 +1133,11 @@ export type AgentStatus = {
    * then. Absent without a reminder.
    */
   remind_at?: number;
+  /**
+   * Its space is silenced and this state's alert is held back (36.15): an inbox item, no tone,
+   * Dock bounce or OS notification. Absent when it is not.
+   */
+  quiet?: boolean;
 } & Doing;
 
 /**

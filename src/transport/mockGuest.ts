@@ -112,6 +112,7 @@ const OWNERS = [
   "createSpace",
   "updateSpace",
   "deleteSpace",
+  "silenceSpace",
   "switchGhAccount",
   "actOnPull",
   "createPull",

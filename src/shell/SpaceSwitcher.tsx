@@ -1,4 +1,4 @@
-import { CaretDownIcon, CaretRightIcon } from "@phosphor-icons/react";
+import { BellSlashIcon, CaretDownIcon, CaretRightIcon } from "@phosphor-icons/react";
 import {
   type KeyboardEvent,
   useCallback,
@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { spaceLabel } from "../hosts";
+import { silencedSpaces, silenceKey, silenceUntil } from "../silence";
 import {
   type HiveState,
   hostKey,
@@ -31,8 +32,9 @@ import { SearchField } from "./SearchField";
 // trigger names the space and, for a remote's, its host ("Default · gpu-box"); its list has a
 // section per host, this Mac first, each with its link's dot. With many hosts a filter comes on
 // top and the shown host's section first, the others collapsed to their header until opened or
-// matched (the hosts opened stay open for this run). One "New space…" (its dialog asks where) and
-// "Edit space…" end it.
+// matched (the hosts opened stay open for this run). One "New space…" (its dialog asks where),
+// "Edit space…" and what silences the current space (36.15) end it; a silenced space says so,
+// and until when, in the list and, current, on the trigger.
 
 /** No host opened yet. */
 const NONE: string[] = [];
@@ -96,12 +98,20 @@ export function switcherSections(
   });
 }
 
-/** What the keyboard moves through: collapsible headers, pickable spaces and the two actions. */
+/** The actions that end the list, in order; `silence`'s name is the space's state's. */
+type Action = "new" | "edit" | "silence" | "alert";
+const ACTIONS: Record<Action, string> = {
+  new: "New space…",
+  edit: "Edit space…",
+  silence: "Silence this space…",
+  alert: "Turn alerts on again",
+};
+
+/** What the keyboard moves through: collapsible headers, pickable spaces and the actions. */
 type Item =
   | { kind: "host"; host: string | null }
   | { kind: "space"; host: string | null; id: string }
-  | { kind: "new" }
-  | { kind: "edit" };
+  | { kind: Action };
 
 const itemKey = (item: Item) =>
   item.kind === "host"
@@ -114,6 +124,18 @@ const itemKey = (item: Item) =>
 function pickSpace(host: string | null, id: string): void {
   showHost(host);
   if (useHive.getState().currentSpace !== id) void transport.selectSpace(id);
+}
+
+/** A silenced space's mark (36.15): "until 15:40", said whole to a screen reader. */
+function Silenced({ until, id }: { until: number | null; id?: string }) {
+  const said = silenceUntil(until);
+  return (
+    <span className="space-silenced" id={id} title={`Silenced ${said}`}>
+      <BellSlashIcon size={12} aria-hidden="true" />
+      <span className="sr-only">Silenced </span>
+      <span className={until === null ? "sr-only" : undefined}>{said}</span>
+    </span>
+  );
 }
 
 /** The space switcher: a combobox named "Space" whose listbox is grouped by host. */
@@ -140,6 +162,9 @@ export function SpaceSwitcher() {
       s.host,
     ),
   );
+  const silenced = useHive(useShallow(silencedSpaces));
+  // Undefined: it alerts; null: silenced until turned on again.
+  const until = silenced[silenceKey(shown, current ?? "")];
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   // The hosts opened stay open the next time it opens, for this run (28.27).
@@ -172,7 +197,8 @@ export function SpaceSwitcher() {
         : []),
     ]),
     { kind: "new" },
-    ...(own ? [{ kind: "edit" as const }] : []),
+    ...(own ? [{ kind: "edit" as const }, { kind: "silence" as const }] : []),
+    ...(own && until !== undefined ? [{ kind: "alert" as const }] : []),
   ];
   const at = (item: Item) => items.findIndex((i) => itemKey(i) === itemKey(item));
   const currentAt = Math.max(0, at({ kind: "space", host: shown, id: current ?? "" }));
@@ -196,6 +222,8 @@ export function SpaceSwitcher() {
     hide(true);
     if (item.kind === "space") pickSpace(item.host, item.id);
     else if (item.kind === "edit") openModal("edit-space");
+    else if (item.kind === "silence") openModal("silence-space");
+    else if (item.kind === "alert") void transport.silenceSpace(current as string, null);
     else {
       if (!own) showHost(null);
       openModal("new-space");
@@ -284,6 +312,8 @@ export function SpaceSwitcher() {
       const item: Item = { kind: "space", host: x.host, id: space.id };
       const n = down ? -1 : at(item);
       const selected = x.host === shown && space.id === current;
+      const quiet = silenced[silenceKey(x.host, space.id)];
+      const name = spaceLabel(space, x.host);
       return (
         // biome-ignore lint/a11y/useKeyWithClickEvents: the trigger or the filter handles the keys.
         <div
@@ -291,7 +321,7 @@ export function SpaceSwitcher() {
           id={n < 0 ? undefined : `${id}-${n}`}
           role="option"
           tabIndex={-1}
-          aria-label={spaceLabel(space, x.host)}
+          aria-label={quiet === undefined ? name : `${name}, silenced ${silenceUntil(quiet)}`}
           aria-selected={selected}
           aria-disabled={down || undefined}
           data-active={n === activeAt}
@@ -305,6 +335,7 @@ export function SpaceSwitcher() {
           }}
         >
           <span className="select-value">{space.name}</span>
+          {quiet !== undefined && <Silenced until={quiet} />}
           {selected && (
             <span className="select-check">
               <CheckIcon />
@@ -377,7 +408,7 @@ export function SpaceSwitcher() {
       </div>
     );
   };
-  const action = (kind: "new" | "edit") => {
+  const action = (kind: Action) => {
     const n = at({ kind });
     return (
       // biome-ignore lint/a11y/useKeyWithClickEvents: the trigger or the filter handles the keys.
@@ -391,7 +422,9 @@ export function SpaceSwitcher() {
         onMouseMove={() => setActive(n)}
         onClick={() => choose({ kind })}
       >
-        <span className="select-value">{kind === "new" ? "New space…" : "Edit space…"}</span>
+        <span className="select-value">
+          {kind === "silence" && until !== undefined ? "Change silence…" : ACTIONS[kind]}
+        </span>
       </div>
     );
   };
@@ -403,6 +436,7 @@ export function SpaceSwitcher() {
         role="combobox"
         className="select-trigger"
         aria-label="Space"
+        aria-describedby={until === undefined ? undefined : `${id}-silenced`}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={listId}
@@ -419,6 +453,7 @@ export function SpaceSwitcher() {
         onKeyDown={(e) => onKeyDown(e, false)}
       >
         <span className="select-value">{label}</span>
+        {until !== undefined && <Silenced until={until} id={`${id}-silenced`} />}
         <CaretDownIcon className="select-caret" size={12} aria-hidden="true" />
       </button>
       {open && (
@@ -456,6 +491,8 @@ export function SpaceSwitcher() {
             <hr />
             {action("new")}
             {own && action("edit")}
+            {own && action("silence")}
+            {own && until !== undefined && action("alert")}
           </div>
         </div>
       )}

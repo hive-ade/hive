@@ -1549,6 +1549,14 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         mark,
     };
     assert_eq!(service.control().await, (0, marked));
+    let silence = Some(hive_protocol::Silence {
+        until_ms: Some(9),
+        except_actions: true,
+    });
+    hive.silence_space("w".into(), silence).unwrap();
+    let id = "w".to_owned();
+    let silenced = Control::SilenceSpace { id, silence };
+    assert_eq!(service.control().await, (0, silenced));
     hive.list_scripts("/r".into()).unwrap();
     let scripts = Control::ListScripts { path: "/r".into() };
     assert_eq!(service.control().await, (0, scripts));
@@ -2630,6 +2638,7 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     assert_eq!(hive.read_mention("1".into()), not_connected);
     assert_eq!(hive.alert_for(false), not_connected);
     assert_eq!(hive.mark_agent("s".into(), AgentMark::Keep), not_connected);
+    assert_eq!(hive.silence_space("w".into(), None), not_connected);
     assert_eq!(hive.list_scripts("/r".into()), not_connected);
     assert_eq!(
         hive.open_file("/r".into(), "a".into(), DiffBase::Head),
@@ -3086,6 +3095,7 @@ fn commands_reach_the_managed_hive() {
             read_mention,
             alert_for,
             mark_agent,
+            silence_space,
             list_scripts,
             open_file,
             open_table,
@@ -3264,6 +3274,7 @@ fn commands_reach_the_managed_hive() {
     let read_mention = json!({"id": "1"});
     let alert_for = json!({"every": true});
     let mark_agent = json!({"id": "s", "mark": {"kind": "remind", "at_ms": 9}});
+    let silence = json!({"id": "w", "silence": {"until_ms": null, "except_actions": true}});
     let scripts = json!({"path": "/r"});
     let file = json!({"worktree": "/r", "path": "a", "base": "head"});
     let table = json!({"worktree": "/r", "path": "a.csv"});
@@ -3348,6 +3359,7 @@ fn commands_reach_the_managed_hive() {
         ("read_mention", &read_mention),
         ("alert_for", &alert_for),
         ("mark_agent", &mark_agent),
+        ("silence_space", &silence),
         ("list_scripts", &scripts),
         ("open_file", &file),
         ("open_table", &table),
@@ -3543,6 +3555,7 @@ fn commands_reach_the_managed_hive() {
         ("read_mention", read_mention),
         ("alert_for", alert_for),
         ("mark_agent", mark_agent),
+        ("silence_space", silence),
         ("list_scripts", scripts),
         ("open_file", file.clone()),
         ("open_table", table),
