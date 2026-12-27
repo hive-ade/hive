@@ -71,6 +71,7 @@ pub const EDITS: [&str; 4] = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
 /// Why "since this turn" falls back to `HEAD` when the agent's turn has no snapshot kept.
 pub const NO_SNAPSHOT: &str = "No snapshot of this agent's last turn in this worktree";
 /// Why a turn kept without what a restore needs (by an older Hive) is not restored.
+#[cfg(unix)]
 const LISTED: &str =
     "Hive did not note which files of this turn it kept exactly: it cannot restore it";
 /// Why a turn of the history falls back to `HEAD`, or cannot be restored, once dropped.

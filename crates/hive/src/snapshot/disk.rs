@@ -55,7 +55,7 @@ impl Seen {
         };
         Self {
             kind,
-            perm: u32::from(stat.st_mode & 0o7777),
+            perm: wide(stat.st_mode & 0o7777),
             size: u64::try_from(stat.st_size).unwrap_or(0),
             id: [stat.st_dev.into(), stat.st_ino.into()],
             times: [
@@ -66,6 +66,11 @@ impl Seen {
             ],
         }
     }
+}
+
+/// Mode bits, which are `u16` on macOS and `u32` on Linux.
+fn wide(mode: impl Into<u32>) -> u32 {
+    mode.into()
 }
 
 /// What looking at a path found.
