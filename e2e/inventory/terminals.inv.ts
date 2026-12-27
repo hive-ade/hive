@@ -191,8 +191,13 @@ async function calm(page: Page) {
   await page.evaluate(async () => {
     const url = "/src/terminals.ts";
     const { terminal } = await import(/* @vite-ignore */ url);
-    const faces = ['13px "Hive Mono"', 'bold 13px "Hive Mono"', '13px "Symbols Nerd Font"'];
-    await Promise.all(faces.map((face) => document.fonts.load(face)));
+    const faces = [
+      '13px "Hive Mono"',
+      'bold 13px "Hive Mono"',
+      '13px "Symbols Nerd Font"',
+      '13px "Twemoji"',
+    ];
+    await Promise.all(faces.map((face) => document.fonts.load(face, "a🦀")));
     for (const pane of document.querySelectorAll<HTMLElement>(".terminal-pane:not([hidden])")) {
       const term = terminal(Number(pane.dataset.terminal));
       if (term?.element) term.clearTextureAtlas();

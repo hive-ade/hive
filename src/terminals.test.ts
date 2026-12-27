@@ -76,12 +76,14 @@ globalThis.ResizeObserver = class {
 // happy-dom has no FontFaceSet: a fake one, for this file only, records which faces are
 // loaded, finishes when `fontsGate` does and fails one.
 const loadedFaces: string[] = [];
+const loadedTexts = new Set<string>();
 let fontsGate = Promise.resolve();
 Object.defineProperty(document, "fonts", {
   configurable: true,
   value: {
-    load: async (face: string) => {
+    load: async (face: string, text: string) => {
       loadedFaces.push(face);
+      loadedTexts.add(text);
       await fontsGate;
       if (face.startsWith("bold")) throw new Error("network error");
       return [];
@@ -455,7 +457,10 @@ test("the bundled fonts load when the terminals mount, and the rendered ones mea
     '1em "Hive Mono"',
     'bold 1em "Hive Mono"',
     '1em "Symbols Nerd Font"',
+    '1em "Twemoji"',
   ]);
+  // A face loads only for a character its `unicode-range` has (styles.css): Twemoji has no letter.
+  expect([...loadedTexts]).toEqual(["a🦀"]);
   // A new terminal does not wait for them.
   const { id, term } = await open();
   const hidden = (await open()).term;

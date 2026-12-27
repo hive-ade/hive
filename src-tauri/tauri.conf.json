@@ -38,6 +38,14 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "resources": {
+      "../src/assets/fonts/LICENSE-Atkinson-Hyperlegible-Next.txt": "licenses/LICENSE-Atkinson-Hyperlegible-Next.txt",
+      "../src/assets/fonts/LICENSE-Fira-Code.txt": "licenses/LICENSE-Fira-Code.txt",
+      "../src/assets/fonts/LICENSE-IBM-Plex-Mono.txt": "licenses/LICENSE-IBM-Plex-Mono.txt",
+      "../src/assets/fonts/LICENSE-Symbols-Nerd-Font.txt": "licenses/LICENSE-Symbols-Nerd-Font.txt",
+      "../src/assets/fonts/LICENSE-Twemoji.txt": "licenses/LICENSE-Twemoji.txt",
+      "../src/assets/fonts/README-Symbols-Nerd-Font.md": "licenses/README-Symbols-Nerd-Font.md"
+    },
     "createUpdaterArtifacts": true
   },
   "plugins": {
