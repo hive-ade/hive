@@ -31,15 +31,19 @@ impl Drop for Reaped {
     }
 }
 
+type Started = (Reaped, mpsc::UnboundedReceiver<Event>, Arc<Mutex<Ring>>);
+
 /// A fake server started with `modes`, logging to `<dir>/log`.
-fn started(
-    dir: &Path,
-    modes: &[&str],
-) -> (Reaped, mpsc::UnboundedReceiver<Event>, Arc<Mutex<Ring>>) {
+fn started(dir: &Path, modes: &[&str]) -> Started {
+    started_as(fake_server(), dir, modes)
+}
+
+/// The same, run as `program`.
+fn started_as(program: PathBuf, dir: &Path, modes: &[&str]) -> Started {
     let mut args: Vec<String> = modes.iter().map(|&m| m.to_owned()).collect();
     args.push(format!("log={}", dir.join("log").display()));
     let spec = Spec {
-        program: fake_server(),
+        program,
         args,
         root: dir.to_owned(),
         path: std::env::var_os("PATH").unwrap_or_default(),
@@ -302,6 +306,53 @@ async fn the_servers_own_requests_are_answered_as_a_plain_client() {
     );
     assert_eq!(answers[2]["error"]["code"], json!(-32601));
     running.stop(SECOND).await;
+}
+
+/// The TypeScript servers fetch type packages with `npm` unless told not to (37.21): TypeScript 7
+/// and vtsls ask for the setting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_typescript_server_that_asks_is_told_to_fetch_no_types() {
+    let dir = tempfile::tempdir().unwrap();
+    let (running, _, _) = started(dir.path(), &["asks-ts"]);
+    assert_eq!(running.start("/w", SECOND).await, Some(true));
+    let log = dir.path().join("log");
+    let answers = || -> Vec<Value> {
+        let lines = log_lines(&log).into_iter();
+        lines.filter(|l| l.get("method").is_none()).collect()
+    };
+    wait_for(|| answers().len() == 2).await;
+    let unified = json!({"tsserver": {"automaticTypeAcquisition": {"enabled": false}}});
+    let classic = json!({"disableAutomaticTypeAcquisition": true});
+    let answers = answers();
+    assert_eq!(answers[0]["result"], json!([unified, classic, null, null]));
+    assert_eq!(
+        answers[1]["result"],
+        json!([{"js/ts": unified, "typescript": classic}])
+    );
+    running.stop(SECOND).await;
+}
+
+/// `typescript-language-server` asks for nothing: it is told in `initialize`, and no other
+/// server is told anything there (gopls complains of an option it does not know).
+#[tokio::test(flavor = "multi_thread")]
+async fn typescript_language_server_is_told_at_its_start_to_fetch_no_types() {
+    let off = json!({"disableAutomaticTypingAcquisition": true});
+    for (name, options) in [
+        ("typescript-language-server", Some(off)),
+        ("vtsls", None),
+        ("gopls", None),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join(name);
+        std::os::unix::fs::symlink(fake_server(), &program).unwrap();
+        let (running, _, _) = started_as(program, dir.path(), &[]);
+        assert_eq!(running.start("/w", SECOND).await, Some(true));
+        let first = log_lines(&dir.path().join("log")).remove(0);
+        assert_eq!(first["method"], "initialize");
+        let sent = first["params"].get("initializationOptions");
+        assert_eq!(sent, options.as_ref(), "{name}");
+        running.stop(SECOND).await;
+    }
 }
 
 /// A reader fed messages by hand, and what it tells and writes.
