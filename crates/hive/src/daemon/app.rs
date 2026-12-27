@@ -2453,11 +2453,13 @@ mod tests {
                     app_connection(reader, FramedWrite::new(write, FrameCodec), &state, link).await
                 }
             });
-            let seated = std::time::Instant::now();
-            while state.apps.all().is_empty() {
-                assert!(seated.elapsed().as_secs() < 10, "never seated");
-                std::thread::yield_now();
-            }
+            // Looked at every 10 ms, for 10 s at most, the first look after a wait too: every line
+            // runs however fast it is seated.
+            let seated = (0..1000).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                !state.apps.all().is_empty()
+            });
+            assert!(seated, "never seated");
             state.reply(&state.apps.all()[0], 0, &told);
             serving
         };
