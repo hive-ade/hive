@@ -1,5 +1,6 @@
 // Keep the service following what the files panel shows: the worktree it lists and the open file.
 
+import { hunksOff } from "./hunks";
 import { NOWHERE, viewAt } from "./presence";
 import type { ViewAt } from "./protocol";
 import {
@@ -157,6 +158,33 @@ export function followOpenFile(transport: Transport): () => void {
     const aside = connected ? asideFile(s) : null;
     const since = !!aside && sinceSeenShown(paneState(s, aside));
     askedAside = ask(aside, reasons(s, aside, aside?.edit?.recheck ?? 0, since), askedAside);
+  };
+  sync(useHive.getState());
+  return useHive.subscribe(sync);
+}
+
+/**
+ * Keeps the hunks of the diffs shown current (37.15): asks for them when a diff that can have some
+ * shows, with each new list of its worktree's changes (the index may have changed with it), with
+ * each new text, and after a new `welcome`. Returns the unsubscribe.
+ */
+export function followHunks(transport: Transport): () => void {
+  const ask = (pane: HiveState | null, before: unknown[]) => {
+    const connected = pane?.connection.status === "connected";
+    const open = connected && hunksOff(pane) === null ? pane.openFile : null;
+    if (!pane || !open) return [];
+    const seen = [fileKey(open), pane.changesSeen[open.worktree], pane.file, pane.connection];
+    if (seen.every((reason, i) => reason === before[i])) return before;
+    void transport.listHunks(open.worktree, open.path);
+    return seen;
+  };
+  let asked: unknown[] = [];
+  // A pair's other file (25.1).
+  let askedAside: unknown[] = [];
+  const sync = (s: HiveState) => {
+    asked = ask(s, asked);
+    const aside = asideFile(s);
+    askedAside = ask(aside && paneState(s, aside), askedAside);
   };
   sync(useHive.getState());
   return useHive.subscribe(sync);

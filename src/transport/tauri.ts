@@ -97,6 +97,8 @@ export const tauriTransport: Transport = {
   runWorkflow: (project, workflow, branch, inputs) =>
     hosted("run_workflow", { project, workflow, branch, inputs }),
   stageFiles: (worktree, paths, staged) => hosted("stage_files", { worktree, paths, staged }),
+  listHunks: (worktree, path) => hosted("list_hunks", { worktree, path }),
+  applyHunk: (worktree, path, ask) => hosted("apply_hunk", { worktree, path, ask }),
   commit: (worktree, message) => hosted("commit", { worktree, message }),
   getPushTarget: (worktree) => hosted("get_push_target", { worktree }),
   push: (worktree, branch, at) => hosted("push", { worktree, branch, at }),

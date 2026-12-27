@@ -51,6 +51,7 @@ import type { Transport } from ".";
 import { createMockCode, MOCK_LIBRARY, MOCK_LIBRARY_TEXT, wholeWords } from "./mockCode";
 import { createMockGit } from "./mockGit";
 import grammarsFixture from "./mockGrammars.json";
+import { createMockHunks } from "./mockHunks";
 import { MOCK_EXAMPLE, mockPlugins } from "./mockPlugins";
 import { createMockPulls } from "./mockPulls";
 import { mockResume } from "./mockResume";
@@ -1554,6 +1555,7 @@ export function createMockTransport(
   const bases = new Map<string, DiffBase>();
   const resend = (path: string) => later(markedChanges(path, bases.get(path) ?? "head"));
   const git = createMockGit(later, holder, changed, resend, runs);
+  const hunks = createMockHunks(later, (w, path) => fileAt(w, path), changed, resend);
   // As `Projects::linked`: only a linked worktree of a followed project.
   const linkedRefusal = (path: string) => {
     if (!holder(path)) return `${path} is not a worktree of a followed project`;
@@ -2771,7 +2773,12 @@ export function createMockTransport(
       const commits = followed ? MOCK_COMMITS : [];
       later({ type: "commits", path, commits, truncated: false, error });
     },
-    stageFiles: git.stageFiles,
+    async stageFiles(worktree, paths, staged) {
+      hunks.forget(worktree, paths);
+      await git.stageFiles(worktree, paths, staged);
+    },
+    listHunks: hunks.listHunks,
+    applyHunk: hunks.applyHunk,
     commit: git.commit,
     getPushTarget: git.getPushTarget,
     push: git.push,

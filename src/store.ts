@@ -2,6 +2,7 @@ import type { Text } from "@codemirror/state";
 import { create } from "zustand";
 import type { ClosedTab } from "./closed";
 import type { GitState, PushTarget, Workflows } from "./git";
+import type { KeptHunks } from "./hunks";
 import { DEFAULT_LAYOUT, type Layout } from "./layout";
 import {
   clampWidth,
@@ -602,6 +603,8 @@ export type HiveState = {
   lineMenu: LineAsk | null;
   /** The last "Who wrote this line?" (27.5): its popover shows the answer that is not a row. */
   provenance: Provenance | null;
+  /** The hunks of the open files' diffs (37.15), by `fileKey`. */
+  hunks: Record<string, KeptHunks>;
   /** The session edit the Sessions view shows (27.5), until another is asked. */
   sessionFocus: SessionFocus | null;
   /** The session rows whose "Files changed" list is open (27.5). */
@@ -1217,6 +1220,7 @@ export const initialState: HiveState = {
   sessionsTruncated: false,
   lineMenu: null,
   provenance: null,
+  hunks: {},
   sessionFocus: null,
   openSessionFiles: [],
   sessionFiles: {},
@@ -1267,6 +1271,7 @@ export const HOST_FIELDS = [
   "sessionFocus",
   "openSessionFiles",
   "provenance",
+  "hunks",
   "lineMenu",
   "sessionUsage",
   "weekUsage",

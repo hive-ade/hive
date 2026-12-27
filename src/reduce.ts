@@ -1,4 +1,5 @@
 import { agentHost } from "./hosts";
+import { hunksKept } from "./hunks";
 import { actionFailed, viewRendered } from "./pluginViews";
 import type {
   ChangedFile,
@@ -557,6 +558,10 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       if (m.action === "stage" || m.action === "unstage") return { git };
       const pushed = m.action === "push" && s.modal === "push";
       return { git, ...withNotice(s, "info", m.message), modal: pushed ? null : s.modal };
+    }
+    case "file_hunks": {
+      const { type: _, ...hunks } = m;
+      return hunksKept(s, hunks);
     }
     case "git_failed": {
       const error = { action: m.action, message: m.message };

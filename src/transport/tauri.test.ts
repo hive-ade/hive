@@ -550,6 +550,9 @@ test("requests about the shown host's data name it; this Mac's settings never do
 test("commit, push and workflow requests call their commands (27.6)", async () => {
   const calls = record();
   await tauriTransport.stageFiles("/r/w", ["a"], true);
+  await tauriTransport.listHunks("/r/w", "a");
+  const ask = { action: "stage", id: 1, version: "v", index: "i" } as const;
+  await tauriTransport.applyHunk("/r/w", "a", ask);
   await tauriTransport.commit("/r/w", "m");
   await tauriTransport.getPushTarget("/r/w");
   const at = { remote: "origin", merge: "refs/heads/b" };
@@ -558,6 +561,8 @@ test("commit, push and workflow requests call their commands (27.6)", async () =
   await tauriTransport.runWorkflow("/r", "ci.yml", "b", [{ name: "n", value: "v" }]);
   expect(calls).toEqual([
     ["stage_files", { worktree: "/r/w", paths: ["a"], staged: true }],
+    ["list_hunks", { worktree: "/r/w", path: "a" }],
+    ["apply_hunk", { worktree: "/r/w", path: "a", ask }],
     ["commit", { worktree: "/r/w", message: "m" }],
     ["get_push_target", { worktree: "/r/w" }],
     ["push", { worktree: "/r/w", branch: "b", at }],

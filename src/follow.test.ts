@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import {
   followAlertFor,
+  followHunks,
   followOpenFile,
   followOpenTable,
   followPanel,
@@ -902,4 +903,61 @@ test("an answer for nothing on its way changes nothing", () => {
   expect(state.edit?.doc).toBe(before?.doc as NonNullable<HiveState["edit"]>["doc"]);
   expect(state.edit?.error).toBeNull();
   stop();
+});
+
+test("asks for the hunks of a diff with HEAD, again with each new text and list (37.15)", () => {
+  const listHunks = mock(async (_worktree: string, _path: string) => {});
+  const list = (staged: "no" | null = "no") => {
+    const file = { status: "modified", old_path: null, added: 1, removed: 0, staged } as const;
+    const files = ["a.ts", "b.ts"].map((path) => ({ ...file, path }));
+    apply({ type: "changes", path: "/w", ...none, files, added: 2, removed: 0, error: null });
+  };
+  const text = (path: string, version: string) =>
+    apply({
+      type: "file",
+      worktree: "/w",
+      path,
+      content: version,
+      base: "",
+      version,
+      binary: false,
+      too_large: false,
+      error: null,
+    });
+  setOpenFile({ worktree: "/w", path: "a.ts" });
+  const stop = followHunks({ listHunks } as unknown as Transport);
+  list();
+  text("a.ts", "1");
+  // Not connected yet.
+  expect(listHunks).not.toHaveBeenCalled();
+  welcome();
+  expect(listHunks.mock.calls).toEqual([["/w", "a.ts"]]);
+  text("a.ts", "1");
+  changes("/other");
+  expect(listHunks).toHaveBeenCalledTimes(1);
+  text("a.ts", "2");
+  expect(listHunks).toHaveBeenCalledTimes(2);
+  // The index may have moved while the list stays equal.
+  list();
+  expect(listHunks).toHaveBeenCalledTimes(3);
+  welcome();
+  expect(listHunks).toHaveBeenCalledTimes(4);
+  // A diff without hunks, then one with them again.
+  setSinceSeen(true);
+  expect(listHunks).toHaveBeenCalledTimes(4);
+  setSinceSeen(false);
+  expect(listHunks).toHaveBeenCalledTimes(5);
+  // A pair's other file has its own (25.1).
+  keepFile({ worktree: "/w", path: "a.ts" });
+  setOpenFile({ worktree: "/w", path: "b.ts" });
+  text("b.ts", "1");
+  expect(listHunks.mock.calls.slice(5)).toEqual([["/w", "b.ts"]]);
+  const pane = (path: string) => fileKey({ worktree: "/w", path });
+  useHive.setState({ splits: [{ left: pane("a.ts"), right: pane("b.ts") }] });
+  text("a.ts", "2");
+  expect(listHunks.mock.calls.slice(6)).toEqual([["/w", "a.ts"]]);
+  list(null);
+  stop();
+  list();
+  expect(listHunks).toHaveBeenCalledTimes(7);
 });

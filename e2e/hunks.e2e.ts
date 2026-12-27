@@ -1,0 +1,111 @@
+import { expect, type Page, test } from "@playwright/test";
+import { expectNoAxeViolations } from "./axe";
+import { mod } from "./host";
+import { pickTheme } from "./theme";
+
+// 37.15: staging a file change by change from its diff.
+
+const PATH = "src/auth/session.ts";
+
+/**
+ * Opens fix-login's `session.ts` (an import and three lines changed) as its diff, compared with
+ * its branch's base, as a worktree's diffs are at first.
+ */
+async function openDiff(page: Page) {
+  await page.goto("/");
+  const projects = page.getByRole("navigation", { name: "Projects" });
+  await projects.getByRole("button", { name: "fix-login" }).click();
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await panel.getByRole("tablist", { name: "Panel" }).getByRole("tab", { name: "Diff" }).click();
+  const files = panel.getByRole("tree", { name: "Files" });
+  for (const name of ["src", "auth"]) {
+    await files
+      .getByRole("treeitem")
+      .filter({ has: page.getByText(name, { exact: true }) })
+      .click();
+  }
+  await files.getByRole("treeitem", { name: /session\.ts/ }).click();
+  const view = page.getByRole("region", { name: PATH });
+  return { view, head: view.getByRole("note").getByRole("button", { name: "Compare with HEAD" }) };
+}
+
+const IMPORT = "the change at line 2 (1 line added, 1 removed)";
+const TTL = "the change at line 39 (3 lines added, 1 removed)";
+
+for (const theme of ["hive-dark", "hive-light"]) {
+  test(`diff: a change staged and unstaged alone, by keyboard (${theme})`, async ({ page }) => {
+    const { view, head } = await openDiff(page);
+    await pickTheme(page, theme);
+    // Against another base there are none; the line over the diff has the way to them.
+    await expect(view.getByRole("note")).toContainText("only against HEAD");
+    await expect(view.getByRole("button", { name: /^Stage the change/ })).toHaveCount(0);
+    await expectNoAxeViolations(page, [".hunk-note"]);
+    await page.screenshot({ path: `target/e2e/hunks-base-${theme}.png` });
+    await head.press("Enter");
+    await expect(view.getByRole("note")).toHaveCount(0);
+    const stage = view.getByRole("button", { name: `Stage ${TTL}` });
+    await expect(stage).toBeVisible();
+    await expectNoAxeViolations(page, [".hunk-actions"]);
+    // Over its change's first line, taking no height: the removed line is right under its top.
+    const [button, removed] = [
+      await stage.boundingBox(),
+      await view.locator(".cm-deletedChunk").nth(1).boundingBox(),
+    ];
+    expect(Math.abs((button?.y ?? 0) - (removed?.y ?? 99))).toBeLessThanOrEqual(2);
+    await stage.focus();
+    await page.screenshot({ path: `target/e2e/hunks-${theme}.png` });
+    await page.keyboard.press("Enter");
+    // The keyboard stays there, on what can be done now.
+    const unstage = view.getByRole("button", { name: `Unstage ${TTL}` });
+    await expect(unstage).toBeFocused();
+    await expect(view.getByRole("button", { name: `Stage ${IMPORT}` })).toBeVisible();
+    await expectNoAxeViolations(page, [".hunk-actions"]);
+    await page.keyboard.press("Enter");
+    await expect(stage).toBeFocused();
+
+    // Each of them, then the palette's.
+    await view.getByRole("button", { name: `Stage ${IMPORT}` }).click();
+    await stage.click();
+    await expect(view.getByRole("button", { name: /^Unstage the change/ })).toHaveCount(2);
+
+    await page.keyboard.press(`${mod}+Shift+P`);
+    const palette = page.getByRole("dialog", { name: "Command palette" });
+    await palette.getByRole("combobox", { name: /Search commands/ }).fill("unstage the change");
+    await page.keyboard.press("Enter");
+    await expect(view.getByRole("button", { name: /^Stage the change/ })).toHaveCount(1);
+  });
+}
+
+test("diff: the changes' buttons in the smallest window, over long lines", async ({ page }) => {
+  const { view, head } = await openDiff(page);
+  await head.click();
+  await page.evaluate(async () => {
+    const [store, service] = ["/src/store.ts", "/src/transport/index.ts"];
+    const { useHive } = await import(/* @vite-ignore */ store);
+    const { transport } = await import(/* @vite-ignore */ service);
+    useHive.setState({ panelWidth: 280, sidebarWidth: 180 });
+    const { worktree, path, content, version } = useHive.getState().file;
+    const long = `// ${"a very long line ".repeat(40)}`;
+    await transport.saveFile(worktree, path, `${long}\n${content}`, version);
+    await transport.listChanges(worktree, "head");
+  });
+  await page.setViewportSize({ width: 640, height: 500 });
+  const stage = view.getByRole("button", { name: "Stage the change at line 1 (1 line added)" });
+  await expect(stage).toBeVisible();
+  const inside = async () => {
+    const [box, edges] = [await stage.boundingBox(), await view.boundingBox()];
+    if (!box || !edges) return false;
+    return box.x >= edges.x && box.x + box.width <= edges.x + edges.width;
+  };
+  expect(await inside()).toBe(true);
+  await page.screenshot({ path: "target/e2e/hunks-narrow.png" });
+  // Scrolled sideways, they stay in view.
+  await view.locator(".cm-scroller").evaluate((el) => {
+    el.scrollLeft = 400;
+  });
+  expect(await inside()).toBe(true);
+  await stage.click();
+  await expect(
+    view.getByRole("button", { name: "Unstage the change at line 1 (1 line added)" }),
+  ).toBeVisible();
+});

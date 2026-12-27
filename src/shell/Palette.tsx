@@ -3,6 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import { isPlaceCommand, placeCommands, placeOf, recentAgents, whereabouts } from "../agentPlaces";
 import { undoable } from "../closed";
 import { follow } from "../following";
+import { drawnHunks, hunkCommands } from "../hunks";
 import { shortcutText } from "../keymap";
 import { people, placeText, shownName } from "../presence";
 import { type AgentState, type Changes, pluginLabel } from "../protocol";
@@ -189,6 +190,12 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
       detail: s.openFile?.path,
       run: () => setSinceSeen(!since),
     });
+  }
+  // The change at the cursor of the diff shown (37.15), as its buttons.
+  const hunks = s.fileShown ? drawnHunks(s) : null;
+  const at = hunks && cursorAsk(hunks);
+  for (const command of hunkCommands(hunks, at?.line ?? 1)) {
+    extra.push({ ...command, detail: hunks?.path });
   }
   const open = openComments(s);
   if (!("why" in commentsTarget(s, open.worktree, open.comments))) {

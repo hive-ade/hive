@@ -110,6 +110,7 @@ export const REMOTE_TYPES = [
   "push_target",
   "git_done",
   "git_failed",
+  "file_hunks",
   "gh_accounts",
   "gh_identity",
   "gh_identity_failed",

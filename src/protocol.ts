@@ -1,4 +1,5 @@
 import type { GitAction, PushTarget, Staged, Workflows } from "./git";
+import type { FileHunks } from "./hunks";
 import type { PullDetail, PullState, Pulls } from "./pulls";
 import type { JobLog, RunDetail, Runs } from "./runs";
 
@@ -278,6 +279,7 @@ export type ServiceMessage =
   | ({ type: "push_target" } & PushTarget)
   | { type: "git_done"; worktree: string; action: GitAction; message: string }
   | { type: "git_failed"; worktree: string; action: GitAction; message: string }
+  | ({ type: "file_hunks" } & FileHunks)
   | ({ type: "branches" } & Branches)
   | ({ type: "worktree_name_validated" } & NameCheck)
   | { type: "worktree_created"; project: Project; path: string; notes: string[] }

@@ -31,6 +31,7 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { rememberFile } from "../closed";
 import { stageFiles } from "../git";
+import { drawnHunks } from "../hunks";
 import { useKeymap, withKeys } from "../keymap";
 import { inSlot } from "../layout";
 import { LIMITS } from "../persist";
@@ -105,6 +106,7 @@ import { CommitBox } from "./CommitBox";
 import { CommitPicker } from "./CommitPicker";
 import { askDiscard } from "./ConfirmDialog";
 import { askDelete } from "./FileMenu";
+import { HunkNotes } from "./HunkNotes";
 import {
   BranchIcon,
   ChevronIcon,
@@ -1744,6 +1746,7 @@ export function FileView(props: {
   );
   const sinceOffered = usePane(own, sinceSeenOffered);
   const since = usePane(own, sinceSeenShown) && sinceOffered;
+  const hunks = usePane(own, drawnHunks);
   const live = useHive((s) => !own || (!!s.openFile && isFor(own, s.openFile)));
   // The focus in a pair (25.1): a tab clicked in the bar brings it here, from the other pane.
   const focused = useHive((s) => !!pane && live && s.fileShown);
@@ -1984,7 +1987,13 @@ export function FileView(props: {
                 {text.since_seen ? SINCE_SEEN_HINT : SINCE_SEEN_GONE}
               </div>
             )}
-            <CodeView key={`${worktree}\n${openFile.path}`} text={text} diff={!!file} />
+            <HunkNotes file={own} />
+            <CodeView
+              key={`${worktree}\n${openFile.path}`}
+              text={text}
+              diff={!!file}
+              hunks={hunks}
+            />
           </>
         ) : (
           LOADING

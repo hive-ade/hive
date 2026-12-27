@@ -92,6 +92,8 @@ const HOSTED = [
   "listWorkflows",
   "runWorkflow",
   "stageFiles",
+  "listHunks",
+  "applyHunk",
   "commit",
   "getPushTarget",
   "push",

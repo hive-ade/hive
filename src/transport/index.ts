@@ -1,5 +1,6 @@
 import { isTauri } from "@tauri-apps/api/core";
 import type { PushAt, WorkflowValue } from "../git";
+import type { HunkAsk } from "../hunks";
 import type {
   AccountDir,
   AgentMark,
@@ -235,6 +236,10 @@ export interface Transport {
   ): Promise<void>;
   /** Stages or unstages files of `worktree` (27.6); answered by `git_done` or `git_failed`. */
   stageFiles(worktree: string, paths: string[], staged: boolean): Promise<void>;
+  /** The hunks of a file's diff with `HEAD` (37.15); answered by `file_hunks`. */
+  listHunks(worktree: string, path: string): Promise<void>;
+  /** Stages or unstages one hunk, as it was told; answered by `file_hunks`. */
+  applyHunk(worktree: string, path: string, ask: HunkAsk): Promise<void>;
   /** Commits what is staged (ask first); answered by `git_done` or `git_failed`. */
   commit(worktree: string, message: string): Promise<void>;
   /** Where `push` would push `worktree`'s branch; answered by `push_target`. */

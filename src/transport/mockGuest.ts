@@ -98,6 +98,8 @@ const OWNERS = [
   "listClaudeLogins",
   "listWorkflows",
   "getPushTarget",
+  "listHunks",
+  "applyHunk",
   "listDirs",
   "locateSession",
   "listGhAccounts",

@@ -23,11 +23,13 @@ import {
   type Rect,
   tooltips,
 } from "@codemirror/view";
+import type { HunkBar } from "../hunks";
 import type { CodeDiagnostic } from "../protocol";
 import { type Lines, useHive } from "../store";
 import { shownAppearance } from "../theme";
 import { diagnostics, setDiagnostics } from "./diagnostics";
 import { changeMarkers } from "./gutterMarkers";
+import { drawBars, focusBar, focusedBar, openHidden } from "./hunkBar";
 import { codeHighlighter, languageFor } from "./languages";
 import { createSearchPanel } from "./searchPanel";
 
@@ -288,12 +290,13 @@ export function commentMarks(ranges: Lines[]): Extension {
 
 /**
  * A read-only CodeMirror view for one open file; `show` replaces what it shows, `mark` the
- * lines marked as commented.
+ * lines marked as commented, `bars` the buttons of its hunks (37.15), which `show` takes away.
  */
 export type Viewer = {
   view: EditorView;
   show(doc: Doc): void;
   mark(lines: Lines[]): void;
+  bars(bars: HunkBar[]): void;
   destroy(): void;
 };
 
@@ -315,9 +318,13 @@ export function createViewer(
   const language = highlighting(view, path);
   const marks = new Compartment();
   let marked: Lines[] = [];
+  const hunks = new Compartment();
+  // The bar that had the focus when its text went, to give it back to.
+  let left: number | null = null;
   return {
     view,
     show({ content, original }) {
+      const focused = focusedBar(view);
       const diff =
         original === null
           ? []
@@ -341,16 +348,28 @@ export function createViewer(
             language.extension(),
             diff,
             marks.of(commentMarks(marked)),
+            hunks.of([]),
             extra,
             EditorView.updateListener.of((u) => u.selectionSet && onSelect(selectedLines(u.state))),
           ],
         }),
       );
       onSelect(null);
+      if (focused === null) return;
+      left = focused;
+      view.focus();
     },
     mark(lines) {
       marked = lines;
       view.dispatch({ effects: marks.reconfigure(commentMarks(lines)) });
+    },
+    bars(bars) {
+      const line = focusedBar(view) ?? (view.hasFocus ? left : null);
+      view.dispatch({ effects: hunks.reconfigure(drawBars(bars, view.state.doc)) });
+      openHidden(view, bars);
+      // Without a bar yet, the next ones get it.
+      left = bars.length > 0 ? null : line;
+      if (line !== null) focusBar(view, line);
     },
     destroy: language.destroy,
   };

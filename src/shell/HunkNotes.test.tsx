@@ -1,0 +1,327 @@
+import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { FileHunks, Hunk } from "../hunks";
+import type { ChangedFile, FileText } from "../protocol";
+import { apply } from "../reduce";
+import {
+  initialState,
+  keepFile,
+  select,
+  setEditing,
+  setOpenFile,
+  setRendered,
+  setSinceSeen,
+  useHive,
+} from "../store";
+import { fileKey } from "../tabs";
+import { transport } from "../transport";
+import { MOCK_REPOS } from "../transport/mock";
+import { paletteCommands } from "./Palette";
+import { TerminalArea } from "./TerminalArea";
+
+// 37.15: staging a file change by change from its diff.
+
+const [shop, api] = MOCK_REPOS;
+const checkout = shop.worktrees[2];
+const at = checkout.path;
+const PATH = "src/a.md";
+const s = () => useHive.getState();
+
+const changed: ChangedFile = {
+  path: PATH,
+  status: "modified",
+  old_path: null,
+  added: 2,
+  removed: 1,
+  staged: "no",
+};
+const list = (file: Partial<ChangedFile> = {}, base: "head" | "branch" = "head") =>
+  act(() =>
+    apply({
+      type: "changes",
+      path: at,
+      base,
+      branch: "main",
+      base_error: null,
+      files: [{ ...changed, ...file }],
+      added: 0,
+      removed: 0,
+      error: null,
+    }),
+  );
+const answer = (more: Partial<FileText> = {}) =>
+  act(() =>
+    apply({
+      type: "file",
+      worktree: at,
+      path: PATH,
+      content: "one\ntwo\nthree\nfour\n",
+      base: "zero\ntwo\nthree\n",
+      version: "v",
+      binary: false,
+      too_large: false,
+      error: null,
+      ...more,
+    }),
+  );
+const first: Hunk = { id: 0, line: 1, added: 1, removed: 1, staged: false, whole: false };
+const last: Hunk = { id: 1, line: 4, added: 1, removed: 0, staged: false, whole: false };
+const hunks = (more: Partial<FileHunks> = {}) =>
+  act(() =>
+    apply({
+      type: "file_hunks",
+      worktree: at,
+      path: PATH,
+      version: "v",
+      index: "i",
+      hunks: [first, last],
+      note: null,
+      failed: null,
+      ...more,
+    }),
+  );
+const names = () =>
+  [...document.querySelectorAll(".hunk-actions button")].map((b) => b.getAttribute("aria-label"));
+const STAGE_FIRST = "Stage the change at line 1 (1 line added, 1 removed)";
+const STAGE_LAST = "Stage the change at line 4 (1 line added)";
+const button = (name: string) => screen.getByRole("button", { name });
+const notes = () => screen.queryAllByRole("note").map((n) => n.textContent);
+
+let asked: unknown[][] = [];
+beforeEach(() => {
+  asked = [];
+  spyOn(transport, "listChanges").mockImplementation(async () => {});
+  spyOn(transport, "listComments").mockImplementation(async () => {});
+  spyOn(transport, "applyHunk").mockImplementation(async (...args) => {
+    asked.push(args);
+  });
+  apply({ type: "projects", projects: [shop, api] });
+  select(checkout.id);
+  render(<TerminalArea />);
+  act(() => setOpenFile({ worktree: at, path: PATH }));
+  list();
+  answer();
+});
+afterEach(() => {
+  mock.restore();
+  cleanup();
+  useHive.setState(initialState, true);
+});
+
+test("each change of the diff has its button, which asks for it as it was told", () => {
+  expect(names()).toEqual([]);
+  hunks();
+  expect(names()).toEqual([STAGE_FIRST, STAGE_LAST]);
+  expect(notes()).toEqual([]);
+  expect(screen.getByRole("group", { name: "Change at line 4" }).textContent).toBe("Stage");
+  fireEvent.click(button(STAGE_LAST));
+  const ask = { action: "stage", id: 1, version: "v", index: "i" };
+  expect(asked).toEqual([[at, PATH, ask]]);
+  // One at a time: the others wait for the answer.
+  expect(button(STAGE_FIRST).getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(button(STAGE_FIRST));
+  expect(asked).toHaveLength(1);
+  hunks({ index: "j", hunks: [first, { ...last, staged: true }] });
+  expect(names()).toEqual([STAGE_FIRST, "Unstage the change at line 4 (1 line added)"]);
+  expect(button(STAGE_FIRST).getAttribute("aria-disabled")).toBe("false");
+  fireEvent.click(button("Unstage the change at line 4 (1 line added)"));
+  expect(asked.at(-1)).toEqual([at, PATH, { ...ask, action: "unstage", index: "j" }]);
+});
+
+test("a request that cannot go gives the buttons back", async () => {
+  spyOn(transport, "applyHunk").mockImplementation(() => Promise.reject(new Error("gone")));
+  hunks();
+  await act(async () => {
+    fireEvent.click(button(STAGE_FIRST));
+  });
+  expect(button(STAGE_FIRST).getAttribute("aria-disabled")).toBe("false");
+  // Its tab closed meanwhile: nothing to give back.
+  fireEvent.click(button(STAGE_FIRST));
+  await act(async () => useHive.setState({ hunks: {} }));
+  expect(s().hunks).toEqual({});
+});
+
+test("why nothing was done stays until the file or the index moves, or the next action", () => {
+  hunks();
+  fireEvent.click(button(STAGE_FIRST));
+  hunks({ failed: "It changed." });
+  expect(screen.getByRole("alert").textContent).toBe("It changed.");
+  // Asked for again with the same texts: still there.
+  hunks();
+  expect(screen.getByRole("alert").textContent).toBe("It changed.");
+  fireEvent.click(button(STAGE_FIRST));
+  expect(screen.queryByRole("alert")).toBeNull();
+  hunks();
+  expect(screen.queryByRole("alert")).toBeNull();
+  for (const moved of [{ index: "j" }, { version: null }]) {
+    hunks({ failed: "It changed." });
+    expect(screen.queryByRole("alert")).not.toBeNull();
+    hunks(moved);
+    expect(screen.queryByRole("alert")).toBeNull();
+  }
+});
+
+test("hunks of another text than the one shown have no buttons", () => {
+  hunks({ version: "w" });
+  expect(names()).toEqual([]);
+  answer({ content: "one\ntwo\nthree\n4\n", version: "w" });
+  expect(names()).toEqual([STAGE_FIRST, STAGE_LAST]);
+});
+
+test("only the files still open keep their hunks", () => {
+  hunks();
+  hunks({ path: "closed.ts" });
+  expect(Object.keys(s().hunks)).toEqual([fileKey({ worktree: at, path: PATH })]);
+});
+
+test("the keyboard stays at its change when the answer or a new text comes", () => {
+  hunks();
+  button(STAGE_LAST).focus();
+  fireEvent.click(button(STAGE_LAST));
+  expect(document.activeElement).toBe(button(STAGE_LAST));
+  hunks({ index: "j", hunks: [first, { ...last, staged: true }] });
+  const unstage = "Unstage the change at line 4 (1 line added)";
+  expect(document.activeElement).toBe(button(unstage));
+  // A new text comes before its hunks.
+  answer({ content: "one\ntwo\nthree\nfour\nfive\n", version: "w" });
+  expect(names()).toEqual([]);
+  hunks({ version: "w", index: "j", hunks: [first, { ...last, line: 5 }] });
+  expect(document.activeElement).toBe(button("Stage the change at line 5 (1 line added)"));
+  // No change is left from there down: the text has it.
+  hunks({ version: "w", index: "k", hunks: [first] });
+  expect(document.activeElement?.classList.contains("cm-content")).toBe(true);
+});
+
+test("without the keyboard in the diff, nothing takes it", () => {
+  const seen = screen.getByRole("checkbox", { name: "Seen" });
+  seen.focus();
+  hunks();
+  answer({ content: "one\n", version: "w" });
+  hunks({ version: "w" });
+  expect(document.activeElement).toBe(seen);
+});
+
+test("against another base, or since it was seen, the diff says why and leads to HEAD's", () => {
+  hunks();
+  list({}, "branch");
+  expect(names()).toEqual([]);
+  expect(notes()).toEqual(["Changes can be staged one by one only against HEAD.Compare with HEAD"]);
+  fireEvent.click(button("Compare with HEAD"));
+  expect(s().diffBases[at]).toBe("head");
+  list({ seen: "changed", since_seen: true });
+  act(() => setSinceSeen(true));
+  expect(names()).toEqual([]);
+  expect(notes()).toEqual([
+    "Changes can be staged one by one only in the whole diff.Show the whole diff",
+  ]);
+  fireEvent.click(button("Show the whole diff"));
+  expect([notes(), names()]).toEqual([[], [STAGE_FIRST, STAGE_LAST]]);
+});
+
+test("what cannot be done by change says so, with the whole file's way", () => {
+  const stage = spyOn(transport, "stageFiles").mockImplementation(async () => {});
+  hunks({ hunks: [], note: "It has conflicts." });
+  expect(notes()).toEqual(["It has conflicts.Stage the whole file"]);
+  fireEvent.click(button("Stage the whole file"));
+  expect(stage.mock.calls).toEqual([[at, [PATH], true]]);
+  list({ staged: "yes" });
+  fireEvent.click(button("Unstage the whole file"));
+  expect(stage.mock.calls.at(-1)).toEqual([at, [PATH], false]);
+});
+
+test("a whole file's change is named so, and one line can have two", () => {
+  hunks({ hunks: [{ ...first, whole: true, added: 4, removed: 0 }] });
+  expect(names()).toEqual(["Stage the whole file (4 lines added)"]);
+  expect(screen.getByRole("group", { name: "The whole file" })).not.toBeNull();
+  const none = { added: 0, removed: 0 };
+  hunks({
+    index: "j",
+    hunks: [
+      { ...first, ...none },
+      { ...first, id: 1, staged: true },
+    ],
+  });
+  expect(names()).toEqual([
+    "Stage the change at line 1",
+    "Unstage the change at line 1 (1 line added, 1 removed)",
+  ]);
+  expect(document.querySelectorAll(".hunk-bar")).toHaveLength(1);
+});
+
+test("nothing is offered where there is nothing to stage", () => {
+  const none = (what: () => void, back: () => void) => {
+    hunks();
+    expect(names()).toHaveLength(2);
+    what();
+    expect([names(), notes()]).toEqual([[], []]);
+    back();
+  };
+  // All of it committed; no longer in the list; someone else's Hive.
+  none(
+    () => list({ staged: null }),
+    () => list(),
+  );
+  none(
+    () => list({ path: "other.ts" }),
+    () => list(),
+  );
+  const joined = { state: "connected", owner: "ana", you: { role: "collaborator" } };
+  none(
+    () => act(() => useHive.setState({ host: "lab", links: { lab: joined as never } })),
+    () => act(() => useHive.setState({ host: null, links: {} })),
+  );
+  none(
+    () => act(() => setRendered(true)),
+    () => act(() => setRendered(false)),
+  );
+  none(
+    () => act(() => setEditing(true)),
+    () => act(() => setEditing(false)),
+  );
+  const image = { mime: "image/png", token: "t", version: "1", url: "data:," };
+  for (const other of [
+    { error: "gone" },
+    { binary: true },
+    { too_large: true },
+    { media: image },
+  ]) {
+    none(
+      () => answer(other),
+      () => answer(),
+    );
+  }
+});
+
+test("the palette stages and unstages the change at the cursor, or the next one", () => {
+  const found = () =>
+    paletteCommands(s())
+      .filter((c) => /^(Stage|Unstage) the/.test(c.label))
+      .map((c) => [c.label, c.detail]);
+  expect(found()).toEqual([]);
+  hunks({ hunks: [first, { ...last, staged: true }] });
+  const unstage = "Unstage the change at line 4 (1 line added)";
+  expect(found()).toEqual([
+    [STAGE_FIRST, PATH],
+    [unstage, PATH],
+  ]);
+  act(() =>
+    paletteCommands(s())
+      .find((c) => c.label === unstage)
+      ?.run(),
+  );
+  expect(asked).toEqual([[at, PATH, { action: "unstage", id: 1, version: "v", index: "i" }]]);
+  // Waiting for the answer: none.
+  expect(found()).toEqual([]);
+});
+
+test("a pair's other file has its own buttons (25.1)", () => {
+  act(() => {
+    keepFile({ worktree: at, path: PATH });
+    setOpenFile({ worktree: at, path: "src/b.ts" });
+    const pane = (path: string) => fileKey({ worktree: at, path });
+    useHive.setState({ splits: [{ left: pane(PATH), right: pane("src/b.ts") }] });
+  });
+  answer();
+  hunks();
+  expect(names()).toEqual([STAGE_FIRST, STAGE_LAST]);
+});

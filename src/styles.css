@@ -2641,6 +2641,53 @@ div.media-view {
   min-width: 0;
 }
 
+/* What the diff says of staging its changes one by one (37.15). */
+.hunk-note {
+  justify-content: space-between;
+  font-size: var(--fs-small);
+  color: var(--text-3);
+}
+
+.hunk-note .ghost {
+  flex: none;
+  padding: 0 var(--space-3);
+}
+
+/* The buttons of a change in the diff (37.15, src/viewer/hunkBar.ts): a row of no height over its
+   first line, so the lines keep their places; at the right end of what shows of long lines. Quiet
+   until the pointer or the focus is on them. */
+.hunk-bar {
+  display: flex;
+  justify-content: flex-end;
+  height: 0;
+}
+
+.hunk-actions {
+  position: sticky;
+  right: var(--space-3);
+  z-index: 1;
+  display: flex;
+  height: var(--lh-code);
+  border-radius: var(--radius);
+  background: var(--pane);
+}
+
+.hunk-actions .ghost {
+  height: 100%;
+  padding: 0 var(--space-3);
+  font-family: var(--font-sans);
+  font-size: var(--fs-meta);
+  color: var(--text-3);
+}
+
+.hunk-actions .ghost:is(:hover, :focus-visible) {
+  color: var(--text);
+}
+
+.hunk-actions .ghost[aria-disabled="true"] {
+  color: var(--text-4);
+}
+
 /* Not an agent's failure: the theme's error ink (33.20), as the panel's other errors do under
    Hive's themes (ink there, git's red under One). */
 .file-view .files-error {
