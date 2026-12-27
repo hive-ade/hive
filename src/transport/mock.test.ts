@@ -791,7 +791,9 @@ test("an agent is kept pending, reminded of and left alone again, as the service
   const agent = `mock-session-${id}`;
   const last = () => {
     const m = messages.at(-1);
-    return m?.type === "agent_state" && [m.state, m.pending, m.remind_at, m.alert, m.notify];
+    return (
+      m?.type === "agent_state" && [m.state, m.pending, m.kept, m.remind_at, m.alert, m.notify]
+    );
   };
   const mark = async (mark: AgentMark) => {
     await transport.markAgent(agent, mark, null);
@@ -799,18 +801,25 @@ test("an agent is kept pending, reminded of and left alone again, as the service
   };
   const [state] = last() || [];
   await mark({ kind: "keep" });
-  expect(last()).toEqual([state, true, undefined, null, false]);
+  expect(last()).toEqual([state, true, true, undefined, null, false]);
   const later = Date.now() + 60_000;
   await mark({ kind: "remind", at_ms: later });
-  expect(last()).toEqual([state, false, later, null, false]);
+  expect(last()).toEqual([state, false, undefined, later, null, false]);
   await mark({ kind: "clear" });
-  expect(last()).toEqual([state, agentStatus(state as AgentState).pending, undefined, null, false]);
+  expect(last()).toEqual([
+    state,
+    agentStatus(state as AgentState).pending,
+    undefined,
+    undefined,
+    null,
+    false,
+  ]);
   // One that comes alerts; one replaced meanwhile never comes.
   await mark({ kind: "remind", at_ms: Date.now() + 30 });
   await mark({ kind: "remind", at_ms: Date.now() + 60 });
   const before = messages.length;
   await new Promise((resolve) => setTimeout(resolve, 150));
-  expect(last()).toEqual([state, true, undefined, "waiting", true]);
+  expect(last()).toEqual([state, true, undefined, undefined, "waiting", true]);
   expect(messages.length).toBe(before + 1);
   await transport.markAgent("gone", { kind: "keep" }, null);
   await tick();

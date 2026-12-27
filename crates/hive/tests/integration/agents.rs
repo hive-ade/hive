@@ -78,6 +78,7 @@ fn state(id: &str, state: AgentState, subagents: Vec<SubagentState>) -> Control 
         asks: None,
         since_ms: 0,
         background: vec![],
+        kept: false,
         remind_at: None,
     }
 }
@@ -897,6 +898,7 @@ async fn an_agent_finishing_in_view_of_the_focused_window_is_not_pending() {
             asks: None,
             since_ms: 0,
             background: vec![],
+            kept: false,
             remind_at: None,
         };
         vec![(1, message)]
@@ -963,6 +965,7 @@ async fn looking_at_an_agent_waiting_for_you_makes_it_not_pending_until_its_next
             asks: None,
             since_ms: 0,
             background: vec![],
+            kept: false,
             remind_at: None,
         };
         vec![(1, message)]
@@ -1358,9 +1361,8 @@ async fn a_reminder_due_while_the_service_was_down_alerts_once_when_its_session_
     let file = repo.env.path("data/hive/reminders.json");
     let kept = std::fs::read_to_string(&file).unwrap();
     assert!(kept.contains(&at_ms.to_string()), "{kept}");
-    while hive::hook::now_ms() < at_ms {
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    let left = at_ms.saturating_sub(hive::hook::now_ms()).min(2000);
+    tokio::time::sleep(std::time::Duration::from_millis(left)).await;
 
     let mut daemon = repo.env.daemon();
     let mut app = repo.env.connect(Role::App).await;

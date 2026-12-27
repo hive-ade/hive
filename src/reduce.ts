@@ -352,8 +352,13 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const call = status.alert
         ? { callSeq: s.callSeq + 1, agentCalls: { ...s.agentCalls, [id]: s.callSeq + 1 } }
         : {};
-      if (status.pending && s.pendingSeen[id] === status.state) return { agentStates, ...call };
+      // No longer kept pending (36.9), and nothing new: the user saw it, so it stops counting.
+      const was = s.agentStates[id];
+      const letGo = was?.kept && !status.kept && was.state === status.state && !status.alert;
+      const seen = letGo || s.pendingSeen[id] === status.state;
       const { [id]: __, ...pendingSeen } = s.pendingSeen;
+      // One kept counts until its state changes, so it is never among the seen (8.5).
+      if (status.pending && !status.kept && seen) pendingSeen[id] = status.state;
       return { agentStates, pendingSeen, ...call };
     }
     case "projects": {

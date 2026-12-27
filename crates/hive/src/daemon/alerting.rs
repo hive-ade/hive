@@ -239,6 +239,7 @@ fn as_alerted(message: &Control, alerted: Alerted, told: bool) -> Option<Control
             pending,
             notify,
             alert,
+            kept,
             remind_at,
             asks,
             ..
@@ -249,6 +250,7 @@ fn as_alerted(message: &Control, alerted: Alerted, told: bool) -> Option<Control
             *pending = alerted.pending;
             *notify = alerted.notify && now;
             *alert = alert.filter(|_| alerted.recipient && now);
+            *kept = alerted.kept;
             *remind_at = alerted.remind_at;
         }
         Control::BackgroundFinished { notify, .. } => {

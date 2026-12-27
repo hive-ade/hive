@@ -447,6 +447,8 @@ async fn serve(
         }
     }
     .await;
+    // The sessions that end from here on end with the service: they keep their reminders (36.9).
+    state.reminders.end();
     // Released before the terminals end: an app started again meanwhile gets a new service
     // (waiting for the lock) instead of a listen queue nobody accepts.
     drop(listener);
@@ -475,8 +477,6 @@ async fn serve(
         tokio::task::block_in_place(|| state.provenance.flush());
     }
     let uninstall = state.uninstalling().clone();
-    // The sessions that end with the service keep their reminders (36.9).
-    state.reminders.end();
     // Before the terminals end (and their sessions with them): what to resume next time;
     // nothing when Hive is being uninstalled.
     if uninstall.is_none() {
