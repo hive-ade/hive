@@ -666,7 +666,7 @@ function AgentRow({
         ref={row}
         className="tree-row agent"
         title={
-          [agent.cwd, account, reminderLine(status), cache?.title].filter(Boolean).join("\n") ||
+          [agent.cwd, account, cache?.title, reminderLine(status)].filter(Boolean).join("\n") ||
           undefined
         }
         data-selected={shown}
