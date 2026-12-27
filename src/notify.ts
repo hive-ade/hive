@@ -469,7 +469,8 @@ function linkChanged(s: HiveState, m: Extract<HostMessage, { type: "host_link" }
 /**
  * The summary of `host`'s agents that came to wait while its link was down (26.18): one inbox
  * item, one tone and one notification, none when nothing new waits. Those held back in a silenced
- * space (36.15) are in the inbox item only.
+ * space (36.15) are in the inbox item only; those quiet because another agent stopped by the same
+ * cause alerted (36.11) are counted in both, since the summary stands for that alert too.
  */
 export function summarize(host: string, wall = Date.now(), s = useHive.getState()): void {
   const before = settling.get(host);
@@ -479,7 +480,11 @@ export function summarize(host: string, wall = Date.now(), s = useHive.getState(
   if (fresh.length === 0) return;
   addToInbox({ summary: true, at: wall, text: waitingOn(fresh.length, host), host });
   const states = hostView(s, host).agentStates;
-  const loud = fresh.filter(([id]) => !states[id]?.quiet).length;
+  // Silenced, an agent stops in no group: one that has it (`stop`) is quiet for its group alone.
+  const loud = fresh.filter(([id, state]) => {
+    const { quiet, alert, stop } = states[id] ?? {};
+    return !quiet || (state === "error" && alert && stop);
+  }).length;
   if (loud === 0) return;
   toneAt(s, performance.now());
   void transport.showNotification(waitingOn(loud, host), "", "");

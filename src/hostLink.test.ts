@@ -236,6 +236,25 @@ test("a summary alerts only for the agents outside a silenced space (36.15)", ()
   expect(shown.map((x) => x.title)).toEqual(["1 agent waiting on gpu-box"]);
 });
 
+test("a summary counts the agents quiet only because another of their group alerted (36.11)", () => {
+  linked();
+  for (const id of ["b", "c", "d"]) {
+    remote({ type: "agent_detected", channel: 3, id, project: "/m", worktree: "/m", cwd: "/m" });
+  }
+  link({ state: "reconnecting", reason: "gone", retry_secs: 1 });
+  link({ state: "connected" });
+  const stop = { reason: "rate_limit", group: 1 } as const;
+  const alert = "action" as const;
+  remote({ ...state("a", "error", true), alert, stop });
+  remote({ ...state("b", "error", true), alert, stop, quiet: true });
+  // In a silenced space: with no group; or stopped before it was silenced, and sent again.
+  remote({ ...state("c", "error", true), alert, quiet: true });
+  remote({ ...state("d", "error", true), alert: null, stop, quiet: true });
+  summarize(HOST, 0);
+  expect(shown.map((x) => x.title)).toEqual(["2 agents waiting on gpu-box"]);
+  expect(useHive.getState().inbox[0]).toMatchObject({ text: "4 agents waiting on gpu-box" });
+});
+
 test("a summary with nothing new, or none due, says nothing", () => {
   linked();
   const s = useHive.getState();

@@ -9,7 +9,7 @@
 //! `notify` false and `alert` null: no tone, no notification, no bell count, #5), and no
 //! `background_finished` at all (it is only an alert; the state lists the command).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::sync::{Arc, MutexGuard, PoisonError};
 
 use hive_protocol::{AgentState, BackgroundAlert, Control, ListedAgent, Stop};
@@ -24,11 +24,13 @@ use crate::states::Agent;
 const CLI: u64 = u64::MAX;
 
 /// An alert of an agent stopped by a cause that stops others too (36.11).
-enum Stopping {
-    /// Its turn just failed, at this wall clock time (ms since the epoch).
-    Now(Cause, u64),
-    /// It is told to wait for you later, still stopped: Claude Code's idle notice.
-    Still,
+#[derive(Clone, Copy)]
+struct Stopping {
+    /// Its turn just failed; else it is told to wait for you later, still stopped (Claude Code's
+    /// idle notice).
+    now: bool,
+    /// When, by the wall clock (ms since the epoch).
+    at: u64,
 }
 
 impl State {
@@ -47,6 +49,7 @@ impl State {
     pub(super) async fn forget_unlisted(&self) {
         let listed = |login: &str| self.on_list(login);
         self.reminders.forget_people(&listed);
+        self.bursts().forget_people(&listed);
         let owner = self.owner_login();
         let keep = |key: &str| {
             let login = key.split('\n').next().unwrap_or_default();
@@ -88,7 +91,7 @@ impl State {
         alarm: Alarm,
         sessions: &[Arc<Session>],
         cli: bool,
-        stopping: Option<&Stopping>,
+        stopping: Option<Stopping>,
     ) -> Vec<Alerted> {
         // One login for the owner, as the terminals list (`login_of`) and presence name them.
         let owner = self.owner_author().login;
@@ -97,14 +100,13 @@ impl State {
         let silence = self.silence_of(agent.project.as_deref());
         let followed: Vec<Option<String>> = sessions.iter().map(|s| self.follows(s.id)).collect();
         let keys: Vec<String> = sessions.iter().map(|s| self.app_key(s)).collect();
-        // An app the first of its burst alerted; the idle notices of a group say nothing new.
-        let told = |s: &Session| match stopping {
-            Some(Stopping::Now(cause, at)) => {
-                let app = (s.person(), self.app_key(s));
-                self.bursts().alerted(&app, cause, agent.channel, *at)
-            }
-            Some(Stopping::Still) => agent.group(&s.person()).is_some_and(|g| g.shared()),
-            None => false,
+        // An app another of its burst alerted; the idle notices of a group say nothing new to it.
+        let told = |s: &Session, app: &str| {
+            let group = stopping.zip(agent.group(&s.person()));
+            group.is_some_and(|(stop, group)| match stop.now {
+                true => group.told(app, agent.channel, stop.at),
+                false => group.known(app),
+            })
         };
         let mut each: Vec<alerts::Session<'_, u64>> = (sessions.iter().zip(&followed).zip(&keys))
             .map(|((s, followed), key)| alerts::Session {
@@ -119,7 +121,7 @@ impl State {
                 watched: agent.watchers.contains(key),
                 mark: agent.marks().get(&s.person()).copied(),
                 silence: silence.filter(|_| s.owner()),
-                told: told(s),
+                told: told(s, key),
             })
             .collect();
         // `hive agents` runs on the owner's socket: the owner, looking at nothing.
@@ -149,12 +151,12 @@ impl State {
     /// stops others too (36.11), it joins first the group of each person it alerts, the owner's
     /// with no app connected too. Called with the agents lock held, so two never both begin one.
     pub(super) fn agent_changed(&self, agent: &mut Agent, message: &Control) {
-        if let Some(Stopping::Now(cause, at)) = stopping(agent, message) {
+        let stop = stopping(agent, message).filter(|stop| stop.now);
+        if let Some((Stopping { at, .. }, cause)) = stop.zip(agent.cause()) {
             let sent = self.sent_to(agent, &self.apps.all());
             let alerted = self.alerted(agent, alarm(message), &sent, true, None);
             let people = sent.iter().map(|s| s.person()).chain([None]);
-            // In order, the owner first, so the ids of one stop's groups do not vary.
-            let people: BTreeSet<Who> = (people.zip(alerted))
+            let people: HashSet<Who> = (people.zip(alerted))
                 .filter_map(|(who, alerted)| alerted.joins.then_some(who))
                 .collect();
             let mut bursts = self.bursts();
@@ -209,7 +211,7 @@ impl State {
         };
         // A reminder that came is no stop.
         let stopping = stopping(agent, message).filter(|_| !reminds);
-        let alerted = self.alerted(agent, alarm, &sent, false, stopping.as_ref());
+        let alerted = self.alerted(agent, alarm, &sent, false, stopping);
         for (session, mut alerted) in sent.iter().zip(alerted).filter(|(s, _)| to(s)) {
             // A reminder alerts someone who may still not read what it asks.
             let told = alerted.recipient;
@@ -217,10 +219,10 @@ impl State {
                 alerted.recipient = true;
                 alerted.notify = !agent.watchers.contains(&self.app_key(session));
             }
-            if let (Some(Stopping::Now(cause, at)), true) = (&stopping, alerted.joins) {
-                let app = (session.person(), self.app_key(session));
-                let loud = alerted.notify;
-                (self.bursts()).sent(app, cause, agent.channel, loud, *at);
+            let group = agent.group(&session.person()).filter(|_| alerted.joins);
+            if let Some((stop, group)) = stopping.zip(group) {
+                let app = self.app_key(session);
+                group.sent(app, agent.channel, alerted.notify, stop.at);
             }
             let stop = self.stop_for(agent, session).filter(|_| told);
             if let Some(shown) = as_alerted(message, alerted, told, stop) {
@@ -322,10 +324,9 @@ fn stopping(agent: &Agent, message: &Control) -> Option<Stopping> {
     else {
         return None;
     };
-    let cause = agent.cause()?;
-    Some(match state {
-        AgentState::Error => Stopping::Now(cause, *since_ms),
-        _ => Stopping::Still,
+    agent.cause().map(|_| Stopping {
+        now: *state == AgentState::Error,
+        at: *since_ms,
     })
 }
 
