@@ -147,7 +147,8 @@ test("a closed terminal's agent is nowhere until Undo, which brings it back with
   undoClose();
   pass();
   activateTab(tabOf(two));
-  expect(shows()).toEqual(before);
+  // Stopped alone, its group was over with its tab: a plain row again.
+  expect(shows()).toEqual({ ...before, stop: undefined });
   expect([s().inbox, sound.mock.calls]).toEqual([inbox, []]);
   goToPlace(3);
   expect(shownPane(s())).toBe(one);
@@ -165,6 +166,31 @@ test("a closed terminal's agent is nowhere until Undo, which brings it back with
   expect(pending()).toEqual([id]);
   expect(s().inbox).toHaveLength(inbox.length + 1);
   sound.mockRestore();
+});
+
+test("one stopped with others is in their group again after Undo, while one of them is open", async () => {
+  const [one, two] = await terminals(2);
+  for (const id of [one, two]) {
+    await transport.writeTerminal(id, "claude\r");
+    await transport.writeTerminal(id, "state error rate_limit\r");
+  }
+  pass();
+  const stop = () => s().agentStates[`mock-session-${one}`]?.stop;
+  const group = stop();
+  expect(group?.reason).toBe("rate_limit");
+  closeTerminal(one);
+  pass();
+  undoClose();
+  pass();
+  expect(stop()).toEqual(group);
+  // Both closed: the group is over.
+  closeTerminal(two);
+  closeTerminal(one);
+  pass();
+  undoClose();
+  pass();
+  expect(s().agentStates[`mock-session-${one}`]?.state).toBe("error");
+  expect(stop()).toBeUndefined();
 });
 
 test("one whose time is over, or that the service cannot hold, is gone with its screen", async () => {

@@ -1716,6 +1716,12 @@ export function createMockTransport(
     const stop: Stop = { reason, group: [...stops.keys()].indexOf(reason) + 1, account: "Work" };
     return agents.length > 1 ? { stop, notify: false, quiet: true } : { stop };
   };
+  /** Whether an agent of an open terminal, but `id`, is still stopped in the group of `stop`. */
+  const stoppedWith = (id: string, stop: Stop) =>
+    [...terminals].some(([channel, { agent }]) => {
+      if (!agent || agent === id || held.has(channel)) return false;
+      return lastStates.get(agent)?.stop?.group === stop.group;
+    });
   const setState = (
     id: string,
     state: AgentState,
@@ -3186,11 +3192,16 @@ export function createMockTransport(
       clearTimeout(held.get(id));
       const terminal = terminals.get(id);
       if (!held.delete(id) || !terminal?.agent) return;
-      // Its agent again, as it was: what it asks, its reminder, its stop; without an alert.
+      // Its agent again, as it was: what it asks, its reminder, its stop while another of its
+      // group is stopped (else that group is over); without an alert.
       announce(id, terminal, terminal.agent);
       const was = lastStates.get(terminal.agent);
-      // Not `later`: its reminder is of the state kept.
-      if (was) setTimeout(() => send(heldBack({ ...was, alert: null, notify: false })), 0);
+      if (was) {
+        const { stop, ...plain } = was;
+        const again = stop && stoppedWith(was.id, stop) ? was : plain;
+        // Not `later`: its reminder is of the state kept.
+        setTimeout(() => send(heldBack({ ...again, alert: null, notify: false })), 0);
+      }
       const title = titles.get(terminal.agent);
       if (title) later(title);
     },
