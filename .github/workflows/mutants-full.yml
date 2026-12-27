@@ -1,8 +1,12 @@
-# Every mutant of the workspace, weekly on `main` (TODO 7.1; weekly, not nightly: the human,
-# 2026-11-27). Does not block anything: it covers the blind spot of the per-branch `--in-diff` run
-# (a change can leave code outside its diff untested), and of the macOS and Windows files, whose
-# branch runs test only their diff (macos.yml, windows.yml). Surviving mutants open a GitHub issue,
-# or comment on the one still open; a run with none closes it.
+# Every mutant of the workspace, a slice a week on `main` (TODO 7.1; weekly, not nightly: the human,
+# 2026-11-27; in slices since all of them no longer fit GitHub's 6 hours a job, TODO 36.21). Does
+# not block anything: it covers the blind spot of the per-branch `--in-diff` run (a change can leave
+# code outside its diff untested), and of the macOS and Windows files, whose branch runs test only
+# their diff (macos.yml, windows.yml) and which are tested whole every week.
+# scripts/weekly_mutants.py chooses the week's files, the longest untested first, and reports the
+# run: survivors, or a run that did not test all it was to, open a GitHub issue or comment on the one
+# still open, which closes only once clean runs in a row have tested every file. The run succeeds
+# only when it was clean.
 name: mutants-full
 
 on:
@@ -12,49 +16,80 @@ on:
   schedule:
     - cron: "17 6 * * 6"
   workflow_dispatch:
+    inputs:
+      files:
+        description: >-
+          Test the mutants of these files alone (paths, apart by spaces), without the macOS and
+          Windows ones: crates/hive/src/registry.rs is a quick run. Empty: the week's run.
+        type: string
+        default: ""
 
 concurrency:
-  group: mutants-full
+  group: mutants-full-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # A week with no new commit on `main` has nothing new to test (TODO 9.5): skip when the last
-  # successful run tested this SHA. A manual run always tests.
-  tested:
+  # What this run tests (weekly_mutants.py). A schedule leaves out what was clean at this very commit
+  # (TODO 9.5): files, or a platform.
+  choose:
     runs-on: ubuntu-latest
     permissions:
       actions: read
+      contents: read
     outputs:
-      skip: ${{ steps.last.outputs.skip }}
+      any: ${{ steps.choose.outputs.any }}
+      slice: ${{ steps.choose.outputs.slice }}
+      macos: ${{ steps.choose.outputs.macos }}
+      windows: ${{ steps.choose.outputs.windows }}
+      shards: ${{ steps.choose.outputs.shards }}
+      files: ${{ steps.choose.outputs.files }}
+      asked: ${{ steps.choose.outputs.asked }}
+      all: ${{ steps.choose.outputs.all }}
     steps:
-      - id: last
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: stable
+      # Its download tried once more when it fails (setup only, never a test).
+      - id: tools
+        continue-on-error: true
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-mutants@27.1.0
+      - if: steps.tools.outcome == 'failure'
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-mutants@27.1.0
+      - id: choose
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          WANTED: ${{ inputs.files }}
         run: |
-          last=$(gh run list --workflow mutants-full.yml --branch main --status success --limit 1 \
-            --json headSha -q '.[0].headSha // empty') || last=""  # unknown: test
-          skip=false
-          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$last" = "$GITHUB_SHA" ]; then skip=true; fi
-          echo "last successful run tested ${last:-nothing}; skip=$skip" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+          cargo mutants --list > "$RUNNER_TEMP/list"
+          scripts/weekly_mutants.py choose "$RUNNER_TEMP/list" "$WANTED" > "$RUNNER_TEMP/chosen"
+          tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/chosen"
 
   mutants:
-    needs: tested
-    if: needs.tested.outputs.skip != 'true'
+    needs: choose
+    if: needs.choose.outputs.slice == 'true'
     uses: ./.github/workflows/mutants.yml
-    # 18 shards: with the `macos` and `windows` jobs below they fill the free plan's 20 concurrent
-    # jobs; with 20 shards two of them waited for a free runner, and the run took a second round.
     with:
       in-diff: false
-      max-shards: 18
+      files: ${{ needs.choose.outputs.files }}
+      max-shards: ${{ fromJSON(needs.choose.outputs.shards || '1') }}
 
   # Every mutant of the macOS files, as macos.yml's `test` sets them up (one run per crate,
-  # `[profile.mutants]` and nextest passed since `--no-config` drops `.cargo/mutants.toml`).
+  # `[profile.mutants]` and nextest passed since `--no-config` drops `.cargo/mutants.toml`). In two
+  # shards: whole, it had grown from 116 to 289 of a job's 360 minutes in three weeks (2026-12-19).
   macos:
-    needs: tested
-    if: needs.tested.outputs.skip != 'true'
+    needs: choose
+    if: needs.choose.outputs.macos == 'true'
     runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [0, 1]
     env:
       CARGO_TERM_COLOR: always
     steps:
@@ -84,20 +119,20 @@ jobs:
       - run: bun install --frozen-lockfile && bun run build
       # `-o` creates only its last folder.
       - run: mkdir -p out/hive out/app
-      - run: cargo mutants --no-config --profile mutants --test-tool nextest -f crates/hive/src/macos.rs -j 2 --minimum-test-timeout 120 -o out/hive
+      - run: cargo mutants --no-config --profile mutants --test-tool nextest -f crates/hive/src/macos.rs -j 2 --minimum-test-timeout 120 --shard ${{ matrix.k }}/2 --sharding round-robin -o out/hive
       - if: ${{ !cancelled() }}
-        run: cargo mutants --no-config --profile mutants --test-tool nextest -f src-tauri/src/macos.rs -j 2 --minimum-test-timeout 120 -o out/app
+        run: cargo mutants --no-config --profile mutants --test-tool nextest -f src-tauri/src/macos.rs -j 2 --minimum-test-timeout 120 --shard ${{ matrix.k }}/2 --sharding round-robin -o out/app
       - if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: mutants-macos
+          name: mutants-macos-${{ matrix.k }}
           path: out
           retention-days: 7
 
   # Every mutant of the Windows files, as windows.yml's `test` sets them up.
   windows:
-    needs: tested
-    if: needs.tested.outputs.skip != 'true'
+    needs: choose
+    if: needs.choose.outputs.windows == 'true'
     runs-on: windows-latest
     defaults:
       run:
@@ -136,22 +171,26 @@ jobs:
           path: out
           retention-days: 7
 
+  # What the run proved. `always()`: a shard cancelled at the job limit makes neither `failure()`
+  # nor a success (2026-12-19: no report at all).
   report:
-    needs: [mutants, macos, windows]
-    if: failure()
+    needs: [choose, mutants, macos, windows]
+    if: always() && needs.choose.outputs.any != 'false'
     runs-on: ubuntu-latest
     permissions:
+      actions: read
+      contents: read
       issues: write
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
           name: mutants-out
           path: mutants.out
         continue-on-error: true
-      # Each into its own folder; their survivors join the workspace's in the issue.
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
-          name: mutants-macos
+          pattern: mutants-macos-*
           path: platforms/macos
         continue-on-error: true
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
@@ -159,44 +198,24 @@ jobs:
           name: mutants-windows
           path: platforms/windows
         continue-on-error: true
-      - run: |
-          mkdir -p platforms mutants.out
-          for f in missed timeout; do
-            found=$(find platforms -name "$f.txt")
-            if [ -n "$found" ]; then cat $found | tr -d '\r' >> "mutants.out/$f.txt"; fi
-          done
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          title="Weekly mutation testing: surviving mutants"
-          {
-            echo "Run: $RUN"
-            echo
-            echo "Missed:"; echo '```'; cat mutants.out/missed.txt 2>/dev/null || echo "(no report: see the run)"; echo '```'
-            echo "Timeout:"; echo '```'; cat mutants.out/timeout.txt 2>/dev/null; echo '```'
-          } > body.md
-          open=$(gh issue list --state open --search "in:title \"$title\"" --json number -q '.[0].number')
-          if [ -n "$open" ]; then
-            gh issue comment "$open" --body-file body.md
-          else
-            gh issue create --title "$title" --body-file body.md
-          fi
-
-  # No survivors anywhere: the issue still open is resolved (TODO 18.11). Not on a skipped week.
-  resolved:
-    needs: [mutants, macos, windows]
-    if: needs.mutants.result == 'success' && needs.macos.result == 'success' && needs.windows.result == 'success'
-    runs-on: ubuntu-latest
-    permissions:
-      issues: write
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          title="Weekly mutation testing: surviving mutants"
-          open=$(gh issue list --state open --search "in:title \"$title\"" --json number -q '.[0].number')
-          if [ -n "$open" ]; then gh issue close "$open" --comment "No surviving mutants on $RUN"; fi
+          WANTED: ${{ inputs.files }}
+          ASKED: ${{ needs.choose.outputs.asked }}
+          ALL: ${{ needs.choose.outputs.all }}
+          MACOS_WANTED: ${{ needs.choose.outputs.macos }}
+          WINDOWS_WANTED: ${{ needs.choose.outputs.windows }}
+          MUTANTS_RESULT: ${{ needs.mutants.result }}
+          MACOS_RESULT: ${{ needs.macos.result }}
+          WINDOWS_RESULT: ${{ needs.windows.result }}
+        run: scripts/weekly_mutants.py report
+      # Which files this run tested, for the next ones: the longest GitHub keeps an artifact.
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: weekly-tested
+          path: weekly-tested.json
+          retention-days: 90
+          overwrite: true
