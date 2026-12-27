@@ -3252,6 +3252,7 @@ button.chevron:hover {
 /* The state's name, what it is doing, and for how long: the time is the last thing, right-aligned
    in one column with the subagents' times, and never cut; the activity gives way first. */
 .state-line {
+  container: state-line / inline-size;
   grid-column: 1 / -1;
   grid-row: 2;
   display: flex;
@@ -3276,6 +3277,20 @@ button.chevron:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text-3);
+}
+
+/* The prompt cache of an agent waiting for the user (36.17): whole, or not there at all on a line
+   too narrow to keep "waiting for you" whole beside it. */
+.state-cache {
+  flex: none;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+@container state-line (max-width: 176px) {
+  .state-cache {
+    display: none;
+  }
 }
 
 .state-time {

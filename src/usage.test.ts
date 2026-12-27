@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { clock, dayClock, usageAlertText, usageLines } from "./usage";
+import { cacheMinutes, cacheNote, clock, dayClock, usageAlertText, usageLines } from "./usage";
 
 /** Unix seconds of a local date (2026-09-28 is a Monday). */
 const at = (day: number, hour: number, minute = 0) =>
@@ -57,4 +57,36 @@ test("a usage alert names its window and threshold, and when it resets (17.23)",
     title: "Weekly usage at 95%",
     body: "Resets Mon 09:00",
   });
+});
+
+test("a prompt cache counts whole minutes down to its expiry, then is cold (36.17)", () => {
+  const now = 1_738_429_200_000;
+  const cache = (left: number) => ({ expires_at: now / 1000 + left, recache_tokens: null });
+  const lefts = [3600, 540, 539, 60, 59, 1, 0, -5];
+  expect(lefts.map((left) => cacheMinutes(cache(left), now))).toEqual([
+    ...[60, 9, 8, 1, 0, 0, null, null],
+  ]);
+  expect(cacheMinutes({ expires_at: null, recache_tokens: 5 }, now)).toBeNull();
+});
+
+test("a prompt cache says its minutes, and once cold only a large session does (36.17)", () => {
+  const cache = { expires_at: 1, recache_tokens: 84_400 };
+  const unknown = { expires_at: 1, recache_tokens: null };
+  expect(cacheNote(cache, 8, 0)).toEqual({
+    text: "cache 8 min",
+    title: "The prompt cache goes cold in 8 min: a prompt after that reads 84k tokens again",
+  });
+  expect(cacheNote(cache, 1, 0)?.text).toBe("cache 1 min");
+  expect(cacheNote(unknown, 0, 500_000)).toEqual({
+    text: "cache <1 min",
+    title: "The prompt cache goes cold in <1 min: a prompt after that reads its context again",
+  });
+  expect(cacheNote(cache, null, 99_999)).toBeNull();
+  expect(cacheNote(cache, null, 100_000)).toEqual({
+    text: "cache cold",
+    title: "The prompt cache went cold: the next prompt reads 84k tokens again",
+  });
+  expect(cacheNote(unknown, null, 100_000)?.title).toBe(
+    "The prompt cache went cold: the next prompt reads its context again",
+  );
 });

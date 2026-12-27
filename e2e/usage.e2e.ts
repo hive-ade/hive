@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectNoAxeViolations } from "./axe";
 import { pickTheme } from "./theme";
 
 // 15.3: the session usage as a ring in the status bar, its tooltip on hover and keyboard focus.
@@ -57,5 +58,62 @@ for (const theme of ["one-dark", "one-light"]) {
     await expect(tip).toBeVisible();
     await ring.blur();
     await expect(tip).toBeHidden();
+  });
+}
+
+// 36.17: how long the prompt cache of an agent waiting for you lasts, on its row in the sidebar.
+for (const theme of ["Hive Dark", "Hive Light"]) {
+  const slug = theme.toLowerCase().replace(" ", "-");
+  test(`usage: a waiting agent's prompt cache counts down in ${theme} (36.17)`, async ({
+    page,
+  }) => {
+    await page.clock.install();
+    await page.goto("/?mock=states");
+    await pickTheme(page, slug);
+    const tree = page.getByRole("navigation", { name: "Projects" });
+    const line = (state: string) =>
+      tree.locator(".tree-row.agent .state-line", {
+        has: page.locator(`.state-label[data-state=${state}]`),
+      });
+    // The mock's: 8.5 minutes left of 46k tokens, and a large session gone cold.
+    const warm = line("waiting_permission").locator(".state-cache");
+    const cold = line("waiting_you").locator(".state-cache");
+    await expect(warm).toHaveText("cache 8 min");
+    await expect(warm).toHaveAttribute("title", /goes cold in 8 min: .* reads 46k tokens again$/);
+    await expect(cold).toHaveText("cache cold");
+    await expect(cold).toHaveAttribute("title", /the next prompt reads 124k tokens again$/);
+    // Only on the agents that wait; a screen reader reads it with the row's name.
+    await expect(tree.locator(".state-cache")).toHaveCount(2);
+    await expect(tree.getByRole("button", { name: /waiting for you.*cache cold/ })).toBeVisible();
+    // Whole, between the state and its time, on one line.
+    for (const note of [warm, cold]) {
+      const [text, time] = [
+        await note.boundingBox(),
+        await note.locator("xpath=../*[contains(@class, 'state-time')]").boundingBox(),
+      ];
+      if (!text || !time) throw new Error("no layout");
+      expect(text.x + text.width).toBeLessThanOrEqual(time.x);
+      expect(Math.abs(text.y - time.y)).toBeLessThan(2);
+    }
+    const whole = (el: Element) => el.scrollWidth <= el.clientWidth;
+    const state = line("waiting_you").locator(".state-label");
+    expect(await state.evaluate(whole)).toBe(true);
+    await expectNoAxeViolations(page, [".state-line"]);
+    await page.screenshot({ path: `target/e2e/cache-${slug}.png` });
+    // In the narrowest sidebar the state's name keeps the line and the cache leaves it.
+    const edge = page.getByRole("separator", { name: "Resize the sidebar" });
+    await edge.focus();
+    for (let i = 0; i < 6; i++) await edge.press("ArrowLeft");
+    await expect(warm).toBeHidden();
+    await expect(cold).toBeHidden();
+    expect(await state.evaluate(whole)).toBe(true);
+    for (let i = 0; i < 6; i++) await edge.press("ArrowRight");
+    await expect(cold).toBeVisible();
+    // Its last minute, then nothing: a small session.
+    await page.clock.fastForward("08:00");
+    await expect(warm).toHaveText("cache <1 min");
+    await page.clock.fastForward("01:00");
+    await expect(warm).toHaveCount(0);
+    await expect(cold).toHaveText("cache cold");
   });
 }

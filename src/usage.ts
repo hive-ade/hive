@@ -1,4 +1,4 @@
-import type { ServiceMessage, SessionWindow } from "./protocol";
+import type { PromptCache, ServiceMessage, SessionWindow } from "./protocol";
 
 // The words for the usage windows the service sends (15.3) and their pace and alerts (17.23):
 // the service decides every number and time; this only writes them in local time.
@@ -43,6 +43,49 @@ export function usageLines(
     if (limits.week !== null) lines.push(`At this pace: limit ${dayClock(limits.week)}`);
   }
   return lines;
+}
+
+/** A token count, short: "950", "84k", "1.2M". */
+export function tokens(n: number): string {
+  if (n < 1000) return `${n}`;
+  // Below what would round to "1000k".
+  if (n < 999_500) return `${Math.round(n / 1000)}k`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
+/** The context from which a cache gone cold is said (36.17): reading it all again costs. */
+const LARGE_CONTEXT = 100_000;
+
+/** The whole minutes until `cache` goes cold at `now` (ms); null once it is. */
+export function cacheMinutes(cache: PromptCache, now: number): number | null {
+  const left = cache.expires_at === null ? 0 : cache.expires_at * 1000 - now;
+  return left > 0 ? Math.floor(left / 60_000) : null;
+}
+
+/**
+ * What an agent waiting for you says of its prompt cache (36.17), `minutes` from going cold
+ * (`cacheMinutes`): "cache 8 min", "cache <1 min"; once cold, "cache cold" with a large `context`
+ * (tokens), else nothing (null). Its tooltip has the tokens read again, when they are known.
+ */
+export function cacheNote(
+  cache: PromptCache,
+  minutes: number | null,
+  context: number,
+): { text: string; title: string } | null {
+  const again =
+    cache.recache_tokens === null ? "its context" : `${tokens(cache.recache_tokens)} tokens`;
+  if (minutes !== null) {
+    const left = minutes < 1 ? "<1 min" : `${minutes} min`;
+    return {
+      text: `cache ${left}`,
+      title: `The prompt cache goes cold in ${left}: a prompt after that reads ${again} again`,
+    };
+  }
+  if (context < LARGE_CONTEXT) return null;
+  return {
+    text: "cache cold",
+    title: `The prompt cache went cold: the next prompt reads ${again} again`,
+  };
 }
 
 type UsageAlert = Extract<ServiceMessage, { type: "usage_alert" }>;
