@@ -919,6 +919,50 @@ mod tests {
     }
 
     #[test]
+    fn a_hook_naming_its_model_again_is_not_ahead_of_the_transcript() {
+        let f = fixture();
+        let mut usage = Usage::default();
+        let esc = said("[Request interrupted by user]");
+        append(&f.log, &line(by("claude-opus-5", 10)));
+        news(&f, &mut usage);
+        // One model written two ways: named again once consumed, it is ahead no more.
+        let hook = || runs("vendor/x-1", 900_000, "high");
+        told(&mut usage, "PreToolUse", hook());
+        append(&f.log, &line(by("claude-x-1", 10)));
+        let x = exact("vendor/x-1", 900_000, Some(Effort::High));
+        assert_eq!(news(&f, &mut usage), x);
+        told(&mut usage, "Stop", hook());
+        append(&f.log, &format!("{}{esc}", line(by("claude-opus-5", 10))));
+        let opus = exact("claude-opus-5", LONG_CONTEXT_LIMIT, None);
+        assert_eq!(news(&f, &mut usage), opus);
+        // The transcript back on the model the hooks named: they are right again.
+        told(&mut usage, "Stop", runs("claude-opus-5", 900_000, "low"));
+        let low = exact("claude-opus-5", 900_000, Some(Effort::Low));
+        assert_eq!(news(&f, &mut usage), low);
+        append(&f.log, &line(by("claude-haiku-4-5", 10)));
+        assert_eq!(news(&f, &mut usage), None);
+        append(&f.log, &format!("{}{esc}", line(by("claude-opus-5", 10))));
+        assert_eq!(news(&f, &mut usage), None);
+    }
+
+    #[test]
+    fn a_first_record_is_no_change_of_model() {
+        let f = fixture();
+        let mut usage = Usage::default();
+        // An older Claude Code: the effort alone, before the first record.
+        told(
+            &mut usage,
+            "PreToolUse",
+            json!({"effort": {"level": "max"}}),
+        );
+        assert_eq!(news(&f, &mut usage), None);
+        append(&f.log, &line(by("claude-opus-5", 10)));
+        append(&f.log, &said("[Request interrupted by user]"));
+        let opus = exact("claude-opus-5", LONG_CONTEXT_LIMIT, Some(Effort::Max));
+        assert_eq!(news(&f, &mut usage), opus);
+    }
+
+    #[test]
     fn a_record_before_its_hook_leaves_what_the_hooks_said_until_that_hook() {
         let f = fixture();
         let mut usage = Usage::default();
