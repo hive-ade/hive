@@ -103,17 +103,26 @@ const draw = (chunks: readonly Chunk[], doc: Text) =>
   );
 
 const look = EditorView.theme({
-  // Off the inset pane's edge (35.1): on it, the bar met the pane's hairline and its round corner.
-  ".cm-changeGutter .cm-gutterElement": {
+  // The width is the gutter's, not its elements' (37.19): CodeMirror draws one only for a line
+  // with a mark or the cursor's, and with none on screen the text would move left. Both classes,
+  // to outweigh the rule `@codemirror/merge` leaves on the page for its own gutter of this name.
+  ".cm-gutter.cm-changeGutter": { width: "calc(var(--space-2) + 6px)", padding: "0" },
+  // The whole width, so the cursor's line has no break; the bar is drawn in it, off the inset
+  // pane's edge (35.1): on it, the bar met the pane's hairline and its round corner.
+  ".cm-changeGutter .cm-gutterElement": { position: "relative" },
+  ".cm-changeGutter [class*='cm-change-']::before": {
+    content: '""',
+    position: "absolute",
+    top: "0",
+    bottom: "0",
+    left: "var(--space-2)",
     width: "3px",
-    padding: "0",
-    margin: "0 3px 0 var(--space-2)",
   },
   // The diff's colours (28.6), as the diff view's.
-  ".cm-changeGutter .cm-change-added": { background: "var(--diff-added)" },
-  ".cm-changeGutter .cm-change-modified": { background: "var(--diff-modified)" },
+  ".cm-changeGutter .cm-change-added::before": { background: "var(--diff-added)" },
+  ".cm-changeGutter .cm-change-modified::before": { background: "var(--diff-modified)" },
   // Between the lines: a small wedge on the top edge of the line the removed ones sat before.
-  ".cm-changeGutter .cm-change-deleted": {
+  ".cm-changeGutter .cm-change-deleted::before": {
     background:
       "linear-gradient(var(--diff-removed), var(--diff-removed)) top / 100% 6px no-repeat",
   },
