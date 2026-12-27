@@ -1446,6 +1446,47 @@ async fn a_reminder_due_while_the_service_was_down_alerts_once_when_its_session_
     assert!(daemon.wait_exit().success());
 }
 
+/// A terminal closed with its agent sends no `SessionEnd`: the session ended all the same, and a
+/// later resume of it is not reminded of what was asked before.
+#[tokio::test]
+async fn a_reminder_ends_with_its_agents_terminal_and_never_comes_back_with_the_session() {
+    let repo = Repo::new();
+    let start = json!({"session_id": "a", "cwd": repo.root.display().to_string()});
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    app.open_terminal(1, &repo.root).await;
+    hook(&repo, &mut app, "1", "SessionStart", start.clone()).await;
+    let stop = json!({"session_id": "a"});
+    hook(&repo, &mut app, "1", "Stop", stop).await;
+    let at_ms = hive::hook::now_ms() + 3_600_000;
+    let mark = AgentMark::Remind { at_ms };
+    app.send(
+        0,
+        Control::MarkAgent {
+            id: "a".into(),
+            mark,
+        },
+    )
+    .await;
+    let reminded = (false, None, Some(at_ms));
+    assert_eq!(asked_of(&next_state(&mut app).await), reminded);
+    let kept = || std::fs::read_to_string(repo.env.path("data/hive/reminders.json")).unwrap();
+    assert!(kept().contains(&at_ms.to_string()), "{}", kept());
+
+    app.send(1, Control::CloseTerminal).await;
+    while !matches!(app.control().await, (1, Control::TerminalExited { .. })) {}
+    assert_eq!(kept(), r#"{"marks":[]}"#);
+
+    app.open_terminal(2, &repo.root).await;
+    let sent = hook(&repo, &mut app, "2", "SessionStart", start).await;
+    let states = sent.iter().map(|(_, message)| message);
+    let states = states.filter(|m| matches!(m, Control::AgentState { .. }));
+    let reminders: Vec<_> = states.map(|m| asked_of(m).2).collect();
+    assert_eq!(reminders, [None]);
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
 #[tokio::test]
 async fn the_app_closes_even_when_the_open_sessions_cannot_be_kept() {
     let repo = Repo::new();
