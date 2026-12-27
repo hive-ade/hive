@@ -3,7 +3,7 @@ import { undo } from "@codemirror/commands";
 import { Chunk } from "@codemirror/merge";
 import { toText } from "./buffer";
 import { createEditor, type Editor } from "./editor";
-import { lineDiff, MARKER_DIFF, markerLines } from "./gutterMarkers";
+import { lineDiff, MARKER_DIFF, markerLines, textDiff } from "./gutterMarkers";
 
 const marks = (base: string, text: string) =>
   markerLines(Chunk.build(toText(base), toText(text), MARKER_DIFF), toText(text));
@@ -221,4 +221,32 @@ test("the fallback to the characters is limited too: far-apart rewrites become o
   const lines = Array.from({ length: 0xd800 + 10 }, (_, i) => `line ${i}`);
   const text = lines.map((line, i) => (i >= 1000 && i % 10000 === 1000 ? "Z".repeat(300) : line));
   expect(lineDiff(`${lines.join("\n")}\n`, `${text.join("\n")}\n`)).toHaveLength(1);
+});
+
+/** `a` with `changes` made to it. */
+const changed = (a: string, b: string, changes: ReturnType<typeof textDiff>) => {
+  let [text, at] = ["", 0];
+  for (const c of changes) {
+    text += a.slice(at, c.fromA) + b.slice(c.fromB, c.toB);
+    at = c.toA;
+  }
+  return text + a.slice(at);
+};
+
+test("the diff view's changes are the characters within each changed line (37.21)", () => {
+  const a = "one\ntwo\nthree\nfour\n";
+  const b = "one\ntwo!\nthree\nadded\nfur\n";
+  const ranges = (changes: ReturnType<typeof textDiff>) =>
+    changes.map((c) => [c.fromA, c.toA, c.fromB, c.toB]);
+  const exact = textDiff(a, b);
+  expect(ranges(exact)[0]).toEqual([7, 7, 7, 8]);
+  expect(changed(a, b, exact)).toBe(b);
+  // Out of time, a changed line is one change: it is still marked, with no words in it.
+  const coarse = textDiff(a, b, 0);
+  expect(ranges(coarse)).toEqual([
+    [4, 8, 4, 9],
+    [14, 19, 15, 25],
+  ]);
+  expect(changed(a, b, coarse)).toBe(b);
+  expect(textDiff(a, a)).toEqual([]);
 });

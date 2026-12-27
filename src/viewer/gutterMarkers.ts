@@ -13,7 +13,10 @@ export type MarkerKind = "added" | "modified" | "deleted";
 const LINE_IDS = 0xd800;
 /** Lines added and removed (a rewritten one is both) it compares exactly; past that, coarser. */
 const LINE_SCAN_LIMIT = 2000;
-/** The limit `@codemirror/merge`'s own views diff characters with. */
+/**
+ * Characters added and removed in one stretch it compares exactly: the limit `@codemirror/merge`'s
+ * own views use.
+ */
 const CHAR_SCAN_LIMIT = 500;
 
 /**
@@ -58,6 +61,33 @@ export function lineDiff(a: string, b: string): readonly Change[] {
       ),
   );
 }
+
+/** How long the diff view may look for the characters changed within the changed lines. */
+const TEXT_DIFF_MS = 100;
+
+/**
+ * The differences of two texts as the diff view draws them (37.21): the changed lines, then the
+ * characters within each. The library's own way, characters over the whole text, has no limit that
+ * serves. Its default makes one change of any span over 16,000 characters, so of 15 small edits
+ * across 1,500 lines. The least that tells those apart (2,000) takes 3.7 s on 100 rewritten
+ * stretches, and one that does in 20,000 lines takes 8 s when all changed, even with its time
+ * limit of 0.1 s. Lines first, each of these takes about 0.1 s or less. Past `ms`, the lines left
+ * are one change each: marked all the same, with no words of their own.
+ */
+export function textDiff(a: string, b: string, ms = TEXT_DIFF_MS): readonly Change[] {
+  const end = Date.now() + ms;
+  return lineDiff(a, b).flatMap((c) => {
+    const timeout = end - Date.now();
+    if (timeout <= 0) return [c];
+    const [before, after] = [a.slice(c.fromA, c.toA), b.slice(c.fromB, c.toB)];
+    return diff(before, after, { scanLimit: CHAR_SCAN_LIMIT, timeout }).map(
+      (d) => new Change(c.fromA + d.fromA, c.fromA + d.toA, c.fromB + d.fromB, c.fromB + d.toB),
+    );
+  });
+}
+
+/** How the diff view's chunks are diffed. */
+export const TEXT_DIFF = { override: (a: string, b: string) => textDiff(a, b) };
 
 /** How the markers' chunks are diffed: by lines, for `Chunk.build` and `Chunk.updateB`. */
 export const MARKER_DIFF = { override: lineDiff };
