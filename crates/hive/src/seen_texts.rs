@@ -77,7 +77,7 @@ impl SeenTexts {
         let Side::Bytes(text) = file::limited(&mut kept).ok()? else {
             return None;
         };
-        let now = git::background_with(dir, &["hash-object", "--stdin"], &text).ok()?;
+        let now = git::output_with(dir, &["hash-object", "--stdin"], &text).ok()?;
         (now.trim_ascii() == id.as_bytes()).then_some(text)
     }
 
