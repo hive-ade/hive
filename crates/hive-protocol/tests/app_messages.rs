@@ -33,6 +33,7 @@ sort! {
         | OpenTerminal
         | Resize
         | CloseTerminal
+        | HoldTerminal
         | Ack
         | AttachTerminal
         | WatchTerminal
@@ -173,6 +174,7 @@ sort! {
         | VersionMismatch
         | TerminalOpened
         | TerminalExited
+        | TerminalHeld
         | TerminalsKept
         | TerminalReset
         | Driving
@@ -376,6 +378,7 @@ fn samples() -> Vec<Control> {
             account: s("Work"),
         },
         TerminalExited { code: Some(0) },
+        TerminalHeld { held: true },
         TerminalsKept {
             terminals: vec![KeptTerminal {
                 channel: 2,

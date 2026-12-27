@@ -412,6 +412,11 @@ fn tail(text: &str, limit: usize) -> &str {
     &text[start.unwrap_or(text.len())..]
 }
 
+/// Fails when `path` is no review, so [`discard`] refuses it whatever works in it.
+pub fn discardable(projects: &Projects, path: &str) -> io::Result<()> {
+    pair(projects, path).map(drop)
+}
+
 /// Removes the review `path` as [`Projects::remove_worktree`] does (`force`, `proc`, `before`),
 /// then deletes its `review-…` branch when every commit of it is on the reviewed branch.
 pub fn discard(

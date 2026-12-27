@@ -75,10 +75,12 @@ impl State {
         }
     }
 
-    /// The sessions that get the messages of `agent`'s terminal: the only ones it alerts.
+    /// The sessions that get the messages of `agent`'s terminal: the only ones it alerts; none
+    /// while that terminal, closed, is held for its Undo (36.20).
     pub(super) fn sent_to(&self, agent: &Agent, sessions: &[Arc<Session>]) -> Vec<Arc<Session>> {
         let taken = self.held_terminals(sessions);
-        let gets = |s: &&Arc<Session>| s.channel_for(agent.channel, &taken).is_some();
+        let held = self.holds.has(agent.channel);
+        let gets = |s: &&Arc<Session>| !held && s.channel_for(agent.channel, &taken).is_some();
         sessions.iter().filter(gets).cloned().collect()
     }
 
@@ -149,12 +151,21 @@ impl State {
 
     /// `agent` changed, as `message` says: sent to every session. When it stopped for a cause that
     /// stops others too (36.11), it joins first the group of each person it alerts, the owner's
-    /// with no app connected too. Called with the agents lock held, so two never both begin one.
+    /// with no app connected too; not one of a closed terminal held for its Undo (36.20). Called
+    /// with the agents lock held, so two never both begin one.
     pub(super) fn agent_changed(&self, agent: &mut Agent, message: &Control) {
         let stop = stopping(agent, message).filter(|stop| stop.now);
-        if let Some((Stopping { at, .. }, cause)) = stop.zip(agent.cause()) {
+        if let Some(stop) = stop.filter(|_| !self.holds.has(agent.channel)) {
+            self.join_groups(agent, alarm(message), stop.at);
+        }
+        self.agent_out(agent, message, None);
+    }
+
+    /// `agent`, stopped as `alarm` says, joins the group of each person it alerts at `at`.
+    fn join_groups(&self, agent: &mut Agent, alarm: Alarm, at: u64) {
+        if let Some(cause) = agent.cause() {
             let sent = self.sent_to(agent, &self.apps.all());
-            let alerted = self.alerted(agent, alarm(message), &sent, true, None);
+            let alerted = self.alerted(agent, alarm, &sent, true, None);
             let people = sent.iter().map(|s| s.person()).chain([None]);
             let people: HashSet<Who> = (people.zip(alerted))
                 .filter_map(|(who, alerted)| alerted.joins.then_some(who))
@@ -167,7 +178,18 @@ impl State {
             let groups = people.into_iter().map(group).collect();
             agent.grouped(groups);
         }
-        self.agent_out(agent, message, None);
+    }
+
+    /// `agent`'s closed terminal was taken back (36.20): it is in its groups again, or joins them
+    /// at `now_ms` when it stopped meanwhile, with no alert.
+    pub(super) fn regroup(&self, id: &str, agent: &mut Agent, now_ms: u64) {
+        if agent.back_in_groups() {
+            let alarm = Alarm {
+                alert: true,
+                ..alarm(&agent.message(id))
+            };
+            self.join_groups(agent, alarm, now_ms);
+        }
     }
 
     /// Why `agent` stopped, for `session`, one of its recipients (36.11): with the account's name
@@ -241,13 +263,15 @@ impl State {
         }
     }
 
-    /// Every live agent of `agents` for `hive agents` ([`State::listed_agent`]).
+    /// Every live agent of `agents` for `hive agents` ([`State::listed_agent`]), but those of a
+    /// closed terminal held for its Undo (36.20).
     pub(super) fn listed_agents(
         &self,
         agents: &std::collections::HashMap<String, Agent>,
     ) -> Vec<ListedAgent> {
         let listed = |(id, agent): (&String, &Agent)| self.listed_agent(id, agent);
-        agents.iter().map(listed).collect()
+        let shown = agents.iter().filter(|(_, a)| !self.holds.has(a.channel));
+        shown.map(listed).collect()
     }
 
     /// `session`'s `view` (29.15's presence): when whom it follows changed, it is sent the

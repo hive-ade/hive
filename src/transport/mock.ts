@@ -1137,6 +1137,9 @@ function nameError(project: Project, name: string): string | null {
  * the previous one; `cast` is the URL of an asciinema recording to replay instead of the
  * generated one.
  */
+/** The most closed terminals held at once, as the service's `MAX_HELD` (36.20). */
+const MAX_HELD = 10;
+
 /** How a fake service differs from the default one (26.18: a remote host's, `mockHosts.ts`). */
 export type MockOptions = {
   /** The repositories followed from the start. */
@@ -1145,6 +1148,8 @@ export type MockOptions = {
   settings?: Settings;
   /** The last terminal id given, shared by every fake service of the app (26.17). */
   ids?: { last: number };
+  /** How long it holds a closed terminal (36.20), in ms; 8 s when left out. */
+  hold?: number;
   /** Called with each line typed in one of its terminals. */
   onLine?: (line: string) => void;
   /** Whether it finds a `claude` (27.11); true when left out. */
@@ -1387,11 +1392,13 @@ export function createMockTransport(
   const encoder = new TextEncoder();
   /** Each agent's last `agent_state`, which `markAgent` (36.9) sends again. */
   const lastStates = new Map<string, AgentStateMessage>();
+  /** Each agent's title, as last sent. */
+  const titles = new Map<string, ServiceMessage>();
   /** The silenced spaces (36.15), and each agent's project, whose space's it is. */
   let silences: Record<string, Silence> = {};
   const agentProjects = new Map<string, string | null>();
   /** As the service: `message` with its alert held back while its agent's space is silenced. */
-  const held = (message: AgentStateMessage): AgentStateMessage => {
+  const heldBack = (message: AgentStateMessage): AgentStateMessage => {
     const project = agentProjects.get(message.id);
     const silence = silences[spaces.find((x) => project && x.projects.includes(project))?.id ?? ""];
     const asks = URGENCY.indexOf(message.state) > URGENCY.indexOf("waiting_you");
@@ -1400,9 +1407,10 @@ export function createMockTransport(
   };
   const later = (message: ServiceMessage) => {
     if (message.type === "agent_detected") agentProjects.set(message.id, message.project);
+    if (message.type === "agent_title") titles.set(message.id, message);
     if (message.type !== "agent_state") return setTimeout(() => send(message), 0);
     lastStates.set(message.id, message);
-    return setTimeout(() => send(held(message)), 0);
+    return setTimeout(() => send(heldBack(message)), 0);
   };
   // The app side's updates (33.17): `?mock=update` offers 9.9.9.
   const updates = mockUpdates(scenario === "update", later, () => midTurn(states.values()), {
@@ -1477,20 +1485,35 @@ export function createMockTransport(
     };
     setTimeout(step, start - performance.now());
   };
+  /** The closed terminals held for their Undo (36.20), each with its end's timer. */
+  const held = new Map<number, ReturnType<typeof setTimeout>>();
+  /** The held terminal `id` is over: it ends as a closed one. */
+  const endHeld = (id: number) => {
+    later({ type: "terminal_held", channel: id, held: false });
+    exit(id, null);
+  };
   const exit = (id: number, code: number | null) => {
+    clearTimeout(held.get(id));
+    held.delete(id);
     const agent = terminals.get(id)?.agent;
-    if (agent) later({ type: "agent_removed", channel: id, id: agent });
+    if (agent) {
+      lastStates.delete(agent);
+      later({ type: "agent_removed", channel: id, id: agent });
+    }
     if (terminals.delete(id)) later({ type: "terminal_exited", channel: id, code });
   };
   // A stand-in for a `SessionStart` placed by `projects::place`: only an exact worktree path.
-  const detect = (id: number, terminal: MockTerminal, session = `mock-session-${id}`) => {
+  const announce = (id: number, terminal: MockTerminal, session: string) => {
     const cwd = terminal.cwd;
     const project = projects.find((p) => p.worktrees.some((w) => w.path === cwd));
     const worktree = project ? cwd : null;
     terminal.agent = session;
     const placed = { project: project?.id ?? null, worktree, cwd };
     later({ type: "agent_detected", channel: id, id: terminal.agent, ...placed });
-    setState(terminal.agent, "idle");
+  };
+  const detect = (id: number, terminal: MockTerminal, session = `mock-session-${id}`) => {
+    announce(id, terminal, session);
+    setState(session, "idle");
   };
   // A stand-in for a `WorktreeRemove` hook: the Claude worktree `name` goes, and the service
   // sends the new list.
@@ -1516,8 +1539,9 @@ export function createMockTransport(
     return worktreeAt(path)?.main ? `${path} is the project's main worktree` : null;
   };
   // A terminal's shell standing in a worktree, as the service finds it in `/proc`.
+  const inside = (t: MockTerminal | undefined, path: string) => `${t?.cwd}/`.startsWith(`${path}/`);
   const inUse = (path: string) => {
-    const ids = [...terminals].filter(([, t]) => `${t.cwd}/`.startsWith(`${path}/`));
+    const ids = [...terminals].filter(([, t]) => inside(t, path));
     if (ids.length === 0) return null;
     return `in use by ${ids.map(([id]) => `fish (${id})`).join(", ")}: close its terminals first`;
   };
@@ -1528,6 +1552,7 @@ export function createMockTransport(
       void later({ type: "remove_worktree_failed", path, message });
     const refused = linkedRefusal(path);
     if (refused) return failed(refused);
+    for (const id of held.keys()) if (inside(terminals.get(id), path)) endHeld(id);
     if (!force && inUse(path)) return failed(inUse(path) as string);
     if (!force && MOCK_CHANGES[path]?.length) {
       return failed(
@@ -1951,6 +1976,12 @@ export function createMockTransport(
   return {
     async connect(onMessage) {
       send = onMessage;
+      // What the session before it held ended with it (36.20).
+      for (const [id, timer] of held) {
+        clearTimeout(timer);
+        terminals.delete(id);
+      }
+      held.clear();
       if (scenario === "choose") later({ type: "app_mode", mode, wsl: true });
       if (scenario !== "choose" || mode) handshake();
     },
@@ -2651,13 +2682,17 @@ export function createMockTransport(
       }
       const waits: AgentStateMessage = { ...quiet, pending: false, remind_at: mark.at_ms };
       later(waits);
-      setTimeout(() => {
+      const come = () => {
         if (lastStates.get(id) !== waits) return;
+        // Its tab closed (36.20): it waits for the Undo, or goes with it.
+        const closed = [...held.keys()].some((t) => terminals.get(t)?.agent === id);
+        if (closed) return void setTimeout(come, 50);
         // Never held back in a silenced space (36.15): the user set it for this time.
         const came: AgentStateMessage = { ...quiet, pending: true, alert: "waiting", notify: true };
         lastStates.set(id, came);
         setTimeout(() => send(came), 0);
-      }, mark.at_ms - Date.now());
+      };
+      setTimeout(come, mark.at_ms - Date.now());
     },
     async editComment(path, id, body) {
       const text = body.trim();
@@ -3119,6 +3154,26 @@ export function createMockTransport(
     async ackTerminal() {},
     async closeTerminal(id) {
       exit(id, null);
+    },
+    async holdTerminal(id) {
+      const terminal = terminals.get(id);
+      later({ type: "terminal_held", channel: id, held: !!terminal });
+      if (!terminal) return;
+      if (terminal.agent) later({ type: "agent_removed", channel: id, id: terminal.agent });
+      held.set(id, setTimeout(endHeld, options.hold ?? 8000, id));
+      const [oldest] = held.keys();
+      if (held.size > MAX_HELD) endHeld(oldest as number);
+    },
+    async undoClose(id) {
+      clearTimeout(held.get(id));
+      const terminal = terminals.get(id);
+      if (!held.delete(id) || !terminal?.agent) return;
+      // Its agent again, as it was: what it asks, its reminder, its stop; without an alert.
+      announce(id, terminal, terminal.agent);
+      const was = lastStates.get(terminal.agent);
+      if (was) later({ ...was, alert: null, notify: false });
+      const title = titles.get(terminal.agent);
+      if (title) later(title);
     },
   };
 }

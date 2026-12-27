@@ -1,5 +1,6 @@
 import type { Text } from "@codemirror/state";
 import { create } from "zustand";
+import type { ClosedTab } from "./closed";
 import type { GitState, PushTarget, Workflows } from "./git";
 import { DEFAULT_LAYOUT, type Layout } from "./layout";
 import {
@@ -742,6 +743,8 @@ export type HiveState = {
    * files' and sessions' keys are kept between runs, per host (28.27's places).
    */
   pinnedTabs: string[];
+  /** The tabs closed a moment ago, the last one last (36.20, `src/closed.ts`). */
+  closed: ClosedTab[];
   /**
    * The terminal whose search bar is open (17.21): it shows while that terminal is the active
    * tab, over its pane.
@@ -1071,6 +1074,7 @@ export const initialState: HiveState = {
   splits: [],
   pendingSplits: [],
   pinnedTabs: [],
+  closed: [],
   terminalSearch: null,
   inbox: [],
   away: null,
@@ -2443,7 +2447,7 @@ export function moveTab(id: string, target: string, after: boolean): void {
 }
 
 /** `tabOrder` with the bar's `keys` taking the places they held, in `moved`'s order. */
-function inPlaces(s: HiveState, keys: string[], moved: string[]): string[] {
+export function inPlaces(s: HiveState, keys: string[], moved: string[]): string[] {
   const order = keys.reduce(withKey, s.tabOrder);
   const slots = order.flatMap((k, i) => (keys.includes(k) ? [i] : []));
   const tabOrder = [...order];

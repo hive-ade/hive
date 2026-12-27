@@ -51,6 +51,7 @@ pub const COMMAND_IDS: &[&str] = &[
     "toggle-markdown",
     "close-tab",
     "pin-tab",
+    "undo-close",
     "next-tab",
     "previous-tab",
     "tab-1",

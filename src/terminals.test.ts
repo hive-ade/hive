@@ -95,6 +95,7 @@ afterAll(() => Reflect.deleteProperty(document, "fonts"));
 const {
   ACK_BYTES,
   applyDriving,
+  closedTerminal,
   closeTerminal,
   driveNote,
   drivesIt,
@@ -1043,6 +1044,7 @@ test("the terminal menu finds the right-clicked terminal and whether it has a se
   // A pane whose terminal was closed.
   const pane = inside.closest(".terminal-pane") as HTMLElement;
   closeTerminal(id);
+  closedTerminal({ type: "terminal_held", channel: id, held: false });
   expect(terminalAt(pane)).toBeNull();
 });
 
@@ -1876,22 +1878,25 @@ test("the font zoom stays within the settings' sizes and follows a new size", as
 });
 
 test("closing ends a running terminal, drops it and its tab; an exited one is just dropped", async () => {
-  const close = spyOn(transport, "closeTerminal");
+  // Not held (36.20, `src/closed.test.tsx`): over at once.
+  const hold = spyOn(transport, "holdTerminal").mockImplementation(async (channel) =>
+    closedTerminal({ type: "terminal_held", channel, held: false }),
+  );
   const one = await open();
   const two = await open();
   showTerminal(two.id);
   closeTerminal(two.id);
-  expect(close).toHaveBeenCalledWith(two.id);
+  expect(hold).toHaveBeenCalledWith(two.id);
   expect(terminal(two.id)).toBeUndefined();
   expect(two.term.element?.isConnected).toBeFalsy();
   expect(useHive.getState().tabs.map((t) => t.id)).toEqual([one.id]);
 
   apply({ type: "terminal_exited", channel: one.id, code: 1 });
   closeTerminal(one.id);
-  expect(close).toHaveBeenCalledTimes(1);
+  expect(hold).toHaveBeenCalledTimes(1);
   expect(useHive.getState().tabs).toEqual([]);
   opened.length = 0;
-  close.mockRestore();
+  hold.mockRestore();
 });
 
 test("split terminals both render with WebGL, left then right; showing one alone hides the other", async () => {

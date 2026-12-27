@@ -41,7 +41,10 @@ impl State {
                 .terminal_worktrees
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            states::subagent_worktrees(agents.values(), terminals.values())
+            // A closed terminal held for its Undo (36.20) counts for nothing.
+            let shown = agents.values().filter(|a| !self.holds.has(a.channel));
+            let open = terminals.iter().filter(|(id, _)| !self.holds.has(**id));
+            states::subagent_worktrees(shown, open.map(|(_, worktree)| worktree))
         };
         {
             let mut sent = self.owned.lock().unwrap_or_else(PoisonError::into_inner);
@@ -56,7 +59,8 @@ impl State {
 
     /// Holds the power assertion while an agent works and the setting is on, else releases it.
     fn power_changed(&self, agents: &HashMap<String, Agent>) {
-        let wanted = power::wanted(self.settings.keep_awake(), agents.values());
+        let shown = agents.values().filter(|a| !self.holds.has(a.channel));
+        let wanted = power::wanted(self.settings.keep_awake(), shown);
         let mut awake = self.awake.lock().unwrap_or_else(PoisonError::into_inner);
         awake.set(wanted);
     }
@@ -257,11 +261,12 @@ impl State {
     }
 
     /// Keeps the sessions running in Hive's terminals, in channel order, to resume them when
-    /// the app opens again.
+    /// the app opens again; not one of a closed terminal held for its Undo (36.20).
     pub(super) async fn save_open(&self) {
         let agents = self.agents.lock().await;
         let mut open: Vec<(u32, OpenSession)> = agents
             .iter()
+            .filter(|(_, agent)| !self.holds.has(agent.channel))
             .filter_map(|(id, agent)| {
                 let cwd = agent.cwd.clone()?;
                 let id = id.clone();
@@ -288,19 +293,7 @@ impl State {
     pub(super) async fn snapshot(&self) {
         let agents = self.agents.lock().await;
         for (id, agent) in agents.iter() {
-            self.to_app(agent.channel, &agent.detected(id)).await;
-            self.agent_out(agent, &agent.message(id), None);
-            if let Some(title) = agent.title.clone() {
-                let id = id.clone();
-                self.to_app(agent.channel, &Control::AgentTitle { id, title })
-                    .await;
-            }
-            if let Some(usage) = agent.usage.message(id) {
-                self.to_app(agent.channel, &usage).await;
-            }
-            if let Some(cache) = agent.cache_message(id) {
-                self.to_app(agent.channel, &cache).await;
-            }
+            self.announce(id, agent).await;
         }
         // The new app has none yet: sent unless still none.
         self.owned
@@ -310,6 +303,24 @@ impl State {
         self.owned_changed(&agents).await;
     }
 
+    /// Tells the live agent `id`, its state (without an alert), its title, its usage and its
+    /// prompt cache.
+    pub(super) async fn announce(&self, id: &str, agent: &Agent) {
+        self.to_app(agent.channel, &agent.detected(id)).await;
+        self.agent_out(agent, &agent.message(id), None);
+        if let Some(title) = agent.title.clone() {
+            let id = id.to_owned();
+            self.to_app(agent.channel, &Control::AgentTitle { id, title })
+                .await;
+        }
+        if let Some(usage) = agent.usage.message(id) {
+            self.to_app(agent.channel, &usage).await;
+        }
+        if let Some(cache) = agent.cache_message(id) {
+            self.to_app(agent.channel, &cache).await;
+        }
+    }
+
     /// A teammate's reload (`resync`, 29.13b): the live agents of its own terminals, to it
     /// only; never the usage, nor anything to the other sessions.
     #[cfg(unix)]
@@ -317,7 +328,9 @@ impl State {
         let agents = self.agents.lock().await;
         let scope = self.scope_if(true);
         let none = std::collections::HashSet::new();
-        for (id, agent) in agents.iter() {
+        // Not those of a closed terminal held for its Undo (36.20).
+        let shown = agents.iter().filter(|(_, a)| !self.holds.has(a.channel));
+        for (id, agent) in shown {
             session.deliver(agent.channel, &agent.detected(id), (scope.as_ref(), &none));
             // Its own alerts (29.16).
             self.agent_out(agent, &agent.message(id), Some(session.id));

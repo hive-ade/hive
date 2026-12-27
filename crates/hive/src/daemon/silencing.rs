@@ -104,8 +104,12 @@ impl State {
 
     /// Sends the terminal `channel`'s own alert (17.25: a long command's end, a program's
     /// notification) to every session, held back from the owner's in a silenced space. No agent
-    /// of its asks for anything here, so "except" lets none through.
+    /// of its asks for anything here, so "except" lets none through. Not one of a closed terminal
+    /// held for its Undo (36.20).
     pub(super) fn terminal_alert(&self, channel: u32, alert: &osc::Alert, watched: bool) {
+        if self.holds.has(channel) {
+            return;
+        }
         let worktree = (self.listed().get(&channel)).and_then(|t| t.worktree.clone());
         let silenced = worktree.is_some_and(|path| self.silenced_worktrees().contains(&path));
         let sessions = self.apps.all();

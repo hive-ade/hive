@@ -421,7 +421,9 @@ impl Service for Host {
                 return Vec::new();
             };
             let agents = state.agents.lock().await;
+            // Not those of a closed terminal held for its Undo (36.20).
             let mut shown: Vec<PluginAgent> = (agents.iter())
+                .filter(|(_, agent)| !state.holds.has(agent.channel))
                 .map(|(id, agent)| plugin_agent(id, agent))
                 .collect();
             shown.sort_by(|a, b| a.id.cmp(&b.id));
@@ -622,7 +624,7 @@ impl State {
         before: Option<PluginAgent>,
     ) {
         let now = plugin_agent(id, agent);
-        if before.as_ref() == Some(&now) {
+        if before.as_ref() == Some(&now) || self.holds.has(agent.channel) {
             return;
         }
         let context = PluginContext {

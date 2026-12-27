@@ -29,6 +29,7 @@ import {
   useState,
 } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { rememberFile } from "../closed";
 import { stageFiles } from "../git";
 import { useKeymap, withKeys } from "../keymap";
 import { inSlot } from "../layout";
@@ -1450,7 +1451,11 @@ export function leaveFile(next: OpenFile, editing = false, line?: number): void 
 /** Closes file `f`'s tab, once the user agrees to drop its unsaved edits, if any. */
 export function closeFile(f: OpenFile): void {
   const { edit } = fileTabState(useHive.getState(), f);
-  const close = () => useHive.setState((s) => dropFile(s, f));
+  const close = () => {
+    // For its Undo (36.20): with those edits, should it come back.
+    rememberFile(f);
+    useHive.setState((s) => dropFile(s, f));
+  };
   if (edit && isDirty(edit)) askDiscard(f.path, close);
   else close();
 }
