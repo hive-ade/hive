@@ -170,20 +170,21 @@ test("the lines selected in the diff stand out from its added lines, in every bu
   const added = view.locator(".cm-changedLine").first();
   await expect(added).toBeVisible();
   const line = await added.boundingBox();
-  const words = await added.locator(".cm-changedText").first().boundingBox();
-  if (!line || !words) throw new Error("no added line");
+  const word = await added.locator(".cm-changedText").first().boundingBox();
+  if (!line || !word) throw new Error("no added line");
   // Above the letters: on the line's own colour, and on its changed words'.
   const read = async () => [
     await pixel(page, line.x + 30, line.y + 1),
-    await pixel(page, words.x + 4, line.y + 1),
+    await pixel(page, word.x + 4, line.y + 1),
   ];
-  // How far the selection is from the line, and the text's least contrast on it, with
-  // `--editor-selection` as it is. One Dark's line is close: open in TODO.md's ledger (35.1).
-  for (const { theme, apart, text } of [
-    { theme: "hive-dark", apart: 60, text: 4.4 },
-    { theme: "hive-light", apart: 55, text: 3.6 },
-    { theme: "one-dark", apart: 20, text: 3.3 },
-    { theme: "one-light", apart: 55, text: 3.25 },
+  // How far the selection is from the line and from its changed words, and the text's least
+  // contrast on it, with `--editor-selection` as it is (One Dark's is a blue since 36.5: it was
+  // nearly the added line's own grey).
+  for (const { theme, apart, words, text } of [
+    { theme: "hive-dark", apart: 60, words: 35, text: 4.4 },
+    { theme: "hive-light", apart: 55, words: 35, text: 3.6 },
+    { theme: "one-dark", apart: 55, words: 80, text: 3.3 },
+    { theme: "one-light", apart: 55, words: 35, text: 3.25 },
   ]) {
     await pickTheme(page, theme);
     // WebKit paints a changed selection some frames later: read once it shows.
@@ -197,7 +198,7 @@ test("the lines selected in the diff stand out from its added lines, in every bu
       .toBeGreaterThan(apart);
     await expect
       .poll(async () => distance((await read())[1], plain[1]), `${theme}: the changed words`)
-      .toBeGreaterThan(35);
+      .toBeGreaterThan(words);
     // A stronger selection must not win at the text's expense (its colours: keyword, name, string).
     const [selectedLine] = await read();
     const least = Math.min(...(await inks(added)).map((ink) => contrast(ink, selectedLine)));
