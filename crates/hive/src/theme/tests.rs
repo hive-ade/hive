@@ -490,7 +490,7 @@ fn a_built_in_is_written_out_through_the_fixed_table() {
     assert_eq!(var("--syn-keyword-style"), Some("normal"));
     assert_eq!(
         var("--font-code"),
-        Some(r#""Hive Mono", "Symbols Nerd Font", monospace"#)
+        Some(r#""Hive Mono", "Symbols Nerd Font", "Twemoji", monospace"#)
     );
     assert_eq!(
         var("--font-sans"),
@@ -517,7 +517,7 @@ fn a_built_in_is_written_out_through_the_fixed_table() {
     assert_eq!(term.font_size, 13.0);
     assert_eq!(
         term.font_family,
-        r#""Hive Mono", "Symbols Nerd Font", monospace"#
+        r#""Hive Mono", "Symbols Nerd Font", "Twemoji", monospace"#
     );
     let light = resolve(&Catalog::default(), ONE_LIGHT);
     assert_eq!(
