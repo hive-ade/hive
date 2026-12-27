@@ -6,6 +6,7 @@ import {
   FolderOpenIcon,
   GitBranchIcon,
   GitMergeIcon,
+  NoteIcon,
   PencilSimpleIcon,
   PlayIcon,
   PlusIcon,
@@ -31,6 +32,7 @@ import {
   onRemote,
   openMenu,
   openModal,
+  openNote,
   openProjectMenu,
   owner,
   showNotice,
@@ -231,6 +233,17 @@ export function WorktreeMenu() {
         >
           <ArrowUpIcon {...ICON} />
           Push…
+        </button>
+      )}
+      {/* 36.12: the owner's alone; a teammate is never sent one. */}
+      {own && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={act(() => openNote({ kind: "worktree", path: w.path }, w.name))}
+        >
+          <NoteIcon {...ICON} />
+          Note…
         </button>
       )}
       {change && <WorktreeChanges worktree={w} act={act} />}

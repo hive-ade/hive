@@ -439,6 +439,8 @@ where
     shared_terminals(state, &session);
     // The owner's: from memory, nothing to list (a teammate's are sent from `share`).
     state.welcome_mentions(&session);
+    // And the notes (36.12), read from their file.
+    state.welcome_notes(&session);
     resync(state).await;
     // Only the first app after a restart resumes the sessions the last one left.
     let restore = std::mem::take(&mut *state.restore.pending.lock().await);
@@ -670,9 +672,9 @@ pub(super) async fn app_frame(
         }
         Ok(Control::Resync) => {
             resync(state).await;
-            // A reloaded UI cleared its list with the welcome replayed (29.17); the owner's are
-            // from memory (a teammate's `resync` is answered in `share`); and who drives each
-            // shared terminal it has (29.14b).
+            // A reloaded UI cleared its lists with the welcome replayed: the mentions (29.17; the
+            // owner's are from memory, a teammate's `resync` is answered in `share`), the notes
+            // (36.12, from their file); and who drives each shared terminal it has (29.14b).
             state.resynced(session);
         }
         Ok(Control::SetSettings { settings }) => {
@@ -1108,6 +1110,7 @@ pub(super) async fn app_frame(
                             .worktree_removed(&project.id, &path, now);
                         archiving.forget_seen(std::slice::from_ref(&path));
                         archiving.forget_comments(std::slice::from_ref(&path));
+                        archiving.forget_notes(std::slice::from_ref(&path));
                         Control::WorktreeRemoved { project, path }
                     }
                     Err(err) => Control::RemoveWorktreeFailed {
@@ -1120,13 +1123,17 @@ pub(super) async fn app_frame(
         Ok(Control::RenameWorktree { path, name }) => {
             let (of, to) = (path.clone(), name.clone());
             let going = move |p: &Projects| p.renamable(&of, &to).map(|()| vec![of]);
+            let noted = state.clone();
             state.change_worktrees_going(session, going, move |projects| {
                 match projects.rename_worktree(&path, &name, procs::Source::System) {
-                    Ok((project, to)) => Control::WorktreeRenamed {
-                        project,
-                        from: path,
-                        path: to,
-                    },
+                    Ok((project, to)) => {
+                        noted.move_notes(&path, &to);
+                        Control::WorktreeRenamed {
+                            project,
+                            from: path,
+                            path: to,
+                        }
+                    }
                     Err(err) => Control::RenameWorktreeFailed {
                         path,
                         name,
@@ -1289,6 +1296,8 @@ pub(super) async fn app_frame(
                 state2.provenance.session_files(&projects.list(), id, now)
             })
         }
+        Ok(Control::GetResumeCard { id }) => state.resume_card(session, id),
+        Ok(Control::SetNote { target, text }) => state.set_note(session, target, text),
         Ok(Control::LocateSession { id, target }) => {
             state.sessions(session, move |projects, sessions, _| {
                 let wslpath = OsStr::new("wslpath");
@@ -1311,6 +1320,7 @@ pub(super) async fn app_frame(
             })
         }
         Ok(Control::DeleteSession { id }) => {
+            let noted = state.clone();
             state.sessions(session, move |projects, sessions, running| {
                 // A running session keeps writing its log.
                 let deleted = if running.contains(&id) {
@@ -1319,7 +1329,10 @@ pub(super) async fn app_frame(
                     sessions.delete(projects, &id)
                 };
                 match deleted {
-                    Ok(()) => Control::SessionDeleted { id },
+                    Ok(()) => {
+                        noted.forget_note(&id);
+                        Control::SessionDeleted { id }
+                    }
                     Err(err) => Control::DeleteSessionFailed {
                         id,
                         message: err.to_string(),
@@ -2479,7 +2492,7 @@ mod tests {
         drop(client);
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_connecting_app_gets_the_state_of_every_live_agent() {
         // Agents outlive an app connection only in principle (the service exits with the
         // app), so the snapshot is checked here rather than through a real daemon.

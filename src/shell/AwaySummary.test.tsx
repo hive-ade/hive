@@ -6,8 +6,9 @@ import { goBack } from "../jumps";
 import { notify } from "../notify";
 import type { AgentState, Alert, HostMessage, Stop } from "../protocol";
 import { apply } from "../reduce";
+import { followReturns } from "../resumeCard";
 import { nextPending } from "../shortcuts";
-import { DEFAULT_SETTINGS, initialState, select, setFocused, useHive } from "../store";
+import { addTab, DEFAULT_SETTINGS, initialState, select, setFocused, useHive } from "../store";
 import { transport } from "../transport";
 import { agentStatus, MOCK_REPOS } from "../transport/mock";
 
@@ -183,6 +184,30 @@ test("a line is a jump as any row of the bell: F8 goes on from it, and one key g
   expect(at()).toBe("a");
   act(goBack);
   expect(at()).toBe(worktree.id);
+});
+
+test("the resume card opens over the agent of a line, and of a group's row, gone to (36.12)", () => {
+  const unfollow = followReturns(transport, () => now);
+  away(["a", "b", "c"], () => {
+    for (const id of ["a", "b"]) says(id, "error", "action", { stop: LIMIT });
+    says("c", "waiting_you", "finished");
+    act(() => [1, 2, 3, 9].forEach((id) => void addTab(id, "/r")));
+  });
+  const cards = () => Object.keys(useHive.getState().resumeCards);
+  expect(cards()).toEqual([]);
+  const row = (of: Element, name: string) =>
+    [...of.querySelectorAll("button")].find((x) => x.textContent?.startsWith(name)) as HTMLElement;
+  // The stopped ones' row above the summary.
+  fireEvent.click(bell());
+  fireEvent.click(row(list(), "2 agents stopped"));
+  fireEvent.click(row(list(), "aerror"));
+  expect([useHive.getState().activeTab, cards()]).toEqual([1, ["a"]]);
+  // The summary's own.
+  fireEvent.click(bell());
+  fireEvent.click(summary());
+  fireEvent.click(row(lines(), "c finished"));
+  expect([useHive.getState().activeTab, cards()]).toEqual([3, ["a", "c"]]);
+  unfollow();
 });
 
 test("→ on one that waits opens its menu, as in the list", () => {

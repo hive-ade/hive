@@ -8,6 +8,7 @@ import { apply } from "../reduce";
 import { shortcut } from "../shortcuts";
 import { addTab, DEFAULT_SETTINGS, initialState, setOpenFile, useHive } from "../store";
 import { closeTerminal, openTerminal, terminal } from "../terminals";
+import { transport } from "../transport";
 import { MOCK_REPOS } from "../transport/mock";
 import { mockThemes } from "../transport/mockThemes";
 import { findInTerminal, MATCH_LIMIT, resultText } from "./TerminalSearch";
@@ -98,6 +99,12 @@ test("Ctrl+Shift+F searches up from the newest output; Enter goes older, Shift+E
   expect(term.hasSelection()).toBe(false);
   key("Enter");
   expect(count()).toBe("");
+
+  // A paste in its field is the field's, never the terminal's (36.12).
+  const write = spyOn(transport, "writeTerminal");
+  expect(fireEvent.paste(field(), { clipboardData: new DataTransfer() })).toBe(true);
+  expect(write).not.toHaveBeenCalled();
+  write.mockRestore();
 
   // Esc closes it and gives the keyboard back to the terminal.
   type("filler 1");

@@ -119,6 +119,23 @@ test("Sessions lists the shown worktree's sessions only, searched", () => {
   expect(screen.getByText("permission denied")).toBeDefined();
 });
 
+test("a note is searched and shown on its session; a worktree's finds all of its sessions (36.12)", () => {
+  show(shop.id);
+  act(() => apply({ type: "sessions", sessions: MOCK_SESSIONS, error: null, truncated: false }));
+  const search = screen.getByRole("searchbox", { name: "Search sessions" });
+  const find = (value: string) => act(() => fireEvent.change(search, { target: { value } }));
+  find("zebra");
+  expect(titles()).toEqual([]);
+  const mine = { target: { kind: "session" as const, id: untitled.id }, text: "Ask the Zebra" };
+  act(() => apply({ type: "notes", items: [mine] }));
+  expect(titles()).toEqual(["Untitled session"]);
+  expect(list().querySelector(".session-note")?.textContent).toBe("Note: Ask the Zebra");
+  const tree = { target: { kind: "worktree" as const, path: shop.id }, text: "zebra day" };
+  act(() => apply({ type: "notes", items: [tree] }));
+  expect(titles()).toEqual(["Checkout totals", "Untitled session"]);
+  expect(list().querySelector(".session-note")).toBeNull();
+});
+
 test("Search sessions has the app's clear button, which lists them all again", () => {
   show(shop.id);
   act(() => apply({ type: "sessions", sessions: MOCK_SESSIONS, error: null, truncated: false }));
@@ -225,11 +242,17 @@ test("⋯ and a right click open a session's menu of actions", async () => {
     "Open Log",
     "Reveal Log",
     "Open Working Directory",
+    "Note…",
     "Copy Session ID",
     "Copy Log Path",
     "Delete",
   ]);
   fireEvent.keyDown(menu() as HTMLElement, { key: "Escape" });
+  pick("Note…", name);
+  const target = { kind: "session" as const, id: checkout.id };
+  expect(useHive.getState().noteDialog).toEqual({ target, host: null, name });
+  expect(screen.getByText(`On the session ${name}`)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
   pick("Copy Resume Command", name);
   expect(writeText).toHaveBeenLastCalledWith(

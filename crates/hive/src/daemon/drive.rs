@@ -257,10 +257,11 @@ impl State {
         self.reply(session, channel, &driving);
     }
 
-    /// `session`'s `resync`: its mentions (29.17), and who drives each shared terminal it has a
-    /// channel for (29.14b), so a reloaded page knows them again.
+    /// `session`'s `resync`: its mentions (29.17), the owner's notes (36.12), and who drives each
+    /// shared terminal it has a channel for (29.14b), so a reloaded page knows them again.
     pub(super) fn resynced(&self, session: &Session) {
         self.welcome_mentions(session);
+        self.welcome_notes(session);
         self.tell_all_driving(session);
     }
 

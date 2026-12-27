@@ -9,6 +9,7 @@ import type {
   BackgroundStatus,
   Project,
   Running,
+  ServiceMessage,
   Subagent,
 } from "../protocol";
 import { apply } from "../reduce";
@@ -225,6 +226,28 @@ test("with more than one Claude account, an agent's tooltip names its terminal's
   ];
   act(() => apply({ type: "spaces", spaces, current: "a" }));
   expect(tip()).toBe(`${cwd}\nClaude account: Work`);
+});
+
+test("a note is a line of its worktree's or agent's tooltip (36.12)", () => {
+  render(<App />);
+  const fixLogin = shop.worktrees[1];
+  const at = { project: shop.id, worktree: fixLogin.id, cwd: fixLogin.path };
+  act(() => {
+    apply({ type: "projects", projects: [shop] });
+    apply({ type: "agent_detected", channel: 1, id: "s1", ...at });
+    apply({
+      type: "notes",
+      items: [
+        { target: { kind: "worktree", path: fixLogin.path }, text: "for the demo" },
+        { target: { kind: "session", id: "s1" }, text: "test the login" },
+      ],
+    });
+  });
+  const tips = (kind: string) =>
+    [...tree().querySelectorAll(`.tree-row.${kind}`)].map((row) => row.getAttribute("title"));
+  expect(tips("worktree")).toContain(`${fixLogin.path}\nNote: for the demo`);
+  expect(tips("worktree")).toContain(shop.worktrees[0].path);
+  expect(tips("agent")).toEqual([`${fixLogin.path}\nNote: test the login`]);
 });
 
 test("agents and their subagents show the state the service sent, named for screen readers", () => {
@@ -504,6 +527,50 @@ test("an agent waiting for you shows how long its prompt cache lasts (36.17)", (
     cleanup();
     jest.useRealTimers();
   }
+});
+
+test("an agent's tooltip has all its parts, each once: folder, account, note, model, cache, reminder", () => {
+  render(<App />);
+  const { path: cwd, id: worktree } = shop.worktrees[1];
+  const { settings } = useHive.getState();
+  const dir = "/home/me/.claude-work";
+  const env = { git_name: null, git_email: null, gh_account: null, claude_account: null };
+  const used = { context_tokens: 9, context_limit: 300_000, output_tokens: 9 };
+  const status = { ...agentStatus("waiting_you", null, Date.now()), pending: false };
+  const messages: ServiceMessage[] = [
+    { type: "projects", projects: [shop] },
+    {
+      type: "settings",
+      settings: {
+        ...settings,
+        claude: { ...settings.claude, accounts: [{ name: "Work", config_dir: dir }] },
+      },
+    },
+    {
+      type: "spaces",
+      spaces: [
+        { id: "a", name: "A", projects: [shop.id], env },
+        { id: "b", name: "B", projects: [], env: { ...env, claude_account: dir } },
+      ],
+      current: "a",
+    },
+    { type: "terminal_opened", channel: 1, worktree, account: "Work" },
+    { type: "agent_detected", channel: 1, id: "s1", project: shop.id, worktree, cwd },
+    { type: "agent_usage", id: "s1", ...used, model: "claude-opus-5-5", effort: "high" },
+    { type: "agent_cache", id: "s1", cache: { expires_at: null, recache_tokens: 200_000 } },
+    { type: "notes", items: [{ target: { kind: "session", id: "s1" }, text: "test it" }] },
+    { type: "agent_state", id: "s1", ...status, subagents: [], remind_at: Date.now() + 60_000 },
+  ];
+  act(() => messages.forEach((message) => void apply(message)));
+  const tip = tree().querySelector(".tree-row.agent")?.getAttribute("title");
+  expect(tip?.split("\n")).toEqual([
+    cwd,
+    "Claude account: Work",
+    "Note: test it",
+    "Model: claude-opus-5-5 · Effort: high",
+    expect.stringContaining("the next prompt reads 200k tokens again"),
+    expect.stringMatching(/remind/i),
+  ]);
 });
 
 test("an agent's tooltip has its model and effort, each subagent's its own (36.18)", () => {

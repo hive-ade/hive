@@ -61,6 +61,10 @@ export const REMOTE_TYPES = [
   "delete_session_failed",
   "line_author",
   "session_files",
+  // Its own resume cards and notes (36.12), which a teammate is never sent.
+  "resume_card",
+  "notes",
+  "note_failed",
   "files",
   "changes",
   "comments",
@@ -148,6 +152,7 @@ const AGENT_TYPES: readonly ServiceMessage["type"][] = [
   "agent_title",
   "agent_state",
   "agent_usage",
+  "resume_card",
   "agent_cache",
 ];
 
@@ -164,6 +169,9 @@ export function agentHost(key: string): string | null {
   const space = key.indexOf(" ");
   return space < 0 ? null : key.slice(0, space);
 }
+
+/** The session id of the agent keyed `key` (`agentKey`), as its service names it. */
+export const sessionOf = (key: string): string => key.slice(key.indexOf(" ") + 1);
 
 /** `message` with a remote's agent ids as the store keys them (`agentKey`). */
 export function keyed(message: HostMessage): HostMessage {

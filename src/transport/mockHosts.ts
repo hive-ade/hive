@@ -394,6 +394,15 @@ export async function createHostsTransport(
       if (host !== null && host === guest.host()) return guest.ask("markAgent", [id, mark, null]);
       return (host === MOCK_HOST ? remote : local).markAgent(id, mark, null);
     },
+    // An agent's card and a note are of the host that runs or follows it (36.12).
+    async getResumeCard(id, host) {
+      if (host !== null && host === guest.host()) return guest.ask("getResumeCard", [id, null]);
+      return (host === MOCK_HOST ? remote : local).getResumeCard(id, null);
+    },
+    async setNote(target, text, host) {
+      if (host !== null && host === guest.host()) return guest.ask("setNote", [target, text, null]);
+      return (host === MOCK_HOST ? remote : local).setNote(target, text, null);
+    },
     async readMention(id, host) {
       if (host !== null && host === guest.host()) return guest.ask("readMention", [id, null]);
       return (host === MOCK_HOST ? remote : local).readMention(id, null);

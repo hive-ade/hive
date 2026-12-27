@@ -504,18 +504,22 @@ async function startTerminal(
     return keys(term, marks, accent, event);
   });
   const el = document.createElement("div");
-  // Before xterm's own listeners, on its textarea inside the pane.
-  el.addEventListener("compositionstart", () => held.started(), { capture: true });
-  el.addEventListener("compositionupdate", (event) => held.updated(event.data), { capture: true });
-  el.addEventListener(
-    "compositionend",
-    (event) => {
-      accent.ended(event.data);
-      held.ended(event.data);
-    },
-    { capture: true },
-  );
-  el.addEventListener("input", (event) => held.input(event as InputEvent), { capture: true });
+  // Before xterm's own listeners, on its textarea inside the pane. What is typed or pasted in a
+  // field laid over the pane (its search, the resume card's note, 36.12) is that field's.
+  const typed = <K extends keyof HTMLElementEventMap>(
+    type: K,
+    take: (event: HTMLElementEventMap[K]) => void,
+  ) =>
+    el.addEventListener(type, (event) => inTerminal(event.target) && take(event), {
+      capture: true,
+    });
+  typed("compositionstart", () => held.started());
+  typed("compositionupdate", (event) => held.updated(event.data));
+  typed("compositionend", (event) => {
+    accent.ended(event.data);
+    held.ended(event.data);
+  });
+  typed("input", (event) => held.input(event as InputEvent));
   el.className = "terminal-pane";
   el.dataset.terminal = String(id);
   el.hidden = true;
@@ -536,8 +540,7 @@ async function startTerminal(
     },
     { capture: true },
   );
-  // Before xterm's own listener, on its textarea inside the pane.
-  el.addEventListener("paste", (event) => onPaste(term, event), { capture: true });
+  typed("paste", (event) => onPaste(term, event));
   copyOnSelect(term, el);
   const watchedOn = watched ? host : undefined;
   entries.set(id, { id, term, fit, search, el, webgl: null, marks, watched, watchedOn });
@@ -1079,6 +1082,13 @@ function onPaste(term: Terminal, event: ClipboardEvent): void {
 }
 
 /**
+ * Whether `target` is in a terminal itself: its pane also holds what is laid over it (its search,
+ * the resume card), whose keys, pastes, menu and focus are their own.
+ */
+export const inTerminal = (target: EventTarget | null): boolean =>
+  target instanceof Element && target.closest(".xterm") !== null;
+
+/**
  * The terminal menu (17.20): the terminal whose pane holds `target` (what was right-clicked)
  * and whether it has a selection to copy; null outside every pane.
  */
@@ -1144,7 +1154,10 @@ function copyOnSelect(term: Terminal, el: HTMLElement): void {
   };
   el.addEventListener(
     "mousedown",
-    () => window.addEventListener("mouseup", copy, { capture: true, once: true }),
+    (event) => {
+      if (!inTerminal(event.target)) return;
+      window.addEventListener("mouseup", copy, { capture: true, once: true });
+    },
     { capture: true },
   );
 }
@@ -1280,7 +1293,8 @@ export const showTerminal = (id: number | null) => showTerminals(id === null ? [
 
 /**
  * Shows `ids` in the host, left to right (two make a split), hiding every other terminal, and
- * gives `focus` the keyboard.
+ * gives `focus` the keyboard, unless a field laid over that very pane has it: a click there makes
+ * the pane the focused one, and what is typed next is the field's (36.12).
  */
 export function showTerminals(ids: number[], focus: number | null): void {
   for (const id of shown) {
@@ -1303,7 +1317,9 @@ export function showTerminals(ids: number[], focus: number | null): void {
     fitEntry(entry);
   }
   outline();
-  if (focus !== null) entries.get(focus)?.term.focus();
+  const entry = focus === null ? undefined : entries.get(focus);
+  const at = document.activeElement;
+  if (entry && !(entry.el.contains(at) && !inTerminal(at))) entry.term.focus();
 }
 
 /**

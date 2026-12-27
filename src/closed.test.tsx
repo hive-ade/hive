@@ -2,15 +2,21 @@ import { afterEach, beforeEach, expect, jest, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { notice } from "../test/notice";
 import { detachAfterAll } from "../test/transport";
+import { agentIn, putInPlace, recentAgents } from "./agentPlaces";
+import { awayLines, awayText } from "./away";
 import { CLOSED_MS, undoable, undoClose } from "./closed";
 import { onMessage } from "./connect";
 import { runScript } from "./scripts";
 import { paletteCommands } from "./shell/Palette";
 import { closeFile } from "./shell/RightPanel";
 import { Toasts } from "./shell/Toasts";
+import { goToPlace, nextPending } from "./shortcuts";
 import {
+  type Away,
   activateTab,
   initialState,
+  noteOn,
+  pendingAgents,
   select,
   setEdit,
   setEditing,
@@ -97,6 +103,68 @@ test("a closed terminal is held out of the bar, its screen kept; Undo puts it ba
   expect(s().terminals[two]?.exited).toBe(false);
   expect(close).not.toHaveBeenCalled();
   for (const spy of [hold, undo, close]) spy.mockRestore();
+});
+
+test("a closed terminal's agent is nowhere until Undo, which brings it back with all it had", async () => {
+  const { settings } = s();
+  const notifications = { ...settings.notifications, volume: 0 };
+  useHive.setState({ settings: { ...settings, notifications } });
+  const [one, two] = await terminals(2);
+  const type = (line: string) => transport.writeTerminal(one, `${line}\r`);
+  for (const line of ["claude", "title Login", "state error rate_limit"]) await type(line);
+  pass();
+  const id = `mock-session-${one}`;
+  const target = { kind: "session", id } as const;
+  putInPlace(id, 3);
+  onMessage({ type: "notes", items: [{ target, text: "test it" }] });
+  activateTab(tabOf(two));
+  useHive.setState({
+    agentVisits: [id],
+    away: { agents: [{ agent: id, ended: null, waits: true }], pulls: [], at: 1 },
+  });
+  const pending = () => pendingAgents(s()).map((a) => a.id);
+  const shows = () => ({
+    pending: pending(),
+    recent: recentAgents(s()).map((a) => a.id),
+    place: agentIn(s(), 3)?.id,
+    title: s().agentTitles[id] as string | undefined,
+    stop: s().agentStates[id]?.stop,
+    note: noteOn(s(), null, target),
+  });
+  const before = shows();
+  expect(before).toMatchObject({ pending: [id], recent: [id], place: id, title: "Login" });
+  expect(before.stop?.reason).toBe("rate_limit");
+  const [inbox, sound] = [s().inbox, spyOn(transport, "showNotification")];
+  closeTerminal(one);
+  pass();
+  const nowhere = { pending: [], recent: [], place: undefined, title: undefined, stop: undefined };
+  expect(shows()).toEqual({ ...before, ...nowhere });
+  // F8 and its place go nowhere, and its close is no line of the summary, nor an alert.
+  nextPending();
+  goToPlace(3);
+  expect(shownPane(s())).toBe(two);
+  expect(awayText(awayLines(s().away as Away, pendingAgents(s())))).toBe("");
+  undoClose();
+  pass();
+  activateTab(tabOf(two));
+  expect(shows()).toEqual(before);
+  expect([s().inbox, sound.mock.calls]).toEqual([inbox, []]);
+  goToPlace(3);
+  expect(shownPane(s())).toBe(one);
+
+  // Put off: its reminder waits for the Undo, then comes.
+  await transport.markAgent(id, { kind: "remind", at_ms: Date.now() + 2000 }, null);
+  pass();
+  closeTerminal(one);
+  pass(4000);
+  expect([s().inbox, pending()]).toEqual([inbox, []]);
+  undoClose();
+  pass();
+  expect(s().agentStates[id]?.remind_at).toBeNumber();
+  pass(100);
+  expect(pending()).toEqual([id]);
+  expect(s().inbox).toHaveLength(inbox.length + 1);
+  sound.mockRestore();
 });
 
 test("one whose time is over, or that the service cannot hold, is gone with its screen", async () => {
