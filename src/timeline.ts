@@ -168,9 +168,18 @@ export const TURN: Record<BarState, string> = {
   unfinished: "its end was not reported",
 };
 
-/** Whether `turn` is the one its agent ended in, if it `ended`. */
-export const endedIn = (turns: TimelineTurn[], turn: TimelineTurn, ended: boolean): boolean =>
-  ended && turn.n === turns[0]?.n && (turn.how === "running" || turn.how === "unfinished");
+/** How far apart, at most, an agent's end and its turn's are told when they are one, in ms. */
+const TOGETHER = 2 * SECOND;
+
+/**
+ * Whether `turn` is the one its agent ended in, at `end` on the service's clock (null: it did not
+ * end). One that went silent long before was over by then.
+ */
+export function endedIn(turns: TimelineTurn[], turn: TimelineTurn, end: number | null): boolean {
+  if (end === null || turn.n !== turns[0]?.n) return false;
+  const over = turn.how === "unfinished" && end - (turn.start_ms + turn.ms) <= TOGETHER;
+  return over || turn.how === "running";
+}
 
 /** The same as `TURN`, of the turn the agent ended in or another. */
 export const turnHow = (how: BarState, inIt: boolean): string => (inIt ? AGENT_ENDED : TURN[how]);

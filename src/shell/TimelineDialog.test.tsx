@@ -340,6 +340,16 @@ test("a wait nobody knows the end of is said, with no length", () => {
   expect(within(dialog()).getByRole("table").textContent).toContain("until the agent ended");
 });
 
+test("a turn that went silent long before its agent ended is not said to end with it", () => {
+  open();
+  const silent = turn(7, { how: "unfinished", start_ms: AT - 60 * MIN, ms: MIN });
+  send({ turns: [silent], shown: { ...running, ms: MIN, lanes: [permission] } });
+  act(() => apply({ type: "agent_removed", channel: 1, id: "s1" }));
+  expect(text()).toContain("The agent ended");
+  expect(text()).toContain("Took 1 min, its end was not reported");
+  expect(text()).not.toContain("until the agent ended");
+});
+
 test("a lane whose ends nobody told has no total, and a subagent says it is one", () => {
   open();
   const lanes = [

@@ -307,7 +307,8 @@ function Turns({ view, sent }: { view: TimelineView; sent: Timeline }) {
   const ended = view.ended !== null;
   const since = Math.max(0, (view.ended ?? clock) - view.at);
   const picked = String(view.turn ?? newest.n);
-  const inIt = (turn: TimelineTurn) => endedIn(turns, turn, ended);
+  const end = ended ? sent.at_ms + since : null;
+  const inIt = (turn: TimelineTurn) => endedIn(turns, turn, end);
   const label = (turn: TimelineTurn) => turnLabel(turn, { since, inIt: inIt(turn) });
   const options = turns.map((turn) => ({ value: String(turn.n), label: label(turn) }));
   if (!options.some((o) => o.value === picked)) {

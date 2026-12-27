@@ -220,11 +220,14 @@ test("what the agent's end cut short says so, and only that", () => {
     how,
   });
   const [last, first] = [turn(9, "unfinished"), turn(1, "unfinished")];
-  expect(endedIn([last, first], last, true)).toBe(true);
-  expect(endedIn([last, first], last, false)).toBe(false);
-  expect(endedIn([last, first], first, true)).toBe(false);
-  expect(endedIn([turn(9, "ok")], turn(9, "ok"), true)).toBe(false);
-  expect(endedIn([turn(9, "running")], turn(9, "running"), true)).toBe(true);
+  // They ended at 1 ms.
+  expect(endedIn([last, first], last, 1)).toBe(true);
+  expect(endedIn([last, first], last, 2001)).toBe(true);
+  expect(endedIn([last, first], last, 2002)).toBe(false);
+  expect(endedIn([last, first], last, null)).toBe(false);
+  expect(endedIn([last, first], first, 1)).toBe(false);
+  expect(endedIn([turn(9, "ok")], turn(9, "ok"), 1)).toBe(false);
+  expect(endedIn([turn(9, "running")], turn(9, "running"), HOUR)).toBe(true);
 });
 
 test("a lane's total is known when the end of something in it is", () => {
