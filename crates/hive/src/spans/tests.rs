@@ -700,13 +700,21 @@ fn an_edit_that_worked_between_two_runs_of_a_command_is_ordinary_work() {
     assert_eq!(fed.stuck(65), repeating(5));
     fed.hook(66, "PostToolUseFailure", edit("no", "x"));
     assert_eq!(fed.stuck(66), repeating(5));
-    // Nor does a subagent's; one stamped as a run began counts as before it.
+    // Nor does a subagent's.
     fed.hook(67, "PreToolUse", by("s", edit("s", "x")));
     fed.hook(67, "PostToolUse", by("s", edit("s", "x")));
     assert_eq!(fed.stuck(67), repeating(5));
     fed.hook(62, "PreToolUse", edit("yes", "y"));
     fed.hook(62, "PostToolUse", edit("yes", "y"));
     assert_eq!(fed.stuck(67), None);
+    // The runs stamped as it ended are not after it.
+    let mut fed = Fed::new();
+    fed.hook(1, "PreToolUse", edit("e", "x"));
+    fed.hook(2, "PostToolUse", edit("e", "x"));
+    for id in ["a", "b", "c", "d", "e2"] {
+        fed.bash(2, id, "make test");
+    }
+    assert_eq!(fed.stuck(3), None);
     // The same edit again and again is one, however well it goes.
     let mut fed = Fed::new();
     for n in 0..5 {
