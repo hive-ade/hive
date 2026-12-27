@@ -1,15 +1,24 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "../App";
 import type { AgentState, Project } from "../protocol";
 import { apply } from "../reduce";
-import { DEFAULT_SETTINGS, initialState, setEdit, setOpenFile, showHost, useHive } from "../store";
+import {
+  DEFAULT_SETTINGS,
+  initialState,
+  openModal,
+  setEdit,
+  setOpenFile,
+  showHost,
+  useHive,
+} from "../store";
 import { transport } from "../transport";
 import { agentStatus } from "../transport/mock";
 import { startEdit, toText } from "../viewer/buffer";
 import {
   FILES_NAMED,
   followUnsaved,
+  installUpdate,
   remoteAgents,
   requestQuit,
   requestUpdate,
@@ -64,6 +73,48 @@ test("with confirm_close off the app closes at once, agents or not", () => {
   closeWith(["a"]);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(closed()).toBe(true);
+});
+
+/** Settings with a save unanswered and a text just typed; then `ask` puts a question in its place. */
+function typedThen(ask: () => void) {
+  render(<App />);
+  act(() => {
+    apply({ type: "welcome", version: "0.1.0", distro: null });
+    agent("a");
+    openModal("settings");
+  });
+  const set = spyOn(transport, "setSettings").mockImplementation(async () => {});
+  fireEvent.click(screen.getByLabelText("Copy on select"));
+  fireEvent.change(screen.getByLabelText("Font size"), { target: { value: "16" } });
+  act(ask);
+  expect(screen.queryByLabelText("Font size")).toBeNull();
+  // The text waits for the answer to the save before it.
+  expect(set).toHaveBeenCalledTimes(1);
+  return set;
+}
+
+test("confirming the close sends the settings that wait for an answer (37.21)", async () => {
+  const set = typedThen(requestQuit);
+  fireEvent.click(confirm());
+  await waitFor(() => expect(closed()).toBe(true));
+  expect(set.mock.lastCall?.[0].terminal).toMatchObject({ copy_on_select: true, font_size: 16 });
+  expect(set).toHaveBeenCalledTimes(2);
+  act(() => apply({ type: "settings", settings: DEFAULT_SETTINGS }));
+  set.mockRestore();
+});
+
+test("so does an update that restarts the app, before it is installed (37.21)", () => {
+  const set = typedThen(requestUpdate);
+  const sent: number[] = [];
+  const install = spyOn(transport, "installUpdate").mockImplementation(async () => {
+    sent.push(set.mock.calls.length);
+  });
+  act(installUpdate);
+  expect(set.mock.lastCall?.[0].terminal).toMatchObject({ copy_on_select: true, font_size: 16 });
+  expect(sent).toEqual([2]);
+  act(() => apply({ type: "settings", settings: DEFAULT_SETTINGS }));
+  install.mockRestore();
+  set.mockRestore();
 });
 
 test("cancel and Esc keep the app open", () => {

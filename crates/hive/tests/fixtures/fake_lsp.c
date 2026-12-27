@@ -6,6 +6,8 @@
  *   progress-end  as `progress`, then ends it at once
  *   asks          on `initialized`, asks the client three things (configuration, a
  *                 registration and an unknown method); their answers are logged
+ *   asks-ts       on `initialized`, asks for the settings TypeScript 7's server asks for, then all
+ *                 of them (the section "") as vtsls does
  *   crash         exits with 3 once `initialized` comes
  *   crash-start   exits with 3 before reading anything
  *   flood         after answering `initialize`, announces a 17 MB message and stops
@@ -496,6 +498,10 @@ int main(int argc, char **argv) {
         send_body("{\"jsonrpc\":\"2.0\",\"id\":2002,\"method\":\"client/registerCapability\",\"params\":{}}");
         send_body("{\"jsonrpc\":\"2.0\",\"id\":2003,\"method\":\"unknown/method\",\"params\":{}}");
         send_body("{\"jsonrpc\":\"2.0\",\"method\":\"window/logMessage\",\"params\":{\"type\":3,\"message\":\"hi\"}}");
+      }
+      if (has(argc, argv, "asks-ts")) {
+        send_body("{\"jsonrpc\":\"2.0\",\"id\":2001,\"method\":\"workspace/configuration\",\"params\":{\"items\":[{\"section\":\"js/ts\"},{\"section\":\"typescript\"},{\"section\":\"javascript\"},{\"section\":\"editor\"}]}}");
+        send_body("{\"jsonrpc\":\"2.0\",\"id\":2002,\"method\":\"workspace/configuration\",\"params\":{\"items\":[{\"section\":\"\"}]}}");
       }
     } else if ((pushed >= 0 || others) && strncmp(method, "textDocument/did", 16) == 0) {
       char uri[1024] = "";
