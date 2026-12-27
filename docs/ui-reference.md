@@ -30,7 +30,7 @@ The tokens live as CSS custom properties in `src/styles.css`, with Hive Dark's v
 | `--text-3` | `#9A9EAB` | Tertiary text ("Terciário"); One Light `#626469`. 33.19 (changes #2): AA on `--bg` and `--panel` in both themes, 3:1 or more on every surface (the prototype's `#878A98` was 3.64:1 on `--panel`) |
 | `--text-4` | `#5D636F` | Breadcrumb separators, diff line numbers, kbd borders |
 | `--active-line` | `rgba(255,255,255,0.04)` | The editor's cursor line and its line number (14.3, the number in `--text`); translucent so a selection under it still shows. One Light: `rgba(0,0,0,0.04)` |
-| `--editor-selection` | `#3E4451` | The editor's and viewer's selected text (15.1), One Dark's own; under the cursor line's `--active-line`. One Light: `#5C78E23D` (Zed's, as the terminal's selection) |
+| `--editor-selection` | `#294279` | The editor's and viewer's selected text (15.1): a blue as dark as One Dark's own `#3E4451`, which was nearly an added line's grey in the diff (36.5); under the cursor line's `--active-line`. One Light: `#5C78E23D` (Zed's, as the terminal's selection) |
 | `--close-hover` | `#C42B1C` | Window close button hover (its cross `--on-close-hover`, `#FFFFFF`) |
 | `--accent-disabled` | `#3E4A5C` | Disabled primary button (with `--text-3` text); One Light `#CDD3E8` (30.5d) |
 | `--on-accent-border` | `rgba(31,35,41,0.35)` | A kbd chip's border on the primary button |

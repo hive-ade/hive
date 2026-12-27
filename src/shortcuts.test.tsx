@@ -218,10 +218,11 @@ test("F8 cycles through pending agents by urgency, revealing and showing each", 
   expect(step()).toEqual(["s1", 1]);
   expect(step()).toEqual(["s4", 1]);
   expect(step()).toEqual(["s3", 2]);
-  // With a worktree selected, the agent whose terminal is shown is the current one.
+  // With a worktree selected, the agent whose terminal is shown is the current one: outside a
+  // run, or the visits alone would leave it out.
   act(() => {
     select(shop.id);
-    useHive.setState({ activeTab: 2 });
+    useHive.setState({ activeTab: 2, jumps: null });
   });
   expect(step()).toEqual(["s2", 2]);
 });

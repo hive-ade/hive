@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { asMac } from "../test/mac";
 import { pluginInfo } from "../test/plugins";
@@ -7,7 +7,7 @@ import { onMessage } from "./connect";
 import { enterSpace, goBack } from "./jumps";
 import { goToClicked } from "./notify";
 import { openPluginView } from "./pluginViews";
-import type { AgentState, HostMessage, Project, Space } from "./protocol";
+import type { AgentState, AgentStatus, Alert, HostMessage, Project, Space } from "./protocol";
 import { apply } from "./reduce";
 import { TerminalArea } from "./shell/TerminalArea";
 import { goToAgent, installShortcuts, nextPending, shortcut } from "./shortcuts";
@@ -23,6 +23,7 @@ import {
   setOpenFile,
   setSplit,
   showHost,
+  unsplit,
   useHive,
 } from "./store";
 import { fileKey, shownPane } from "./tabs";
@@ -58,12 +59,14 @@ afterEach(() => {
   cleanup();
   useHive.setState(initialState, true);
 });
+afterAll(() => ask.mockRestore());
 
 /** Agent `id`'s state, begun at `since`: one that needs the user alerts, as the service says. */
-const state = (id: string, is: AgentState, since = 0, extra: object = {}) => {
+const state = (id: string, is: AgentState, since = 0, extra: Partial<AgentStatus> = {}) => {
   const { alert: _, ...status } = agentStatus(is, null, since);
-  const alert = status.pending ? ("attention" as const) : null;
-  apply({ type: "agent_state", id, ...status, alert, subagents: [], ...extra } as HostMessage);
+  const calls: Alert = is === "waiting_you" ? "waiting" : "action";
+  const alert = status.pending ? calls : null;
+  apply({ type: "agent_state", id, ...status, alert, subagents: [], ...extra });
 };
 /** The user looked at `id`, which only waits for them: it is seen, so no longer pending. */
 const seen = (id: string, since = 0) =>
@@ -115,7 +118,7 @@ test("the waits are the service's, so a reloaded page has the same order", () =>
 });
 
 test("another question in the same state restarts its wait, as the bell's row says it", () => {
-  const asks = (id: string, asks: string, asks_since_ms: number, alert: object = {}) =>
+  const asks = (id: string, asks: string, asks_since_ms: number, alert: { alert?: null } = {}) =>
     state(id, "waiting_permission", 100, { asks, asks_since_ms, ...alert });
   agent("a", 1, main.id, "waiting_permission", 100);
   agent("b", 2, fixLogin.id, "waiting_permission", 100);
@@ -412,6 +415,30 @@ test("back before the service answered the jump's space: it is asked again, and 
   expect(s().selection).toBe(api.id);
 });
 
+test("three spaces asked for before any answer: none of the answers moves the selection", () => {
+  agent("ask", 1, api.id, "waiting_permission", 1);
+  agent("also", 2, api.worktrees[1]?.id as string, "error");
+  addTab(7, fixLogin.path);
+  jump();
+  goBack();
+  jump();
+  expect(ask.mock.calls).toEqual([["work"], ["home"], ["work"]]);
+  for (const [current, left] of [
+    ["work", ["home", "work"]],
+    ["home", ["work"]],
+    ["work", []],
+  ] as const) {
+    to(current);
+    expect(at()).toEqual(["ask", 1]);
+    expect(s().spaceAsked.map((a) => a.id)).toEqual([...left]);
+  }
+  // Each refusal answers the oldest one too.
+  goBack();
+  jump();
+  apply({ type: "space_failed", message: "no space" });
+  expect(s().spaceAsked.map((a) => a.id)).toEqual(["work"]);
+});
+
 test("two quick jumps between spaces keep the run, and the way back", () => {
   agent("ask", 1, api.id, "waiting_permission");
   agent("fail", 2, checkout.id, "error");
@@ -447,13 +474,13 @@ test("a space refused, or a link lost, is no longer awaited", () => {
   addTab(7, fixLogin.path);
   jump();
   apply({ type: "space_failed", message: "no space" });
-  expect(s().spaceAsked).toBeNull();
+  expect(s().spaceAsked).toEqual([]);
   // Asked for again by the next jump.
   jump();
   expect(ask.mock.calls).toEqual([["work"], ["work"]]);
-  expect(s().spaceAsked).toEqual({ id: "work", moved: true });
+  expect(s().spaceAsked).toEqual([{ id: "work", moved: true }]);
   apply({ type: "disconnected", reason: "gone", bundled: false });
-  expect(s().spaceAsked).toBeNull();
+  expect(s().spaceAsked).toEqual([]);
 });
 
 const HOST = "gpu-box";
@@ -519,10 +546,96 @@ test("the way back stays when the host of an agent shown without its tab is remo
 test("a remote's space asked for is forgotten with its link", () => {
   linked();
   showHost(HOST);
-  useHive.setState({ spaceAsked: { id: "u", moved: true } });
+  useHive.setState({ spaceAsked: [{ id: "u", moved: true }] });
   onMessage({ type: "host_link", host: HOST, state: "reconnecting", reason: "x", retry_secs: 1 });
-  expect(s().spaceAsked).toBeNull();
+  expect(s().spaceAsked).toEqual([]);
   onMessage({ type: "host_link", host: HOST, state: "removed" } as HostMessage);
+});
+
+test("a space that could not be asked for is not awaited, on the host it was asked of", async () => {
+  linked();
+  remote({ type: "spaces", spaces: [space("t", ["/m"]), space("u", [])], current: "t" });
+  showHost(HOST);
+  const sent = Promise.withResolvers<void>();
+  ask.mockReturnValueOnce(sent.promise);
+  enterSpace("u", false);
+  enterSpace("t", false);
+  // Another host shows when it fails, and awaits a space of its own.
+  showHost(null);
+  enterSpace("work", false);
+  sent.reject(new Error("not connected"));
+  await settle();
+  expect(s().spaceAsked.map((a) => a.id)).toEqual(["work"]);
+  // Only that request: the later one is still awaited.
+  showHost(HOST);
+  expect(s().spaceAsked.map((a) => a.id)).toEqual(["t"]);
+  onMessage({ type: "host_link", host: HOST, state: "removed" } as HostMessage);
+});
+
+test("a space asked for while the link is down can be picked again after it is back", async () => {
+  linked();
+  remote({ type: "spaces", spaces: [space("t", ["/m"]), space("u", [])], current: "t" });
+  showHost(HOST);
+  const down = { host: HOST, state: "reconnecting", reason: "x", retry_secs: 1 } as const;
+  onMessage({ type: "host_link", ...down });
+  ask.mockRejectedValueOnce(new Error("not connected"));
+  enterSpace("u", false);
+  await settle();
+  expect(s().spaceAsked).toEqual([]);
+  // One the app took, that no service answers: the new link forgets it, whichever host shows.
+  for (const shown of [HOST, null]) {
+    showHost(HOST);
+    onMessage({ type: "host_link", ...down });
+    enterSpace("u", false);
+    showHost(shown);
+    onMessage({ type: "host_link", host: HOST, state: "connected" } as HostMessage);
+    showHost(HOST);
+    expect(s().spaceAsked).toEqual([]);
+  }
+  ask.mockClear();
+  enterSpace("u", false);
+  expect(ask.mock.calls).toEqual([["u"]]);
+  onMessage({ type: "host_link", host: HOST, state: "removed" } as HostMessage);
+});
+
+test("a space the user's role may not show is not awaited; another refusal changes nothing", () => {
+  enterSpace("work", false);
+  apply({ type: "not_allowed", request: "save_file" });
+  expect(s().spaceAsked).toHaveLength(1);
+  apply({ type: "not_allowed", request: "select_space" });
+  expect(s().spaceAsked).toEqual([]);
+  // Its toast still shows: a second refusal adds none, and is an answer all the same.
+  enterSpace("work", false);
+  apply({ type: "not_allowed", request: "select_space" });
+  expect(s().spaceAsked).toEqual([]);
+  expect(s().notices).toHaveLength(2);
+});
+
+test("another host picked by hand ends the run, though a file was beside the terminal", () => {
+  linked();
+  agent("ask", 1, checkout.id, "waiting_permission");
+  const file = { worktree: checkout.path, path: "a.ts" };
+  setOpenFile(file, true);
+  keepFile(file);
+  setSplit({ left: 1, right: fileKey(file) });
+  addTab(7, fixLogin.path);
+  goToAgent(s().agents.ask as never);
+  expect(s().jumps).not.toBeNull();
+  showHost(HOST);
+  expect(s().jumps).toBeNull();
+  onMessage({ type: "host_link", host: HOST, state: "removed" } as HostMessage);
+});
+
+test("separating the pair shown is no move: the way back stays", () => {
+  agent("ask", 1, checkout.id, "waiting_permission");
+  addTab(3, checkout.path);
+  setSplit({ left: 1, right: 3 });
+  addTab(7, fixLogin.path);
+  jump();
+  unsplit(3);
+  expect(shownPane(s())).toBe(1);
+  goBack();
+  expect(at()).toEqual([fixLogin.id, 7]);
 });
 
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
