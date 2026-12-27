@@ -181,7 +181,8 @@ impl State {
     }
 
     /// `agent`'s closed terminal was taken back (36.20): it is in its groups again, or joins them
-    /// at `now_ms` when it stopped meanwhile, with no alert.
+    /// at `now_ms` when it stopped meanwhile, a quiet stop: with no alert, and heard when it stops
+    /// again.
     pub(super) fn regroup(&self, id: &str, agent: &mut Agent, now_ms: u64) {
         if agent.back_in_groups() {
             let alarm = Alarm {
@@ -189,6 +190,11 @@ impl State {
                 ..alarm(&agent.message(id))
             };
             self.join_groups(agent, alarm, now_ms);
+            for session in self.sent_to(agent, &self.apps.all()) {
+                if let Some(group) = agent.group(&session.person()) {
+                    group.sent(self.app_key(&session), agent.channel, false, now_ms);
+                }
+            }
         }
     }
 

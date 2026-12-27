@@ -872,10 +872,30 @@ async fn an_agent_that_stops_while_held_begins_no_burst_and_joins_one_once_back(
     assert_eq!(stops.back(2, AT + 2), None);
     assert_eq!(stops.back(3, AT + 2), None);
     assert_eq!(heard(&mut owner), []);
-    // The other's alert stands for it, as for any other of the burst.
+    // Its stop was a quiet one of the burst: sent back to work, it is heard when it stops again.
     stops.answered(1, AT + 3);
     stops.fails(1, AT + 4, "rate_limit");
-    assert_eq!(heard(&mut owner), [(1, Quiet, Some(AT + 1))]);
+    assert_eq!(heard(&mut owner), [(1, Loud, Some(AT + 1))]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_joins_a_group_once_back_alerts_no_app_and_stands_for_no_other() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut stops, mut owner, _bob, _carol) = stops(tmp.path());
+    stops.closes(1);
+    stops.fails(1, AT, "rate_limit");
+    stops.fails(2, AT, "rate_limit");
+    assert_eq!(heard(&mut owner), [(2, Loud, Some(AT))]);
+    // Connected since: alerted of none of them, the one taken back included.
+    let mut laptop = seat(&stops.state, None, "laptop");
+    laptop.session.alert_for(true);
+    for channel in 1..=3 {
+        laptop.session.spectating.start(channel, (channel, None));
+    }
+    assert_eq!(stops.back(1, AT + 1), Some(AT));
+    stops.fails(3, AT + 2, "rate_limit");
+    assert_eq!(heard(&mut owner), [(3, Quiet, Some(AT))]);
+    assert_eq!(heard(&mut laptop), [(3, Loud, Some(AT))]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
