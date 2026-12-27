@@ -149,6 +149,8 @@ const TERMINAL = [
   "writeTerminal",
   "resizeTerminal",
   "closeTerminal",
+  "holdTerminal",
+  "undoClose",
   "ackTerminal",
   // Who drives it (29.14b): asked of the service it runs on.
   "handOver",

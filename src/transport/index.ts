@@ -113,6 +113,13 @@ export interface Transport {
   resizeTerminal(id: number, cols: number, rows: number): Promise<void>;
   closeTerminal(id: number): Promise<void>;
   /**
+   * Closes terminal `id`'s tab with Undo (36.20): the service holds it for some seconds, its output
+   * still coming, and says so (`terminal_held`); then it ends as `closeTerminal`'s.
+   */
+  holdTerminal(id: number): Promise<void>;
+  /** Takes the held terminal `id` back: its output never stopped. */
+  undoClose(id: number): Promise<void>;
+  /**
    * `bytes` more of the terminal's output were written to its screen (9.19): the service stops
    * reading a terminal's PTY while too much of its output is unacknowledged.
    */

@@ -852,6 +852,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     // The reattach's (26.16): kept by the Tauri side, or a redraw (`connect`).
     case "terminals_kept":
     case "terminal_reset":
+    // A closed terminal's Undo (36.20): `closedTerminal` takes it.
+    case "terminal_held":
     // Taken before any host's data (`hostLinked`).
     case "host_link":
     case "terminal_reattached":

@@ -534,7 +534,7 @@ test("⇧⌘] with no tab does nothing", () => {
 });
 
 test("⌘W closes the tab shown: a file, then a terminal; with none, nothing", async () => {
-  const close = spyOn(transport, "closeTerminal");
+  const close = spyOn(transport, "holdTerminal");
   const [one, two] = await threeTabs();
   asMac();
   expect(press({ key: "w", metaKey: true })).toBe(true);

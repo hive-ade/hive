@@ -4,6 +4,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { type ITerminalOptions, type ITheme, Terminal } from "@xterm/xterm";
 import LIGATURES from "./assets/fonts/ligatures.json";
+import { forgetTerminals, offerUndo, rememberTerminal } from "./closed";
 import { Marks } from "./marks";
 import type { AccountDir, HostMessage, SharedTerminal } from "./protocol";
 import { openLink, safeUrl } from "./shell/Markdown";
@@ -19,6 +20,7 @@ import {
   showFailure,
   showNotice,
   shownRole,
+  type Tab,
   unsplit,
   useHive,
 } from "./store";
@@ -1206,17 +1208,59 @@ export function endSearch(id: number): void {
 /** The element terminal `id` renders in (the search bar sits over it), once it was opened. */
 export const paneOf = (id: number): HTMLElement | undefined => entries.get(id)?.el;
 
-/** Ends the terminal (unless it already exited), drops its xterm instance and its tab. */
+/**
+ * Closes terminal `id`'s tab. One still running is held by the service for its Undo (36.20): its
+ * screen stays, hidden, taking and acknowledging its output, until `closedTerminal` says it is
+ * over. One that exited, or that this app only watches, is dropped at once.
+ */
 export function closeTerminal(id: number): void {
   const entry = entries.get(id);
-  // A watched one is its driver's: this app only stops watching it (29.14a).
-  if (entry?.watched) void transport.unwatchTerminal(id);
-  else if (!useHive.getState().terminals[id]?.exited) void transport.closeTerminal(id);
+  const { exited } = useHive.getState().terminals[id] ?? {};
+  if (entry && !entry.watched && !exited && rememberTerminal(id)) {
+    if (shown.includes(id)) hide(entry);
+    transport.holdTerminal(id).catch(() => dropClosed((tab) => tab.id === id));
+  } else {
+    // A watched one is its driver's: this app only stops watching it (29.14a).
+    if (entry?.watched) void transport.unwatchTerminal(id);
+    else if (!exited) void transport.closeTerminal(id);
+    drop(id);
+  }
+  shown = shown.filter((s) => s !== id);
+  removeTab(id);
+}
+
+/** Drops terminal `id`'s xterm instance. */
+function drop(id: number): void {
+  const entry = entries.get(id);
   entry?.term.dispose();
   entry?.el.remove();
   entries.delete(id);
-  shown = shown.filter((s) => s !== id);
-  removeTab(id);
+}
+
+/** Drops the closed terminals that `are` over; which ones they were. */
+function dropClosed(are: (tab: Tab) => boolean): number[] {
+  const over = forgetTerminals(are);
+  for (const id of over) drop(id);
+  return over;
+}
+
+/**
+ * What a service message says of the closed terminals: held, or over (a lost service's all are:
+ * it ended them).
+ */
+export function closedTerminal(m: HostMessage): void {
+  if (m.type === "terminal_held" && m.held) offerUndo(m.channel);
+  else if (m.type === "terminal_held" || m.type === "terminal_exited")
+    dropClosed((tab) => tab.id === m.channel);
+  else if (m.type === "disconnected") dropClosed((tab) => !tab.host);
+  else if (m.type === "host_link" && m.state !== "connected")
+    dropClosed((tab) => tab.host === m.host);
+}
+
+/** Undo is no longer wanted (its notice dismissed): the closed terminals end now. */
+export function dismissClosed(): void {
+  for (const id of dropClosed(() => true)) void transport.closeTerminal(id);
+  useHive.setState({ closed: [] });
 }
 
 /** Shows terminal `id` alone in the host (hiding the others), or none. */
