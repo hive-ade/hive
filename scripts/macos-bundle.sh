@@ -37,6 +37,7 @@
 #       (CFBundleShortVersionString). They are data to codesign, sealed by the app's signature like
 #       any resource; a Mac cannot run them, so linux-remote.yml's smoke test is what runs them and
 #       checks their `--version`.
+#       The bundled fonts' licences are in Resources/licenses (TODO 36.8).
 #   macos-bundle.sh smoke <Hive.app>
 #       CI only (it opens the app's window; a running Hive would take the launch over): the nested
 #       `hive` answers `--version` the same under both architectures, and the app's Intel slice starts
@@ -165,6 +166,8 @@ signer() {
   echo "${chain:-adhoc} team=${team:-none}"
 }
 
+# The bundled fonts and their licences (TODO 36.8).
+FONTS=src/assets/fonts
 # The remote Linux services the app carries (TODO 26.13): each name and its ELF e_machine.
 LINUX_BUILDS="hive-linux-x86_64:62 hive-linux-aarch64:183"
 
@@ -267,6 +270,11 @@ check() {
   assets=$(assetutil --info "$app/Contents/Resources/Assets.car" 2>/dev/null) || assets=""
   grep -q "\"Name\" : \"$icon\"" <<<"$assets" ||
     die "Assets.car has no $icon icon"
+
+  local licence
+  for licence in "$FONTS"/LICENSE-* "$FONTS"/README-*; do
+    cmp -s "$licence" "$app/Contents/Resources/licenses/${licence##*/}" || die "no ${licence##*/} in $app"
+  done
 
   if [ -n "$option" ]; then
     for arch in $ARCHS; do

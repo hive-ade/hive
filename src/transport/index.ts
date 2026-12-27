@@ -111,6 +111,11 @@ export interface Transport {
   takeBack(id: number): Promise<void>;
   /** Asks terminal `id`'s driver to hand it over (29.14b). */
   askToDrive(id: number): Promise<void>;
+  /**
+   * Asks which of `texts`, words of a line of terminal `id`, name a file of its worktree (36.19);
+   * answered by `terminal_paths` with the same `query`.
+   */
+  findPaths(id: number, query: number, texts: string[]): Promise<void>;
   writeTerminal(id: number, data: string): Promise<void>;
   resizeTerminal(id: number, cols: number, rows: number): Promise<void>;
   closeTerminal(id: number): Promise<void>;

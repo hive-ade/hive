@@ -2,7 +2,9 @@ use std::io::Write;
 use std::process::Stdio;
 
 use hive_protocol::AgentState::{self, *};
-use hive_protocol::{AgentMark, Alert, Control, OpenSession, Role, SessionTarget, SubagentState};
+use hive_protocol::{
+    AgentMark, Alert, Control, Effort, OpenSession, Role, SessionTarget, SubagentState,
+};
 use serde_json::{Value, json};
 
 use crate::common::Conn;
@@ -105,6 +107,8 @@ fn sub(id: &str, state: AgentState) -> SubagentState {
         worktree: None,
         activity: None,
         since_ms: 0,
+        model: None,
+        effort: None,
     }
 }
 
@@ -1572,6 +1576,8 @@ async fn an_agents_tokens_are_read_from_its_transcript_after_its_events() {
         context_tokens,
         context_limit,
         output_tokens,
+        model: None,
+        effort: None,
     };
     let tool = json!({"session_id": "s", "cwd": root, "tool_name": "Bash"});
     seen.extend(hook(&repo, &mut app, "1", "PostToolUse", tool).await);
@@ -1622,6 +1628,113 @@ async fn agents_stopped_by_one_limit_alert_once_and_share_a_group() {
     }
     assert_eq!((groups.len(), groups[0]), (2, groups[1]));
     assert_eq!(groups[0].0, hive_protocol::StopReason::RateLimit);
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// 36.18: through `hive hook` (a `PostToolUse` is slimmed there), the model, its exact window and
+/// the effort of the agent and of its subagent, sent again to a reloaded UI.
+#[tokio::test]
+async fn an_agents_hooks_say_its_model_window_and_effort() {
+    let repo = Repo::new();
+    let root = repo.root.display().to_string();
+    let log = repo.env.path("home/.claude/projects/-repo/s.jsonl");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let usage = json!({"input_tokens": 90_000, "output_tokens": 1});
+    let turn = json!({"type": "assistant", "message": {"model": "claude-opus-5", "usage": usage}});
+    std::fs::write(&log, format!("{turn}\n")).unwrap();
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    app.open_terminal(1, &repo.root).await;
+    let start = json!({"session_id": "s", "cwd": root, "transcript_path": log});
+    let seen = hook(&repo, &mut app, "1", "SessionStart", start).await;
+    let usage = |context_limit, model: &str, effort| Control::AgentUsage {
+        id: "s".into(),
+        context_tokens: 90_000,
+        context_limit,
+        output_tokens: 1,
+        model: Some(model.into()),
+        effort,
+    };
+    // Until a hook says it: the transcript's model and the guess.
+    let guess = usage(1_000_000, "claude-opus-5", None);
+    assert_eq!(next_usage(&mut app, seen).await, guess);
+    let call = |extra| {
+        let tool = json!({"session_id": "s", "cwd": root, "tool_name": "Read", "tool_input": {},
+                          "context_window": {"context_window_size": 300_000}});
+        merged(tool, extra)
+    };
+    let runs = json!({"model": "claude-opus-5[x]", "effort": {"level": "max"}});
+    let seen = hook(&repo, &mut app, "1", "PostToolUse", call(runs)).await;
+    let exact = usage(300_000, "claude-opus-5[x]", Some(Effort::Max));
+    assert_eq!(next_usage(&mut app, seen).await, exact);
+    let mine = json!({"agent_id": "a", "agent_type": "Explore", "model": "claude-haiku-4-5",
+                      "effort": {"level": "low"}});
+    let seen = hook(&repo, &mut app, "1", "PreToolUse", call(mine)).await;
+    let subagents = |message: &Control| match message {
+        Control::AgentState { subagents, .. } => subagents.clone(),
+        _ => vec![],
+    };
+    let named = SubagentState {
+        model: Some("claude-haiku-4-5".into()),
+        effort: Some(Effort::Low),
+        activity: Some("Read".into()),
+        ..sub("a", Working)
+    };
+    let shown = seen
+        .iter()
+        .map(|(_, m)| subagents(m))
+        .find(|s| !s.is_empty());
+    assert_eq!(shown, Some(vec![named.clone()]));
+    // A reload gets all of it again.
+    app.send(0, Control::Resync).await;
+    let resynced = settled(&mut app).await;
+    let subs = (resynced.iter()).flat_map(|(_, m)| subagents(m));
+    assert_eq!(subs.collect::<Vec<_>>(), [named]);
+    assert!(resynced.contains(&(1, exact.clone())), "{resynced:?}");
+    // A compaction: the same agent, whose events around it carry the fields or not.
+    let runs = json!({"model": "claude-opus-5[x]", "effort": {"level": "max"}});
+    let bare = json!({"session_id": "s", "cwd": root});
+    let compacted = json!({"session_id": "s", "cwd": root, "transcript_path": log,
+                           "source": "compact", "model": "claude-haiku-4-5"});
+    for (name, payload) in [
+        ("PreCompact", call(runs)),
+        ("PostCompact", bare.clone()),
+        ("SessionStart", compacted),
+    ] {
+        hook(&repo, &mut app, "1", name, payload).await;
+    }
+    // Two ticks: what it runs with is read again meanwhile, if it is to change.
+    tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+    app.send(0, Control::Resync).await;
+    let resynced = settled(&mut app).await;
+    let usages = |seen: Vec<(u32, Control)>| {
+        let usages = seen.into_iter().map(|(_, message)| message);
+        usages
+            .filter(|m| matches!(m, Control::AgentUsage { .. }))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(usages(resynced), std::slice::from_ref(&exact));
+    // Resumed, it starts from its transcript again until a hook says more.
+    let resumed = json!({"session_id": "s", "cwd": root, "transcript_path": log,
+                         "source": "resume", "model": "claude-haiku-4-5"});
+    let seen = hook(&repo, &mut app, "1", "SessionStart", resumed).await;
+    assert_eq!(next_usage(&mut app, seen).await, guess);
+    let runs = json!({"model": "claude-opus-5[x]", "effort": {"level": "max"}});
+    let seen = hook(&repo, &mut app, "1", "Stop", call(runs)).await;
+    assert_eq!(next_usage(&mut app, seen).await, exact);
+    // `/clear`: another session, with nothing of the one before.
+    let new = log.with_file_name("t.jsonl");
+    std::fs::copy(&log, &new).unwrap();
+    hook(&repo, &mut app, "1", "SessionEnd", bare).await;
+    let cleared = json!({"session_id": "t", "cwd": root, "transcript_path": new,
+                         "source": "clear"});
+    let seen = hook(&repo, &mut app, "1", "SessionStart", cleared).await;
+    let mut fresh = guess;
+    if let Control::AgentUsage { id, .. } = &mut fresh {
+        *id = "t".into();
+    }
+    assert_eq!(next_usage(&mut app, seen).await, fresh);
     drop(app);
     assert!(daemon.wait_exit().success());
 }

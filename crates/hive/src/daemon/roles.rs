@@ -108,6 +108,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         Control::WatchTerminal { terminal, .. } => see(vec![Place::Terminal(*terminal)]),
         // A watcher's acknowledgements make room in its own window (a driver's pace its PTY).
         Control::UnwatchTerminal | Control::Ack { .. } => see(Vec::new()),
+        // The files a line of a terminal of theirs, or one they watch, names (36.19): each one
+        // answered is checked as `open_file`'s place is (`State::find_paths`).
+        Control::FindPaths { .. } => see(Vec::new()),
         Control::WatchWorktree { path, .. }
         | Control::ListChanges { path, .. }
         | Control::ListCommits { path }
@@ -313,6 +316,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::TerminalReset { .. }
         | Control::Driving { .. }
         | Control::DriveAsked { .. }
+        | Control::TerminalPaths { .. }
         | Control::Terminals { .. }
         | Control::Badge { .. }
         | Control::UnhookedAgent
@@ -512,7 +516,7 @@ tables! {
             | Table | TableEdited | FileSaved | SaveFailed | FileCreated | FileRenamed
             | FolderCreated | FileDeleted | FileOpFailed | GitDone | GitFailed
             | RemoveWorktreeFailed | RenameWorktreeFailed | BringBackPlan | BringBackFailed
-            | PullEnded;
+            | PullEnded | TerminalPaths;
         Project:
             WorktreeCreated | WorktreeRemoved | WorktreeRenamed | BroughtBack | ProjectAdded
             | ProjectCreated;
@@ -524,7 +528,7 @@ tables! {
         Terminals: Terminals;
         Never:
             Hello | Bye | OpenTerminal | Resize | CloseTerminal | Ack | AttachTerminal | HandOver
-            | TakeBack | AskToDrive | Hook
+            | TakeBack | AskToDrive | FindPaths | Hook
             | StatuslineUsage | ListProjects | AddProject | RemoveProject | InitGit | CreateProject
             // The owner's silences (36.15): a teammate is told of none.
             | SilenceSpace | Silences

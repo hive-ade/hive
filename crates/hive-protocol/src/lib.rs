@@ -288,6 +288,22 @@ pub enum Control {
     /// App → service, on a watched terminal's channel (29.14b, a Collaborator's): asks its
     /// driver to hand it over, as `drive_asked`.
     AskToDrive,
+    /// App → service, on a terminal's channel (36.19): which of `texts`, words of a line it
+    /// printed (untrusted; at most [`PATHS_LIMIT`], the rest not read), each a path with an
+    /// optional `:line` or `:line:col`, name a file of its worktree. Answered by
+    /// `terminal_paths` with the same `query`.
+    FindPaths {
+        query: u64,
+        texts: Vec<String>,
+    },
+    /// Service → app, on the terminal's channel (36.19): the answer to `find_paths` `query`:
+    /// the terminal's worktree (`None` outside every one) and the file each text names, in their
+    /// order; `None` for anything but a regular file inside it, whatever is or is not there.
+    TerminalPaths {
+        query: u64,
+        worktree: Option<String>,
+        paths: Vec<Option<TerminalPath>>,
+    },
     /// Service → app, on a terminal's channel (29.14b): the shared terminal it is (`terminal`,
     /// the service's id), who drives it now (a login and the display name), whether it is this
     /// app, and the PTY's size (the driver's); at a watch, an attach, a resync and each change.
@@ -511,12 +527,19 @@ pub enum Control {
     /// right after the app's `Welcome`. `context_tokens` is the last turn's input with cache
     /// writes and reads; `context_limit` the model's window: 1M for a `[1m]` variant of the
     /// transcript's model and the models known to be 1M, else 200k; at least 1M once the
-    /// context passed 200k. `output_tokens` the session's output so far.
+    /// context passed 200k; a hook that gives the model's exact window replaces all of that
+    /// (36.18). `output_tokens` the session's output so far. `model` (its id, cleaned, at most 128
+    /// bytes) and `effort` are what the agent runs with, from its hooks, the model else from its
+    /// transcript; left out when not known.
     AgentUsage {
         id: String,
         context_tokens: u64,
         context_limit: u64,
         output_tokens: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<Effort>,
     },
     /// The agent's prompt cache (36.17), from its statusline, on its terminal's channel: sent
     /// when it changes and, when there is one, right after the app's `Welcome`. `None` once its
@@ -3623,6 +3646,17 @@ pub struct CodeChange {
     pub text: String,
 }
 
+/// The most texts of a terminal's line one `find_paths` looks up (36.19).
+pub const PATHS_LIMIT: usize = 32;
+
+/// A file a terminal's output names (36.19): its path relative to the worktree, and the line
+/// (1-based) when the text gave one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalPath {
+    pub path: String,
+    pub line: Option<u32>,
+}
+
 /// The most occurrences in one `occurrences` (30.2b, spike §6.3's document highlights).
 pub const OCCURRENCES_LIMIT: usize = 1000;
 
@@ -4367,6 +4401,23 @@ pub struct SubagentState {
     pub activity: Option<String>,
     /// Wall clock (ms since the Unix epoch) when its `state` began.
     pub since_ms: u64,
+    /// The model (as in `agent_usage`) and the effort its own hooks say it runs with (36.18);
+    /// left out until one does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
+}
+
+/// A Claude Code effort level (36.18), as its hooks' `effort.level` names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
 }
 
 #[cfg(test)]
@@ -4653,6 +4704,39 @@ mod tests {
             br#"{"type":"terminal_reset","offset":7}"#
         );
         assert_eq!(round_trip(&reset).unwrap(), reset);
+    }
+
+    #[test]
+    fn a_terminals_paths_round_trip() {
+        let round_trip = |msg: &Control| {
+            let mut buf = encode(Frame::control(3, msg));
+            FrameCodec.decode(&mut buf).unwrap().unwrap().to_control()
+        };
+        let find = Control::FindPaths {
+            query: 7,
+            texts: vec!["src/a.ts:42:7".into(), "é/\u{0}\"".into()],
+        };
+        assert_eq!(
+            &Frame::control(3, &find).payload[..],
+            r#"{"type":"find_paths","query":7,"texts":["src/a.ts:42:7","é/\u0000\""]}"#.as_bytes()
+        );
+        assert_eq!(round_trip(&find).unwrap(), find);
+        let found = Control::TerminalPaths {
+            query: 7,
+            worktree: Some("/r".into()),
+            paths: vec![
+                Some(TerminalPath {
+                    path: "src/a.ts".into(),
+                    line: Some(42),
+                }),
+                None,
+            ],
+        };
+        assert_eq!(
+            &Frame::control(3, &found).payload[..],
+            br#"{"type":"terminal_paths","query":7,"worktree":"/r","paths":[{"path":"src/a.ts","line":42},null]}"#
+        );
+        assert_eq!(round_trip(&found).unwrap(), found);
     }
 
     #[test]
@@ -4974,6 +5058,8 @@ mod tests {
                 worktree: Some("/r/.claude/worktrees/w".into()),
                 activity: Some("Reading a.rs".into()),
                 since_ms: 7,
+                model: None,
+                effort: None,
             }],
             activity: None,
             asks: None,
@@ -5762,6 +5848,8 @@ mod tests {
             context_tokens: 1,
             context_limit: 200_000,
             output_tokens: 2,
+            model: None,
+            effort: None,
         };
         assert_eq!(
             &Frame::control(0, &usage).payload[..],

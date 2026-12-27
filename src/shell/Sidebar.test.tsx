@@ -8,6 +8,8 @@ import type {
   BackgroundCommand,
   BackgroundStatus,
   Project,
+  Running,
+  Subagent,
 } from "../protocol";
 import { apply } from "../reduce";
 import { initialState, setVisible, useHive } from "../store";
@@ -502,6 +504,58 @@ test("an agent waiting for you shows how long its prompt cache lasts (36.17)", (
     cleanup();
     jest.useRealTimers();
   }
+});
+
+test("an agent's tooltip has its model and effort, each subagent's its own (36.18)", () => {
+  render(<App />);
+  const [main] = shop.worktrees;
+  const subagent = (id: string, more: Partial<Subagent>) => ({
+    id,
+    agent_type: "Explore",
+    teammate_name: null,
+    state: "working" as const,
+    worktree: null,
+    activity: null,
+    since_ms: Date.now(),
+    ...more,
+  });
+  const usage = (more: Running) =>
+    act(() => {
+      const rest = { context_tokens: 60_000, context_limit: 300_000, output_tokens: 9 };
+      apply({ type: "agent_usage", id: "s1", ...rest, ...more });
+    });
+  act(() => {
+    apply({ type: "projects", projects: [shop] });
+    apply({ type: "agent_detected", channel: 1, id: "s1", project: shop.id, ...at(main) });
+    const subagents = [
+      subagent("a1", { model: "claude-haiku-4-5", effort: "low", worktree: "/own" }),
+      subagent("a2", { model: "claude-sonnet-5" }),
+      subagent("a3", {}),
+    ];
+    const status = agentStatus("waiting_you", null, Date.now());
+    apply({ type: "agent_state", id: "s1", ...status, subagents });
+  });
+  const row = () => tree().querySelector<HTMLElement>(".tree-row.agent");
+  // An older Claude Code, its transcript not read yet: its folder alone.
+  expect(row()?.title).toBe(`${main?.path}`);
+  usage({ model: "claude-opus-5-5", effort: "high" });
+  expect(row()?.title).toBe(`${main?.path}\nModel: claude-opus-5-5 · Effort: high`);
+  // Before the prompt cache's line; the row itself shows only the share of the exact window.
+  const cache = { expires_at: Math.floor(Date.now() / 1000) + 510, recache_tokens: null };
+  act(() => apply({ type: "agent_cache", id: "s1", cache }));
+  expect(row()?.title.split("\n")[1]).toBe("Model: claude-opus-5-5 · Effort: high");
+  expect(row()?.title.split("\n")[2]).toStartWith("The prompt cache");
+  expect(row()?.textContent).toContain("ctx 20%");
+  expect(row()?.textContent).not.toContain("opus");
+  // `/model` to one without effort.
+  usage({ model: "claude-haiku-4-5" });
+  expect(row()?.title.split("\n")[1]).toBe("Model: claude-haiku-4-5");
+  const lines = [...tree().querySelectorAll<HTMLElement>(".subagent-line")].map((l) => l.title);
+  expect(lines).toEqual([
+    "/own\nModel: claude-haiku-4-5 · Effort: low",
+    "Model: claude-sonnet-5",
+    "",
+  ]);
 });
 
 test("a tick renders only the rows whose time text changed (19.15)", () => {

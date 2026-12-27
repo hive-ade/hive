@@ -874,6 +874,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     // The answers to the editor's own queries (30.3): `src/viewer/references.ts` takes them.
     case "references":
     case "definition":
+    // A terminal's own query (36.19): `src/terminalPaths.ts` takes it.
+    case "terminal_paths":
     case "notification_clicked":
     case "quit_requested":
     case "menu":

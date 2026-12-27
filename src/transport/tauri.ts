@@ -64,6 +64,7 @@ export const tauriTransport: Transport = {
   handOver: (id, to, app) => send("hand_over", { id, to, app: app ?? null }),
   takeBack: (id) => send("take_back", { id }),
   askToDrive: (id) => send("ask_to_drive", { id }),
+  findPaths: (id, query, texts) => send("find_paths", { id, query, texts }),
   writeTerminal: (id, data) => send("write_terminal", { id, data }),
   resizeTerminal: (id, cols, rows) => send("resize_terminal", { id, cols, rows }),
   closeTerminal: (id) => send("close_terminal", { id }),

@@ -178,6 +178,8 @@ async fn terminals_get_their_projects_space_account_and_every_accounts_sessions_
         context_tokens: 7,
         context_limit: 200_000,
         output_tokens: 2,
+        model: None,
+        effort: None,
     };
     assert_eq!(next_usage(&mut app, seen).await, usage);
     drop(app);
