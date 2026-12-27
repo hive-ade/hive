@@ -1,3 +1,4 @@
+import { ofRules } from "./alertRules";
 import { agentHost } from "./hosts";
 import { actionFailed, viewRendered } from "./pluginViews";
 import type {
@@ -69,8 +70,27 @@ import {
   toText,
 } from "./viewer/buffer";
 
-/** The start of the keymap's problems toast (28.7): a new list replaces it, none removes it. */
+/**
+ * The start of the keymap's problems toast (28.7), and of the alert rules' (37.9): a new list
+ * replaces it, none removes it.
+ */
 const KEYMAP_NOTICE = "The keymap has";
+const RULES_NOTICE = "The alert rules have";
+
+/** The notices once `problems` took the place of `before`: `start`'s says how many there are. */
+function problemNotices(
+  s: Pick<HiveState, "notices">,
+  [problems, before]: [string[], string[]],
+  start: string,
+  where: string,
+): Pick<HiveState, "notices"> {
+  if (problems.join("\n") === before.join("\n")) return { notices: s.notices };
+  const notices = s.notices.filter((x) => !x.text.startsWith(start));
+  const n = problems.length;
+  if (n === 0) return { notices };
+  const many = n === 1 ? "a problem" : `${n} problems`;
+  return withNotice({ notices }, "error", `${start} ${many}: see Settings → ${where}`);
+}
 
 /**
  * The slot of `update_waiting` (33.17): waiting for agents and unsaved edits (33.18), counting
@@ -218,20 +238,18 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "settings": {
       // A new list of problems says so once (a hand edit of the file is otherwise silent).
       const problems = m.problems ?? [];
-      const n = problems.length;
-      const changed = problems.join("\n") !== s.settingsProblems.join("\n");
-      const text = `${KEYMAP_NOTICE} ${n === 1 ? "a problem" : `${n} problems`}: see Settings → Keyboard`;
-      // A new list replaces the toast of the last one; none takes it away.
-      const notices = changed
-        ? s.notices.filter((x) => !x.text.startsWith(KEYMAP_NOTICE))
-        : s.notices;
+      const both = (of: (p: string) => boolean): [string[], string[]] => [
+        problems.filter(of),
+        s.settingsProblems.filter(of),
+      ];
+      const keymap = both((p) => !ofRules(p));
+      const told = problemNotices(s, keymap, KEYMAP_NOTICE, "Keyboard");
       return {
         settings: m.settings,
         settingsProblems: problems,
         settingsError: null,
         settingsPending: false,
-        notices,
-        ...(changed && n > 0 ? withNotice({ notices }, "error", text) : {}),
+        ...problemNotices(told, both(ofRules), RULES_NOTICE, "Agents"),
       };
     }
     case "settings_failed":
@@ -944,6 +962,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "command_finished":
     case "terminal_notification":
     case "background_finished":
+    case "rule_alert":
       // Answered where they were asked (see `ServiceMessage`), or presented by `notify`.
       return {};
     // A remote link's own (29.12): the app side retries it, the UI never sees one.

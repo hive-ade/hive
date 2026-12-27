@@ -1,6 +1,7 @@
 import { type CSSProperties, Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { version as appVersion } from "../../package.json";
+import { ofRules } from "../alertRules";
 import {
   altGr,
   bindings,
@@ -51,6 +52,7 @@ import {
   openThemesFolder,
 } from "../viewer/external";
 import { homeText, isMac, keyText } from "../window";
+import { AlertRules } from "./AlertRules";
 import { FolderField, useFolderListing } from "./FolderField";
 import { HostsSettings } from "./Hosts";
 import { CloseIcon } from "./icons";
@@ -625,6 +627,13 @@ const FIELDS: Field[] = [
   },
   {
     section: "Agents",
+    label: "Alert rules",
+    key: "agents.alert_rules",
+    help: "Be told when an agent does, or wants to do, something you name. A rule only tells you: it never stops the agent.",
+    control: (id) => <AlertRules labelledBy={`${id}-label`} />,
+  },
+  {
+    section: "Agents",
     label: "Confirm closing Hive with agents running",
     key: "agents.confirm_close",
     check: true,
@@ -1112,7 +1121,7 @@ function fixedKeys(): { label: string; keys: string }[] {
  */
 function Keyboard({ search }: { search?: string }) {
   const keymap = useHive((s) => s.settings.keymap);
-  const problems = useHive((s) => s.settingsProblems);
+  const problems = useHive((s) => s.settingsProblems).filter((p) => !ofRules(p));
   const remote = useHive(onRemote);
   const [filter, setFilter] = useState("");
   const [recording, setRecording] = useState<string | null>(null);

@@ -4,6 +4,7 @@ import type {
   AccountInstructions,
   AgentMark,
   AgentState,
+  AlertRule,
   Dirs,
   Project,
   ReviewComment,
@@ -922,6 +923,44 @@ test("a typed stand-in makes an agent look stuck until its next state (37.6)", a
   for (const line of ["stuck", "stuck long", "stuck odd 3", "hello"]) {
     expect((await said(line))?.stuck).toBeUndefined();
   }
+});
+
+test("a typed stand-in has an agent meet an alert rule, told as the rule asks (37.9)", async () => {
+  const { transport, messages, id } = await opened();
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  settings.agents.alert_rules = [{ name: "My rule", when: "stuck", tone: true, notify: true }];
+  await transport.setSettings(settings);
+  // Not an agent's terminal yet: nothing.
+  await transport.writeTerminal(id, "rule My rule\r");
+  await transport.writeTerminal(id, "claude\r");
+  await transport.writeTerminal(id, "rule My rule\r");
+  await transport.writeTerminal(id, "rule Other\r");
+  await tick();
+  const alerts = messages.flatMap((m) =>
+    m.type === "rule_alert" ? [[m.channel, m.rule, m.tone, m.notify]] : [],
+  );
+  expect(alerts).toEqual([
+    [id, "My rule", true, true],
+    [id, "Other", false, false],
+  ]);
+});
+
+test("a wrong alert rule is refused, and one already there is told with the settings (37.9)", async () => {
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  const bad = { name: "Bad", when: "file" } as unknown as AlertRule;
+  settings.agents.alert_rules = [bad];
+  const messages: ServiceMessage[] = [];
+  const transport = createMockTransport(null, null, { settings });
+  await transport.connect((m) => messages.push(m));
+  await tick();
+  const problems = ["agents.alert_rules[0]: needs a `pattern`"];
+  expect(messages).toContainEqual({ type: "settings", settings, problems });
+  const next = structuredClone(settings);
+  next.agents.alert_rules.push({ name: "bad", when: "command", text: "" });
+  await transport.setSettings(next);
+  await tick();
+  const message = "The alert rule needs a `text`";
+  expect(messages.at(-1)).toEqual({ type: "settings_failed", message });
 });
 
 test("typed stand-ins start and end an agent's background commands (28.8)", async () => {

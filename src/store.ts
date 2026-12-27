@@ -293,6 +293,8 @@ export type InboxSubject =
   | { agent: string; state: AgentState; stop?: Stop }
   /** A usage alert (17.23), about no agent: clicking the item only closes the inbox. */
   | { agent: null; state: null }
+  /** The agent, by its key, that met one of the user's own rules (37.9): clicking goes to it. */
+  | { ruled: string }
   /** Clicking the item opens the dialog removing the worktree while it is there. */
   | { offer: RemoveOffer }
   /**
@@ -362,7 +364,13 @@ export const DEFAULT_SETTINGS: Settings = {
     command_secs: 10,
     away_minutes: 10,
   },
-  agents: { silence_secs: 5, long_command_mins: 20, confirm_close: true, keep_awake: true },
+  agents: {
+    silence_secs: 5,
+    long_command_mins: 20,
+    confirm_close: true,
+    keep_awake: true,
+    alert_rules: [],
+  },
   worktrees: { default_base: null },
   projects: {},
   claude: {
