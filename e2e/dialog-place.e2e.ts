@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { mod } from "./host";
+import { mac, mod } from "./host";
 
 // 23.9: a dialog taller than the room under its usual top is centred in the window, its body
 // scrolling with the footer on screen; a short one stays where it always was.
@@ -102,10 +102,8 @@ test("a dialog that grows while open moves up, and stays there when it shrinks b
   expect((await place(dialog)).above).toBeCloseTo(grown.above, 0);
 });
 
-test("Settings is a view of the window in the panes' place, its foot on screen (36.1)", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 800, height: 500 });
+/** Opens Settings with its keys, from a page with a worktree shown. */
+async function openSettings(page: Page) {
   await page.goto("/");
   await page
     .getByRole("navigation", { name: "Projects" })
@@ -114,12 +112,34 @@ test("Settings is a view of the window in the panes' place, its foot on screen (
   await page.keyboard.press(`${mod}+Comma`);
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await expect(dialog).toBeVisible();
-  const { above, buttons, shown } = await place(dialog);
-  expect(above).toBe(0);
-  expect(buttons).toBeGreaterThan(0);
-  expect(shown).toBe(true);
-  // Only its body scrolls, and nothing passes its sides, once laid out: while the fonts load,
-  // WebKit still gives the width from before the scroll bar took its 10 px.
+  return dialog;
+}
+
+test("Settings at 640 × 500 has every section and its foot in reach, by mouse and keyboard (37.18)", async ({
+  page,
+  browserName,
+}) => {
+  await page.setViewportSize({ width: 640, height: 500 });
+  const dialog = await openSettings(page);
+  await centred(dialog);
+  // Every section is in view, clear of the foot: nothing to scroll before a click.
+  const nav = dialog.getByRole("navigation", { name: "Settings sections" });
+  const hidden = await nav.getByRole("button").evaluateAll((sections) =>
+    sections
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        return !el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      })
+      .map((el) => el.textContent),
+  );
+  expect(hidden).toEqual([]);
+  const last = nav.getByRole("button").last();
+  await last.click();
+  await expect(last).toHaveAttribute("aria-current", "page");
+
+  // The longest one: only its body scrolls, to its end, and nothing passes its sides, once laid
+  // out: while the fonts load, WebKit still gives the width from before the scroll bar's 10 px.
+  await nav.getByRole("button", { name: "Keyboard" }).click();
   const body = dialog.locator(".settings-body");
   const box = () =>
     body.evaluate((el) => ({
@@ -127,6 +147,34 @@ test("Settings is a view of the window in the panes' place, its foot on screen (
       across: el.scrollWidth > el.clientWidth,
     }));
   await expect.poll(box).toEqual({ down: true, across: false });
+  await body.locator("tr").last().scrollIntoViewIfNeeded();
+  await expect(body.locator("tr").last()).toBeInViewport({ ratio: 1 });
+
+  // From the search to the last section and to the foot, by the keyboard alone: WebKit on macOS
+  // goes to buttons with Option+Tab, unless the system's keyboard navigation is on.
+  const tab = mac && browserName === "webkit" ? "Alt+Tab" : "Tab";
+  await dialog.getByRole("searchbox", { name: "Search settings" }).focus();
+  for (const _ of await nav.getByRole("button").all()) await page.keyboard.press(tab);
+  await expect(last).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(last).toHaveAttribute("aria-current", "page");
+  await page.keyboard.press(tab);
+  await page.keyboard.press(tab);
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+});
+
+test("Settings is a dialog in the others' place, of one size for every section (37.18)", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const dialog = await openSettings(page);
+  const nav = dialog.getByRole("navigation", { name: "Settings sections" });
+  for (const section of await nav.getByRole("button").all()) {
+    await section.click();
+    expect(await dialog.boundingBox()).toEqual({ x: 340, y: 88, width: 760, height: 608 });
+  }
 });
 
 test("a short confirm dialog and the palette keep their places", async ({ page }) => {
