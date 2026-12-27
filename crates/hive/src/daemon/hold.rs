@@ -314,6 +314,7 @@ impl State {
 #[cfg(unix)]
 #[cfg(test)]
 mod tests {
+    use super::super::share::testing::eventually;
     use super::super::{test_app, test_guest, test_state, test_state_with};
     use super::*;
     use crate::adapter::{Adapter, ClaudeCode};
@@ -861,11 +862,7 @@ mod tests {
             let state = state.clone();
             async move { state.end_now(&[5]).await }
         });
-        let asked = Instant::now();
-        while state.holds.ending(5) != Some(true) {
-            assert!(asked.elapsed() < Duration::from_secs(5), "never ending");
-            tokio::task::yield_now().await;
-        }
+        eventually(|| state.holds.ending(5) == Some(true)).await;
         request.abort();
         assert!(request.await.unwrap_err().is_cancelled());
         drop(terminals);
