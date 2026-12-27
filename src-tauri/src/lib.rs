@@ -2593,6 +2593,14 @@ impl Host {
         self.link().send(0, &Control::GetResumeCard { id })
     }
 
+    /// The tokens used on each of `days` (their midnights, then the last one's end), by project,
+    /// worktree and model (37.10); of the current space's account, or of every one. The answers
+    /// arrive as `usage_history`, one after the other while logs are still to be counted.
+    pub fn get_usage_history(&self, days: Vec<u64>, all_accounts: bool) -> Result<(), String> {
+        self.link()
+            .send(0, &Control::GetUsageHistory { days, all_accounts })
+    }
+
     /// The user's note on a session or a worktree (36.12). The answer arrives as `notes` or
     /// `note_failed`.
     pub fn set_note(&self, target: NoteTarget, text: String) -> Result<(), String> {
@@ -3707,6 +3715,8 @@ const REMOTE_TO_UI: &[&str] = &[
     "session_files",
     // The host's own resume cards and notes (36.12), which a teammate is never sent.
     "resume_card",
+    // What the host's owner used there (37.10), the same.
+    "usage_history",
     "notes",
     "note_failed",
     "files",
@@ -4324,6 +4334,17 @@ pub mod commands {
         id: String,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.get_resume_card(id)
+    }
+
+    #[tauri::command]
+    pub fn get_usage_history(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        days: Vec<u64>,
+        all_accounts: bool,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?
+            .get_usage_history(days, all_accounts)
     }
 
     #[tauri::command]

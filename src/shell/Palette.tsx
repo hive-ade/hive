@@ -170,6 +170,8 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
       run: () => whoWrote(line),
     });
   }
+  // What the owner used in these projects (37.10), theirs alone.
+  if (own) extra.push({ label: "Usage history…", run: () => openModal("usage") });
   // Themes (30.5, §8): the list, and the files only where this Mac's paths open.
   extra.push({ label: "Theme: Select…", run: () => openModal("themes") });
   const theme = shownTheme(s);

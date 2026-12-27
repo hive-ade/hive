@@ -102,6 +102,7 @@ test("lists every command with its keys but itself, then agents and worktrees", 
       "Show Actions",
       "Show Sessions",
       // Themes (30.5): no theme of yours shown, nothing to edit.
+      "Usage history…",
       "Theme: Select…",
       "Theme: Open folder",
       "Plugins: Check for updates",
@@ -845,4 +846,17 @@ test("@ says why there are no symbols: no file in the editor, no server, none, t
   expect(said()).toBe("Only the first 5,000 symbols are listed");
   expect(groups()).toEqual([["Symbols in a.ts", ["Cart"]]]);
   forget();
+});
+
+test("Usage history… opens the owner's usage; a teammate is not offered it (37.10)", () => {
+  open();
+  type("Usage history");
+  key("Enter");
+  expect(useHive.getState().modal).toBe("usage");
+  act(() => {
+    openModal("palette");
+    apply({ type: "host_link", host: "h", owner: "alice", state: "connected" });
+    useHive.setState({ host: "h" });
+  });
+  expect(groups()[0]?.[1]).not.toContain("Usage history…");
 });

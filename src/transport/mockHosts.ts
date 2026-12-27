@@ -127,6 +127,7 @@ const HOSTED = [
   "deleteSession",
   "whoWrote",
   "listSessionFiles",
+  "getUsageHistory",
   "moveSession",
   "searchFiles",
   "openFile",

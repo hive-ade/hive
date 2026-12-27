@@ -96,6 +96,7 @@ import type {
   ThemeInfo,
   UninstallFailure,
   UninstallList,
+  UsageHistory,
   ViewContent,
   Worktree,
   WorktreeFiles,
@@ -469,6 +470,7 @@ export type Modal =
   | "update-waiting"
   | "translocated"
   | "uninstall"
+  | "usage"
   | "remove-worktree"
   | "rename-worktree"
   | "note"
@@ -903,6 +905,8 @@ export type HiveState = {
   notes: Record<string, Record<string, string>>;
   /** What the note dialog edits (36.12), of which host, and its name. */
   noteDialog: NoteDialog | null;
+  /** The last answer to "Usage history" (37.10), of the shown host; null before the first. */
+  usageHistory: UsageHistory | null;
   /** The resume cards open over their terminals (36.12), by agent (`src/resumeCard.ts`). */
   resumeCards: Record<string, ResumeCard>;
   /** The project a dialog opened for (e.g. the row's "New worktree"). */
@@ -1149,6 +1153,7 @@ export const initialState: HiveState = {
   mentions: {},
   notes: {},
   noteDialog: null,
+  usageHistory: null,
   resumeCards: {},
   modalProject: null,
   settingsSection: null,
@@ -1248,6 +1253,7 @@ export const HOST_FIELDS = [
   "sharedTerminals",
   "sessions",
   "sessionsError",
+  "usageHistory",
   "sessionsTruncated",
   "sessionFiles",
   "sessionFocus",

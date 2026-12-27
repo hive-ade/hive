@@ -133,6 +133,9 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     ("resume_card", "prompt"),
     ("resume_card", "answer"),
     ("resume_card", "paths"),
+    // A model and a worktree of the usage history (37.10; a name and an account are `CLIPPED`).
+    ("usage_history", "model"),
+    ("usage_history", "path"),
     // A language server's progress line (30.2a; its service keeps 120 characters).
     ("code_status", "progress"),
     // The word references were asked for (30.3; its service takes 256 bytes).

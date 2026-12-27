@@ -125,6 +125,8 @@ const OWNERS = [
   "resumeSession",
   // Their prompts and notes (36.12).
   "getResumeCard",
+  // What they used (37.10).
+  "getUsageHistory",
   "setNote",
 ] as const satisfies readonly (keyof Transport)[];
 

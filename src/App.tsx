@@ -28,6 +28,7 @@ import { Toasts } from "./shell/Toasts";
 import { TranslocatedDialog } from "./shell/TranslocatedDialog";
 import { UninstallDialog } from "./shell/UninstallDialog";
 import { UpdateWaitingDialog } from "./shell/UpdateSlot";
+import { UsageDialog } from "./shell/UsageDialog";
 import {
   ProjectMenu,
   RemoveMergedDialog,
@@ -77,6 +78,7 @@ export function App() {
         {modal === "remove-worktree" && !blocked && <RemoveWorktreeDialog />}
         {modal === "rename-worktree" && !blocked && <RenameWorktreeDialog />}
         {modal === "note" && !blocked && <NoteDialog />}
+        {modal === "usage" && !blocked && <UsageDialog />}
         {modal === "review-worktree" && !blocked && <ReviewWorktreeDialog />}
         {modal === "bring-back" && !blocked && <BringBackDialog />}
         {modal === "discard-review" && !blocked && <DiscardReviewDialog />}

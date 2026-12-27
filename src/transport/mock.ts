@@ -57,6 +57,7 @@ import { createMockRuns } from "./mockRuns";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 import { mockThemes } from "./mockThemes";
 import { midTurn, mockUpdates } from "./mockUpdate";
+import { mockUsage } from "./mockUsage";
 import { mockViews } from "./mockViews";
 import { loadReplay, type ReplayEvent } from "./replay";
 
@@ -1575,6 +1576,7 @@ export function createMockTransport(
   };
   let sessions = MOCK_SESSIONS;
   // Notes on what the fake service follows or runs (36.12).
+  const usage = mockUsage(later);
   const resume = mockResume(later, (target) => {
     if (target.kind === "worktree") {
       return worktreeAt(target.path)
@@ -2783,6 +2785,15 @@ export function createMockTransport(
     },
     async listSessionFiles(id) {
       later({ type: "session_files", id, files: mockSessionFiles(id), truncated: false });
+    },
+    async getUsageHistory(days, allAccounts) {
+      const { accounts, default_name } = settings.claude;
+      const dir = spaces.find((space) => space.id === current)?.env.claude_account;
+      usage(days, allAccounts, {
+        projects,
+        account: accounts.find((a) => a.config_dir === dir)?.name ?? default_name,
+        accounts: accounts.length + 1,
+      });
     },
     getResumeCard: resume.transport.getResumeCard,
     setNote: resume.transport.setNote,

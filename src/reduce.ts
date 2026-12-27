@@ -714,6 +714,10 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const turn = { prompt: m.prompt, answer: m.answer, files: m.files };
       return { resumeCards: { ...s.resumeCards, [m.id]: { ...card, turn } } };
     }
+    case "usage_history": {
+      const { type: _, ...usageHistory } = m;
+      return { usageHistory };
+    }
     case "notes": {
       const notes = Object.fromEntries(m.items.map((n) => [noteKey(n.target), n.text]));
       return { notes: { ...s.notes, [hostKey(m.host)]: notes } };

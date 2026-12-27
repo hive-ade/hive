@@ -399,6 +399,17 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
     assert_eq!(card["prompt"], clipped);
     assert_eq!(card["answer"], clipped);
     assert_eq!(card["files"]["paths"][0], clipped);
+    // The usage history's names (37.10).
+    let mut usage = json!({"type": "usage_history", "account": long, "error": long, "projects": [{
+        "name": long, "models": [{"model": long}],
+        "worktrees": [{"name": long, "path": long}]}]});
+    check(&mut usage).unwrap();
+    assert_eq!([&usage["account"], &usage["error"]], [&json!(clipped); 2]);
+    let project = &usage["projects"][0];
+    assert_eq!(project["name"], clipped);
+    assert_eq!(project["models"][0]["model"], clipped);
+    let worktree = json!({"name": clipped, "path": clipped});
+    assert_eq!(project["worktrees"][0], worktree);
     let mut notes = json!({"type": "notes", "items": [{"target": {"kind": "session", "id": "s"},
         "text": long}]});
     check(&mut notes).unwrap();

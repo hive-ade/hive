@@ -248,6 +248,7 @@ const NO_USAGE = "No usage yet: it appears once an agent of this account answers
  * (none came yet, or it reset), a dim empty ring that says so while the service is connected
  * (21.8). Only for an account that logged in: not beside this Mac's space's account marked as
  * never logged in (34.1), and in a remote space (27.11) for that host's logged-in account.
+ * Pressed, it opens the usage history by day, project and worktree (37.10), the owner's only.
  */
 function SessionUsage() {
   const usage = useHive((s) => s.sessionUsage);
@@ -256,6 +257,7 @@ function SessionUsage() {
   const connected = useHive((s) => s.connection.status === "connected");
   const remote = useHive((s) => s.host !== null);
   const account = useHive(remoteAccount);
+  const own = useHive(mayOwn);
   // This Mac's space's account that never logged in has no window: its mark says so (22.6).
   // With no account set up there is no name and no mark (`LocalAccount`): the ring stays.
   const marked = useHive(
@@ -270,14 +272,16 @@ function SessionUsage() {
   if (!shown && !connected) return null;
   const lines = shown ? usageLines(usage, week, limits) : [NO_USAGE];
   return (
-    // A button only so the keyboard reaches its tooltip (as the ARIA tooltip pattern); it does
-    // nothing when pressed.
+    // For a teammate a button only so the keyboard reaches its tooltip (as the ARIA tooltip
+    // pattern).
     <button
       type="button"
       className="session-usage"
       aria-label={lines.join(", ")}
       data-empty={!shown || undefined}
       data-warning={(shown && shown.used_percentage >= USAGE_WARNING) || undefined}
+      aria-haspopup={own ? "dialog" : undefined}
+      onClick={own ? () => openModal("usage") : undefined}
     >
       <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
         <circle className="usage-track" cx="7" cy="7" r="5.5" />
