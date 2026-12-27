@@ -26,7 +26,7 @@ pub(crate) async fn app(env: &Env, keep_secs: Option<u64>, app_id: Option<&str>)
 }
 
 /// [`app`], with the `terminals_kept` (26.16) the service sent first, if any.
-pub(crate) async fn kept_app(
+async fn kept_app(
     env: &Env,
     keep_secs: Option<u64>,
     app_id: Option<&str>,
@@ -48,7 +48,7 @@ pub(crate) async fn kept_app(
 }
 
 /// Connects with `hello(keep_secs, app_id)` and reads the `welcome`.
-async fn welcomed(env: &Env, keep_secs: Option<u64>, app_id: Option<&str>) -> Conn {
+pub(crate) async fn welcomed(env: &Env, keep_secs: Option<u64>, app_id: Option<&str>) -> Conn {
     let mut conn = env.raw().await;
     conn.send(0, hello(keep_secs, app_id)).await;
     let welcome = Control::Welcome {
