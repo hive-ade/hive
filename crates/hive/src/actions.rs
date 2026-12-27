@@ -13,8 +13,8 @@ use crate::adapter::{clip, invisible};
 use crate::gh::Gh;
 use crate::git::Stdout;
 use crate::github::{
-    ACTION_OUTPUT, Ask, LINE_LIMIT, Lists, Located, items, key, line, link, locate, located,
-    number, text,
+    ACTION_OUTPUT, Ask, LINE_LIMIT, Lists, Located, NoRepo, items, key, line, link, locate,
+    located, number, text,
 };
 use crate::hook::now_ms;
 use crate::projects::Projects;
@@ -75,10 +75,11 @@ fn list(
     (id, branch, force): (String, Option<String>, bool),
     at: Option<&Located>,
 ) -> Option<Control> {
-    let reply = |runs: Result<Vec<RunSummary>, String>, fetched_ms: u64| {
+    let reply = |runs: Result<Vec<RunSummary>, NoRepo>, fetched_ms: u64| {
+        let no_remote = matches!(runs, Err(NoRepo::NoRemote(_)));
         let (runs, error) = match runs {
             Ok(runs) => (runs, None),
-            Err(error) => (Vec::new(), Some(error)),
+            Err(why) => (Vec::new(), Some(why.into())),
         };
         Control::Runs {
             project: id.clone(),
@@ -86,11 +87,12 @@ fn list(
             runs,
             fetched_ms,
             error,
+            no_remote,
         }
     };
     let project = match projects.followed(&id) {
         Ok(project) => project,
-        Err(err) => return Some(reply(Err(err.to_string()), 0)),
+        Err(err) => return Some(reply(Err(err.to_string().into()), 0)),
     };
     let env = match at {
         Some(at) => at.gh.env().clone(),
@@ -99,14 +101,14 @@ fn list(
     let key = format!("{}\n{branch:?}", key(&id, &env));
     lists.get(&key, Ask::of(force, at.is_some()), || {
         let worktrees = project.worktrees.clone();
-        let fetch = |at: &Located| {
+        let fetch = |at: &Located| -> Result<_, NoRepo> {
             let repo = at.repo.arg();
             let mut args = vec!["run", "list", "--repo", &repo, "--limit", LIMIT];
             let only = branch.as_ref().map(|branch| format!("--branch={branch}"));
             args.extend(only.as_deref());
             args.extend(["--json", FIELDS]);
             let out = at.run(&args, LIST_OUTPUT)?;
-            parse_list(&out, &worktrees)
+            Ok(parse_list(&out, &worktrees)?)
         };
         let runs = match at {
             Some(at) => fetch(at),

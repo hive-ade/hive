@@ -5,6 +5,7 @@ import {
   type Jumps,
   knownHosts,
   leaveSpace,
+  onHost,
   owner,
   placeProject,
   type ReturnPlace,
@@ -66,14 +67,25 @@ export function currentAgent(s: HiveState): string | null {
  * Asks the service for space `id` of the host shown, unless it is the current one or the one
  * already asked for; the space left keeps its place (11.5). `moved`: the caller selects a place
  * there itself, else the answer selects the space's own. Every switch goes through here, so an
- * answer to an earlier request never undoes a later one (`spaceAsked`).
+ * answer to an earlier request never undoes a later one (`spaceAsked`). One that cannot be sent
+ * (its toast is the transport's) is not awaited, so the space can be asked for again.
  */
 export function enterSpace(id: string | undefined, moved = true): void {
   const s = useHive.getState();
-  if (id === undefined || id === (s.spaceAsked?.id ?? s.currentSpace)) return;
+  if (id === undefined || id === (s.spaceAsked.at(-1)?.id ?? s.currentSpace)) return;
+  const asked = { id, moved };
   // While another is awaited, what is selected is that one's, not the current space's place.
-  useHive.setState({ ...(s.spaceAsked === null ? leaveSpace(s) : {}), spaceAsked: { id, moved } });
-  void transport.selectSpace(id);
+  useHive.setState({
+    ...(s.spaceAsked.length === 0 ? leaveSpace(s) : {}),
+    spaceAsked: [...s.spaceAsked, asked],
+  });
+  transport
+    .selectSpace(id)
+    .catch(() =>
+      useHive.setState((now) =>
+        onHost(now, s.host, (view) => ({ spaceAsked: view.spaceAsked.filter((a) => a !== asked) })),
+      ),
+    );
 }
 
 /** Whether pane `pane` is still a tab. */
@@ -81,11 +93,14 @@ const isOpen = (s: HiveState, pane: ReturnPlace["pane"]) =>
   [...s.tabs, ...s.openFiles].some((t) => paneIdOf(t) === pane) ||
   s.viewTabs.some((t) => viewTabKey(t) === pane);
 
-/** Whether `s` shows the same place and tabs as `prev`; a pair is one place, whichever its focus. */
+/**
+ * Whether `s` shows the same place as `prev` and no tab `prev` did not: a pair is one place,
+ * whichever its focus, and stays it when the pair is separated.
+ */
 function sameShown(s: HiveState, prev: HiveState): boolean {
   if (s.host !== prev.host || tabsPlace(s) !== tabsPlace(prev)) return false;
-  const [now, before] = [shownPanes(s), shownPanes(prev)];
-  return now.length === before.length && now.every((pane) => before.includes(pane));
+  const before = shownPanes(prev);
+  return shownPanes(s).every((pane) => before.includes(pane));
 }
 
 /**
@@ -96,10 +111,12 @@ function sameShown(s: HiveState, prev: HiveState): boolean {
 export function followJumps(s: HiveState, prev: HiveState): void {
   if (s.jumps === null || s.jumps !== prev.jumps || sameShown(s, prev)) return;
   const place = tabsPlace(prev);
+  // On the host it was shown on, whose files, plugins' tabs and projects are its own (none once
+  // it is removed).
+  const there = hostView(s, prev.host);
   const gone =
-    !knownHosts(s).includes(prev.host) ||
-    shownPanes(prev).some((pane) => !isOpen(s, pane)) ||
-    (s.host === prev.host && !!owner(prev.projects, place) && !owner(s.projects, place));
+    shownPanes(prev).some((pane) => !isOpen(there, pane)) ||
+    (!!owner(prev.projects, place) && !owner(there.projects, place));
   if (!gone) useHive.setState({ jumps: null });
 }
 useHive.subscribe(followJumps);

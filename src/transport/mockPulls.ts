@@ -116,6 +116,7 @@ export function createMockPulls(
       review: structuredClone(list?.review ?? []),
       fetched_ms: Date.now(),
       error: list ? null : "No remote of this repository is on github.com",
+      no_remote: !list,
     });
   };
   const sendPull = (project: string, number: number) => {
