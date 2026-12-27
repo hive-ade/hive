@@ -11,7 +11,7 @@ use std::process::Command;
 use super::*;
 #[cfg(unix)]
 use crate::github::Lists;
-use crate::github::Repo;
+use crate::github::{NoRepo, Repo};
 
 fn repo() -> Repo {
     Repo {
@@ -118,7 +118,7 @@ fn the_remote_is_the_one_naming_the_repository() {
     let dir = tmp.path();
     git(dir, &["init", "-q"]);
     let remote = |dir: &Path| crate::github::remote(dir, "github.com");
-    let none = Err("No remote of this repository is on github.com".to_owned());
+    let none = Err(NoRepo::NoRemote("github.com".into()));
     assert_eq!(remote(dir), none);
     let add = |name: &str, url: &str| git(dir, &["remote", "add", name, url]);
     add("fork", "https://gitlab.com/me/r");
@@ -129,7 +129,9 @@ fn the_remote_is_the_one_naming_the_repository() {
     assert_eq!(remote(dir), Ok(("origin".into(), repo())));
     // Git failing is git's message, never "no remote" (R32.2.19).
     std::fs::write(dir.join(".git/config"), "[remote \"origin\"\n").unwrap();
-    let err = remote(dir).unwrap_err();
+    let NoRepo::Failed(err) = remote(dir).unwrap_err() else {
+        panic!()
+    };
     assert!(err.starts_with("git config "), "{err}");
     assert!(err.contains("fatal: bad config line"), "{err}");
 }

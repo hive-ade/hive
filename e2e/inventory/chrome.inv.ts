@@ -619,11 +619,11 @@ state(AREA, "an agent's background commands", "/?mock=states", async (page, shot
 state(AREA, "the sidebar's resize handle and its widths", "/?mock=states", async (page, shot) => {
   await expect(sidebar(page).locator(".tree-row.agent")).toHaveCount(7);
   const handle = page.getByRole("separator", { name: "Resize the sidebar" });
-  const edge = sidebar(page).locator(".bar");
+  // The edge's whole height: its line starts below the sidebar's bar (36.7).
   await handle.hover();
-  await shot("sidebar-resize-hover", edge, 6);
+  await shot("sidebar-resize-hover", handle, 24);
   await ring(page, handle);
-  await shot("sidebar-resize-focus", edge, 6);
+  await shot("sidebar-resize-focus", handle, 24);
   await handle.blur();
   await patch(page, { sidebarWidth: 200 });
   await park(page);

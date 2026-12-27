@@ -744,7 +744,7 @@ async fn a_path_is_found_from_the_folder_the_shell_moved_to() {
     let repo = crate::worktree::Repo::new();
     std::fs::create_dir_all(repo.root.join("lib/deep")).unwrap();
     std::fs::write(repo.root.join("lib/deep/a.rs"), "a").unwrap();
-    let daemon = repo.env.daemon();
+    let mut daemon = repo.env.daemon();
     let mut app = repo.env.connect(Role::App).await;
     let root = repo.root.display().to_string();
     let path = root.clone();
@@ -774,5 +774,5 @@ async fn a_path_is_found_from_the_folder_the_shell_moved_to() {
         }
     }
     drop(app);
-    drop(daemon);
+    assert!(daemon.wait_exit().success());
 }

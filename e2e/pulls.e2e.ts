@@ -128,3 +128,17 @@ for (const panelWidth of [280, 640]) {
     expect(fit).toEqual({ inside: true, oneLine: true, font: true, cut: panelWidth === 280 });
   });
 }
+
+test("a project with no remote on GitHub says so quietly, in PRs and Actions (36.5)", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const tree = page.getByRole("navigation", { name: "Projects" });
+  await tree.getByRole("button", { name: /refactor/ }).click();
+  for (const view of ["PRs", "Actions"]) {
+    await page.getByRole("tab", { name: view, exact: true }).click();
+    const panel = page.getByRole("region", { name: view });
+    await expect(panel.getByText("No remote of this repository is on github.com")).toBeVisible();
+    await expect(panel.getByRole("alert")).toHaveCount(0);
+  }
+});

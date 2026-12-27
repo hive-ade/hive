@@ -424,6 +424,86 @@ test("rows show the time in the state and the activity, all ticking on one timer
 
 const at = (w: (typeof shop.worktrees)[number]) => ({ worktree: w.id, cwd: w.path });
 
+test("an agent waiting for you shows how long its prompt cache lasts (36.17)", () => {
+  jest.useFakeTimers();
+  try {
+    render(<App />);
+    const [main] = shop.worktrees;
+    const state = (state: AgentState) =>
+      act(() => {
+        const status = agentStatus(state, null, Date.now());
+        apply({ type: "agent_state", id: "s1", ...status, subagents: [] });
+      });
+    const context = (context_tokens: number) =>
+      act(() => {
+        const rest = { context_limit: 1_000_000, output_tokens: 9 };
+        apply({ type: "agent_usage", id: "s1", context_tokens, ...rest });
+      });
+    const cache = (left: number | null, recache_tokens: number | null = 84_400) =>
+      act(() => {
+        const expires_at = left === null ? null : Math.floor(Date.now() / 1000) + left;
+        apply({ type: "agent_cache", id: "s1", cache: { expires_at, recache_tokens } });
+      });
+    const pass = (seconds: number) => act(() => jest.advanceTimersByTime(seconds * 1000));
+    const note = () => tree().querySelector(".state-cache");
+    act(() => {
+      apply({ type: "projects", projects: [shop] });
+      apply({ type: "agent_detected", channel: 1, id: "s1", project: shop.id, ...at(main) });
+    });
+    state("waiting_you");
+    // An older Claude Code says nothing of it.
+    expect(note()).toBeNull();
+    cache(9 * 60 - 1);
+    expect(note()?.textContent).toBe("cache 8 min");
+    // The row's tooltip has it too, after its folder: it stays there with no room on the line.
+    const tooltip = () => tree().querySelector(".tree-row.agent")?.getAttribute("title");
+    expect(tooltip()).toBe(
+      `${main?.path}\nThe prompt cache goes cold in 8 min: a prompt after that reads 84k tokens again`,
+    );
+    // Between the state and its time.
+    expect(note()?.parentElement?.previousElementSibling?.className).toBe("state-label");
+    expect(note()?.parentElement?.nextElementSibling?.className).toBe("state-time");
+    pass(7 * 60);
+    expect(note()?.textContent).toBe("cache 1 min");
+    pass(60);
+    expect(note()?.textContent).toBe("cache <1 min");
+    // Cold, a small session says nothing; a large one does.
+    pass(60);
+    expect(note()).toBeNull();
+    expect(tooltip()).toBe(main?.path);
+    // By the tokens read again, known before the transcript's usage; never by its context, which
+    // is still the old one right after a compaction, when those tokens are not known.
+    cache(null, 100_000);
+    expect(note()?.textContent).toBe("cache cold");
+    expect(tooltip()).toContain("the next prompt reads 100k tokens again");
+    context(500_000);
+    cache(null, null);
+    expect(note()).toBeNull();
+    cache(null, 100_000);
+    // Each state that waits for you, and no other.
+    const waiting = [
+      "waiting_permission",
+      "waiting_plan",
+      "waiting_answer",
+      "waiting_you",
+    ] as const;
+    for (const waits of waiting) {
+      state(waits);
+      expect(note()?.textContent).toBe("cache cold");
+    }
+    for (const other of ["working", "with_subagents", "idle", "error", "ended"] as const) {
+      state(other);
+      expect(note()).toBeNull();
+    }
+    state("waiting_you");
+    act(() => apply({ type: "agent_cache", id: "s1", cache: null }));
+    expect(note()).toBeNull();
+  } finally {
+    cleanup();
+    jest.useRealTimers();
+  }
+});
+
 test("a tick renders only the rows whose time text changed (19.15)", () => {
   jest.useFakeTimers();
   try {

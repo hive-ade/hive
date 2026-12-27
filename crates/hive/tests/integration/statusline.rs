@@ -2,10 +2,10 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use hive_protocol::{Account, Control, SessionWindow, UsageWindow};
+use hive_protocol::{Account, Control, PromptCache, Role, SessionWindow, UsageWindow};
 use serde_json::{Value, json};
 
-use crate::common::{Env, wait_until};
+use crate::common::{Conn, Env, wait_until};
 use crate::hook::run;
 
 /// Makes `command` the user's statusline in the Claude config folder `claude`.
@@ -235,6 +235,92 @@ async fn a_window_that_cannot_be_kept_is_still_shown() {
     let out = statusline(&env, &hive, None, &input(12.0, now + 3600));
     assert!(out.status.success(), "{out:?}");
     assert_eq!(app.control().await, usage(12, now + 3600));
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// The app's next `agent_cache` or `session_usage`, skipping other messages.
+async fn next_report(app: &mut Conn) -> (u32, Control) {
+    loop {
+        let (channel, message) = app.control().await;
+        if let Control::AgentCache { .. } | Control::SessionUsage { .. } = message {
+            return (channel, message);
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_prompt_cache_reaches_the_app_on_its_agent_and_the_output_stays_the_same() {
+    let repo = crate::worktree::Repo::new();
+    let env = &repo.env;
+    let mut daemon = env.daemon();
+    let mut app = env.connect(Role::App).await;
+    app.open_terminal(3, &repo.root).await;
+    let start = json!({ "session_id": "s", "cwd": repo.root });
+    crate::agents::hook(&repo, &mut app, "3", "SessionStart", start).await;
+    let hive = hive_statusline(env);
+    user_statusline(
+        &env.path("home/.claude"),
+        "cat; printf '\\033[32mmine'; exit 4",
+    );
+    let now = hive::hook::now_ms() / 1000;
+    let run = |input: Value| {
+        let input = input.to_string();
+        let out = statusline(env, &hive, None, &input);
+        assert_eq!(out.status.code(), Some(4), "{out:?}");
+        assert_eq!(out.stdout, format!("{input}\x1b[32mmine").into_bytes());
+        assert!(out.stderr.is_empty(), "{out:?}");
+    };
+    let sent = |expires_at, recache_tokens| {
+        let cache = Some(PromptCache {
+            expires_at,
+            recache_tokens,
+        });
+        let id = "s".into();
+        (3, Control::AgentCache { id, cache })
+    };
+    let warm = |at: u64| {
+        json!({
+            "warm": true, "caching_observed": true, "ttl": "1h", "expires_at": at,
+            "recache_tokens_if_cold": 45_000,
+        })
+    };
+    // Alone, without the limits (an API key's account has none).
+    run(json!({ "session_id": "s", "prompt_cache": warm(now + 600) }));
+    assert_eq!(
+        next_report(&mut app).await,
+        sent(Some(now + 600), Some(45_000))
+    );
+    // The same again says nothing, nor does a session of no agent; past its expiry it is cold.
+    run(json!({ "session_id": "s", "prompt_cache": warm(now + 600) }));
+    run(json!({ "session_id": "other", "prompt_cache": warm(now + 700) }));
+    run(json!({ "session_id": "s", "prompt_cache": warm(now - 1) }));
+    assert_eq!(next_report(&mut app).await, sent(None, Some(45_000)));
+    run(json!({ "session_id": "s", "prompt_cache": warm(now + 900) }));
+    assert_eq!(
+        next_report(&mut app).await,
+        sent(Some(now + 900), Some(45_000))
+    );
+    let limits =
+        |used: u8| json!({ "five_hour": { "used_percentage": used, "resets_at": now + 3600 } });
+    let none = Control::AgentCache {
+        id: "s".into(),
+        cache: None,
+    };
+    // Malformed, it is none, and the limits beside it still arrive.
+    let mut broken = warm(now + 900);
+    broken["expires_at"] = json!("soon");
+    run(json!({ "session_id": "s", "prompt_cache": broken, "rate_limits": limits(5) }));
+    assert_eq!(next_report(&mut app).await, (3, none.clone()));
+    assert_eq!(next_report(&mut app).await, usage(5, now + 3600));
+    // Later than any cache lasts: as none, which the app has already.
+    run(json!({ "session_id": "s", "prompt_cache": warm(now + 86_400), "rate_limits": limits(6) }));
+    assert_eq!(next_report(&mut app).await, usage(6, now + 3600));
+    // An older Claude Code's input, without the field, takes the cache away.
+    run(json!({ "session_id": "s", "prompt_cache": { "warm": false } }));
+    assert_eq!(next_report(&mut app).await, sent(None, None));
+    run(json!({ "session_id": "s" }));
+    assert_eq!(next_report(&mut app).await, (3, none));
     drop(app);
     assert!(daemon.wait_exit().success());
 }
