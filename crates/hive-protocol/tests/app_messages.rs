@@ -191,6 +191,7 @@ sort! {
         | AgentDetected
         | AgentState
         | BackgroundFinished
+        | RuleAlert
         | SubagentWorktrees
         | AgentTitle
         | AgentUsage
@@ -536,6 +537,12 @@ fn samples() -> Vec<Control> {
             alert: BackgroundAlert::Failed,
             notify: true,
             quiet: true,
+        },
+        RuleAlert {
+            id: s("s"),
+            rule: s("Secrets"),
+            tone: true,
+            notify: true,
         },
         SubagentWorktrees { worktrees: vec![] },
         AgentTitle {

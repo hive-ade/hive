@@ -526,6 +526,17 @@ pub enum Control {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         quiet: bool,
     },
+    /// Service → app (37.9): the agent `id` met one of the user's own alert rules
+    /// (`agents.alert_rules`), named `rule`: a bell row, with the tone when `tone` and an OS
+    /// notification when `notify`, as the rule asks, less what a silenced space, the agent in view
+    /// or too many at once hold back. Never what matched. To the owner's apps only, on the agent's
+    /// terminal channel.
+    RuleAlert {
+        id: String,
+        rule: String,
+        tone: bool,
+        notify: bool,
+    },
     /// The worktrees a live subagent works in as its own (#22) and no agent runs in: the
     /// sidebar shows each only under its subagent, not in its project's list. Sent when the
     /// set changes, and after the app's `Welcome` when it is not empty.
@@ -1954,7 +1965,8 @@ pub enum Control {
     /// The service's settings (`~/.hive/settings.json`): sent to the app right
     /// after `Welcome`, and in answer to `GetSettings` and to a saved `SetSettings`.
     /// `problems`: one line per problem of a setting that is ignored but never refuses the
-    /// file (the keymap's, [`keymap::check`]); empty when none.
+    /// file: the keymap's (`keymap…`, [`keymap::check`]), then the alert rules'
+    /// (`agents.alert_rules…`, 37.9); empty when none.
     Settings {
         settings: Settings,
         #[serde(default)]
@@ -2811,6 +2823,23 @@ pub struct AgentSettings {
     /// The service keeps the computer from sleeping while idle as long as an agent works or
     /// has subagents at work (17.17; macOS only).
     pub keep_awake: bool,
+    /// The user's own alert rules (37.9); none by default.
+    pub alert_rules: AlertRules,
+}
+
+/// The settings' `agents.alert_rules` (37.9): a list of rules, each `{name, on, when, tone,
+/// notify}` and what its `when` needs: `pattern` (`file`), `text` (`command`), `percent`
+/// (`context`), `count` (`failures`), nothing (`stuck`). Kept as any JSON value, so a rule written
+/// wrong by hand never makes the settings file invalid: `Settings.problems` lists it, and it stays
+/// in the file as written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AlertRules(pub serde_json::Value);
+
+impl Default for AlertRules {
+    fn default() -> Self {
+        Self(serde_json::Value::Array(Vec::new()))
+    }
 }
 
 impl Default for AgentSettings {
@@ -2820,6 +2849,7 @@ impl Default for AgentSettings {
             long_command_mins: 20,
             confirm_close: true,
             keep_awake: true,
+            alert_rules: AlertRules::default(),
         }
     }
 }
@@ -6608,7 +6638,7 @@ mod tests {
         };
         assert_eq!(
             &Frame::control(0, &settings).payload[..],
-            br#"{"type":"settings","settings":{"terminal":{"font_family":null,"font_size":null,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10,"away_minutes":10},"agents":{"silence_secs":5,"long_command_mins":20,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false,"share_instructions":true},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"diagnostics_off":[],"servers":[]},"layout":[]},"problems":["p"]}"#
+            br#"{"type":"settings","settings":{"terminal":{"font_family":null,"font_size":null,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10,"away_minutes":10},"agents":{"silence_secs":5,"long_command_mins":20,"confirm_close":true,"keep_awake":true,"alert_rules":[]},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false,"share_instructions":true},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"diagnostics_off":[],"servers":[]},"layout":[]},"problems":["p"]}"#
         );
         let partial: Control = serde_json::from_str(
             r#"{"type":"set_settings","settings":{"terminal":{"cursor_style":"bar","shell":"git_bash"},"appearance":{"theme":"dusk","light_theme":"paper","diff_colors":"color-blind"},"projects":{"/r":{"later":1}},"claude":{"accounts":[{"name":"Work","config_dir":"/w"}],"account":"/w"},"keymap":{"palette":"Cmd+K","comment":3},"unknown":1}}"#,

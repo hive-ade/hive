@@ -85,6 +85,9 @@ mod remote;
 mod review;
 #[cfg(unix)]
 #[cfg(test)]
+mod rules;
+#[cfg(unix)]
+#[cfg(test)]
 mod scripts;
 #[cfg(unix)]
 #[cfg(test)]

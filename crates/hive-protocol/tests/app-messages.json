@@ -210,6 +210,13 @@
     "quiet": true
   },
   {
+    "type": "rule_alert",
+    "id": "s",
+    "rule": "Secrets",
+    "tone": true,
+    "notify": true
+  },
+  {
     "type": "subagent_worktrees",
     "worktrees": []
   },
@@ -1347,7 +1354,8 @@
         "silence_secs": 5,
         "long_command_mins": 20,
         "confirm_close": true,
-        "keep_awake": true
+        "keep_awake": true,
+        "alert_rules": []
       },
       "worktrees": {
         "default_base": null

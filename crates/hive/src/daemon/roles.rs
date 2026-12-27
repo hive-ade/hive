@@ -331,6 +331,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::AgentDetected { .. }
         | Control::AgentState { .. }
         | Control::BackgroundFinished { .. }
+        | Control::RuleAlert { .. }
         | Control::SubagentWorktrees { .. }
         | Control::AgentTitle { .. }
         | Control::AgentUsage { .. }
@@ -567,6 +568,8 @@ tables! {
             | PluginFailed | GetPluginLog | PluginLog
             | ListUninstall | Uninstall | ListAgents | AgentListed | AgentsListed | TerminalsKept
             | WatchTerminal | UnwatchTerminal
+            // The owner's own rules (37.9).
+            | RuleAlert
             | SubagentWorktrees | SessionUsage | UsageAlert | AddProjectFailed | DirCreated
             | CreateDirFailed | RemoveProjectFailed | ClaudeLogins | GhAccounts | GhIdentity
             | GhIdentityFailed | Notice | PullDone | RunDone | RunFailed | Workflows

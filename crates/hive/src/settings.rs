@@ -17,6 +17,7 @@ use hive_protocol::{
 
 use crate::git::read_limited;
 use crate::instructions;
+use crate::rules::{self, Rule};
 use crate::spaces;
 use crate::theme;
 use crate::wrapper::write_atomic;
@@ -249,6 +250,7 @@ impl Store {
     ) -> Result<Settings, String> {
         tidy(&mut settings, &self.plugin_commands());
         check(&settings)?;
+        rules::check(&settings.agents.alert_rules, &current.0.agents.alert_rules)?;
         let known = &current.0.claude.accounts;
         for account in &settings.claude.accounts {
             if known.iter().all(|a| a.config_dir != account.config_dir) {
@@ -576,6 +578,11 @@ impl Store {
         Duration::from_secs(60 * u64::from(self.current().0.agents.long_command_mins))
     }
 
+    /// The user's own alert rules that are on (37.9).
+    pub fn alert_rules(&self) -> Vec<Rule> {
+        rules::active(&self.current().0.agents.alert_rules, self.home.as_deref())
+    }
+
     /// Whether the computer is kept awake while agents work (17.17).
     pub fn keep_awake(&self) -> bool {
         self.current().0.agents.keep_awake
@@ -748,11 +755,12 @@ fn save(file: &Path, settings: &Settings) -> io::Result<()> {
     write_atomic(file, &json, 0o600)
 }
 
-/// The `settings` message for `settings`, with the keymap's problems (28.7): a bad keymap
-/// entry is ignored and listed, never a refused file. `plugins`: the `<plugin>.<id>` commands of
-/// the plugins in use (31.2d), which it may bind.
+/// The `settings` message for `settings`, with the keymap's problems (28.7) and the alert rules'
+/// (37.9): a bad entry is ignored and listed, never a refused file. `plugins`: the `<plugin>.<id>`
+/// commands of the plugins in use (31.2d), which the keymap may bind.
 pub fn message(settings: Settings, plugins: &[String]) -> Control {
-    let problems = keymap::check(&settings.keymap, keymap::CURRENT, plugins);
+    let mut problems = keymap::check(&settings.keymap, keymap::CURRENT, plugins);
+    problems.extend(rules::problems(&settings.agents.alert_rules));
     Control::Settings { settings, problems }
 }
 
@@ -1428,6 +1436,57 @@ mod tests {
                 problems: Vec::new()
             }
         );
+    }
+
+    #[test]
+    fn a_bad_alert_rule_costs_no_other_setting_and_stays_as_written() {
+        let (tmp, store) = store();
+        let file = tmp.path().join("hive/settings.json");
+        let written = serde_json::json!([
+            {"name": "Bad", "when": "file", "pattern": "../SECRET"},
+            {"name": "Good", "when": "file", "pattern": "~/.ssh/"},
+        ]);
+        let text = serde_json::json!({"agents": {"silence_secs": 9, "alert_rules": written},
+            "keymap": {"palete": "Ctrl+J"}});
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, text.to_string()).unwrap();
+        drop(store);
+        let store = Store::load(file.clone());
+        let (settings, warning) = store.get();
+        assert_eq!((settings.agents.silence_secs, warning), (9, None));
+        // The keymap's problems, then the rules'.
+        assert_eq!(
+            message(settings.clone(), &[]),
+            Control::Settings {
+                settings: settings.clone(),
+                problems: vec![
+                    r#"keymap: Hive has no command "palete""#.into(),
+                    "agents.alert_rules[0]: `pattern` must not hold `..`".into(),
+                ]
+            }
+        );
+        let names = |store: &Store| -> Vec<String> {
+            let rules = store.alert_rules().into_iter();
+            rules.map(|rule| rule.name).collect()
+        };
+        assert_eq!(names(&store), ["Good"]);
+        // Saving another setting keeps it.
+        let mut next = settings.clone();
+        next.agents.silence_secs = 10;
+        store.set(next.clone()).unwrap();
+        assert_eq!(
+            Store::load(file.clone()).get().0.agents.alert_rules.0,
+            written
+        );
+        // One more that is wrong is refused, and nothing changes.
+        let rules = next.agents.alert_rules.0.as_array_mut().unwrap();
+        rules.push(serde_json::json!({"name": "More", "when": "command"}));
+        let refused = store.set(next.clone()).unwrap_err();
+        assert_eq!(refused.to_string(), "The alert rule needs a `text`");
+        assert_eq!(names(&store), ["Good"]);
+        next.agents.alert_rules.0[2]["text"] = "make".into();
+        store.set(next).unwrap();
+        assert_eq!(names(&store), ["Good", "More"]);
     }
 
     #[test]

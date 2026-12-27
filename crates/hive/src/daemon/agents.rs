@@ -113,6 +113,10 @@ impl State {
         for finished in agent.finished(id) {
             self.agent_out(agent, &finished, None);
         }
+        // After the state it acts in (37.9).
+        for rule in agent.rules_met(&self.settings.alert_rules(), event, now) {
+            self.rule_alert(id, agent, rule, now);
+        }
         if event.subagent.is_none() {
             self.turn_snapshot(id, agent.worktree.as_deref(), &event.kind);
         }
@@ -215,6 +219,10 @@ impl State {
         agent.claude_dir = claude_dir;
         // A resumed session's (36.9).
         agent.restore(self.reminders.of(&id));
+        let source = event.raw.get("source").and_then(serde_json::Value::as_str);
+        if !matches!(source, Some("startup" | "clear")) {
+            agent.resumed();
+        }
         let state = agent.message(&id);
         self.to_app(channel, &agent.detected(&id)).await;
         self.agent_out(&agent, &state, None);
@@ -390,6 +398,7 @@ impl State {
             }
         }
         self.look_stuck(&mut agents, now);
+        self.look_rules(&mut agents, now);
         self.expire_background(&mut agents, now).await;
         self.remind(&mut agents, clock.1);
         self.power_changed(&agents);
@@ -403,6 +412,17 @@ impl State {
         for (id, agent) in agents.iter_mut() {
             if let Some(message) = agent.look_stuck(id, long, now) {
                 self.agent_out(agent, &message, None);
+            }
+        }
+    }
+
+    /// Alerts of the agents whose context, or a sign that they look stuck, meets one of the user's
+    /// own rules (37.9).
+    fn look_rules(&self, agents: &mut HashMap<String, Agent>, now: Instant) {
+        let rules = self.settings.alert_rules();
+        for (id, agent) in agents.iter_mut() {
+            for rule in agent.rules_look(&rules, now) {
+                self.rule_alert(id, agent, rule, now);
             }
         }
     }

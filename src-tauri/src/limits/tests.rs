@@ -103,12 +103,14 @@ fn more_than_20_notifications_in_10_seconds_is_a_flood() {
         json!({"type": "usage_alert"}),
         json!({"type": "agent_state", "notify": true}),
         json!({"type": "background_finished", "alert": "failed", "notify": true}),
+        json!({"type": "rule_alert", "rule": "r", "tone": false, "notify": true}),
     ];
     assert!(alerting_ones.iter().all(alerting));
     let quiet = [
         badge,
         json!({"type": "agent_state", "notify": false}),
         json!({"type": "background_finished", "alert": "failed", "notify": false}),
+        json!({"type": "rule_alert", "rule": "r", "tone": true, "notify": false}),
     ];
     assert!(!quiet.iter().any(alerting));
 }
@@ -147,6 +149,15 @@ fn what_a_remote_s_agent_asks_is_shown_without_control_or_invisible_characters()
     let long = typed(state(json!("é".repeat(TEXT + 1)))).unwrap();
     assert_eq!(long["asks"], "é".repeat(TEXT));
     assert!(typed(state(json!({"x": 1}))).is_err());
+}
+
+#[test]
+fn the_name_of_a_remote_s_alert_rule_is_shown_clean_and_clipped() {
+    let alert = |rule: String| json!({"type": "rule_alert", "id": "a", "rule": rule, "tone": true, "notify": false});
+    let read = typed(alert("a\u{202E}b\u{1b}c".into())).unwrap();
+    assert_eq!(read["rule"], "ab c");
+    let long = typed(alert("é".repeat(TEXT + 1))).unwrap();
+    assert_eq!(long["rule"], "é".repeat(TEXT));
 }
 
 #[test]

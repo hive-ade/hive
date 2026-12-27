@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::bursts::{Cause, Group};
 use crate::reminders::{Mark, Marks, Who};
+use crate::rules::{Rule, Seen, Watch};
 use crate::running::{Running, effort_after};
 use crate::spans::{At, Outcome, Spans};
 
@@ -151,6 +152,8 @@ pub struct Agent {
     long_command: Duration,
     /// Those that look stuck: the agent itself (key `None`), its subagents.
     stuck: HashMap<Option<String>, Stuck>,
+    /// What it did that the user's own alert rules look back at (37.9).
+    rules: Watch,
     /// A moment and its wall clock time: wall times are counted from here with the monotonic
     /// clock, so the caller's clocks are the only ones used. Set again by [`Agent::clock`].
     origin: (Instant, u64),
@@ -196,6 +199,7 @@ impl Agent {
             spans: Spans::default(),
             long_command: Duration::MAX,
             stuck: HashMap::new(),
+            rules: Watch::default(),
             origin: (now, wall_ms),
         }
     }
@@ -728,6 +732,37 @@ impl Agent {
         self.changed(id, now, false, |_| {})
     }
 
+    /// Its session began before Hive saw it (37.9): the context it has is no news.
+    pub fn resumed(&mut self) {
+        self.rules.resumed = true;
+    }
+
+    /// The user's own alert `rules` (37.9) that `event`, applied already, meets.
+    pub fn rules_met(&mut self, rules: &[Rule], event: &AgentEvent, now: Instant) -> Vec<Rule> {
+        let who = event.subagent.as_ref().map(|sub| sub.id.as_str());
+        let subagent = self.subagents.iter().find(|s| Some(s.id.as_str()) == who);
+        let theirs = subagent.and_then(|sub| sub.worktree.clone());
+        let own = self.worktree.as_ref().or(self.cwd.as_ref()).cloned();
+        let folders: Vec<String> = theirs.into_iter().chain(own).collect();
+        let seen = Seen {
+            event,
+            folders: &folders,
+            began: self.spans.began(who, &event.raw),
+        };
+        let met = self.rules.event(rules, seen, now);
+        let subagents = &self.subagents;
+        self.rules
+            .keep(&|id| subagents.iter().any(|sub| sub.id == id));
+        met
+    }
+
+    /// The `rules` that its context and what looks stuck meet, looked at every tick (37.9).
+    pub fn rules_look(&mut self, rules: &[Rule], now: Instant) -> Vec<Rule> {
+        let used = self.usage.listed();
+        let context = used.map(|used| (used.context_tokens, used.context_limit));
+        self.rules.look(rules, context, &self.stuck, now)
+    }
+
     /// The agent and its subagents that look stuck, among those shown working: one on a dialog,
     /// or waiting for you, says so instead.
     fn stuck_now(&self, now: Instant) -> HashMap<Option<String>, Stuck> {
@@ -1242,6 +1277,66 @@ mod tests {
         let mut agent = Agent::new(1, now, 0);
         agent.feed("s", event, now);
         shown(&agent).0
+    }
+
+    /// 37.9: a pattern with a folder is read from the worktree of whoever does it.
+    #[test]
+    fn an_alert_rule_reads_paths_from_the_agents_folder_or_its_subagents() {
+        let now = Instant::now();
+        let rules = hive_protocol::AlertRules(json!([
+            {"name": "Src", "when": "file", "pattern": "src/a"},
+            {"name": "Failing", "when": "failures", "count": 2},
+        ]));
+        let rules = crate::rules::active(&rules, None);
+        // The worktrees of `/r` are its folders of one letter; elsewhere there is none.
+        let place = |cwd: &str| {
+            let name = cwd.strip_prefix("/r/")?;
+            (name.len() == 1).then(|| cwd.to_owned())
+        };
+        let mut agent = Agent::new(1, now, 0);
+        let mut secs = 0;
+        // Each later than the last, so no alert holds the next back.
+        let mut met = |agent: &mut Agent, name: &str, who, extra: serde_json::Value| {
+            secs += 100;
+            let now = now + Duration::from_secs(secs);
+            let event = hook(name, who, extra);
+            agent.apply("s", &event, secs, now, &place);
+            let met = agent.rules_met(&rules, &event, now).into_iter();
+            met.map(|rule| rule.name).collect::<Vec<_>>()
+        };
+        let read = |cwd: &str, path: &str| json!({"cwd": cwd, "tool_name": "Read", "tool_input": {"file_path": path}});
+        let none: [&str; 0] = [];
+        let pre = "PreToolUse";
+        // In no worktree: its folder.
+        agent.cwd = Some("/else".into());
+        let away = read("/else", "/else/src/a");
+        assert_eq!(met(&mut agent, pre, None, away), ["Src"]);
+        agent.worktree = Some("/r/x".into());
+        let own = read("/r/x", "/r/x/src/a");
+        assert_eq!(met(&mut agent, pre, None, own), ["Src"]);
+        let other = read("/r/x", "/r/y/src/a");
+        assert_eq!(met(&mut agent, pre, None, other), none);
+        // A subagent in a worktree of its own: there, and in the agent's.
+        met(
+            &mut agent,
+            "SubagentStart",
+            Some("a"),
+            json!({"cwd": "/r/y"}),
+        );
+        for (path, want) in [("y", true), ("x", true), ("z", false)] {
+            let call = read("/r/y", &format!("/r/{path}/src/a"));
+            let found = !met(&mut agent, pre, Some("a"), call).is_empty();
+            assert_eq!(found, want, "{path}");
+        }
+        // The failures of one that is gone go with it: the same id counts from none again.
+        let failed = "PostToolUseFailure";
+        let bash = || json!({"cwd": "/r/y", "tool_name": "Bash"});
+        assert_eq!(met(&mut agent, failed, Some("a"), bash()), none);
+        met(&mut agent, "SubagentStop", Some("a"), json!({}));
+        assert!(agent.subagents.is_empty());
+        met(&mut agent, "SubagentStart", Some("a"), json!({}));
+        assert_eq!(met(&mut agent, failed, Some("a"), bash()), none);
+        assert_eq!(met(&mut agent, failed, Some("a"), bash()), ["Failing"]);
     }
 
     #[test]

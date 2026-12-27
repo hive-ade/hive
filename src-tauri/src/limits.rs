@@ -116,6 +116,8 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     ("agent_state", "tool"),
     ("background_finished", "command"),
     ("background_finished", "description"),
+    // The name of the owner's own alert rule (37.9; its service keeps 60 characters).
+    ("rule_alert", "rule"),
     ("commits", "short"),
     ("comments", "code"),
     ("comments", "before"),
@@ -265,8 +267,8 @@ impl Rate {
 }
 
 /// Whether the UI shows an OS notification for `message` (`src/notify.ts`): a command that
-/// finished, a program's notification, a usage alert, or an agent's state or background command
-/// (28.8) that says `notify`. A `mentions` is counted apart ([`Rate::alert`]).
+/// finished, a program's notification, a usage alert, or an agent's state, background command
+/// (28.8) or rule (37.9) that says `notify`. A `mentions` is counted apart ([`Rate::alert`]).
 pub(crate) fn alerting(message: &Value) -> bool {
     let kind = message["type"].as_str().unwrap_or_default();
     let always = ["command_finished", "terminal_notification", "usage_alert"];
@@ -298,6 +300,8 @@ pub(crate) fn typed(message: Value) -> Result<Value, String> {
                 stop.account = account.map(|name| crate::remote::shown_text(&name, TEXT));
             }
         }
+        // The name of a rule of the owner's own (37.9).
+        Control::RuleAlert { rule, .. } => *rule = crate::remote::shown_text(rule, TEXT),
         Control::Presence { people } => {
             people.retain(|person| hive_protocol::check_login(&person.name).is_ok());
             for person in people {

@@ -668,6 +668,8 @@ struct State {
     silences_sent: tokio::sync::Mutex<()>,
     /// The agents that stop together for one cause (36.11).
     bursts: std::sync::Mutex<crate::bursts::Bursts>,
+    /// The alert rules' latest alerts with a tone or an OS notification (37.9).
+    loud: std::sync::Mutex<crate::rules::Loud>,
     restore: Restore,
     /// The worktree statuses the apps have, so only changes are sent.
     sent: std::sync::Mutex<health::Sent>,
@@ -849,6 +851,7 @@ impl State {
                 |space| spaces.contains(space),
             ),
             bursts: Default::default(),
+            loud: Default::default(),
             restore,
             sent: Default::default(),
             owned: Default::default(),

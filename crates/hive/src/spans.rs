@@ -265,6 +265,13 @@ impl Spans {
         }
     }
 
+    /// Whether the call of `who` that `raw` names has had its start, with its input.
+    pub fn began(&self, who: Option<&str>, raw: &Value) -> bool {
+        let id = id(raw);
+        let its = |call: &Call| call.id == id && call.print.is_some();
+        id.is_some() && self.of(who).filter_map(Span::call).any(its)
+    }
+
     /// Whether an event sent at `at` came after the end of its own turn.
     fn late(&self, who: Option<&str>, at: At) -> bool {
         let turns = self.of(who).filter(|span| span.turn());

@@ -127,6 +127,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
     notify: true,
     quiet: true,
   },
+  rule_alert: { channel: true, id: true, rule: true, tone: true, notify: true },
   agent_usage: {
     id: true,
     context_tokens: true,

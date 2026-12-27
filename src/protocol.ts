@@ -201,6 +201,16 @@ export type ServiceMessage =
       notify: boolean;
       quiet?: boolean;
     } & Omit<BackgroundCommand, "since_ms" | "ended">)
+  // 37.9: the agent met one of the user's own alert rules, by its name: a bell row, with the tone
+  // and an OS notification as the service says. Never what matched.
+  | {
+      type: "rule_alert";
+      channel: number;
+      id: string;
+      rule: string;
+      tone: boolean;
+      notify: boolean;
+    }
   | ({ type: "agent_usage"; id: string } & AgentUsage)
   // 36.17: the agent's prompt cache; null once its Claude Code says nothing of it.
   | { type: "agent_cache"; id: string; cache: PromptCache | null }
@@ -1255,6 +1265,19 @@ export type BackgroundAlert = "quiet" | "failed";
  */
 /** A Claude account's 5-hour or 7-day usage window: the percentage used and when it resets (Unix s). */
 export type SessionWindow = { used_percentage: number; resets_at: number };
+/**
+ * One of the user's own alert rules (37.9): what an agent does or how it is (`when`), and whether
+ * its alert plays the tone and shows an OS notification besides the bell's row. Absent, `on` is
+ * true, `tone` and `notify` false.
+ */
+export type AlertRule = { name: string; on?: boolean; tone?: boolean; notify?: boolean } & (
+  | { when: "file"; pattern: string }
+  | { when: "command"; text: string }
+  | { when: "context"; percent: number }
+  | { when: "failures"; count: number }
+  | { when: "stuck" }
+);
+
 /** Which window a `usage_alert` is about: the 5-hour one or the 7-day one. */
 export type UsageWindow = "session" | "week";
 
@@ -1326,6 +1349,9 @@ export type Settings = {
     long_command_mins: number;
     confirm_close: boolean;
     keep_awake: boolean;
+    /** The user's own alert rules (37.9): as written by hand, so one listed in the `problems` of
+     * the settings, which the service skips, may be anything (`listRules`). */
+    alert_rules: AlertRule[];
   };
   worktrees: { default_base: string | null };
   /**

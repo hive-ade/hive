@@ -885,3 +885,24 @@ fn a_duration_is_a_number_that_can_be() {
     assert_eq!((before.sent_ns, before.ms), (0, 0));
     assert!(before.now <= at.now);
 }
+
+#[test]
+fn a_call_began_once_its_start_was_seen_and_not_for_its_end_alone() {
+    let mut fed = Fed::new();
+    let began = |fed: &Fed, who, id: &str| fed.spans.began(who, &bash(id, ""));
+    fed.bash(1, "a", "make");
+    assert!(began(&fed, None, "a") && !began(&fed, None, "b"));
+    // Another's call is not its own.
+    assert!(!began(&fed, Some("x"), "a"));
+    fed.done(2, "a");
+    fed.done(3, "b");
+    assert!(began(&fed, None, "a") && !began(&fed, None, "b"));
+    // Its start comes late.
+    fed.late(1, 4, "PreToolUse", bash("b", "make"));
+    assert!(began(&fed, None, "b"));
+    // Without an id nothing says which call it is.
+    let mut unnamed = bash("c", "make");
+    unnamed.as_object_mut().unwrap().remove("tool_use_id");
+    fed.hook(5, "PreToolUse", unnamed.clone());
+    assert!(!fed.spans.began(None, &unnamed));
+}
