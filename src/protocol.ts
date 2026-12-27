@@ -405,6 +405,9 @@ export type ServiceMessage =
   | ({ type: "references" } & References)
   // `find_definition`'s answer (30.3), handled by `definitionAnswered`, not stored.
   | { type: "definition"; id: number; locations: DefinitionLocation[] }
+  // `find_paths`' answer (36.19), on the terminal's channel: a file, or null, for each text
+  // asked. Handled by `pathsAnswered` (src/terminalPaths.ts), not stored.
+  | ({ type: "terminal_paths" } & TerminalPaths)
   // An open file's outline (30.4c), the answer to `outline` with its `id`.
   | ({ type: "symbols" } & Symbols)
   // Handled by `openTarget` (src/viewer/external.ts), not stored.
@@ -1382,6 +1385,17 @@ export type DefinitionLocation = {
   line: number;
   character: number;
   external: boolean;
+};
+
+/** Mirrors `hive_protocol::TerminalPath` (36.19): relative to the worktree, `line` 1-based. */
+export type TerminalPath = { path: string; line: number | null };
+
+/** The files the texts of `find_paths` `query` name in terminal `channel`'s worktree (36.19). */
+export type TerminalPaths = {
+  channel: number;
+  query: number;
+  worktree: string | null;
+  paths: (TerminalPath | null)[];
 };
 
 /** Mirrors `hive_protocol::keymap::Keymap`: what the file holds, checked by the service. */

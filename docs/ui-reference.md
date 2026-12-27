@@ -302,6 +302,7 @@ Terminal content in the prototype (Claude Code output, sample code) is sample da
 | Add project | Ctrl+Shift+O | Ctrl+O |
 | Next / previous diagnostic of the file, in the editor (30.4b) | Alt+F8 / Alt+Shift+F8 | — |
 | Copy / paste in the terminal | Ctrl+Shift+C / Ctrl+Shift+V (macOS: ⌘C / ⌘V) | — |
+| Open a file whose path a terminal printed (36.19) | Ctrl+click (macOS: ⌘-click) | — |
 | Next / previous occurrence of the symbol under the cursor, in the editor (30.2b) | F7 / Shift+F7 | — |
 | Go to definition / find all references, in the editor (30.3; ⌘-click or Ctrl+click on a name too) | F12 / Shift+F12 | — |
 | Show completions, in the editor (31.5; they also open while typing), Ctrl+Space on macOS too | Ctrl+Space | — |
