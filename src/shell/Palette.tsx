@@ -511,7 +511,7 @@ export function Palette({ list }: { list?: ListName }) {
   let n = 0;
   return (
     <Picker
-      className="palette"
+      className={list === "themes" ? "palette see-through" : "palette"}
       label={only?.title ?? "Command palette"}
       placeholder={
         only?.placeholder ?? "Type a command, agent, worktree or text in files… (@ for symbols)"

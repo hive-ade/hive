@@ -25,6 +25,7 @@ import {
   showNotice,
   useHive,
 } from "../store";
+import { fileName } from "../tabs";
 import { openTerminal, showOpenFailure } from "../terminals";
 import { transport } from "../transport";
 import { Dialog, Fact } from "../ui/Dialog";
@@ -35,9 +36,9 @@ import { StateCell } from "./StateCell";
 
 const closeMenu = () => openMenu(null);
 
-/** A menu's enabled items: actions, and settings it switches (the bell's, 29.16). */
 /** The least room between a menu and the window's edges: `--space-4`, as its largest size leaves. */
 const MENU_MARGIN = 8;
+/** A menu's enabled items: actions, and settings it switches (the bell's, 29.16). */
 const ITEMS = "[role=menuitem]:not(:disabled), [role=menuitemcheckbox]:not(:disabled)";
 
 const itemsOf = (menu: HTMLElement) => [...menu.querySelectorAll<HTMLElement>(ITEMS)];
@@ -63,13 +64,38 @@ function moveInMenu(event: KeyboardEvent<HTMLElement>, onClose: () => void): voi
  */
 type MenuSubject = { name: string; literal?: true; state?: AgentState; path?: string };
 
+/** A file or a folder as a menu's subject: its name, then the folder it is in. */
+export const fileSubject = (path: string): MenuSubject => ({
+  name: fileName(path),
+  literal: true,
+  path: path.slice(0, Math.max(0, path.lastIndexOf("/"))),
+});
+
+/**
+ * A fixed menu's own size. Measured at the window's corner: where it is now, an edge near it
+ * would squeeze it, and its lines wrap.
+ */
+export function menuSize(el: HTMLElement) {
+  el.style.left = "0";
+  el.style.top = "0";
+  return { width: el.offsetWidth, height: el.offsetHeight };
+}
+
 /** Puts a menu at `at`, clear of the window's edges: its corners and last item are never cut. */
 function placeMenu(el: HTMLElement, at: { x: number; y: number }) {
   const inside = (from: number, size: number, room: number) =>
     `${Math.max(MENU_MARGIN, Math.min(from, room - size - MENU_MARGIN))}px`;
-  el.style.left = inside(at.x, el.offsetWidth, window.innerWidth);
-  el.style.top = inside(at.y, el.offsetHeight, window.innerHeight);
+  const { width, height } = menuSize(el);
+  el.style.left = inside(at.x, width, window.innerWidth);
+  el.style.top = inside(at.y, height, window.innerHeight);
 }
+
+/** An item's words, when they are the user's (a session's title): one line, whole in its `title`. */
+export const MenuLabel = ({ children }: { children: string }) => (
+  <span className="menu-label" title={children}>
+    {children}
+  </span>
+);
 
 /**
  * A context menu at `at` (kept inside the window), focused on its first enabled item, or on itself
@@ -162,11 +188,15 @@ export function ContextMenu(props: {
         // The menu's description, read from here; a menu has only items for children.
         <div className="menu-subject" id={subjectId} aria-hidden>
           {props.subject.state && <StateCell state={props.subject.state} />}
-          <span className="menu-name" data-literal={props.subject.literal}>
+          <span
+            className="menu-name"
+            data-literal={props.subject.literal}
+            title={props.subject.name}
+          >
             {props.subject.name}
           </span>
           {props.subject.path && (
-            <span className="menu-path">
+            <span className="menu-path" title={props.subject.path}>
               {/* Read left to right in a line cut at its start. */}
               <bdi>{props.subject.path}</bdi>
             </span>
@@ -235,7 +265,7 @@ export function WorktreeMenu() {
           title={run.command}
           onClick={act(() => showOpenFailure(runScript(w.path, run)))}
         >
-          Run <code>{run.name}</code>
+          Run <code className="menu-label">{run.name}</code>
         </button>
       ))}
       <button type="button" role="menuitem" onClick={act(copy)}>
@@ -311,7 +341,6 @@ function WorktreeChanges({
           <button
             type="button"
             role="menuitem"
-            className="danger"
             onClick={act(() => openModal("discard-review", null, w.id))}
           >
             Discard review…
@@ -331,7 +360,6 @@ function WorktreeChanges({
       <button
         type="button"
         role="menuitem"
-        className="danger"
         disabled={w.main}
         title={w.main ? "The main worktree cannot be deleted" : undefined}
         onClick={act(() => openModal("remove-worktree", null, w.id))}
@@ -401,7 +429,6 @@ export function ProjectMenu() {
           <button
             type="button"
             role="menuitem"
-            className="danger"
             onClick={() => {
               closeProjectMenu();
               askRemoveProject(menu.project);

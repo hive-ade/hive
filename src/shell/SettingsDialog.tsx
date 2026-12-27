@@ -1824,7 +1824,7 @@ function Accounts() {
                   </button>
                   <button
                     type="button"
-                    className="primary danger"
+                    className="primary"
                     onClick={() => {
                       setRemoving(null);
                       requestSettings(() => transport.removeAccount(a.config_dir, deleteFolder));
@@ -2502,7 +2502,7 @@ export function SettingsDialog() {
   const hosts = useHive((s) => s.appMode === null);
   // Sharing is a remote host's (29.12): only where hosts are.
   const sections = SECTIONS.filter((name) => hosts || (name !== "Hosts" && name !== "Sharing"));
-  // The file, in the foot: the path is the service's to say (a remote space's is the host's).
+  // The file, in the foot: this Mac's service says its path, a remote space's too.
   const file = useHive((s) => s.diagnostics?.settings_file);
   useEffect(() => void transport.getDiagnostics(), []);
   const searched = query.trim();

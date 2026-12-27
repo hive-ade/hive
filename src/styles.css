@@ -464,6 +464,8 @@ label:has(> input[type="checkbox"]:disabled) {
     input[type="range"],
     label:has(> input[type="checkbox"]),
     .file-row,
+    .branch-row,
+    .picker-row,
     .select-list [role="option"],
     .select-trigger,
     .run-job summary
@@ -748,7 +750,7 @@ button.presence-chip:focus-visible {
 
 /* The bell's list (33.2 §5.3): what is pending now and the key to the next one, then the pending
    agents in the tree row's grammar, then the log of what called. */
-.inbox {
+.context-menu.inbox {
   width: 400px;
   max-width: calc(100vw - var(--space-7));
   max-height: 60vh;
@@ -903,7 +905,7 @@ button.presence-chip:focus-visible {
 }
 
 /* The agents a comment or a reference can go to (28.21). */
-.send-menu {
+.context-menu.send-menu {
   max-width: 340px;
 }
 
@@ -3871,6 +3873,17 @@ button.chevron:hover {
   background: color-mix(in srgb, var(--backdrop) 78%, transparent);
 }
 
+/* A message by an open dialog is behind this, whatever its z-index (the top layer): the dimming
+   gives way while there is one, so an error can be read without closing the dialog. */
+:where(.app:has(> .toasts > .toast)) .dialog::backdrop {
+  background: color-mix(in srgb, var(--backdrop) 45%, transparent);
+}
+
+/* The themes' list (30.5): what each one looks like is the window itself, seen as it is. */
+.dialog.see-through::backdrop {
+  background: transparent;
+}
+
 /* Placed (23.9): a short dialog sits `--dialog-top` from the top; one taller than the room under
    that is centred, at least 24px from each edge, its body scrolling between header and footer.
    `--dialog-height` is the tallest it has been since it opened (`placeDialogs`, src/ui/dialogs.ts),
@@ -4453,8 +4466,10 @@ input[type="checkbox"]:focus-visible {
   margin-top: var(--space-1);
 }
 
-.settings-body .setting > .checkbox {
+.settings-body .setting > label.checkbox {
+  grid-column: 1 / -1;
   align-self: stretch;
+  color: var(--text);
   flex-direction: row-reverse;
   justify-content: space-between;
   min-height: var(--field-h);
@@ -4593,10 +4608,6 @@ input[type="checkbox"]:focus-visible {
 
 .settings-body > .keymap-reset {
   margin-top: var(--space-5);
-}
-
-.keymap-problems {
-  padding-bottom: var(--space-6);
 }
 
 /* What to do about a conflict: two choices, apart from the words and from each other. */
@@ -5473,8 +5484,8 @@ input[type="checkbox"]:focus-visible {
 }
 
 .branch-row {
-  text-align: left;
   height: var(--row-branch-h);
+  cursor: pointer;
   gap: var(--space-4);
   border-radius: var(--radius-sm);
   color: var(--text-2);
@@ -5592,7 +5603,7 @@ input[type="checkbox"]:focus-visible {
   padding: 0 var(--space-4);
   border-radius: var(--radius-sm);
   color: var(--text-2);
-  text-align: left;
+  cursor: pointer;
 }
 
 .picker-row[aria-selected="true"] {
@@ -5764,6 +5775,14 @@ input[type="checkbox"]:focus-visible {
   margin-left: auto;
 }
 
+/* Words that are the user's: one line, cut at its end. */
+.context-menu .menu-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Why an item is disabled, at its end (29.2: "Unpin to close"). */
 .context-menu .menu-item-note {
   margin-left: auto;
@@ -5865,6 +5884,8 @@ input[type="checkbox"]:focus-visible {
   font-size: var(--fs-meta);
   line-height: 16px;
   text-align: left;
+  /* A whole number of characters: a cut path starts under the name, not up to one after it. */
+  width: round(down, 100%, 1ch);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -5938,6 +5959,13 @@ input[type="checkbox"]:focus-visible {
   align-items: flex-end;
   gap: var(--space-3);
   pointer-events: none;
+}
+
+/* In Settings: in the corner of the section, clear of the foot and its Close. */
+.dialog.settings > .toasts {
+  position: absolute;
+  grid-area: body;
+  bottom: 8px;
 }
 
 /* One object of the menus' family (R's, 36.1): the pane's surface and a hairline, no stripe, no
