@@ -418,6 +418,15 @@ fn references_and_definitions_are_capped_and_their_paths_and_words_clipped() {
         long["files"][0]["matches"][0]["text"],
         format!("{}…", "é".repeat(TEXT))
     );
+    let long = "p".repeat(PATH + 1);
+    let mut found =
+        json!({"type": "terminal_paths", "worktree": long, "paths": [null, {"path": long}]});
+    check(&mut found).unwrap();
+    let clipped = format!("{}…", "p".repeat(PATH));
+    assert_eq!(
+        found,
+        json!({"type": "terminal_paths", "worktree": clipped, "paths": [null, {"path": clipped}]})
+    );
     let mut far = json!({"type": "definition", "locations": [{"path": "p".repeat(PATH + 1)}]});
     check(&mut far).unwrap();
     assert_eq!(

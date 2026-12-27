@@ -288,6 +288,22 @@ pub enum Control {
     /// App → service, on a watched terminal's channel (29.14b, a Collaborator's): asks its
     /// driver to hand it over, as `drive_asked`.
     AskToDrive,
+    /// App → service, on a terminal's channel (36.19): which of `texts`, words of a line it
+    /// printed (untrusted; at most [`PATHS_LIMIT`], the rest not read), each a path with an
+    /// optional `:line` or `:line:col`, name a file of its worktree. Answered by
+    /// `terminal_paths` with the same `query`.
+    FindPaths {
+        query: u64,
+        texts: Vec<String>,
+    },
+    /// Service → app, on the terminal's channel (36.19): the answer to `find_paths` `query`:
+    /// the terminal's worktree (`None` outside every one) and the file each text names, in their
+    /// order; `None` for anything but a regular file inside it, whatever is or is not there.
+    TerminalPaths {
+        query: u64,
+        worktree: Option<String>,
+        paths: Vec<Option<TerminalPath>>,
+    },
     /// Service → app, on a terminal's channel (29.14b): the shared terminal it is (`terminal`,
     /// the service's id), who drives it now (a login and the display name), whether it is this
     /// app, and the PTY's size (the driver's); at a watch, an attach, a resync and each change.
@@ -3510,6 +3526,17 @@ pub struct CodeChange {
     pub text: String,
 }
 
+/// The most texts of a terminal's line one `find_paths` looks up (36.19).
+pub const PATHS_LIMIT: usize = 32;
+
+/// A file a terminal's output names (36.19): its path relative to the worktree, and the line
+/// (1-based) when the text gave one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalPath {
+    pub path: String,
+    pub line: Option<u32>,
+}
+
 /// The most occurrences in one `occurrences` (30.2b, spike §6.3's document highlights).
 pub const OCCURRENCES_LIMIT: usize = 1000;
 
@@ -4485,6 +4512,39 @@ mod tests {
             br#"{"type":"terminal_reset","offset":7}"#
         );
         assert_eq!(round_trip(&reset).unwrap(), reset);
+    }
+
+    #[test]
+    fn a_terminals_paths_round_trip() {
+        let round_trip = |msg: &Control| {
+            let mut buf = encode(Frame::control(3, msg));
+            FrameCodec.decode(&mut buf).unwrap().unwrap().to_control()
+        };
+        let find = Control::FindPaths {
+            query: 7,
+            texts: vec!["src/a.ts:42:7".into(), "é/\u{0}\"".into()],
+        };
+        assert_eq!(
+            &Frame::control(3, &find).payload[..],
+            r#"{"type":"find_paths","query":7,"texts":["src/a.ts:42:7","é/\u0000\""]}"#.as_bytes()
+        );
+        assert_eq!(round_trip(&find).unwrap(), find);
+        let found = Control::TerminalPaths {
+            query: 7,
+            worktree: Some("/r".into()),
+            paths: vec![
+                Some(TerminalPath {
+                    path: "src/a.ts".into(),
+                    line: Some(42),
+                }),
+                None,
+            ],
+        };
+        assert_eq!(
+            &Frame::control(3, &found).payload[..],
+            br#"{"type":"terminal_paths","query":7,"worktree":"/r","paths":[{"path":"src/a.ts","line":42},null]}"#
+        );
+        assert_eq!(round_trip(&found).unwrap(), found);
     }
 
     #[test]

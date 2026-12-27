@@ -2133,8 +2133,9 @@ impl Hive {
         Ok(())
     }
 
-    /// Terminal `id`'s driving (29.14b): `hand_over`, `take_back` or `ask_to_drive`, on its
-    /// channel; the service checks who may.
+    /// A request on terminal `id`'s channel, to the service it runs on: its driving (29.14b,
+    /// `hand_over`, `take_back` or `ask_to_drive`) or `find_paths` (36.19); that service checks
+    /// who may.
     pub fn drive_terminal(&self, id: u32, request: &Control) -> Result<(), String> {
         let (host, channel) = self.terminal(id);
         let sent = host.link().send(channel, request);
@@ -3705,6 +3706,7 @@ const REMOTE_TO_UI: &[&str] = &[
     "terminals",
     "driving",
     "drive_asked",
+    "terminal_paths",
     // Where the others are on a shared Hive (29.15): the chips, and Follow.
     "presence",
 ];
@@ -4002,6 +4004,18 @@ pub mod commands {
     #[tauri::command]
     pub fn ask_to_drive(hive: State<'_, Hive>, id: u32) -> Result<(), String> {
         hive.drive_terminal(id, &Control::AskToDrive)
+    }
+
+    /// Asks which of `texts`, words of a line of terminal `id`, name a file of its worktree
+    /// (36.19); answered by `terminal_paths` with `query`.
+    #[tauri::command]
+    pub fn find_paths(
+        hive: State<'_, Hive>,
+        id: u32,
+        query: u64,
+        texts: Vec<String>,
+    ) -> Result<(), String> {
+        hive.drive_terminal(id, &Control::FindPaths { query, texts })
     }
 
     #[tauri::command]
