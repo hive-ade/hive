@@ -11,8 +11,10 @@ import {
   remembered,
   type Side,
   saveAgentOrder,
+  saveAgentPlaces,
   saveAlertEvery,
   savedAgentOrder,
+  savedAgentPlaces,
   savedAlertEvery,
   savedHostPlaces,
   savedLayout,
@@ -446,6 +448,7 @@ export type Modal =
   | "remove-merged"
   | "palette"
   | "themes"
+  | "agents"
   | "file-name"
   | "confirm"
   | "new-pull"
@@ -495,6 +498,11 @@ export type Question = {
 };
 /** An agent's context menu (36.9), by its key in the store, at the pointer. */
 export type AgentMenuAt = { agent: string; x: number; y: number };
+/**
+ * What a numbered place holds (36.16): an agent, by its key in the store, and the terminal it runs
+ * in, null until this run sees it there.
+ */
+export type AgentPlace = { agent: string; terminal: number | null };
 /** A worktree row's context menu, at the pointer. */
 export type WorktreeMenu = { worktree: string; x: number; y: number };
 /** A project row's context menu, at the pointer. */
@@ -592,6 +600,13 @@ export type HiveState = {
   splitPercent: number;
   /** Session ids in the order the user put the agents in (8.2); others follow in arrival order. */
   agentOrder: string[];
+  /**
+   * The nine numbered places (36.16), each with the agent the user put there, of any host, by its
+   * key. Kept when it ends, so the same session resumed is there again. Between runs too.
+   */
+  agentPlaces: Record<number, AgentPlace>;
+  /** The agents the user last visited (36.16), the latest first, ended ones too; kept as well. */
+  agentVisits: string[];
   /**
    * The tab bar's order (8.21): tab keys (`barKey`) in the order they opened, as the user moved
    * them; each bar shows its own tabs in this order. Kept between runs, like the widths.
@@ -989,6 +1004,8 @@ export const initialState: HiveState = {
   panelWidth: 380,
   splitPercent: 50,
   agentOrder: [],
+  agentPlaces: {},
+  agentVisits: [],
   tabOrder: [],
   tabHistory: {},
   lastRunHistory: {},
@@ -1456,6 +1473,7 @@ export const useHive = create<HiveState>()(() => ({
   unseenOnly: savedUnseenOnly(),
   alertEvery: savedAlertEvery(),
   agentOrder: savedAgentOrder(),
+  ...savedAgentPlaces(),
   tabOrder: savedTabOrder(),
   ...savedPlaces(),
   lastRunHistory: savedPlaces().tabHistory,
@@ -1467,6 +1485,7 @@ useHive.subscribe(saveTabOrder);
 useHive.subscribe(savePlaces);
 useHive.subscribe(followPlaces);
 useHive.subscribe(saveAgentOrder);
+useHive.subscribe(saveAgentPlaces);
 useHive.subscribe(saveLayout);
 useHive.subscribe(saveUnseenOnly);
 useHive.subscribe(saveAlertEvery);

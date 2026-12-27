@@ -1,3 +1,4 @@
+import { agentIn, putHere } from "./agentPlaces";
 import { agentHost } from "./hosts";
 import { currentAgent, enterSpace, goBack, jumped, jumpsFrom } from "./jumps";
 import {
@@ -9,6 +10,7 @@ import {
   effective,
   presses,
 } from "./keymap";
+import { PLACE_NUMBERS } from "./persist";
 import { closeViewTab, runPluginCommand } from "./pluginViews";
 import type { Agent, PluginInfo } from "./protocol";
 import { closeFile } from "./shell/RightPanel";
@@ -30,6 +32,7 @@ import {
   setRendered,
   setRightPanel,
   showHost,
+  showNotice,
   spaceOf,
   spaceProjects,
   terminalShown,
@@ -119,6 +122,13 @@ export function goToAgent(agent: Agent): void {
     openView: tab ? null : s.openView,
     jumps: jumped(s, run, agent.id),
   });
+}
+
+/** Goes to the agent in place `n` (36.16), from anywhere; with none there, a toast says so. */
+export function goToPlace(n: number): void {
+  const agent = agentIn(useHive.getState(), n);
+  if (agent) goToAgent(agent);
+  else showNotice("info", `No agent runs in place ${n}`);
 }
 
 /** The tab bar's item shown now: the open file's tab while it shows, else the active terminal's. */
@@ -234,6 +244,7 @@ const RUNS: Record<string, () => void> = {
   comment: startComment,
   "next-pending": nextPending,
   "go-back": goBack,
+  "switch-agent": () => openModal("agents"),
   "find-in-terminal": findInTerminal,
   "toggle-markdown": () => setRendered(!renderedShown(useHive.getState())),
   "close-tab": closeActiveTab,
@@ -242,6 +253,12 @@ const RUNS: Record<string, () => void> = {
   "previous-tab": () => cycleTab(-1),
   ...Object.fromEntries(
     [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`tab-${n}`, () => showBarItem(n - 1)]),
+  ),
+  ...Object.fromEntries(
+    PLACE_NUMBERS.flatMap((n) => [
+      [`go-to-place-${n}`, () => goToPlace(n)],
+      [`put-in-place-${n}`, () => putHere(n)],
+    ]),
   ),
   "font-bigger": () => zoomTerminals(1),
   "font-smaller": () => zoomTerminals(-1),
@@ -322,7 +339,9 @@ export function shortcut(event: KeyboardEvent): (() => void) | null {
   const s = useHive.getState();
   // A key of a composition (an IME, a dead key: ´ ~ ^, Option+E) is never a shortcut, even
   // one whose physical key an Alt chord names: it is the field's or the terminal's.
-  const dead = composing(event) || event.key === "Dead";
+  // Ctrl's digits are none: Ctrl+Shift+6 is ABNT2's ¨ yet types nothing (36.16).
+  const digit = event.ctrlKey && !event.altKey && event.code.startsWith("Digit");
+  const dead = composing(event) || (event.key === "Dead" && !digit);
   if (dead || commandsBlocked(s) || fieldsOwn(event) || altGr(event)) return null;
   const of = effective();
   const pressed = commandsOf(s.plugins.plugins).filter(

@@ -1,3 +1,4 @@
+import { agentHost } from "./hosts";
 import { actionFailed, viewRendered } from "./pluginViews";
 import type {
   ChangedFile,
@@ -1187,7 +1188,8 @@ function hostLinked(
     const { [host]: __, ...links } = s.links;
     const shown = switchedHost(s, s.host === host ? null : s.host);
     const { [host]: ___, ...stash } = shown.stash ?? s.stash;
-    return { ...shown, links, stash, mentions: withoutHost(s.mentions, host) };
+    const mentions = withoutHost(s.mentions, host);
+    return { ...shown, links, stash, mentions, ...withoutHostAgents(s, host) };
   }
   const was = s.links[host];
   const since = was?.state === link.state ? was.since : Date.now();
@@ -1211,6 +1213,15 @@ function hostLinked(
 function forgotPresence(s: HiveState, host: string): Partial<HiveState> {
   const following = s.following?.host === host ? null : s.following;
   return { ...onHost(s, host, () => ({ presence: [], spaceAsked: null })), following };
+}
+
+/** The numbered places and the visits (36.16) without removed `host`'s agents. */
+function withoutHostAgents(s: HiveState, host: string) {
+  const places = Object.entries(s.agentPlaces).filter(([, p]) => agentHost(p.agent) !== host);
+  return {
+    agentPlaces: Object.fromEntries(places),
+    agentVisits: s.agentVisits.filter((id) => agentHost(id) !== host),
+  };
 }
 
 /** `mentions` without `host`'s (29.17). */

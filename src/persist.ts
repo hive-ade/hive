@@ -152,6 +152,50 @@ export function saveAgentOrder(s: HiveState, prev: HiveState): void {
   }
 }
 
+/** The numbered places an agent may be put in (36.16). */
+export const PLACE_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
+/** How many visited agents are remembered; more than are listed, as some have ended. */
+export const VISITS_LIMIT = 100;
+/**
+ * Where the numbered places and the agents last visited (36.16) are remembered between runs (a
+ * per-window preference, #37): session ids only, never a name, so nothing of an agent this app may
+ * no longer see is kept.
+ */
+const AGENT_PLACES_STORAGE = "hive.agentPlaces";
+
+export type SavedAgentPlaces = Pick<HiveState, "agentPlaces" | "agentVisits">;
+
+/** The numbered places and visits of the last run; none when there are none or unreadable. */
+export function savedAgentPlaces(
+  storage: Pick<Storage, "getItem"> | null = safeStorage(),
+): SavedAgentPlaces {
+  try {
+    const saved = JSON.parse(storage?.getItem(AGENT_PLACES_STORAGE) ?? "{}");
+    const agentPlaces: HiveState["agentPlaces"] = {};
+    for (const n of PLACE_NUMBERS) {
+      const agent: unknown = saved.places?.[n];
+      if (typeof agent === "string") agentPlaces[n] = { agent, terminal: null };
+    }
+    const visits: unknown[] = Array.isArray(saved.visits) ? saved.visits : [];
+    const agentVisits = visits.filter((id): id is string => typeof id === "string");
+    return { agentPlaces, agentVisits: agentVisits.slice(0, VISITS_LIMIT) };
+  } catch {
+    return { agentPlaces: {}, agentVisits: [] };
+  }
+}
+
+/** Remembers the numbered places and the visits whenever one changes. */
+export function saveAgentPlaces(s: HiveState, prev: HiveState): void {
+  if (s.agentPlaces === prev.agentPlaces && s.agentVisits === prev.agentVisits) return;
+  const places = Object.fromEntries(Object.entries(s.agentPlaces).map(([n, p]) => [n, p.agent]));
+  try {
+    const saved = JSON.stringify({ places, visits: s.agentVisits });
+    safeStorage()?.setItem(AGENT_PLACES_STORAGE, saved);
+  } catch {
+    // A full or blocked storage only loses the preference.
+  }
+}
+
 /** Where the tab bar's order is remembered between runs (a per-window preference, #37). */
 const TAB_ORDER_STORAGE = "hive.tabOrder";
 

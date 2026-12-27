@@ -3281,6 +3281,15 @@ button.chevron:hover {
   grid-row: 1;
 }
 
+/* The number of the agent's place (36.16): quiet, before its name, which gives way first. */
+.agent-place {
+  margin-right: var(--space-3);
+  font-size: var(--fs-small);
+  line-height: 0; /* never makes the line taller (WebKit) */
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+
 /* The context used: discreet, on the title's line, never cut. */
 .state-ctx {
   grid-column: 2;
@@ -5004,10 +5013,29 @@ button.chevron:hover {
   font-size: var(--fs-body);
 }
 
+/* An agent's row (36.16): a long name gives way before its state and where it runs, cut last. */
+.palette .picker-row[data-agent] .picker-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.palette .picker-row[data-agent] .picker-path {
+  flex: 0 0 auto;
+  max-width: 60%;
+  color: var(--text-2);
+}
+
 .palette .picker-row kbd {
   flex: none;
   color: var(--text-2);
   border-color: var(--border);
+}
+
+/* The picked agent's state and keys, on the selection's surface, in the text's ink (AA). */
+.palette .picker-row[data-agent][aria-pressed="true"] > :is(.picker-path, kbd) {
+  color: var(--text);
 }
 
 .dialog.picker::backdrop {
@@ -5089,6 +5117,40 @@ button.chevron:hover {
   padding: var(--space-2) var(--space-5);
   color: var(--text-3);
   font-size: var(--fs-small);
+}
+
+/* The numbered places (36.16) on one line: the agent's own as a selected row, one another agent
+   holds in the text's ink, an empty one quieter. */
+.context-menu .menu-places {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2) 0 var(--space-5);
+  color: var(--text-3);
+  font-size: var(--fs-small);
+}
+
+.menu-places > span {
+  margin-right: auto;
+  padding-right: var(--space-4);
+}
+
+.context-menu .menu-places [role="menuitemcheckbox"] {
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.context-menu .menu-places [data-held] {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.context-menu .menu-places [aria-checked="true"] {
+  background: var(--selected);
 }
 
 /* A setting the menu switches (29.16): its check holds its place when off. */

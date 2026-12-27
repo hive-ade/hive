@@ -88,6 +88,7 @@ const VIEWER_PALETTE = [
   "Comment on the selected lines",
   "Go to the next pending agent",
   "Go back to where you were before visiting agents",
+  "Switch to an agent visited lately",
   "Close the tab",
   "Show the next tab",
   "Show the previous tab",
