@@ -280,29 +280,32 @@ pub fn command_alerts(took: Duration, secs: u32, agent: bool, watched: bool) -> 
     secs > 0 && took >= Duration::from_secs(secs.into()) && !agent && !watched
 }
 
-/// What the app gets for `alert` in a terminal with an `agent` or none, `watched` or not, the
+/// Whether `alert` of a terminal with an `agent` or none, `watched` or not, is sent, the
 /// `notifications.command_secs` setting being `secs`: a long command's end ([`command_alerts`]);
 /// a program's notification unless an agent runs there (Claude Code's own OSC 9 would repeat
-/// the agent's alerts), an OS notification only out of view.
-pub fn message(alert: Alert, secs: u32, agent: bool, watched: bool) -> Option<Control> {
+/// the agent's alerts).
+pub fn alerts(alert: &Alert, secs: u32, agent: bool, watched: bool) -> bool {
     match alert {
-        Alert::Finished { exit, took } => {
-            let finished = Control::CommandFinished {
-                exit,
-                secs: took.as_secs(),
-                quiet: false,
-            };
-            command_alerts(took, secs, agent, watched).then_some(finished)
-        }
-        Alert::Notification { title, body } => {
-            let notify = !watched;
-            (!agent).then_some(Control::TerminalNotification {
-                title,
-                body,
-                notify,
-                quiet: false,
-            })
-        }
+        Alert::Finished { took, .. } => command_alerts(*took, secs, agent, watched),
+        Alert::Notification { .. } => !agent,
+    }
+}
+
+/// What the app gets for `alert`: an OS notification of a program's only out of view (not
+/// `watched`). A `quiet` one is held back (36.15): its inbox item alone.
+pub fn message(alert: &Alert, watched: bool, quiet: bool) -> Control {
+    match alert {
+        Alert::Finished { exit, took } => Control::CommandFinished {
+            exit: *exit,
+            secs: took.as_secs(),
+            quiet,
+        },
+        Alert::Notification { title, body } => Control::TerminalNotification {
+            title: title.clone(),
+            body: body.clone(),
+            notify: !watched && !quiet,
+            quiet,
+        },
     }
 }
 
@@ -521,30 +524,34 @@ mod tests {
 
     #[test]
     fn the_app_gets_long_commands_and_notifications_of_terminals_without_agents() {
-        let end = Control::CommandFinished {
+        let end = |quiet| Control::CommandFinished {
             exit: Some(1),
             secs: 12,
-            quiet: false,
+            quiet,
         };
-        assert_eq!(message(finished(Some(1), 12), 10, false, false), Some(end));
-        assert_eq!(message(finished(Some(1), 12), 10, true, false), None);
-        assert_eq!(message(finished(Some(1), 9), 10, false, false), None);
-        let note = || Alert::Notification {
+        let long = finished(Some(1), 12);
+        assert!(alerts(&long, 10, false, false));
+        assert!(!alerts(&long, 10, true, false));
+        assert!(!alerts(&long, 10, false, true));
+        assert!(!alerts(&finished(Some(1), 9), 10, false, false));
+        assert_eq!(message(&long, false, false), end(false));
+        let note = Alert::Notification {
             title: "t".into(),
             body: "b".into(),
         };
-        let sent = |notify| {
-            let (title, body) = ("t".into(), "b".into());
-            Some(Control::TerminalNotification {
-                title,
-                body,
-                notify,
-                quiet: false,
-            })
+        let sent = |notify, quiet| Control::TerminalNotification {
+            title: "t".into(),
+            body: "b".into(),
+            notify,
+            quiet,
         };
-        assert_eq!(message(note(), 0, false, false), sent(true));
+        assert!(alerts(&note, 0, false, false) && alerts(&note, 0, false, true));
+        assert!(!alerts(&note, 0, true, false));
+        assert_eq!(message(&note, false, false), sent(true, false));
         // In view: only the inbox.
-        assert_eq!(message(note(), 0, false, true), sent(false));
-        assert_eq!(message(note(), 0, true, false), None);
+        assert_eq!(message(&note, true, false), sent(false, false));
+        // Held back in a silenced space: the same, out of view too.
+        assert_eq!(message(&long, false, true), end(true));
+        assert_eq!(message(&note, false, true), sent(false, true));
     }
 }

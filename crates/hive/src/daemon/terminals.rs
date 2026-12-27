@@ -765,7 +765,7 @@ async fn copy(
 }
 
 impl State {
-    /// Sends what `alert` of terminal `channel` amounts to ([`osc::message`]), off the
+    /// Sends what `alert` of terminal `channel` amounts to ([`osc::alerts`], [`osc::message`]), off the
     /// output's path: whether an agent runs there takes the agents lock (9.13).
     fn alert(self: &Arc<Self>, channel: u32, alert: osc::Alert) {
         let state = self.clone();
@@ -777,8 +777,9 @@ impl State {
                 .values()
                 .any(|a| a.channel == channel);
             let secs = state.settings.get().0.notifications.command_secs;
-            if let Some(message) = osc::message(alert, secs, agent, state.watches(channel)) {
-                state.terminal_alert(channel, &message);
+            let watched = state.watches(channel);
+            if osc::alerts(&alert, secs, agent, watched) {
+                state.terminal_alert(channel, &alert, watched);
             }
         });
     }
