@@ -698,7 +698,10 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 36.19 | What looks like a path without a line (`src/a.ts`, `b.ts`) is a link too, when it names a file; a bare word (`Makefile`, `README`) only with a `:line`. | pending |
 | 36.19 | The link shows (underline and pointer) only while ⌘ (Ctrl off macOS) is held, so a plain hover changes nothing; Shift or Alt with it is no link's click. | pending |
 | 36.19 | In a program that takes the mouse the program still gets the ⌘-click, and the file opens too. | pending |
-| 36.19 | A relative path is read from the folder the terminal's shell is in now, not a foreground program's, then from the worktree's root, even with the shell outside the worktree. The worktree is the one the terminal was opened in: a `cd` into another worktree does not change it. | pending |
+| 36.19 | A relative path is read from the folder the terminal's shell is in now, not a foreground program's, then from the worktree's root. The worktree is the one the terminal was opened in; with the shell outside it, or in another worktree inside it, a relative path is no link (the orchestrator: a wrong file in an editable tab is worse than no link), an absolute one into the terminal's worktree still is. | pending |
 | 36.19 | The column of `path:line:col` is not used: the file opens at its line, as a search result does. | pending |
 | 36.19 | A path with spaces, commas or a colon in it is not found, nor one a program breaks over lines by itself (only the terminal's own wrapping is joined); a row asks for at most 32 paths of at most 1024 characters. | pending |
 | 36.19 | A path in a `.git` folder, or outside the terminal's worktree, is no link; a viewer of a shared space may follow links of a terminal they watch, to the files they may already open. | pending |
+| 36.19 | An answer serves the same words of a row again for 2 s (a row drawn over and over under the mouse), so a file made or deleted, or a `cd`, in that time shows late. | pending |
+| 36.19 | A double click on a link selects the whole path, as xterm does on any link, not the word. | pending |
+| 36.19 | A terminal whose shell exited has no path links: the service has forgotten it. | pending |

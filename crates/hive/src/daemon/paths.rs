@@ -1,7 +1,7 @@
 //! `find_paths` (36.19): the files the line of a terminal under the mouse names
 //! ([`terminal_paths`]), read from the folder its shell is in now.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hive_protocol::multiplayer::SharedTerminal;
@@ -9,7 +9,7 @@ use hive_protocol::{Control, TerminalPath};
 
 use super::State;
 use super::session::Session;
-use crate::{procs, terminal_paths};
+use crate::{procs, projects, terminal_paths};
 
 impl State {
     /// `find_paths` `query` on `session`'s terminal `channel` (its own, or one it watches), off
@@ -59,13 +59,25 @@ impl State {
                 return Vec::new();
             };
             let cwd = shell.and_then(|pid| procs::cwd(self.procs(), pid));
-            let cwd = cwd.unwrap_or_else(|| PathBuf::from(&opened));
+            let from = match cwd.filter(|cwd| cwd.is_dir()) {
+                Some(cwd) if self.holds(&worktree, &cwd) => vec![cwd, root.clone()],
+                // Elsewhere, another worktree inside this one included, a relative path is not
+                // of this worktree: its file of the same name would be the wrong one.
+                Some(_) => Vec::new(),
+                None => vec![PathBuf::from(&opened), root.clone()],
+            };
             // The owner may read any of it.
             let guest = (!session.owner()).then(|| self.readable(&worktree));
             let may = |path: &str| guest.as_ref().is_none_or(|readable| readable(path));
-            terminal_paths::find(&root, Some(&cwd), texts, &may)
+            terminal_paths::find(&root, &from, texts, &may)
         });
         (Some(worktree), paths)
+    }
+
+    /// Whether `worktree` is the followed worktree `folder` is in, the deepest one.
+    fn holds(&self, worktree: &str, folder: &Path) -> bool {
+        let projects = self.projects.list();
+        projects::holder(&projects, folder).is_some_and(|(_, held)| held.path == worktree)
     }
 
     /// A service on Windows has no teammates (`share::State::readable` elsewhere).
@@ -79,7 +91,6 @@ impl State {
 #[cfg(unix)]
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
     use std::time::Duration;
 
     use hive_protocol::{Frame, ShareRole};
@@ -104,6 +115,7 @@ mod tests {
         };
         let of = procs.join(pid.to_string());
         std::fs::create_dir_all(&of).unwrap();
+        let _ = std::fs::remove_file(of.join("cwd"));
         std::os::unix::fs::symlink(cwd, of.join("cwd")).unwrap();
         let terminal = Terminal {
             session: pid,
@@ -133,7 +145,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_line_s_paths_are_read_from_the_folder_its_shell_is_in() {
         let tmp = tempfile::tempdir().unwrap();
-        let (state, _shared, own) = two_spaces(tmp.path());
+        let (state, shared, own) = two_spaces(tmp.path());
         let root = Path::new(&own);
         std::fs::create_dir(root.join("src")).unwrap();
         std::fs::write(root.join("src/a.rs"), "a").unwrap();
@@ -152,6 +164,24 @@ mod tests {
         );
         let moved = answer(2, Some(&own), &[Some(("src/a.rs", 3)), None, None]);
         assert_eq!(next(&mut rx).await, (1, moved));
+        // Moved out of the worktree, or into another one inside it: no relative path is this
+        // worktree's, though it has a file of that name; an absolute one is.
+        let inner = repo(root, "inner");
+        std::fs::create_dir(Path::new(&inner).join("src")).unwrap();
+        std::fs::write(Path::new(&inner).join("src/a.rs"), "a").unwrap();
+        state.projects.add(&inner).unwrap();
+        let whole = format!("{own}/src/a.rs:5");
+        for elsewhere in [tmp.path(), Path::new(&inner), Path::new(&shared)] {
+            shell_in(&state, (7, 41), elsewhere).await;
+            state.find_paths(&alice, 1, 6, texts(&["src/a.rs:4", &whole]));
+            let only = answer(6, Some(&own), &[None, Some(("src/a.rs", 5))]);
+            assert_eq!(next(&mut rx).await, (1, only), "{elsewhere:?}");
+        }
+        // Its folder gone: as when it is unknown.
+        shell_in(&state, (7, 41), &root.join("gone")).await;
+        state.find_paths(&alice, 1, 7, texts(&["src/a.rs:4"]));
+        let root_s = answer(7, Some(&own), &[Some(("src/a.rs", 4))]);
+        assert_eq!(next(&mut rx).await, (1, root_s));
         // No terminal on that channel; one in no worktree; one no project has any more.
         state.find_paths(&alice, 9, 3, texts(&["src/a.rs:4"]));
         assert_eq!(next(&mut rx).await, (9, answer(3, None, &[])));
@@ -186,12 +216,11 @@ mod tests {
         assert_eq!(next(&mut rx).await, (3, told));
         // A terminal he does not watch, by the owner's channel or its id: nothing at all.
         for channel in [1, 2, 5, 6] {
-            state.find_paths(&bob, channel, 2, texts(&["a.rs:2", "b.rs:1"]));
+            let terminal = state.terminal_typed(&bob, channel);
+            let asked = texts(&["a.rs:2", "b.rs:1"]);
+            let found = state.paths_of(&bob, terminal, &asked).await;
+            assert_eq!(found, (None, vec![]), "{channel}");
         }
-        // Only his watch's is answered next.
-        state.find_paths(&bob, 3, 3, texts(&["a.rs:2"]));
-        let still = answer(3, Some(&shared), &[Some(("a.rs", 2))]);
-        assert_eq!(next(&mut rx).await, (3, still));
         // Another space's project inside the shared worktree: nothing of it shows through.
         let inner = repo(Path::new(&shared), "inner");
         std::fs::write(Path::new(&inner).join("c.rs"), "c").unwrap();
@@ -199,6 +228,14 @@ mod tests {
         state.find_paths(&bob, 3, 4, texts(&["inner/c.rs:1", "a.rs:2"]));
         let hidden = answer(4, Some(&shared), &[None, None]);
         assert_eq!(next(&mut rx).await, (3, hidden));
+        // Nor a shared project's inside one that is not, asked of the latter.
+        let nested = repo(Path::new(&own), "nested");
+        std::fs::write(Path::new(&nested).join("d.rs"), "d").unwrap();
+        let default = |s: &mut crate::spaces::Spaces| s.select(crate::spaces::DEFAULT_ID);
+        state.projects.change_spaces(default).unwrap();
+        state.projects.add(&nested).unwrap();
+        assert!(state.readable(&nested)("d.rs"));
+        assert!(!state.readable(&own)("nested/d.rs"));
         // The owner's app is told of both.
         let (again, mut hers, _) = test_app(&state, None);
         let _hers = fake_terminal(&state, &again, (5, 1), &shared);

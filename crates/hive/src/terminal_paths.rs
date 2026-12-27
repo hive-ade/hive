@@ -13,12 +13,15 @@ use crate::file;
 use crate::instructions::lexical;
 use crate::paths::canonical;
 
+/// Longest text looked at: a path and `:line:col`, each number a `u32`.
+const TEXT_LIMIT: usize = file::PATH_LIMIT + 2 * ":4294967295".len();
+
 /// The file of the worktree at `worktree` each of `texts` names (the first [`PATHS_LIMIT`]), in
-/// their order, for a terminal whose shell is in `cwd`. `may` says whether the asker may read a
-/// path of the worktree.
+/// their order. A relative path is read from each folder of `from` in turn, an absolute one from
+/// none. `may` says whether the asker may read a path of the worktree.
 pub fn find(
     worktree: &Path,
-    cwd: Option<&Path>,
+    from: &[PathBuf],
     texts: &[String],
     may: &dyn Fn(&str) -> bool,
 ) -> Vec<Option<TerminalPath>> {
@@ -26,13 +29,20 @@ pub fn find(
     let Ok(root) = canonical(worktree) else {
         return texts.map(|_| None).collect();
     };
-    let cwd = cwd.and_then(|cwd| canonical(cwd).ok());
-    let from: Vec<&PathBuf> = cwd.iter().chain([&root]).collect();
+    let mut from: Vec<PathBuf> = from.iter().filter_map(|f| canonical(f).ok()).collect();
+    from.dedup();
+    let whole = [root.clone()];
     texts
         .map(|text| {
+            if text.len() > TEXT_LIMIT {
+                return None;
+            }
             let (named, line) = position(text);
+            let absolute = Path::new(named).is_absolute();
+            let from = if absolute { &whole[..] } else { &from };
             let mut paths = from.iter().filter_map(|from| inside(&root, from, named));
-            let path = paths.find(|path| may(path) && is_file(&root, path))?;
+            // `may` walks the path's folders: only of a file that is there.
+            let path = paths.find(|path| is_file(&root, path) && may(path))?;
             Some(TerminalPath { path, line })
         })
         .collect()
@@ -96,9 +106,14 @@ mod tests {
         (dir, root, outside)
     }
 
-    /// The path and line `text` names in `root` for a shell in `cwd`.
+    /// The path and line `text` names in `root`, read from `cwd`, then from `root`.
     fn named(root: &Path, cwd: &Path, text: &str) -> Option<(String, Option<u32>)> {
-        let found = find(root, Some(cwd), &[text.to_owned()], &|_| true);
+        named_from(root, &[cwd.to_owned(), root.to_owned()], text)
+    }
+
+    /// The path and line `text` names in `root`, read from the folders `from`.
+    fn named_from(root: &Path, from: &[PathBuf], text: &str) -> Option<(String, Option<u32>)> {
+        let found = find(root, from, &[text.to_owned()], &|_| true);
         let [found] = <[_; 1]>::try_from(found).unwrap();
         found.map(|found| (found.path, found.line))
     }
@@ -146,12 +161,13 @@ mod tests {
         let full = format!("{}:9", root.join("src/a.ts").display());
         assert_eq!(named(&root, &src, &full), at("src/a.ts", 9));
         assert_eq!(named(&root, &root, "src/é 字.ts:2"), at("src/é 字.ts", 2));
-        // A shell outside the worktree, in a folder that is gone, or whose folder is unknown.
-        assert_eq!(named(&root, &outside, "src/a.ts"), at("src/a.ts", None));
+        // A folder that is gone is passed over.
         let gone = root.join("gone");
         assert_eq!(named(&root, &gone, "src/a.ts"), at("src/a.ts", None));
-        let unknown = find(&root, None, &["src/a.ts".into()], &|_| true);
-        assert_eq!(unknown[0].as_ref().unwrap().path, "src/a.ts");
+        // From no folder (a shell outside the worktree), only an absolute path is one.
+        assert_eq!(named_from(&root, &[], "src/a.ts"), None);
+        assert_eq!(named_from(&root, &[], &full), at("src/a.ts", 9));
+        assert_eq!(named(&root, &outside, &full), at("src/a.ts", 9));
     }
 
     #[test]
@@ -220,7 +236,8 @@ mod tests {
         let (_dir, root, _) = tree();
         let texts = |n: usize| vec!["src/a.ts".to_owned(); n];
         let all = |_: &str| true;
-        let count = |n: usize| find(&root, None, &texts(n), &all).len();
+        let here = [root.clone()];
+        let count = |n: usize| find(&root, &here, &texts(n), &all).len();
         assert_eq!(count(0), 0);
         assert_eq!(count(PATHS_LIMIT), PATHS_LIMIT);
         assert_eq!(count(PATHS_LIMIT + 1), PATHS_LIMIT);
@@ -230,15 +247,44 @@ mod tests {
         };
         let (readme, a) = (Some("README.md".to_owned()), Some("src/a.ts".to_owned()));
         assert_eq!(
-            paths(find(&root, None, &mixed, &all)),
+            paths(find(&root, &here, &mixed, &all)),
             [None, readme.clone(), a]
         );
         let may = |path: &str| path != "src/a.ts";
-        assert_eq!(paths(find(&root, None, &mixed, &may)), [None, readme, None]);
+        let found = find(&root, &here, &mixed, &may);
+        assert_eq!(paths(found), [None, readme.clone(), None]);
         // Refused in the shell's folder, it is still looked for from the root.
-        let src = root.join("src");
         let may = |path: &str| path != "src/README.md";
-        let found = find(&root, Some(&src), &["README.md".into()], &may);
-        assert_eq!(paths(found), [Some("README.md".to_owned())]);
+        let from = [root.join("src"), root.clone()];
+        let found = find(&root, &from, &["README.md".into()], &may);
+        assert_eq!(paths(found), [readme]);
+    }
+
+    #[test]
+    fn a_text_over_the_limit_is_refused_before_any_lookup_and_a_folder_is_read_once() {
+        let (_dir, root, _) = tree();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let may = |path: &str| {
+            asked.borrow_mut().push(path.to_owned());
+            false
+        };
+        let from = [root.clone(), root.clone()];
+        let ask = |text: String| {
+            assert_eq!(find(&root, &from, &[text], &may), [None]);
+            asked.take()
+        };
+        // Its length alone refuses it: without its padding it is this file.
+        let padded = |len: usize| {
+            let text = format!("{}src/a.ts", "./".repeat(len / 2));
+            text[text.len() - len..].to_owned()
+        };
+        assert_eq!(padded(12), "././src/a.ts");
+        assert_eq!(TEXT_LIMIT, 4096 + 22);
+        // Once, though two folders are the same.
+        assert_eq!(ask(padded(TEXT_LIMIT)), ["src/a.ts"]);
+        assert_eq!(ask(format!("./{}", padded(TEXT_LIMIT))), [""; 0]);
+        assert_eq!(ask("a/".repeat(2 << 20)), [""; 0]);
+        // Nor is it asked about what is not there.
+        assert_eq!(ask("src/nope".into()), [""; 0]);
     }
 }

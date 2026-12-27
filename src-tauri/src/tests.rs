@@ -2202,7 +2202,7 @@ async fn a_terminals_own_requests_go_on_its_channel() {
         texts: vec!["a.rs:4".into()],
     };
     for (id, request) in [(2, find), (1, Control::TakeBack)] {
-        hive.drive_terminal(id, &request).unwrap();
+        hive.terminal_request(id, &request).unwrap();
         assert_eq!(service.control().await, (id, request));
     }
 }
