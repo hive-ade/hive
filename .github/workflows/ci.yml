@@ -101,6 +101,7 @@ jobs:
     with:
       in-diff: true
       base: ${{ inputs.mutants-base }}
+      max-shards: ${{ fromJSON(needs.changes.outputs.mutant-shards) }}
 
   frontend:
     needs: changes
@@ -205,12 +206,20 @@ jobs:
   # the job runs it. `remote` (TODO 26.20): the app's link code (`lib.rs`, `remote.rs` and its
   # tests), the service and protocol, the lockfile and the remote builds' workflow. A job skipped
   # by its `if` still leaves the run green, so `scripts/ci.sh watch` waits for nothing more.
+  # `mutant-shards`: how many shards the diff's mutants may use at once. The free plan runs 20 jobs
+  # at a time for the whole organization, so the branches whose `ci` is running share them: 20
+  # alone, 10 with another, 8 with more. Only the split changes: every mutant is still tested.
   changes:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.diff.outputs.code }}
       windows: ${{ steps.diff.outputs.windows }}
       remote: ${{ steps.diff.outputs.remote }}
+      mutant-shards: ${{ steps.shards.outputs.max }}
+    # `actions: read` lists the other runs.
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -232,6 +241,17 @@ jobs:
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
           echo "windows=$windows" | tee -a "$GITHUB_OUTPUT"
           echo "remote=$remote" | tee -a "$GITHUB_OUTPUT"
+      # A failed request counts no other branch: the shards then only wait longer for a runner.
+      - id: shards
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          others=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?per_page=50" --jq \
+            '[.workflow_runs[] | select(.status != "completed" and .head_branch != "main" and .head_branch != env.GITHUB_REF_NAME) | .head_branch] | unique | length') || others=0
+          max=$(( 20 / (others + 1) ))
+          max=$(( max < 8 ? 8 : max ))
+          echo "$others other branches running: at most $max shards"
+          echo "max=$max" >> "$GITHUB_OUTPUT"
 
   # The remote Linux `hive` (TODO 26.13): the static x86_64 and aarch64 builds the macOS app
   # carries, each run in an old-glibc container (linux-remote.yml).
@@ -358,7 +378,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - uses: ./.github/actions/setup-rust
         with:
-          cache-key: multiplayer-ci
+          # `remote` builds the same tests and saves the cache.
+          cache-key: remote-ci
+          cache-save: "false"
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: hive-linux-x86_64
