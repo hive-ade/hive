@@ -69,6 +69,8 @@ sort! {
         | ListWorkflows
         | RunWorkflow
         | StageFiles
+        | ListHunks
+        | ApplyHunk
         | Commit
         | GetPushTarget
         | Push
@@ -228,6 +230,7 @@ sort! {
         | WorkflowStarted
         | WorkflowFailed
         | PushTarget
+        | FileHunks
         | GitDone
         | GitFailed
         | Branches
@@ -742,6 +745,22 @@ fn samples() -> Vec<Control> {
             set_upstream: false,
             ahead: Some(1),
             error: None,
+        },
+        FileHunks {
+            worktree: s("/r"),
+            path: s("a.txt"),
+            version: Some(s("v")),
+            index: s("i"),
+            hunks: vec![Hunk {
+                id: 0,
+                line: 3,
+                added: 1,
+                removed: 2,
+                staged: true,
+                whole: false,
+            }],
+            note: Some(s("why")),
+            failed: Some(m()),
         },
         GitDone {
             worktree: s("/r"),

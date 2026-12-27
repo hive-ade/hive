@@ -256,6 +256,26 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             },
             Collaborator,
         ),
+        (
+            Control::ListHunks {
+                worktree: w(),
+                path: p(),
+            },
+            Owner,
+        ),
+        (
+            Control::ApplyHunk {
+                worktree: w(),
+                path: p(),
+                ask: hive_protocol::HunkAsk {
+                    action: hive_protocol::HunkAction::Stage,
+                    id: 0,
+                    version: None,
+                    index: String::new(),
+                },
+            },
+            Owner,
+        ),
         (Control::GetPushTarget { worktree: w() }, Owner),
         (
             Control::Push {
@@ -859,6 +879,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "PushTarget",
     "GitDone",
     "GitFailed",
+    "FileHunks",
     "Branches",
     "WorktreeNameValidated",
     "WorktreeCreated",

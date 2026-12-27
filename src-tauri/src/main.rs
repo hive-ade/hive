@@ -353,6 +353,8 @@ fn main() {
             commands::list_workflows,
             commands::run_workflow,
             commands::stage_files,
+            commands::list_hunks,
+            commands::apply_hunk,
             commands::commit,
             commands::get_push_target,
             commands::push,

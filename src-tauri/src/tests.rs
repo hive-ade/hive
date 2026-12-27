@@ -1987,6 +1987,26 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         staged: false,
     };
     assert_eq!(service.control().await, (0, stage));
+    hive.list_hunks("/r/w".into(), "a".into()).unwrap();
+    let list = Control::ListHunks {
+        worktree: "/r/w".into(),
+        path: "a".into(),
+    };
+    assert_eq!(service.control().await, (0, list));
+    let ask = HunkAsk {
+        action: hive_protocol::HunkAction::Unstage,
+        id: 1,
+        version: Some("v".into()),
+        index: "i".into(),
+    };
+    hive.apply_hunk("/r/w".into(), "a".into(), ask.clone())
+        .unwrap();
+    let apply = Control::ApplyHunk {
+        worktree: "/r/w".into(),
+        path: "a".into(),
+        ask,
+    };
+    assert_eq!(service.control().await, (0, apply));
     hive.commit("/r/w".into(), "m".into()).unwrap();
     let commit = Control::Commit {
         worktree: "/r/w".into(),

@@ -574,6 +574,25 @@
     "error": null
   },
   {
+    "type": "file_hunks",
+    "worktree": "/r",
+    "path": "a.txt",
+    "version": "v",
+    "index": "i",
+    "hunks": [
+      {
+        "id": 0,
+        "line": 3,
+        "added": 1,
+        "removed": 2,
+        "staged": true,
+        "whole": false
+      }
+    ],
+    "note": "why",
+    "failed": "m"
+  },
+  {
     "type": "git_done",
     "worktree": "/r",
     "action": "commit",

@@ -22,8 +22,8 @@ use hive_protocol::plugin::view::ShownView;
 use hive_protocol::plugin::{PluginFrom, PluginPermission};
 use hive_protocol::{
     AccountDir, AgentMark, AgentState, CodeChange, Control, DiffBase, Frame, FrameCodec,
-    FrameError, FrameType, GhAccount, LineSide, NoteTarget, PullAction, PullForm, PushAt, Resume,
-    Role, RunAction, SessionTarget, Settings, Silence, SpaceEnv, TableEdit, WorkflowValue,
+    FrameError, FrameType, GhAccount, HunkAsk, LineSide, NoteTarget, PullAction, PullForm, PushAt,
+    Resume, Role, RunAction, SessionTarget, Settings, Silence, SpaceEnv, TableEdit, WorkflowValue,
     MAX_PAYLOAD, PROTOCOL_VERSION, READ_LIMIT,
 };
 use serde_json::{json, Value};
@@ -2442,6 +2442,21 @@ impl Host {
         self.link().send(0, &stage)
     }
 
+    /// The answer arrives as `file_hunks` (37.15).
+    pub fn list_hunks(&self, worktree: String, path: String) -> Result<(), String> {
+        self.link().send(0, &Control::ListHunks { worktree, path })
+    }
+
+    /// The answer arrives as `file_hunks`.
+    pub fn apply_hunk(&self, worktree: String, path: String, ask: HunkAsk) -> Result<(), String> {
+        let apply = Control::ApplyHunk {
+            worktree,
+            path,
+            ask,
+        };
+        self.link().send(0, &apply)
+    }
+
     /// The answer arrives as `git_done` or `git_failed`.
     pub fn commit(&self, worktree: String, message: String) -> Result<(), String> {
         self.link().send(0, &Control::Commit { worktree, message })
@@ -3759,6 +3774,7 @@ const REMOTE_TO_UI: &[&str] = &[
     "push_target",
     "git_done",
     "git_failed",
+    "file_hunks",
     "gh_accounts",
     "gh_identity",
     "gh_identity_failed",
@@ -5074,6 +5090,27 @@ pub mod commands {
     ) -> Result<(), String> {
         hive.on(host.as_deref())?
             .stage_files(worktree, paths, staged)
+    }
+
+    #[tauri::command]
+    pub fn list_hunks(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        worktree: String,
+        path: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.list_hunks(worktree, path)
+    }
+
+    #[tauri::command]
+    pub fn apply_hunk(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        worktree: String,
+        path: String,
+        ask: HunkAsk,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.apply_hunk(worktree, path, ask)
     }
 
     #[tauri::command]

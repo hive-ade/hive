@@ -23,7 +23,7 @@ use crate::spaces;
 use crate::worktree;
 
 /// The longest a commit (its hooks included) or a staging may take.
-const COMMIT_TIME: Duration = Duration::from_secs(300);
+pub(crate) const COMMIT_TIME: Duration = Duration::from_secs(300);
 /// The longest a push (its `pre-push` hook and the network included) may take.
 const PUSH_TIME: Duration = Duration::from_secs(300);
 /// Most bytes of a commit message: one argument, within Windows' 32,767-character command
@@ -127,7 +127,7 @@ fn why(verb: &str, err: &io::Error) -> String {
 
 /// Runs `git <args>` in `dir` with `env`, never prompting, within `time`; `verb` names it in
 /// errors (the arguments may hold a long message).
-fn run(
+pub(crate) fn run(
     dir: &Path,
     (verb, args): (&str, &[&OsStr]),
     input: &[u8],

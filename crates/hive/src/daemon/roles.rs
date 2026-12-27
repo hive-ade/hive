@@ -234,6 +234,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::RunWorkflow { .. }
         | Control::GetPushTarget { .. }
         | Control::Push { .. }
+        // Staging by hunk writes the owner's index from what their own diff shows (37.15).
+        | Control::ListHunks { .. }
+        | Control::ApplyHunk { .. }
         | Control::LocateSession { .. }
         | Control::DeleteSession { .. }
         | Control::MoveSession { .. }
@@ -368,6 +371,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::WorkflowStarted { .. }
         | Control::WorkflowFailed { .. }
         | Control::PushTarget { .. }
+        | Control::FileHunks { .. }
         | Control::GitDone { .. }
         | Control::GitFailed { .. }
         | Control::Branches { .. }
@@ -543,6 +547,7 @@ tables! {
             | CreateDir | CreateSpace | UpdateSpace | DeleteSpace | SelectSpace | ListClaudeLogins
             | ListGhAccounts | SwitchGhAccount | GetGhIdentity | ListPulls | OpenPull | ActOnPull
             | CreatePull | ListRuns | OpenRun | OpenJobLog | ActOnRun | ListWorkflows | RunWorkflow
+            | ListHunks | ApplyHunk | FileHunks
             | StageFiles | Commit | GetPushTarget | Push | ListBranches | ValidateWorktreeName
             | CreateWorktree | CreateIssueWorktree | RemoveWorktree | RenameWorktree | CreateReview
             | PlanBringBack | BringBack | DiscardReview | WatchWorktree | UnwatchWorktree

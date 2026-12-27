@@ -24,7 +24,8 @@ use crate::adapter::{self, Adapter, ClaudeCode};
 use crate::projects::Projects;
 use crate::terminal::Input;
 use crate::{
-    changes, comments, dirs, file, procs, review, table, table_edit, theme, uninstall, worktree,
+    changes, comments, dirs, file, hunks, procs, review, table, table_edit, theme, uninstall,
+    worktree,
 };
 
 /// Longest `hive badge` label, in characters.
@@ -1026,6 +1027,16 @@ pub(super) async fn app_frame(
             | Control::GetPushTarget { .. }
             | Control::Push { .. }),
         ) => state.git(session, request),
+        Ok(Control::ListHunks { worktree, path }) => state.projects(session, move |projects| {
+            hunks::answer(projects, worktree, path, None)
+        }),
+        Ok(Control::ApplyHunk {
+            worktree,
+            path,
+            ask,
+        }) => state.projects(session, move |projects| {
+            hunks::answer(projects, worktree, path, Some(ask))
+        }),
         Ok(Control::ListBranches { project }) => state.projects(session, move |projects| {
             let (branches, error) = match projects.branches(&project) {
                 Ok(branches) => (branches, None),

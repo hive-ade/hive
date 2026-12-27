@@ -898,6 +898,35 @@ pub enum Control {
         paths: Vec<String>,
         staged: bool,
     },
+    /// App → service (37.15): the changes of the file `path` of `worktree` that can be staged
+    /// or unstaged one by one, against `HEAD`. Answered by `FileHunks`. The owner's alone.
+    ListHunks {
+        worktree: String,
+        path: String,
+    },
+    /// App → service (37.15): stages or unstages one hunk of the last `FileHunks`; refused when
+    /// the file, the index or `HEAD` moved since. Answered by `FileHunks`, as they are then. The
+    /// owner's alone.
+    ApplyHunk {
+        worktree: String,
+        path: String,
+        ask: HunkAsk,
+    },
+    /// The hunks of a file (37.15), in the order of their lines on disk.
+    FileHunks {
+        worktree: String,
+        path: String,
+        /// `File`'s token of the bytes on disk they were made from; `None` when it is gone.
+        version: Option<String>,
+        /// An opaque token of the index, `HEAD` and what `git add` would store they were made
+        /// from.
+        index: String,
+        hunks: Vec<Hunk>,
+        /// Why there are none, or what they leave out: only the whole file can be staged for it.
+        note: Option<String>,
+        /// Why the `ApplyHunk` this answers did nothing.
+        failed: Option<String>,
+    },
     /// App → service: commits what is staged in `worktree` with `message` (`git commit`, the
     /// space's git identity, the repository's hooks). Answered by `GitDone` or `GitFailed`.
     Commit {
@@ -3155,6 +3184,43 @@ pub enum GitAction {
     Unstage,
     Commit,
     Push,
+}
+
+/// What an `ApplyHunk` (37.15) does with a hunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HunkAction {
+    /// Into the index, as `git add` would store it.
+    Stage,
+    /// Out of the index, back to what `HEAD` has there.
+    Unstage,
+}
+
+/// What to do with one hunk, as an `ApplyHunk` asks it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HunkAsk {
+    pub action: HunkAction,
+    pub id: u32,
+    /// The `version` and `index` of the `FileHunks` that told the hunk.
+    pub version: Option<String>,
+    pub index: String,
+}
+
+/// One change of a file (37.15): unstaged, between the index and the disk, or staged, between
+/// `HEAD` and the index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hunk {
+    /// Its name in this `FileHunks`.
+    pub id: u32,
+    /// The line on disk (1-based) it starts at; for one that only removes lines, the line they
+    /// were before, one past the last at the file's end.
+    pub line: u32,
+    /// Its lines added and removed.
+    pub added: u32,
+    pub removed: u32,
+    pub staged: bool,
+    /// The whole file: a new or a deleted one.
+    pub whole: bool,
 }
 
 /// A changed file's part in the index (27.6): what the next commit takes of it.
@@ -7332,6 +7398,36 @@ mod tests {
                 worktree: "/r".into(),
                 paths: vec!["a".into()],
                 staged: true,
+            },
+            Control::ListHunks {
+                worktree: "/r".into(),
+                path: "a".into(),
+            },
+            Control::ApplyHunk {
+                worktree: "/r".into(),
+                path: "a".into(),
+                ask: HunkAsk {
+                    action: HunkAction::Unstage,
+                    id: 1,
+                    version: None,
+                    index: "i".into(),
+                },
+            },
+            Control::FileHunks {
+                worktree: "/r".into(),
+                path: "a".into(),
+                version: Some("v".into()),
+                index: "i".into(),
+                hunks: vec![Hunk {
+                    id: 0,
+                    line: 3,
+                    added: 1,
+                    removed: 2,
+                    staged: true,
+                    whole: false,
+                }],
+                note: None,
+                failed: Some("f".into()),
             },
             Control::Commit {
                 worktree: "/r".into(),

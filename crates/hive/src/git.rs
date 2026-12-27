@@ -768,6 +768,11 @@ impl FiltersOff {
         filters_off(dir, None, NESTED, &background, TIME_LIMIT).map(Self)
     }
 
+    /// Those of the worktree at `dir` alone, for a read that looks into no nested repository.
+    pub fn here(dir: &Path) -> io::Result<Self> {
+        filters(dir).map(Self)
+    }
+
     /// Turns nothing off: for an action of the user's, which keeps the repository's filters,
     /// and for a read that goes through no filter.
     pub const NONE: Self = Self(Vec::new());
@@ -776,11 +781,22 @@ impl FiltersOff {
 /// [`output`] as a read Hive makes on its own ([`background`]: nothing fetched), with the
 /// repository's filter drivers turned off as `off` says (its errors name `args` alone).
 pub fn output_off(dir: &Path, off: &FiltersOff, args: &[&str], ok: &[i32]) -> io::Result<Vec<u8>> {
+    read_off(dir, off, args, &[], ok, Stdout::Max(OUTPUT_LIMIT))
+}
+
+/// [`output_off`] with `input` on stdin, its stdout kept as `keep` says.
+pub fn read_off(
+    dir: &Path,
+    off: &FiltersOff,
+    args: &[&str],
+    input: &[u8],
+    ok: &[i32],
+    keep: Stdout,
+) -> io::Result<Vec<u8>> {
     let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
     let mut git = background(dir)?;
     git.args(&off.0).args(&args);
-    let keep = Stdout::Max(OUTPUT_LIMIT);
-    limited(git, "git", &args, &[], ok, keep, TIME_LIMIT)
+    limited(git, "git", &args, input, ok, keep, TIME_LIMIT)
 }
 
 /// Reads at most `limit` bytes; more is an error.
