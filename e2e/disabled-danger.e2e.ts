@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { ONE_LIGHT, pickTheme, THEMES } from "./theme";
+import { pickTheme, THEMES } from "./theme";
 
 // WCAG contrast ratio of two `rgb(r, g, b)` colours.
 const contrast = (a: string, b: string) => {
@@ -14,8 +14,19 @@ const contrast = (a: string, b: string) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-// 16.1: a disabled `primary danger` button looks like a disabled `.primary`, in both themes.
-for (const theme of ["one-dark", "one-light"]) {
+/** `text` with its opacity, over an opaque `under`: the colour that is seen. */
+const over = (text: string, under: string) => {
+  const [r = 0, g = 0, b = 0, a = 1] = (text.match(/[\d.]+/g) ?? []).map(Number);
+  // `color(srgb 0.6 0.6 0.6 / 0.75)`, as a mixed colour is given, or `rgb(…)`.
+  const unit = text.startsWith("color(") ? 255 : 1;
+  const base = (under.match(/[\d.]+/g) ?? []).map(Number);
+  return `rgb(${[r, g, b].map((v, i) => Math.round(v * unit * a + (base[i] ?? 0) * (1 - a))).join(", ")})`;
+};
+
+// 16.1: a disabled `primary danger` button looks like a disabled `.primary`, in every built-in
+// theme. Since 36.1 it is an outline on the dialog's foot, its words a quarter fainter than
+// `--text-3`, never red.
+for (const theme of ["one-dark", "one-light", "hive-dark", "hive-light"]) {
   test(`a disabled danger button is readable in ${theme} (16.1)`, async ({ page }) => {
     await page.goto("/");
     await pickTheme(page, theme);
@@ -32,16 +43,25 @@ for (const theme of ["one-dark", "one-light"]) {
         const s = getComputedStyle(el);
         return { background: s.backgroundColor, color: s.color };
       });
-    const rgb = (hex: string) =>
-      `rgb(${[1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
 
-    // A disabled `.primary`'s colours: no red, readable text (on the red it was about 1:1).
     const still = await colours();
-    // The built-in's own colours (the service's, `mockThemes.json`), not the page's.
-    const vars = (theme === "one-light" ? ONE_LIGHT : THEMES["one-dark"])?.vars ?? {};
-    const [disabled = "", text3 = ""] = [vars["--accent-disabled"], vars["--text-3"]];
-    expect(still).toEqual({ background: rgb(disabled), color: rgb(text3) });
-    expect(contrast(still.background, still.color)).toBeGreaterThan(2);
+    // No fill of its own: what is seen is on the foot.
+    expect(still.background).toBe("rgba(0, 0, 0, 0)");
+    const foot = await dialog
+      .locator("footer")
+      .evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(foot).toMatch(/^rgb\(/);
+    // The built-in's own colour (the service's, `mockThemes.json`), not the page's.
+    const faint = await page.evaluate((hex) => {
+      const probe = document.createElement("span");
+      probe.style.color = `color-mix(in srgb, ${hex} 75%, transparent)`;
+      document.body.append(probe);
+      const { color } = getComputedStyle(probe);
+      probe.remove();
+      return color;
+    }, THEMES[theme]?.vars["--text-3"] ?? "");
+    expect(still.color).toBe(faint);
+    expect(contrast(foot, over(still.color, foot))).toBeGreaterThan(2.5);
 
     // Hovering changes nothing.
     await remove.hover();

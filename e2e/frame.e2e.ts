@@ -3,7 +3,7 @@ import { pickTheme, THEMES } from "./theme";
 
 // The frame (34.1): its rows and buttons take the frame's own steps of ink; what opens from it
 // (the bell's list, the space switcher's list) floats on the theme's surface and keeps the
-// theme's `--hover`.
+// theme's `--selected` (36.1; `--hover` before).
 
 const rgb = (hex: string) => {
   const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
@@ -25,7 +25,7 @@ async function waitingAgent(page: Page) {
   await expect(page.locator(".pending-bell .pending-count")).toHaveText("1");
 }
 
-test("the frame's steps stay its own: a list that opens from it keeps the theme's hover", async ({
+test("the frame's steps stay its own: a list that opens from it keeps the theme's selection", async ({
   page,
 }) => {
   await page.goto("/");
@@ -42,14 +42,15 @@ test("the frame's steps stay its own: a list that opens from it keeps the theme'
   expect(frameHover).not.toBe(themeHover);
   expect(frameHover).not.toBe("rgba(0, 0, 0, 0)");
 
-  // The bell's list (inside the title bar): its focused item is on the theme's hover.
+  // The bell's list (inside the title bar): its focused item is on the theme's selection.
   const bell = page.locator(".pending-bell");
   await bell.focus();
   await page.keyboard.press("Enter");
   const menu = page.getByRole("menu", { name: "Notifications" });
   const item = menu.getByRole("menuitem").first();
   await expect(item).toBeFocused();
-  await expect(item).toHaveCSS("background-color", themeHover);
+  const themeSelected = rgb(THEMES["hive-dark"]?.vars["--selected"] as string);
+  await expect(item).toHaveCSS("background-color", themeSelected);
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
 
@@ -59,7 +60,7 @@ test("the frame's steps stay its own: a list that opens from it keeps the theme'
   await page.keyboard.press("ArrowDown");
   const active = page.locator(".space-list [role=option][data-active=true]");
   await expect(active).toHaveCount(1);
-  await expect(active).toHaveCSS("background-color", themeHover);
+  await expect(active).toHaveCSS("background-color", themeSelected);
   await page.keyboard.press("Escape");
 });
 
