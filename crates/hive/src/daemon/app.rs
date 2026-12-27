@@ -326,7 +326,11 @@ impl State {
     /// the service's life. The service ends with the owner's `bye {end: true}` or an app without
     /// `keep_secs` (#18); else its terminals are kept for the owner's keep time once no session
     /// is left (spike §4).
-    pub(super) async fn unseat(&self, session: &Session, ended: Ended) -> Option<Gone> {
+    pub(super) async fn unseat(self: &Arc<Self>, session: &Session, ended: Ended) -> Option<Gone> {
+        // The closed terminals it held for their Undo (36.20) end now, off this path: quitting
+        // never waits for them.
+        let (state, held) = (self.clone(), self.holds.left(session.id));
+        tokio::spawn(async move { state.end_held(held).await });
         // A teammate's terminals are no other session's, not even once it is gone (until 29.14);
         // its work in flight stops and its terminals end with it (the orchestrator's default):
         // they run as the owner, and nobody else may see them. Taken over (the same app back
@@ -580,6 +584,7 @@ pub(super) async fn app_frame(
         Ok(Control::Ack { bytes }) => state.ack(session, channel, bytes),
         Ok(Control::AttachTerminal { from }) => state.attach(session, channel, from).await,
         Ok(Control::CloseTerminal) => state.close_terminal(session, channel).await,
+        Ok(Control::HoldTerminal) => state.hold_terminal(session, channel).await,
         Ok(Control::HandOver { to, app }) => state.hand_over(session, channel, (to, app)).await,
         Ok(Control::TakeBack) => state.take_back(session, channel).await,
         Ok(Control::AskToDrive) => state.ask_to_drive(session, channel),
@@ -918,6 +923,8 @@ pub(super) async fn app_frame(
         Ok(Control::RemoveProject { id }) => {
             let (state, session, work) = (state.clone(), session.clone(), session.clone());
             work.spawn(async move {
+                let going = tokio::task::block_in_place(|| state.projects.worktrees_of(&id));
+                state.end_held_in(&going).await;
                 // In turn with git's registry, whose list may still have the project.
                 let _turn = state.changing.lock().await;
                 let terminals = state.terminals.lock().await;
@@ -1058,7 +1065,7 @@ pub(super) async fn app_frame(
         }
         Ok(Control::RemoveWorktree { path, force }) => {
             let archiving = state.clone();
-            state.change_worktrees(session, move |projects| {
+            state.change_worktree_going(session, vec![path.clone()], move |projects| {
                 let archive = |root: &str| archiving.archive(root, &path);
                 match projects.remove_worktree(&path, force, procs::Source::System, archive) {
                     Ok(project) => {
@@ -1078,19 +1085,19 @@ pub(super) async fn app_frame(
             })
         }
         Ok(Control::RenameWorktree { path, name }) => {
-            state.change_worktrees(session, move |projects| {
-                match projects.rename_worktree(&path, &name, procs::Source::System) {
-                    Ok((project, to)) => Control::WorktreeRenamed {
-                        project,
-                        from: path,
-                        path: to,
-                    },
-                    Err(err) => Control::RenameWorktreeFailed {
-                        path,
-                        name,
-                        message: err.to_string(),
-                    },
-                }
+            state.change_worktree_going(session, vec![path.clone()], move |projects| match projects
+                .rename_worktree(&path, &name, procs::Source::System)
+            {
+                Ok((project, to)) => Control::WorktreeRenamed {
+                    project,
+                    from: path,
+                    path: to,
+                },
+                Err(err) => Control::RenameWorktreeFailed {
+                    path,
+                    name,
+                    message: err.to_string(),
+                },
             })
         }
         Ok(Control::CreateReview { path }) => state.change_worktrees(session, move |projects| {
@@ -1151,7 +1158,7 @@ pub(super) async fn app_frame(
         }
         Ok(Control::DiscardReview { path, force }) => {
             let archiving = state.clone();
-            state.change_worktrees(session, move |projects| {
+            state.change_worktree_going(session, vec![path.clone()], move |projects| {
                 let archive = |root: &str| archiving.archive(root, &path);
                 match review::discard(projects, &path, force, procs::Source::System, archive) {
                     Ok(project) => Control::WorktreeRemoved { project, path },

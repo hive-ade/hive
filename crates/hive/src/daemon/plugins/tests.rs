@@ -585,6 +585,12 @@ async fn events_go_to_the_plugins_in_use_that_asked_and_were_granted() {
     state.plugin_agent_changed("s1", &agent, Some(before));
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(events_of(dir.path(), "tide").len(), 3);
+    // Nor in a closed terminal held for its Undo (36.20).
+    state.holds.keep(1);
+    state.plugin_agent_changed("s1", &agent, None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(events_of(dir.path(), "tide").len(), 3);
+    state.holds.give(1);
     state.plugin_agent_changed("s1", &agent, None);
     until(tide(4)).await;
     // Its timer: once a period after it is first seen.
@@ -711,6 +717,10 @@ async fn the_host_calls_reach_the_state_while_it_lives() {
         .map(|a| (a.id.as_str(), a.title.as_str()))
         .collect();
     assert_eq!(ids, [("s1", "Fix"), ("s2", "")]);
+    // Not those of a closed terminal held for its Undo (36.20).
+    state.holds.keep(2);
+    let ids: Vec<_> = host.agents().await.into_iter().map(|a| a.id).collect();
+    assert_eq!(ids, ["s1"]);
     host.notify("Tide: done".into()).await;
     let told = Control::Notice {
         message: "Tide: done".into(),

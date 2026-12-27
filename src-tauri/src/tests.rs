@@ -2254,6 +2254,56 @@ async fn a_ui_reloaded_after_a_web_content_crash_keeps_its_terminals() {
     assert_eq!(closed, [close(1), close(2), unwatch]);
 }
 
+/// 36.20: a closed terminal is held by the service, and Undo attaches it again after what the
+/// UI received; meanwhile a reloaded UI is not told of it.
+#[tokio::test]
+async fn a_held_terminal_is_taken_back_after_what_the_ui_received_and_hidden_from_a_reload() {
+    let (hive, mut service, _rx) = welcomed().await;
+    let (channel, mut bytes) = output();
+    let id = hive.open_terminal("/w".into(), 80, 24, None, channel);
+    assert_eq!(id, Ok(1));
+    service.control().await;
+    service
+        .writer
+        .send(Frame::terminal(1, "abc"))
+        .await
+        .unwrap();
+    assert_eq!(next(&mut bytes).await, b"abc");
+    hive.hold_terminal(1).unwrap();
+    assert_eq!(service.control().await, (1, Control::HoldTerminal));
+    // Its output goes on to its screen.
+    service.writer.send(Frame::terminal(1, "de")).await.unwrap();
+    assert_eq!(next(&mut bytes).await, b"de");
+    // The page dies and reloads: the held terminal is not among its own.
+    let kept = |rx: &mut mpsc::UnboundedReceiver<Value>| {
+        let mut kept = Vec::new();
+        while let Ok(message) = rx.try_recv() {
+            if message["type"] == "terminal_kept" {
+                kept.push(message["channel"].clone());
+            }
+        }
+        kept
+    };
+    let mut reload = || {
+        hive.web_content_terminated();
+        let (channel, mut rx) = ui();
+        hive.connect(channel);
+        kept(&mut rx)
+    };
+    assert_eq!(reload(), Vec::<Value>::new());
+    hive.undo_close(1).unwrap();
+    assert_eq!(reload(), [json!(1)]);
+    let taken = loop {
+        match service.control().await {
+            (1, message) => break message,
+            _ => continue,
+        }
+    };
+    assert_eq!(taken, Control::AttachTerminal { from: 5 });
+    assert_eq!(hive.hold_terminal(4), Err("no such terminal".into()));
+    assert_eq!(hive.undo_close(4), Err("no such terminal".into()));
+}
+
 /// A terminal of the service's `terminals_kept` (26.16).
 fn kept_terminal(channel: u32, offset: u64) -> hive_protocol::KeptTerminal {
     hive_protocol::KeptTerminal {
@@ -3045,6 +3095,8 @@ fn commands_reach_the_managed_hive() {
             write_terminal,
             resize_terminal,
             close_terminal,
+            hold_terminal,
+            undo_close,
             watch_terminal,
             unwatch_terminal,
             hand_over,
@@ -3204,6 +3256,10 @@ fn commands_reach_the_managed_hive() {
         invoke(&webview, "close_terminal", close.clone()),
         not_connected
     );
+    for held in ["hold_terminal", "undo_close"] {
+        let none = Err("no such terminal".into());
+        assert_eq!(invoke(&webview, held, close.clone()), none);
+    }
     assert_eq!(invoke(&webview, "ack_terminal", ack.clone()), not_connected);
     let spectate = json!({"terminal": 7, "cwd": "/r", "onData": "__CHANNEL__:2"});
     let unwatch = json!({"id": 1});
@@ -3486,6 +3542,14 @@ fn commands_reach_the_managed_hive() {
     assert_eq!(invoke(&webview, "write_terminal", write), Ok(Value::Null));
     assert_eq!(invoke(&webview, "resize_terminal", resize), Ok(Value::Null));
     assert_eq!(invoke(&webview, "close_terminal", close), Ok(Value::Null));
+    assert_eq!(
+        invoke(&webview, "hold_terminal", json!({"id": 1})),
+        Ok(Value::Null)
+    );
+    assert_eq!(
+        invoke(&webview, "undo_close", json!({"id": 1})),
+        Ok(Value::Null)
+    );
     assert_eq!(invoke(&webview, "ack_terminal", ack), Ok(Value::Null));
     assert_eq!(invoke(&webview, "watch_terminal", spectate), Ok(json!(4)));
     assert_eq!(

@@ -229,6 +229,11 @@ pub enum Control {
         rows: u16,
     },
     CloseTerminal,
+    /// App → service, on an open terminal's channel (36.20): its tab closed, with Undo offered.
+    /// It leaves every list and its agents' alerts, but its processes run on for some seconds,
+    /// its output still going to this connection, which acknowledges it; then they end as with
+    /// `CloseTerminal`. Answered with `TerminalHeld`. `AttachTerminal` meanwhile takes it back.
+    HoldTerminal,
     /// App → service (9.19): `bytes` more of the terminal's output were written to its screen.
     /// The service stops reading a terminal's PTY while too much of it is unacknowledged.
     Ack {
@@ -236,6 +241,12 @@ pub enum Control {
     },
     TerminalExited {
         code: Option<i32>,
+    },
+    /// Service → app, on the terminal's channel (36.20): `held` once its `HoldTerminal` is
+    /// done, false when it can no longer be taken back (its time is over, too many are held,
+    /// its worktree is going, or it could not be held): its `TerminalExited` follows.
+    TerminalHeld {
+        held: bool,
     },
     /// Service → app, on channel 0 right after an app connection is accepted (26.16): the
     /// terminals a dropped or replaced connection left running (26.15), each with its place
@@ -248,7 +259,8 @@ pub enum Control {
     /// from now on, after what it wrote from offset `from` on (what the app's screen already
     /// holds; 0 for a terminal the app does not know). When the ring no longer holds `from`,
     /// `TerminalReset` comes first, then the whole ring. Refused with `error` for a terminal
-    /// that is not open or not kept.
+    /// that is not open or not kept. On a terminal this connection holds (`HoldTerminal`,
+    /// 36.20) it undoes the close; nothing is replayed, since its output never stopped.
     AttachTerminal {
         from: u64,
     },

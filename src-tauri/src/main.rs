@@ -247,6 +247,8 @@ fn main() {
             commands::write_terminal,
             commands::resize_terminal,
             commands::close_terminal,
+            commands::hold_terminal,
+            commands::undo_close,
             commands::watch_terminal,
             commands::unwatch_terminal,
             commands::hand_over,

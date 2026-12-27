@@ -581,6 +581,13 @@ impl Projects {
         Ok(self.project(&id))
     }
 
+    /// The paths of the project `id`'s worktrees, a group's repositories' included.
+    pub fn worktrees_of(&self, id: &str) -> Vec<String> {
+        let projects = self.list().into_iter();
+        let its = projects.filter(|p| p.id == id || p.parent.as_deref() == Some(id));
+        its.flat_map(|p| p.worktrees).map(|w| w.path).collect()
+    }
+
     /// Stops following the project `id` (9.28), a group with its repositories (14.1); nothing
     /// on disk changes. Refused while a process of one of Hive's terminals (their session
     /// ids, `terminals`, as `proc` lists processes) works in it or one of its worktrees, and
@@ -2266,6 +2273,13 @@ mod tests {
         // Both get the group's space environment.
         assert_eq!(projects.space_env(&at("g/docs")), env);
         assert_eq!(projects.space_env(&at("g/web")), env);
+
+        // The worktrees of the group are its repositories' too (36.20).
+        let mut of_group = projects.worktrees_of(&g);
+        of_group.sort();
+        assert_eq!(of_group, [g.clone(), at("g/api"), at("g/web")]);
+        assert_eq!(projects.worktrees_of(&at("g/web")), [at("g/web")]);
+        assert!(projects.worktrees_of(&at("g/docs")).is_empty());
 
         // A process of a terminal of Hive's in the folder keeps the group; a repository of it
         // is removed only with it.
