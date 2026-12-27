@@ -429,7 +429,8 @@ impl UsageHistory {
         let since = counted.since.iter().filter(|(root, _)| of(root));
         let mut since = since.map(|(_, slot)| *slot).min().unwrap_or_default();
         let mut by_day = vec![[0; 4]; days.len().saturating_sub(1)];
-        let mut by_place: HashMap<(u32, u32), Sums> = HashMap::new();
+        // With the project and the worktree of each place.
+        let mut by_place: HashMap<(u32, u32), (&(String, String), Sums)> = HashMap::new();
         let messages = counted.messages.values();
         let messages = messages.map(|m| (m.0, m.1, m.2, m.3.map(u64::from)));
         let sums = counted.sums.iter();
@@ -444,22 +445,21 @@ impl UsageHistory {
             let Some(day) = day.and_then(|day| by_day.get_mut(day)) else {
                 continue;
             };
-            if places.get(place as usize).is_none_or(Option::is_none) {
+            let Some(Some(at)) = places.get(place as usize) else {
                 continue;
-            }
+            };
             add(day, &tokens);
-            add(by_place.entry((place, model)).or_default(), &tokens);
+            let used = by_place.entry((place, model)).or_insert((at, [0; 4]));
+            add(&mut used.1, &tokens);
         }
         let shown = by_day.iter().zip(days).map(|(sums, &from_ms)| UsageDay {
             from_ms,
             tokens: tokens(sums),
         });
         let mut tree: BTreeMap<&str, BTreeMap<&str, BTreeMap<u32, Sums>>> = BTreeMap::new();
-        for ((place, model), sums) in &by_place {
-            if let Some(Some((project, worktree))) = places.get(*place as usize) {
-                let worktree = (tree.entry(project).or_default().entry(worktree)).or_default();
-                add(worktree.entry(*model).or_default(), sums);
-            }
+        for ((_, model), ((project, worktree), sums)) in &by_place {
+            let worktree = (tree.entry(project).or_default().entry(worktree)).or_default();
+            add(worktree.entry(*model).or_default(), sums);
         }
         let missing = u64::from(counted.missing) * SLOT_MS;
         Report {
