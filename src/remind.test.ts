@@ -91,3 +91,19 @@ test("an agent put off is muted in any state, and a collapsed node shows any oth
   expect(top("b", "a")).toBe(idle);
   expect(top("a")).toBe(off);
 });
+
+test("one kept pending while idle ranks as one that waits for you, above one at work", () => {
+  const agent = (id: string) => ({ id, project: null, worktree: null, cwd: null, terminal: 1 });
+  const kept = status("idle", { pending: true, kept: true });
+  const works = status("with_subagents");
+  const seen = status("waiting_you", { pending: false });
+  const failed = status("error");
+  useHive.setState({ agentStates: { kept, works, seen, failed, idle: status("idle") } });
+  const top = (...ids: string[]) => mostUrgent(useHive.getState(), ids.map(agent));
+  for (const other of ["works", "seen", "idle"]) {
+    expect(top("kept", other)).toBe(kept);
+    expect(top(other, "kept")).toBe(kept);
+  }
+  expect(top("kept", "failed")).toBe(failed);
+  expect(top("idle", "works")).toBe(works);
+});

@@ -467,8 +467,9 @@ export type Question = {
    */
   safe?: boolean;
 };
-/** A worktree row's context menu, at the pointer. */
+/** An agent's context menu (36.9), by its key in the store, at the pointer. */
 export type AgentMenuAt = { agent: string; x: number; y: number };
+/** A worktree row's context menu, at the pointer. */
 export type WorktreeMenu = { worktree: string; x: number; y: number };
 /** A project row's context menu, at the pointer. */
 export type ProjectMenu = { project: string; x: number; y: number };
@@ -681,7 +682,7 @@ export type HiveState = {
   /**
    * The pending agents seen when the bell was last opened, with the state they were pending in
    * (8.5): the bell's badge counts the others. An agent leaves it when it stops being pending in
-   * that state, so a new alert counts again.
+   * that state, so a new alert counts again. One the user keeps pending (36.9) is never in it.
    */
   pendingSeen: Record<string, AgentState>;
   /**
@@ -1782,14 +1783,19 @@ export const addToInbox = (
   useHive.setState((s) => ({
     inbox: [{ ...item, id: (s.inbox[0]?.id ?? 0) + 1 }, ...s.inbox].slice(0, INBOX_LIMIT),
   }));
-/** Opening the inbox marks every alert read and the pending agents seen (8.5). */
+/**
+ * Opening the inbox marks every alert read and the pending agents seen (8.5), but the ones the
+ * user keeps pending: they count until their state changes (36.9).
+ */
 export const markInboxRead = () =>
-  useHive.setState((s) => ({
-    inboxSeen: s.inbox[0]?.id ?? 0,
-    pendingSeen: Object.fromEntries(
-      pendingAgents(s).map((a) => [a.id, everyHost(s).agentStates[a.id]?.state as AgentState]),
-    ),
-  }));
+  useHive.setState((s) => {
+    const states = everyHost(s).agentStates;
+    const seen = pendingAgents(s).flatMap((a): [string, AgentState][] => {
+      const status = states[a.id];
+      return status && !status.kept ? [[a.id, status.state]] : [];
+    });
+    return { inboxSeen: s.inbox[0]?.id ?? 0, pendingSeen: Object.fromEntries(seen) };
+  });
 /** At most this many toasts show; a new one drops the oldest (10.3). */
 export const NOTICE_LIMIT = 3;
 let lastNotice = 0;
@@ -2567,17 +2573,23 @@ export function unseenPending(s: HiveState): number {
   return pendingAgents(s).filter((a) => s.pendingSeen[a.id] !== states[a.id]?.state).length;
 }
 
+/** `AgentState::urgency` of waiting for you: the least of a state that needs the user. */
+const WAITING_URGENCY = 4;
+
 /**
  * The status of highest `urgency` among `agents` (rule 1, for a collapsed node), a pending one
- * first at equal urgency (a seen 🟠 propagates as not pending, 15.6), one with a reminder last
- * whatever its state (36.9: it is put off), or null.
+ * first at equal urgency (a seen 🟠 propagates as not pending, 15.6), or null. As the user asked
+ * (36.9): one with a reminder last whatever its state (it is put off), and one pending while idle
+ * as one that waits for them.
  */
 export function mostUrgent(s: HiveState, agents: Agent[]): AgentStatus | null {
   let top: AgentStatus | undefined;
   for (const a of agents) {
     const status = s.agentStates[a.id];
-    const rank = (x: AgentStatus) =>
-      x.remind_at === undefined ? x.urgency * 2 + Number(x.pending) : -1;
+    const rank = (x: AgentStatus) => {
+      if (x.remind_at !== undefined) return -1;
+      return x.pending ? Math.max(x.urgency, WAITING_URGENCY) * 2 + 1 : x.urgency * 2;
+    };
     if (status && (!top || rank(status) > rank(top))) top = status;
   }
   return top ?? null;

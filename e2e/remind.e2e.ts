@@ -19,9 +19,9 @@ for (const theme of ["one-dark", "one-light"]) {
     // shop's fix-login waits for a permission, feat-checkout for you, api failed.
     await expect(bell(page).locator(".pending-count")).toHaveText("3");
     await row(page, 1).getByRole("button").click({ button: "right" });
-    await expect(item(page, "Remind me in 30 min")).toBeFocused();
-    await expect(item(page, "Keep pending")).toHaveCount(0);
+    await expect(item(page, "Keep pending")).toBeFocused();
     await expectNoAxeViolations(page, [".context-menu"]);
+    await page.keyboard.press("ArrowDown");
     await page.keyboard.press("ArrowDown");
     await expect(item(page, "Remind me in 1 h")).toBeFocused();
     await page.keyboard.press("ArrowDown");
@@ -64,10 +64,20 @@ test("the bell's list opens an agent's menu with the right arrow, the focus back
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowRight");
   await expect(list).toHaveCount(0);
-  await expect(item(page, "Remind me in 30 min")).toBeFocused();
-  await page.keyboard.press("ArrowDown");
+  // Kept from here, it alone stays in the count the open bell cleared.
+  await expect(item(page, "Keep pending")).toBeFocused();
+  await expect(bell(page).locator(".pending-count")).toHaveCount(0);
   await page.keyboard.press("Enter");
   await expect(bell(page)).toBeFocused();
+  await expect(bell(page).locator(".pending-count")).toHaveText("1");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowDown");
+  await expect(bell(page).locator(".pending-count")).toHaveText("1");
+  await page.keyboard.press("ArrowRight");
+  await expect(item(page, "Stop keeping pending")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(bell(page).locator(".pending-count")).toHaveCount(0);
   // The second of the list, feat-checkout's, is the one put off.
   await expect(row(page, 2).locator(".state-icon")).toHaveAttribute("aria-label", /reminder/);
   await page.keyboard.press("Enter");
@@ -96,7 +106,8 @@ test("a tab's menu puts its agent off and the reminder brings it back; kept, it 
   await page.keyboard.press("Enter");
   await expect(bell(page).locator(".pending-count")).toHaveText("1");
   await tab.click({ button: "right" });
-  await expect(item(page, "Remind me in 30 min")).toBeFocused();
+  await expect(item(page, "Stop keeping pending")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(bell(page).locator(".pending-count")).toHaveCount(0);
   await expect(cell).toHaveAttribute("aria-label", /^idle, reminder/);
