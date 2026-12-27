@@ -84,6 +84,22 @@ test("a seen 🟠 is the most urgent but not pending; the setting off hides the 
   });
 });
 
+test("the icon agrees with the count: one put off is calm, any pending one is not (36.9)", () => {
+  detect("off", 1);
+  const error = { ...agentStatus("error"), subagents: [] };
+  apply({ type: "agent_state", id: "off", ...error, pending: false, remind_at: 9 });
+  expect(trayOf(useHive.getState())).toMatchObject({ urgent: ["error", false], agents: [] });
+  detect("work", 2);
+  state("work", "working");
+  expect(trayOf(useHive.getState()).urgent).toEqual(["working", false]);
+  detect("idle", 3);
+  state("idle", "idle", true);
+  expect(trayOf(useHive.getState())).toMatchObject({
+    urgent: ["idle", true],
+    agents: [["idle", "Claude", "idle", null]],
+  });
+});
+
 test("each pending agent names its space when there are several (6.14)", () => {
   apply({
     type: "spaces",
