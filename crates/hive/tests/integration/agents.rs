@@ -1543,7 +1543,7 @@ async fn an_agents_hooks_say_its_model_window_and_effort() {
             .filter(|m| matches!(m, Control::AgentUsage { .. }))
             .collect::<Vec<_>>()
     };
-    assert_eq!(usages(resynced), [exact.clone()]);
+    assert_eq!(usages(resynced), std::slice::from_ref(&exact));
     // Resumed, it starts from its transcript again until a hook says more.
     let resumed = json!({"session_id": "s", "cwd": root, "transcript_path": log,
                          "source": "resume", "model": "claude-haiku-4-5"});
