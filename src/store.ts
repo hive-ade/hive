@@ -69,6 +69,7 @@ import type {
   ProgressState,
   Project,
   ProjectScripts,
+  PromptCache,
   ReferenceFile,
   ReviewComment,
   SearchResults,
@@ -842,6 +843,8 @@ export type HiveState = {
   agentTitles: Record<string, string>;
   /** A running agent's tokens from its transcript, by session id. */
   agentUsage: Record<string, AgentUsage>;
+  /** An agent's prompt cache, while its Claude Code reports one (36.17), by session id. */
+  agentCaches: Record<string, PromptCache>;
   /**
    * The worktrees a live subagent works in as its own and no agent runs in (the service's):
    * they show under their subagent only, not in their project's list.
@@ -1079,6 +1082,7 @@ export const initialState: HiveState = {
   agentStates: {},
   agentTitles: {},
   agentUsage: {},
+  agentCaches: {},
   subagentWorktrees: [],
   worktreeFiles: null,
   changes: {},
@@ -1152,6 +1156,7 @@ export const HOST_FIELDS = [
   "agentStates",
   "agentTitles",
   "agentUsage",
+  "agentCaches",
   "subagentWorktrees",
   "sharedTerminals",
   "sessions",

@@ -122,6 +122,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
     notify: true,
   },
   agent_usage: { id: true, context_tokens: true, context_limit: true, output_tokens: true },
+  agent_cache: { id: true, cache: true },
   session_usage: { usage: true, week: true, limit_at: true, week_limit_at: true },
   usage_alert: { window: true, threshold: true, resets_at: true },
   subagent_worktrees: { worktrees: true },
