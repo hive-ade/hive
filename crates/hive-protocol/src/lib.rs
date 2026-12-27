@@ -497,6 +497,10 @@ pub enum Control {
         /// Omitted when it is not.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         failed: bool,
+        /// The agent itself looks stuck (37.6): a quiet sign that only informs, so it changes no
+        /// `pending` and no `alert`. Omitted when it does not.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stuck: Option<Stuck>,
     },
     /// Service → app (28.8): one of the agent's background commands (`agent`, its session
     /// id; `id`, the task id) ended, once per command: an inbox item. `alert` is the service's
@@ -2800,6 +2804,8 @@ impl Default for NotificationSettings {
 pub struct AgentSettings {
     /// Seconds without terminal output after which a working agent waits for you, 2 to 60.
     pub silence_secs: u32,
+    /// Minutes in the same command after which an agent looks stuck (37.6), 5 to 240.
+    pub long_command_mins: u32,
     /// Closing the app asks first while agents run.
     pub confirm_close: bool,
     /// The service keeps the computer from sleeping while idle as long as an agent works or
@@ -2811,6 +2817,7 @@ impl Default for AgentSettings {
     fn default() -> Self {
         Self {
             silence_secs: 5,
+            long_command_mins: 20,
             confirm_close: true,
             keep_awake: true,
         }
@@ -4474,6 +4481,21 @@ pub struct SubagentState {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<Effort>,
+    /// It looks stuck (37.6), in `agent_state` only; left out when it does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stuck: Option<Stuck>,
+}
+
+/// Why an agent or a subagent looks stuck (37.6), from its tool calls: the tool's name only
+/// (untrusted text, cleaned and cut), never what it was called with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Stuck {
+    /// The same call `times` times in the last `secs` seconds.
+    Repeating { tool: String, times: u32, secs: u32 },
+    /// One call running since `since_ms` (ms since the Unix epoch), past
+    /// `agents.long_command_mins`.
+    Long { tool: String, since_ms: u64 },
 }
 
 /// A Claude Code effort level (36.18), as its hooks' `effort.level` names it.
@@ -5046,6 +5068,7 @@ mod tests {
             quiet: false,
             stop: None,
             failed: false,
+            stuck: None,
         };
         assert_eq!(
             std::str::from_utf8(&Frame::control(1, &msg).payload).unwrap(),
@@ -5127,6 +5150,7 @@ mod tests {
                 since_ms: 7,
                 model: None,
                 effort: None,
+                stuck: None,
             }],
             activity: None,
             asks: None,
@@ -5138,6 +5162,7 @@ mod tests {
             quiet: false,
             stop: None,
             failed: false,
+            stuck: None,
         };
         assert_eq!(
             &Frame::control(1, &msg).payload[..],
@@ -6583,7 +6608,7 @@ mod tests {
         };
         assert_eq!(
             &Frame::control(0, &settings).payload[..],
-            br#"{"type":"settings","settings":{"terminal":{"font_family":null,"font_size":null,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10,"away_minutes":10},"agents":{"silence_secs":5,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false,"share_instructions":true},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"diagnostics_off":[],"servers":[]},"layout":[]},"problems":["p"]}"#
+            br#"{"type":"settings","settings":{"terminal":{"font_family":null,"font_size":null,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10,"away_minutes":10},"agents":{"silence_secs":5,"long_command_mins":20,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false,"share_instructions":true},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"diagnostics_off":[],"servers":[]},"layout":[]},"problems":["p"]}"#
         );
         let partial: Control = serde_json::from_str(
             r#"{"type":"set_settings","settings":{"terminal":{"cursor_style":"bar","shell":"git_bash"},"appearance":{"theme":"dusk","light_theme":"paper","diff_colors":"color-blind"},"projects":{"/r":{"later":1}},"claude":{"accounts":[{"name":"Work","config_dir":"/w"}],"account":"/w"},"keymap":{"palette":"Cmd+K","comment":3},"unknown":1}}"#,

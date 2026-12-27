@@ -571,6 +571,11 @@ impl Store {
         Duration::from_secs(self.current().0.agents.silence_secs.into())
     }
 
+    /// How long an agent is in one command before it looks stuck (37.6, `hive::spans`).
+    pub fn long_command(&self) -> Duration {
+        Duration::from_secs(60 * u64::from(self.current().0.agents.long_command_mins))
+    }
+
     /// Whether the computer is kept awake while agents work (17.17).
     pub fn keep_awake(&self) -> bool {
         self.current().0.agents.keep_awake
@@ -941,6 +946,8 @@ pub fn check(settings: &Settings) -> Result<(), String> {
         240,
     )?;
     range("agents.silence_secs", settings.agents.silence_secs, 2, 60)?;
+    let long = settings.agents.long_command_mins;
+    range("agents.long_command_mins", long, 5, 240)?;
     code(&settings.code)?;
     plugins(&settings.plugins)?;
     if let Some(family) = &terminal.font_family {
@@ -1949,13 +1956,14 @@ mod tests {
     #[test]
     fn every_range_holds_at_its_ends_only() {
         type Field = fn(&mut Settings) -> &mut u32;
-        let fields: [(Field, u32, u32); 7] = [
+        let fields: [(Field, u32, u32); 8] = [
             (|s| s.terminal.font_size.insert(0), 8, 32),
             (|s| &mut s.terminal.scrollback, 1000, 100_000),
             (|s| &mut s.notifications.volume, 0, 100),
             (|s| &mut s.notifications.command_secs, 0, 3600),
             (|s| &mut s.notifications.away_minutes, 0, 240),
             (|s| &mut s.agents.silence_secs, 2, 60),
+            (|s| &mut s.agents.long_command_mins, 5, 240),
             (|s| &mut s.remote.keep_minutes, 1, 10_080),
         ];
         for (field, min, max) in fields {

@@ -2584,6 +2584,7 @@ mod tests {
             quiet: false,
             stop: None,
             failed: false,
+            stuck: None,
         };
         // Each agent's state; the named one's name too, and only after its state.
         let named = Control::AgentTitle {

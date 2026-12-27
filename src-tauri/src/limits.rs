@@ -112,6 +112,8 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     // What an agent or a subagent runs with (36.18; its service keeps 128 bytes).
     ("agent_state", "model"),
     ("agent_usage", "model"),
+    // The tool an agent or a subagent looks stuck in (37.6; its service keeps 64 characters).
+    ("agent_state", "tool"),
     ("background_finished", "command"),
     ("background_finished", "description"),
     ("commits", "short"),

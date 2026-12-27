@@ -3,7 +3,7 @@ use std::process::Stdio;
 
 use hive_protocol::AgentState::{self, *};
 use hive_protocol::{
-    AgentMark, Alert, Control, Effort, OpenSession, Role, SessionTarget, SubagentState,
+    AgentMark, Alert, Control, Effort, OpenSession, Role, SessionTarget, Stuck, SubagentState,
 };
 use serde_json::{Value, json};
 
@@ -86,6 +86,7 @@ fn state(id: &str, state: AgentState, subagents: Vec<SubagentState>) -> Control 
         quiet: false,
         stop: None,
         failed: state == Error,
+        stuck: None,
     }
 }
 
@@ -109,6 +110,7 @@ fn sub(id: &str, state: AgentState) -> SubagentState {
         since_ms: 0,
         model: None,
         effort: None,
+        stuck: None,
     }
 }
 
@@ -947,6 +949,7 @@ async fn an_agent_finishing_in_view_of_the_focused_window_is_not_pending() {
             quiet: false,
             stop: None,
             failed: false,
+            stuck: None,
         };
         vec![(1, message)]
     };
@@ -1018,6 +1021,7 @@ async fn looking_at_an_agent_waiting_for_you_makes_it_not_pending_until_its_next
             quiet: false,
             stop: None,
             failed: false,
+            stuck: None,
         };
         vec![(1, message)]
     };
@@ -2099,6 +2103,46 @@ async fn hive_agents_lists_the_live_agents_without_touching_them() {
     );
     // Read only: the app heard nothing of it.
     assert_eq!(settled(&mut app).await, vec![]);
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// 37.6: the app is told which tool repeats and how often, never with what.
+#[tokio::test]
+async fn an_agent_that_repeats_a_command_is_sent_as_looking_stuck() {
+    let repo = Repo::new();
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    app.open_terminal(1, &repo.root).await;
+    let cwd = repo.root.display().to_string();
+    let start = json!({"session_id": "s", "cwd": cwd});
+    hook(&repo, &mut app, "1", "SessionStart", start).await;
+    let mut seen = Vec::new();
+    for n in 0..5 {
+        let id = format!("toolu_{n}");
+        let input = json!({"command": "make MARKER", "description": "Build"});
+        let call = json!({"session_id": "s", "tool_name": "Bash", "tool_use_id": id,
+                          "tool_input": input});
+        seen.extend(hook(&repo, &mut app, "1", "PreToolUse", call.clone()).await);
+        seen.extend(hook(&repo, &mut app, "1", "PostToolUse", call).await);
+    }
+    let again = Stuck::Repeating {
+        tool: "Bash".into(),
+        times: 5,
+        secs: 180,
+    };
+    let working = doing(state("s", Working, vec![]), "Build");
+    let mut looks = working.clone();
+    if let Control::AgentState { stuck, .. } = &mut looks {
+        *stuck = Some(again);
+    }
+    // Nothing alerts, and nothing is pending.
+    assert_eq!(seen, [(1, working), (1, looks)]);
+    let shown = String::from_utf8(hive_agents(&repo, &["--json"]).stdout).unwrap();
+    assert!(
+        shown.contains("Build") && !shown.contains("stuck"),
+        "{shown}"
+    );
     drop(app);
     assert!(daemon.wait_exit().success());
 }

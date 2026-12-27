@@ -142,7 +142,12 @@
         "activity": null,
         "since_ms": 1,
         "model": "claude-haiku-4-5",
-        "effort": "low"
+        "effort": "low",
+        "stuck": {
+          "kind": "long",
+          "tool": "Bash",
+          "since_ms": 1
+        }
       }
     ],
     "activity": "Reading a.rs",
@@ -181,7 +186,13 @@
       "group": 4,
       "account": "Work"
     },
-    "failed": true
+    "failed": true,
+    "stuck": {
+      "kind": "repeating",
+      "tool": "Edit",
+      "times": 5,
+      "secs": 180
+    }
   },
   {
     "type": "background_finished",
@@ -1334,6 +1345,7 @@
       },
       "agents": {
         "silence_secs": 5,
+        "long_command_mins": 20,
         "confirm_close": true,
         "keep_awake": true
       },

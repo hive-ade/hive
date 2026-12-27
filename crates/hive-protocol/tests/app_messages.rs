@@ -474,6 +474,10 @@ fn samples() -> Vec<Control> {
                 since_ms: 1,
                 model: Some(s("claude-haiku-4-5")),
                 effort: Some(Effort::Low),
+                stuck: Some(Stuck::Long {
+                    tool: s("Bash"),
+                    since_ms: 1,
+                }),
             }],
             activity: Some(s("Reading a.rs")),
             asks: Some(s("make deploy")),
@@ -513,6 +517,11 @@ fn samples() -> Vec<Control> {
                 account: Some(s("Work")),
             }),
             failed: true,
+            stuck: Some(Stuck::Repeating {
+                tool: s("Edit"),
+                times: 5,
+                secs: 180,
+            }),
         },
         BackgroundFinished {
             agent: s("s"),
