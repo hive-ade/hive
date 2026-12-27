@@ -11,8 +11,8 @@ import { pickTheme } from "./theme";
 async function palette(page: Page, name: string) {
   await page.keyboard.press(`${mod}+Shift+P`);
   const dialog = page.getByRole("dialog", { name: "Command palette" });
-  await dialog.getByRole("textbox", { name: /Search commands/ }).fill(name);
-  await dialog.getByRole("button", { name: new RegExp(`^${name}`) }).click();
+  await dialog.getByRole("combobox", { name: /Search commands/ }).fill(name);
+  await dialog.getByRole("option", { name: new RegExp(`^${name}`) }).click();
   await expect(dialog).toBeHidden();
 }
 

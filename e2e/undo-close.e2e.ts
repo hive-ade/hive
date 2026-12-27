@@ -19,7 +19,7 @@ const screen = (page: Page, id: number): Promise<string | null> =>
 async function palette(page: Page, name: string) {
   await page.keyboard.press(`${mod}+Shift+P`);
   const dialog = page.getByRole("dialog", { name: "Command palette" });
-  await dialog.getByRole("textbox", { name: /Search commands/ }).fill(name);
+  await dialog.getByRole("combobox", { name: /Search commands/ }).fill(name);
   await page.keyboard.press("Enter");
   await expect(dialog).toBeHidden();
 }

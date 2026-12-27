@@ -7270,8 +7270,9 @@ fieldset.new-account {
 
 /* A task's box (20.6): drawn, not WebKit's disabled checkbox, whose faded fill reads almost as
    empty. Empty is an outline; done is a solid accent with a check, and its text recedes. */
+/* A document's box, in its line of text and with its own check (20.6), not the app's. */
 .markdown .task-list-item input {
-  appearance: none;
+  display: inline-block;
   position: relative;
   width: 14px;
   height: 14px;
@@ -7286,6 +7287,10 @@ fieldset.new-account {
 .markdown .task-list-item input:checked {
   border-color: var(--accent);
   background: var(--accent);
+}
+
+.markdown .task-list-item input::before {
+  content: none;
 }
 
 /* The check: the bottom and right borders of a small box, turned. */
@@ -8955,6 +8960,8 @@ button.link:hover {
   min-height: 24px;
   padding: 0 var(--space-4);
   font-size: var(--fs-button-small);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .plugin-text {
@@ -9007,6 +9014,7 @@ button.link:hover {
   height: auto;
   min-height: var(--button-h);
   white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .plugin-progress {
