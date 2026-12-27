@@ -83,7 +83,7 @@ fn state(id: &str, state: AgentState, subagents: Vec<SubagentState>) -> Control 
         remind_at: None,
         quiet: false,
         stop: None,
-        failed: false,
+        failed: state == Error,
     }
 }
 
