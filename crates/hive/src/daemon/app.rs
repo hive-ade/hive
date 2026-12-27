@@ -896,7 +896,7 @@ pub(super) async fn app_frame(
         Ok(Control::ListProjects) => {
             *session.listed() = None;
             state.reply(session, 0, &state.projects.spaces_message());
-            state.welcome_silences(session);
+            state.welcome_silences(session).await;
             // A new app, or a reloaded UI: listed afresh (e.g. a project folder moved), in turn
             // with git's registry, so an older list of it never follows this one.
             state.change_worktrees(session, |projects| {

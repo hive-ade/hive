@@ -460,12 +460,11 @@ impl Projects {
         self.spaces().of(&top).map(|s| s.id.clone())
     }
 
-    /// The id of the space of the worktree `path`; none for one of no followed project.
-    pub fn space_holding(&self, path: &str) -> Option<String> {
-        let projects = self.list();
-        let holds = |p: &&Project| p.worktrees.iter().any(|w| w.path == path);
-        let project = projects.iter().find(holds)?;
-        self.space_of(&project.id)
+    /// The paths of the worktrees of the projects in the spaces `ids`, listed once.
+    pub fn worktrees_in(&self, ids: &[String]) -> Vec<String> {
+        let held = |p: &Project| ids.iter().any(|id| self.in_space(p, id));
+        let projects = self.list().into_iter().filter(held);
+        projects.flat_map(|p| p.worktrees).map(|w| w.path).collect()
     }
 
     /// Whether `project` is in the current space (a group's repository is in its group's).
@@ -2343,9 +2342,20 @@ mod tests {
             (at("other"), None),
         ] {
             assert_eq!(projects.space_of(&id).as_deref(), space, "{id}");
-            // Each one's main worktree is its folder.
-            assert_eq!(projects.space_holding(&id).as_deref(), space, "{id}");
         }
+        // Each one's main worktree is its folder, a group's too.
+        let default = crate::spaces::DEFAULT_ID.to_owned();
+        let within = |ids: &[&String]| {
+            let ids: Vec<_> = ids.iter().map(|id| (*id).clone()).collect();
+            let mut paths = projects.worktrees_in(&ids);
+            paths.sort();
+            paths
+        };
+        let api = top.join("g").join("api").display().to_string();
+        assert_eq!(within(&[]), Vec::<String>::new());
+        assert_eq!(within(&[&default]), [at("solo")]);
+        assert_eq!(within(&[&work]), [at("g"), api.clone()]);
+        assert_eq!(within(&[&default, &work]), [at("g"), api, at("solo")]);
     }
 
     #[test]

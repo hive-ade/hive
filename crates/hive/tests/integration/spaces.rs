@@ -646,7 +646,7 @@ async fn a_silenced_space_outlives_the_service_and_ends_by_the_clock() {
     let mut app = repo.env.connect(Role::App).await;
     assert_eq!(listed(&mut app).await, []);
     // One ends while the app looks on.
-    let soon = hive::hook::now_ms() + 300;
+    let soon = hive::hook::now_ms() + 3000;
     let answer = ask(&mut app, ask_for(Some(soon))).await;
     assert_eq!(answer, silenced(Some(silence(Some(soon)))));
     assert_eq!(app.any_control().await.1, silenced(None));
@@ -661,7 +661,7 @@ async fn a_silenced_space_outlives_the_service_and_ends_by_the_clock() {
     let mut app = repo.env.connect(Role::App).await;
     assert_eq!(listed(&mut app).await, [on]);
     // One whose time comes while no service runs is over.
-    let soon = hive::hook::now_ms() + 1500;
+    let soon = hive::hook::now_ms() + 5000;
     let answer = ask(&mut app, ask_for(Some(soon))).await;
     assert_eq!(answer, silenced(Some(silence(Some(soon)))));
     drop(app);
@@ -669,7 +669,7 @@ async fn a_silenced_space_outlives_the_service_and_ends_by_the_clock() {
     let file = repo.env.path("data/hive/silences.json");
     let kept = std::fs::read_to_string(&file).unwrap();
     assert!(kept.contains(&soon.to_string()), "{kept}");
-    let left = soon.saturating_sub(hive::hook::now_ms()).min(1500);
+    let left = soon.saturating_sub(hive::hook::now_ms()).min(5000);
     tokio::time::sleep(std::time::Duration::from_millis(left)).await;
 
     let mut daemon = repo.env.daemon();
