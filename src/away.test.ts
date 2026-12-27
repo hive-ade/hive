@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
-import { AWAY_LIMIT, awayLines, awayText, followAway, LATE_MS } from "./away";
+import { AWAY_LIMIT, awayLines, awayText, followAway, LATE_MS, noteAgent, notePull } from "./away";
 import { agentKey, keyed } from "./hosts";
 import { forgetMentions, notify, SUMMARY_MS, summarize } from "./notify";
 import type { AgentState, AgentStatus, Alert, HostMessage, Stop } from "./protocol";
@@ -457,13 +457,24 @@ test("each host has its own cap: one that floods it takes nobody else's lines", 
   agent("mine");
   // One the app was never told of is no agent of anyone's.
   const flood = Array.from({ length: AWAY_LIMIT + 1 }, (_, i) => `a${i}`);
-  for (const id of flood) agent(id, host);
+  // The first, which the cap drops, and the last come as the app's messages. Those between are
+  // noted as `notify` notes them: each message copies the store, which grows with the flood.
+  const told = (i: number) => i === 0 || i >= AWAY_LIMIT - 1;
+  for (const [i, id] of flood.entries()) if (told(i)) agent(id, host);
   away(20 * MINUTE, () => {
     says("mine", "error");
     ended(1);
     for (const [i, id] of flood.entries()) {
-      finishes(id, { host });
-      ended(i + 10, host);
+      if (told(i)) {
+        finishes(id, { host });
+        ended(i + 10, host);
+        continue;
+      }
+      const line = { agent: agentKey(host, id), state: "waiting_you", at: now } as const;
+      const status = { alert: "finished", pending: true, failed: false } as const;
+      noteAgent({ ...line, text: `${id} finished` }, status, undefined);
+      const offer = { worktree: "/repo/w", number: i + 10, title: "Fix", state: "merged" } as const;
+      notePull({ at: now, text: "", host, offer });
     }
     finishes("unknown", { host });
   });

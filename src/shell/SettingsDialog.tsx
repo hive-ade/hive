@@ -1,4 +1,12 @@
-import { type CSSProperties, Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useShallow } from "zustand/react/shallow";
 import { version as appVersion } from "../../package.json";
 import {
@@ -121,11 +129,21 @@ function send(): void {
   const first = queued[0];
   if (typeof first === "object") {
     queued.shift();
+    sentLast = null;
     void first.request();
     return;
   }
-  const next = structuredClone(useHive.getState().settings);
+  put(useHive.getState().settings);
+}
+
+/** The settings sent last; null when a request was (what its answer holds is not known). */
+let sentLast: Settings | null = null;
+
+/** Sends `base` with the changes that wait made to it, up to a request. */
+function put(base: Settings): void {
+  const next = structuredClone(base);
   while (typeof queued[0] === "function") (queued.shift() as (next: Settings) => void)(next);
+  sentLast = next;
   void transport.setSettings(next);
 }
 
@@ -133,8 +151,22 @@ useHive.subscribe((s, before) => {
   if (before.settingsPending && !s.settingsPending && queued.length > 0) send();
 });
 
+/** The fields whose text waits for the typing to pause, by id, each with what saves it now. */
+const waiting = new Map<string, () => void>();
+
 /**
- * A text (or number) field saved once typing pauses. It keeps what was typed while the
+ * The window is about to close (37.21): sends what was typed and not saved yet, and the saves that
+ * wait for an answer, which nobody will hear: built on the settings sent last. After a request
+ * (an account being made) they are not sent: they would undo what it makes.
+ */
+export function saveNow(): void {
+  for (const save of [...waiting.values()]) save();
+  if (sentLast && typeof queued[0] === "function") put(sentLast);
+}
+
+/**
+ * A text (or number) field saved once typing pauses, or as it goes away (37.21: Settings closed,
+ * another section shown), and never twice for the same text. It keeps what was typed while the
  * service refuses it (the reason shows at the top) and follows the stored value when it changes,
  * except while focused: the service's answer never overwrites the text being typed (22.4).
  */
@@ -152,14 +184,31 @@ function Typed(props: {
 }) {
   const { value, onSave } = props;
   const [draft, setDraft] = useState(value);
+  /** The text saved last, until it is the stored one or another is typed. */
+  const sent = useRef<string | null>(null);
+  // A layout effect: its cleanup runs before the one below takes the text away.
+  useLayoutEffect(() => () => waiting.get(props.id)?.(), [props.id]);
   useEffect(() => {
     if (document.activeElement?.id !== props.id) setDraft(value);
   }, [value, props.id]);
   useEffect(() => {
-    if (draft === value) return;
-    const later = setTimeout(() => onSave(draft), SAVE_DELAY_MS);
-    return () => clearTimeout(later);
-  }, [draft, value, onSave]);
+    // Its answer came; or it was refused, and the stored text is typed again.
+    const answered = value === sent.current || !useHive.getState().settingsPending;
+    if (draft === value && answered) sent.current = null;
+    if (draft === (sent.current ?? value)) return;
+    const save = () => {
+      stop();
+      sent.current = draft;
+      onSave(draft);
+    };
+    const later = setTimeout(save, SAVE_DELAY_MS);
+    const stop = () => {
+      clearTimeout(later);
+      waiting.delete(props.id);
+    };
+    waiting.set(props.id, save);
+    return stop;
+  }, [draft, value, onSave, props.id]);
   if (props.type === "multiline") {
     return (
       <textarea
@@ -1490,8 +1539,11 @@ function ScriptFields({ id }: { id: string }) {
       s.run = run;
     });
   };
-  const editRow = (key: number, change: Partial<RunScript>) =>
+  const editRow = (key: number, change: Partial<RunScript>) => {
+    // A row just removed is not saved again for what was typed in it (37.21).
+    if (!shown.current.some((r) => r.key === key)) return;
     edit((rows) => rows.map((r) => (r.key === key ? { ...r, ...change } : r)));
+  };
   const [name, setName] = useState("");
   const [command, setCommand] = useState("");
   const add = () => {
@@ -2484,7 +2536,7 @@ function Content({ section, query }: { section: Section; query: string }) {
 
 /**
  * Ctrl+, (6.2): the service's settings by section, or every field matching the search. Each
- * change is sent at once (text and numbers once typing pauses) as the whole settings; the
+ * change is sent at once (text and numbers once typing pauses, or on closing) as the whole settings; the
  * service's refusal shows at the top. Terminals and the theme follow the stored settings.
  */
 export function SettingsDialog() {
