@@ -169,7 +169,7 @@ test("a left process is ended after a confirmation that names it", async () => {
   fireEvent.click(button("End postgres (process 7)"));
   const asked = () => screen.queryByRole("dialog", { name: /^End .*\?$/ });
   expect(asked()?.textContent).toContain(
-    "postgres (process 7) was left running by a closed terminal. It may have been started on purpose.",
+    "postgres (process 7) was left running by a closed terminal. It may have been started on purpose, and other programs may be using it.",
   );
   expect(asked()?.textContent).not.toContain("What it started");
   fireEvent.click(button("Cancel"));

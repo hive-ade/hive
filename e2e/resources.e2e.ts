@@ -71,7 +71,9 @@ test("a process left behind is ended after a confirmation that opens on Cancel",
   await end("End node vite (process 4201)").focus();
   await page.keyboard.press("Enter");
   await expect(question).toContainText("node vite (process 4201)");
-  await expect(question).toContainText("It may have been started on purpose.");
+  await expect(question).toContainText(
+    "It may have been started on purpose, and other programs may be using it.",
+  );
   await expect(question).toContainText("What it started may stop with it: esbuild.");
   await expect(question.getByRole("button", { name: "Cancel" })).toBeFocused();
   // Enter cancels.

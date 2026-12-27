@@ -93,7 +93,7 @@ function endText(of: LeftProcess, place: string): string {
   const below = of.below_more > 0 ? [...of.below, `${of.below_more} more`] : of.below;
   const names = new Intl.ListFormat("en").format(below);
   return [
-    `${of.name} (process ${of.pid}) was left running by a closed terminal${place && ` in ${place}`}. It may have been started on purpose.`,
+    `${of.name} (process ${of.pid}) was left running by a closed terminal${place && ` in ${place}`}. It may have been started on purpose, and other programs may be using it.`,
     "It is asked to quit, and stopped if it has not after two seconds. What it has not saved is lost.",
     ...(names ? [`What it started may stop with it: ${names}.`] : []),
   ].join(" ");

@@ -359,6 +359,54 @@ test("a host left is told this app is nowhere there, even when the one shown is 
   stop();
 });
 
+test("the host the CPU and memory dialog is of hears the visibility too, when it is not the one shown (37.7)", () => {
+  const told: unknown[] = [];
+  const setView = async (...[terminal, focused, visible, , host]: unknown[]) => {
+    if (host !== undefined) told.push([terminal, focused, visible, host]);
+  };
+  const next = () => told.splice(0);
+  const link = (state: "connected" | "connecting", since: number) =>
+    ({ gpu: { state, since } }) as unknown as HiveState["links"];
+  const stop = followView({ setView } as unknown as Transport);
+  welcome();
+  setVisible(false);
+  setVisible(true);
+  expect(next()).toEqual([]); // No dialog.
+  const of = (host: string | null) => ({ host, agent: null, sent: null, ending: {} });
+  useHive.setState({ resources: of(null) });
+  setVisible(false);
+  setVisible(true);
+  expect(next()).toEqual([]); // The host shown is told as ever.
+
+  useHive.setState({ resources: of("gpu"), links: link("connecting", 1) });
+  expect(next()).toEqual([]);
+  useHive.setState({ links: link("connected", 2) });
+  expect(next()).toEqual([[null, false, true, "gpu"]]);
+  setFocused(true);
+  expect(next()).toEqual([]);
+  setVisible(false);
+  expect(next()).toEqual([[null, false, false, "gpu"]]);
+  // A new link is a new session there, which knows nothing.
+  useHive.setState({ links: link("connecting", 3) });
+  useHive.setState({ links: link("connected", 4) });
+  expect(next()).toEqual([[null, false, false, "gpu"]]);
+  setVisible(true);
+  expect(next()).toEqual([[null, false, true, "gpu"]]);
+
+  // Shown itself, it is told as any shown host; the one left, that it was left.
+  useHive.setState({ host: "gpu" });
+  expect(next()).toEqual([[null, false, true, null]]);
+  setVisible(false);
+  setVisible(true);
+  expect(next()).toEqual([]);
+  // This Mac's, while another is shown.
+  useHive.setState({ resources: of(null) });
+  expect(next()).toEqual([[null, false, true, null]]);
+  setVisible(false);
+  expect(next()).toEqual([[null, false, false, null]]);
+  stop();
+});
+
 test("each remote host is told what this app is alerted for, at each welcome and each change (29.16)", () => {
   const alertFor = mock(async (_every: boolean, _host: string) => {});
   const link = (state: "connected" | "connecting", since: number) =>
