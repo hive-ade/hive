@@ -8,12 +8,15 @@ import { NOTE_MOST } from "./ResumeStrip";
 export function NoteDialog() {
   const edited = useHive((s) => s.noteDialog);
   const note = useHive((s) => (edited ? noteOn(s, edited.host, edited.target) : undefined)) ?? "";
-  const [text, setText] = useState(note);
+  // As it was when the dialog opened: only what is changed here is saved, never an old text over
+  // a note another app changed meanwhile.
+  const [opened] = useState(note);
+  const [text, setText] = useState(opened);
   if (!edited) return null;
   const kind = edited.target.kind === "session" ? "session" : "worktree";
   const save = () => {
     // Why one is refused comes as `note_failed`, a toast.
-    if (text.trim() !== note) void transport.setNote(edited.target, text, edited.host);
+    if (text.trim() !== opened) void transport.setNote(edited.target, text, edited.host);
     openModal(null);
   };
   return (

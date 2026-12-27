@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { expectNoAxeViolations } from "./axe";
-import { mac } from "./host";
+import { mac, mod } from "./host";
 import { pickTheme } from "./theme";
 
 // The resume card (36.12): over an agent's terminal after ten minutes away, never moving it.
@@ -28,9 +28,8 @@ async function newTerminal(page: Page) {
   await page.getByRole("menuitem", { name: "Terminal" }).click();
 }
 
-/** An agent in terminal 1 (fix-login), then another terminal shown over it. */
-async function agentLeft(page: Page) {
-  await page.clock.install();
+/** An agent in terminal 1 (fix-login), the only one. */
+async function agentAlone(page: Page) {
   await page.goto("/");
   const tree = page.getByRole("navigation", { name: "Projects" });
   await tree.getByRole("button", { name: "fix-login", exact: true }).click();
@@ -39,6 +38,12 @@ async function agentLeft(page: Page) {
   await page.keyboard.type("claude");
   await page.keyboard.press("Enter");
   await expect(tree.locator(".tree-row.agent")).toHaveCount(1);
+}
+
+/** That agent, then another terminal shown over it; the page's clock is the test's. */
+async function agentLeft(page: Page) {
+  await page.clock.install();
+  await agentAlone(page);
   await newTerminal(page);
   await expect(tabs(page)).toHaveCount(2);
 }
@@ -84,8 +89,8 @@ for (const theme of ["hive-dark", "hive-light"]) {
     // A note, saved on Enter: also the agent's tooltip.
     // WebKit's Tab skips buttons on macOS, unless the user's keyboard settings say otherwise.
     const tab = mac && browserName === "webkit" ? "Alt+Tab" : "Tab";
-    // Past the close button and the turn, which scrolls.
-    for (let i = 0; i < 3; i++) await page.keyboard.press(tab);
+    // Past the close button; the turn fits, so it is no stop.
+    for (let i = 0; i < 2; i++) await page.keyboard.press(tab);
     const note = page.getByRole("textbox", { name: "Note on this session" });
     await expect(note).toBeFocused();
     await page.keyboard.type("test the login");
@@ -104,6 +109,42 @@ for (const theme of ["hive-dark", "hive-light"]) {
   });
 }
 
+/** Terminal `id`'s text. */
+const printed = (page: Page, id: number) =>
+  page.evaluate(async (id) => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    const { active } = terminal(id).buffer;
+    return Array.from({ length: active.length }, (_, i) =>
+      active.getLine(i)?.translateToString(true),
+    ).join("\n");
+  }, id);
+
+/** Opens the card of the agent `mock-session-1`, folded, as coming back to it does. */
+const openCard = (page: Page) =>
+  page.evaluate(async () => {
+    const [url, from] = ["/src/store.ts", "/src/transport/mockResume.ts"];
+    const { useHive } = await import(/* @vite-ignore */ url);
+    const { MOCK_TURN } = await import(/* @vite-ignore */ from);
+    const card = { expanded: false, asked: false, turn: MOCK_TURN };
+    useHive.setState({ resumeCards: { "mock-session-1": card } });
+  });
+
+/** A real click in the note's field, then a note typed: it is the note's, never the agent's. */
+async function noteTyped(page: Page) {
+  await strip(page)
+    .getByRole("button", { name: /You asked/ })
+    .click();
+  const note = page.getByRole("textbox", { name: "Note on this session" });
+  await note.click();
+  await expect(note).toBeFocused();
+  await page.keyboard.type("ask Ana");
+  await expect(note).toHaveValue("ask Ana");
+  await page.keyboard.press("Enter");
+  await expect(strip(page)).toContainText("Note: ask Ana");
+  await expect(note).toBeFocused();
+}
+
 test("typing in the terminal puts the card away, and the key still gets there", async ({
   page,
 }) => {
@@ -111,18 +152,48 @@ test("typing in the terminal puts the card away, and the key still gets there", 
   await away(page, 10 * 60_000);
   await expect(strip(page)).toBeVisible();
   await expect.poll(() => inTerminal(page)).toBe(true);
+  // A click on the card's own button leaves the terminal its keyboard (WebKit gives a clicked
+  // button none).
+  const toggle = strip(page).getByRole("button", { name: /You asked/ });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(await inTerminal(page)).toBe(true);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await page.keyboard.type("zebra");
   await expect(strip(page)).toHaveCount(0);
-  const printed = () =>
-    page.evaluate(async () => {
-      const url = "/src/terminals.ts";
-      const { terminal } = await import(/* @vite-ignore */ url);
-      const { active } = terminal(1).buffer;
-      return Array.from({ length: active.length }, (_, i) =>
-        active.getLine(i)?.translateToString(true),
-      ).join("\n");
-    });
-  await expect.poll(printed).toContain("zebra");
+  await expect.poll(() => printed(page, 1)).toContain("zebra");
+});
+
+test("in a split, a note clicked into on the other pane is typed there, not to an agent", async ({
+  page,
+}) => {
+  await agentAlone(page);
+  await page.keyboard.press(`${mod}+Shift+D`);
+  await expect(tabs(page)).toHaveCount(2);
+  await openCard(page);
+  await page.locator('.terminal-pane[data-pane="right"] .xterm-screen').click();
+  await page.keyboard.type("right");
+  await expect.poll(() => printed(page, 2)).toContain("right");
+  await noteTyped(page);
+  for (const id of [1, 2]) expect(await printed(page, id)).not.toContain("Ana");
+});
+
+test("beside a file, a note clicked into is typed there, not to the agent", async ({ page }) => {
+  await agentAlone(page);
+  await page.evaluate(async () => {
+    const [store, tabs] = ["/src/store.ts", "/src/tabs.ts"];
+    const { setOpenFile, useHive } = await import(/* @vite-ignore */ store);
+    const { fileKey } = await import(/* @vite-ignore */ tabs);
+    const worktree = useHive.getState().tabs[0].cwd;
+    setOpenFile({ worktree, path: "README.md" });
+    const file = useHive.getState().openFiles[0];
+    useHive.setState({ splits: [{ left: 1, right: fileKey(file) }] });
+  });
+  await expect(page.locator(".terminal-pane")).toBeVisible();
+  await openCard(page);
+  await noteTyped(page);
+  expect(await printed(page, 1)).not.toContain("Ana");
 });
 
 test("a worktree's note is written from its menu and shown in its tooltip", async ({ page }) => {

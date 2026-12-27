@@ -117,11 +117,30 @@ test("no card over a dialog, nor for a teammate", () => {
     setFocused(true);
     expect(cards()).toEqual([]);
   }
+  expect(asked).toEqual([]);
   expect(inDialog("waiting_you")).toBe(false);
   expect(inDialog(undefined)).toBe(false);
-  // Answered: this absence is over.
+  // Out of view when it is answered: the card waits for the user, however soon they are back.
+  setFocused(false);
+  state("a", "working");
+  expect(cards()).toEqual([]);
+  setFocused(true);
+  expect(cards()).toEqual(["a"]);
+  expect(asked).toEqual([["a", null]]);
+  closeCard("a");
+  // Once only.
   state("a", "waiting_you");
   expect(cards()).toEqual([]);
+  // Answered in view: at once.
+  state("a", "waiting_plan");
+  setFocused(false);
+  time += AWAY_MS;
+  setFocused(true);
+  expect(cards()).toEqual([]);
+  state("a", "working");
+  expect(cards()).toEqual(["a"]);
+  closeCard("a");
+  asked = [];
 
   const link = { state: "connected", owner: "alice", you: { name: "bob", role: "collaborator" } };
   useHive.setState({ links: { hers: { ...link, since: 0 } } as never });
@@ -148,6 +167,33 @@ test("a remote space's agent is asked of its own host, by its own id", () => {
   const turn = { prompt: "p", answer: null, files: null };
   apply({ type: "resume_card", id: "gpu c", ...turn, host: "gpu" });
   expect(useHive.getState().resumeCards["gpu c"]?.turn).toEqual(turn);
+});
+
+test("a host's link back reads its open cards again, which could not be read while it was down", () => {
+  const link = (state: string) =>
+    useHive.setState({ links: { gpu: { state, since: 0 } } as never });
+  link("connected");
+  agent("c", 5, "gpu");
+  show(5, "gpu");
+  agent("a", 1);
+  follow();
+  setFocused(false);
+  link("reconnecting");
+  time += AWAY_MS;
+  setFocused(true);
+  expect(cards()).toEqual(["gpu c"]);
+  expect(asked).toHaveLength(1);
+  link("connected");
+  expect(asked).toEqual([
+    ["c", "gpu"],
+    ["c", "gpu"],
+  ]);
+  // Connected all along, or closed: nothing more is asked.
+  link("connected");
+  closeCard("gpu c");
+  link("reconnecting");
+  link("connected");
+  expect(asked).toHaveLength(2);
 });
 
 test("an open card is read again when the turn ends, and goes with its agent", () => {
