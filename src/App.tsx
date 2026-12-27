@@ -81,7 +81,8 @@ export function App() {
         {modal === "settings" && !blocked && <SettingsDialog />}
         {modal === "remove-merged" && !blocked && <RemoveMergedDialog />}
         {modal === "palette" && !blocked && <Palette />}
-        {modal === "themes" && !blocked && <Palette themes />}
+        {modal === "themes" && !blocked && <Palette list="themes" />}
+        {modal === "agents" && !blocked && <Palette list="agents" />}
         {modal === "file-name" && !blocked && <FileNameDialog />}
         {modal === "confirm" && !blocked && <ConfirmDialog />}
         {modal === "new-pull" && !blocked && <NewPullDialog />}

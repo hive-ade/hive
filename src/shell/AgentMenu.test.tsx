@@ -114,7 +114,10 @@ test("the menu of an agent at work says there is nothing, and one that ends clos
   expect(within(menu()).queryAllByRole("menuitem")).toEqual([]);
   const said = document.getElementById(menu().getAttribute("aria-describedby") ?? "");
   expect(said?.textContent).toBe(NOTE);
-  expect(document.activeElement).toBe(menu());
+  // What it offers at any time: its numbered place (36.16).
+  expect(document.activeElement).toBe(
+    within(menu()).getByRole("menuitemcheckbox", { name: "Place 1" }),
+  );
   // It waits meanwhile: the menu offers it.
   says({});
   expect(items()).toEqual(["Keep pending", ...REMIND]);

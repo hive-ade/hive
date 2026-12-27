@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { placeOf } from "../agentPlaces";
 import { useKeymap, useShortcut, withKeys } from "../keymap";
 import type {
   Agent,
@@ -624,6 +625,17 @@ function StateLines({
   );
 }
 
+/** The number of the place an agent is in (36.16), quiet before its name; a long name never cuts it. */
+function PlaceNumber({ place }: { place: number }) {
+  const keys = useShortcut(`go-to-place-${place}`);
+  return (
+    <span className="agent-place" title={`Place ${place}${keys && ` (${keys})`}`}>
+      <span aria-hidden="true">{place}</span>
+      <span className="sr-only">{`Place ${place}, `}</span>
+    </span>
+  );
+}
+
 /**
  * An agent, under the worktree the service placed it in, with its live subagents as quiet lines
  * (9.35); clicking the agent shows its terminal. States are the service's (#37); until the first
@@ -655,6 +667,7 @@ function AgentRow({
   const account = useHive((s) => accountLine(s, agent.terminal));
   const show = () => tab && activateTab(tab);
   const note = reminderNote(status);
+  const place = useHive((s) => placeOf(s, agent.id));
   const row = useRef<HTMLDivElement>(null);
   // F8 picks an agent that may be out of view.
   useEffect(() => {
@@ -695,7 +708,12 @@ function AgentRow({
             doing={status}
             usage={usage}
             cache={cache?.text}
-            title={name}
+            title={
+              <>
+                {place !== null && <PlaceNumber place={place} />}
+                {name}
+              </>
+            }
             quiet={muted(status)}
             note={note}
             calls={calls}

@@ -155,6 +155,11 @@ test("a chord is pressed with exactly its modifiers and its key", () => {
   ).toBe(true);
   expect(presses("Cmd+1", key({ key: "!", code: "Digit1", metaKey: true }))).toBe(true);
   expect(presses("Cmd+=", key({ key: "=", code: "Equal", metaKey: true }))).toBe(true);
+  // The digit row by its place alone (36.16): a layout with the digits in another order presses
+  // one of them, not two; the keypad's by its digit.
+  const seven = key({ key: "7", code: "Digit2", metaKey: true });
+  expect([presses("Cmd+2", seven), presses("Cmd+7", seven)]).toEqual([true, false]);
+  expect(presses("Cmd+7", key({ key: "7", code: "Numpad7", metaKey: true }))).toBe(true);
   // Option's character is matched by its key only with Alt.
   expect(presses("Alt+P", key({ key: "π", code: "KeyP", altKey: true }))).toBe(true);
   expect(presses("Ctrl+P", key({ key: "x", code: "KeyP", ctrlKey: true }))).toBe(false);

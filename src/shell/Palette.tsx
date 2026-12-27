@@ -5,18 +5,21 @@ import {
   LightningIcon,
   ListBulletsIcon,
   PaletteIcon,
+  RobotIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { isPlaceCommand, placeCommands, placeOf, recentAgents, whereabouts } from "../agentPlaces";
 import { follow } from "../following";
 import { shortcutText } from "../keymap";
 import { people, placeText, shownName } from "../presence";
-import { pluginLabel } from "../protocol";
+import { type AgentState, pluginLabel } from "../protocol";
 import { whoWrote } from "../provenance";
 import { runScript, worktreeScripts } from "../scripts";
 import { commandHolds, commandsOf, currentProject, goToAgent } from "../shortcuts";
 import {
   codeKey,
+  everyHost,
   type HiveState,
   mayChange,
   mayOwn,
@@ -46,14 +49,15 @@ import { ICON, SearchIcon } from "./icons";
 import { checkUpdates } from "./PluginsSettings";
 import { leaveFile, markSeen, panelViews, SEARCH_DELAY_MS, unseenFiles } from "./RightPanel";
 import { openSettings, saveSettings } from "./SettingsDialog";
-import { STATE_LABEL } from "./StateCell";
+import { STATE_LABEL, StateCell } from "./StateCell";
 
 // The command palette (Ctrl+Shift+P, 6.3): one filtered list of commands, agents and worktrees,
 // and the lines of the selected worktree's files holding the typed text.
 
 /**
  * A palette row; `keys` is the shortcut hint of a command, `indent` how deep a symbol is
- * nested (30.4c); `preview` what reaching it with the arrow keys shows (a theme, 30.5).
+ * nested (30.4c); `preview` what reaching it with the arrow keys shows (a theme, 30.5); `state`
+ * an agent's, its cell before its name (36.16).
  */
 export type PaletteItem = {
   label: string;
@@ -62,6 +66,7 @@ export type PaletteItem = {
   indent?: number;
   run: () => void;
   preview?: () => void;
+  state?: AgentState;
 };
 type Group = { name: string; icon: Icon; items: PaletteItem[] };
 
@@ -210,10 +215,14 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
   const offered = (id: string) => id !== "palette" && (id !== "pin-tab" || !!tab);
   // The plugins' commands in use too (31.2d), after the app's, as "<plugin>: <label>".
   const all = commandsOf(s.plugins.plugins);
+  // The numbered places' (36.16): only those that would do something, each naming its agent.
+  const places = placeCommands(s);
   const commands = all
     .filter((c) => offered(c.id) && commandHolds(c, s))
+    .filter((c) => !isPlaceCommand(c.id) || places.has(c.id))
     .map((c) => ({
       label: c.id === "pin-tab" ? pin : c.label,
+      detail: places.get(c.id),
       keys: shortcutText(c.id) || undefined,
       run: c.run,
     }));
@@ -276,6 +285,46 @@ export function themeItems(s: HiveState): PaletteItem[] {
   }));
 }
 
+/** The agents last visited (36.16), the one before the agent shown first; Enter goes to it. */
+export function recentItems(s: HiveState): PaletteItem[] {
+  const { agentStates, agentTitles } = everyHost(s);
+  return recentAgents(s).map((agent) => {
+    const state = agentStates[agent.id]?.state ?? "idle";
+    const place = placeOf(s, agent.id);
+    return {
+      label: agentTitles[agent.id] ?? "Claude",
+      detail: `${STATE_LABEL[state]} · ${whereabouts(s, agent)}`,
+      keys: (place !== null && shortcutText(`go-to-place-${place}`)) || undefined,
+      state,
+      run: () => goToAgent(agent),
+    };
+  });
+}
+
+/** What the palette lists in place of the commands: the themes (30.5) or the agents (36.16). */
+type ListName = "themes" | "agents";
+/** Each list's group, its rows, and what its dialog and its field say. */
+const LISTS = {
+  themes: {
+    group: "Themes",
+    icon: PaletteIcon,
+    items: themeItems,
+    title: "Select a theme",
+    placeholder: "Type a theme…",
+    search: "Search themes",
+    none: "No matches",
+  },
+  agents: {
+    group: "Last visited",
+    icon: RobotIcon,
+    items: recentItems,
+    title: "Switch agent",
+    placeholder: "Type an agent, worktree or space…",
+    search: "Search the agents last visited",
+    none: "No other agent visited yet",
+  },
+} as const;
+
 const close = () => openModal(null);
 
 /** What starts the palette's outline mode (30.4c): the open file's symbols. */
@@ -335,10 +384,11 @@ function outlineView(s: HiveState, q: string, asked: number | null) {
 }
 
 /** What the palette shows for `q`: its groups, the worktree it searches, whether it still is. */
-function paletteView(s: HiveState, q: string, themes = false) {
-  if (themes) {
-    const items = rank(themeItems(s), q);
-    const groups = items.length > 0 ? [{ name: "Themes", icon: PaletteIcon, items }] : [];
+function paletteView(s: HiveState, q: string, list?: ListName) {
+  if (list) {
+    const { group, icon, items: all } = LISTS[list];
+    const items = rank(all(s), q);
+    const groups: Group[] = items.length > 0 ? [{ name: group, icon, items }] : [];
     return { worktree: null, groups, searching: false };
   }
   const worktree = panelWorktree(s)?.worktree.path ?? null;
@@ -363,10 +413,12 @@ function paletteView(s: HiveState, q: string, themes = false) {
 /**
  * Ctrl+Shift+P: commands, agents and worktrees filtered as typed, plus the matching lines of the
  * selected worktree's files (searched by the service once typing pauses). Arrows move, Enter
- * (or a click) runs the row, Esc closes. With `themes` ("Theme: Select…", 30.5): the themes,
- * each shown as the arrows reach it, and the one before back on Esc (or a click outside).
+ * (or a click) runs the row, Esc closes. With `list` "themes" ("Theme: Select…", 30.5): the
+ * themes, each shown as the arrows reach it, and the one before back on Esc (or a click outside);
+ * "agents" (36.16): the agents last visited.
  */
-export function Palette({ themes = false }: { themes?: boolean }) {
+export function Palette({ list }: { list?: ListName }) {
+  const only = list && LISTS[list];
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   // The theme setting before any preview, and whether one was previewed or picked.
@@ -383,8 +435,8 @@ export function Palette({ themes = false }: { themes?: boolean }) {
     };
   }, [asked]);
   const q = query.trim();
-  // The theme list has no outline mode.
-  const outlining = !themes && q.startsWith(OUTLINE_PREFIX);
+  // The other lists have no outline mode.
+  const outlining = !list && q.startsWith(OUTLINE_PREFIX);
   const shown = (s: HiveState) =>
     outlining
       ? {
@@ -392,14 +444,14 @@ export function Palette({ themes = false }: { themes?: boolean }) {
           searching: false,
           ...outlineView(s, q.slice(OUTLINE_PREFIX.length).trim(), asked?.id ?? null),
         }
-      : { ...paletteView(s, q, themes), note: null };
+      : { ...paletteView(s, q, list), note: null };
   // Renders when the text it shows changes, not on every store update (19.17).
   useHive(
     useShallow((s) => {
       const { worktree, groups, searching, note } = shown(s);
       const rows = groups.flatMap((g) => [
         g.name,
-        ...g.items.flatMap((i) => [i.label, i.detail, i.keys, i.indent]),
+        ...g.items.flatMap((i) => [i.label, i.detail, i.keys, i.indent, i.state]),
       ]);
       return [worktree, searching, note, ...rows];
     }),
@@ -451,7 +503,7 @@ export function Palette({ themes = false }: { themes?: boolean }) {
     // A native modal dialog: the page behind is inert and Esc closes it.
     <dialog
       className="dialog picker palette"
-      aria-label={themes ? "Select a theme" : "Command palette"}
+      aria-label={only?.title ?? "Command palette"}
       ref={showModal()}
       onClose={closed}
       // A click outside the palette lands on the dialog itself (its backdrop): it closes.
@@ -471,7 +523,7 @@ export function Palette({ themes = false }: { themes?: boolean }) {
           onChange={(e) => {
             const next = e.target.value;
             // "@" typed: the open file's symbols are asked for once, then filtered as typed.
-            if (!themes && !outlining && next.trim().startsWith(OUTLINE_PREFIX)) {
+            if (!list && !outlining && next.trim().startsWith(OUTLINE_PREFIX)) {
               // The file shown, not one left open behind a terminal.
               const { openFile: file, fileShown } = useHive.getState();
               const key = file && fileShown ? codeKey(file.worktree, file.path) : null;
@@ -481,11 +533,9 @@ export function Palette({ themes = false }: { themes?: boolean }) {
             setIndex(0);
           }}
           placeholder={
-            themes
-              ? "Type a theme…"
-              : "Type a command, agent, worktree or text in files… (@ for symbols)"
+            only?.placeholder ?? "Type a command, agent, worktree or text in files… (@ for symbols)"
           }
-          aria-label={themes ? "Search themes" : "Search commands, agents, worktrees and files"}
+          aria-label={only?.search ?? "Search commands, agents, worktrees and files"}
           spellCheck={false}
           autoComplete="off"
         />
@@ -504,11 +554,13 @@ export function Palette({ themes = false }: { themes?: boolean }) {
                   key={`${i}:${item.label}`}
                   type="button"
                   className="picker-row"
+                  data-agent={item.state && true}
                   aria-pressed={i === index}
                   ref={i === index ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
                   onMouseEnter={() => setIndex(i)}
                   onClick={() => run(i)}
                 >
+                  {item.state && <StateCell state={item.state} />}
                   <span
                     className="picker-name"
                     style={item.indent ? { paddingInlineStart: `${item.indent}em` } : undefined}
@@ -529,7 +581,7 @@ export function Palette({ themes = false }: { themes?: boolean }) {
           </div>
         )}
         {items.length === 0 && !searching && note === null && (
-          <div className="branch-empty">No matches</div>
+          <div className="branch-empty">{(q === "" && only?.none) || "No matches"}</div>
         )}
       </div>
       <footer className="picker-hints">

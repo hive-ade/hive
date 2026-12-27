@@ -1,3 +1,4 @@
+import { PLACE_NUMBERS } from "./persist";
 import type { Keymap, PluginInfo } from "./protocol";
 import { useHive } from "./store";
 import { isMac } from "./window";
@@ -309,10 +310,15 @@ export function presses(chord: string, event: KeyboardEvent): boolean {
     event.metaKey === c.cmd;
   if (!modifiers) return false;
   if (Object.hasOwn(EVENT_KEYS, c.key)) return event.key === EVENT_KEYS[c.key];
+  // A key of the digit row is the digit of its place alone (36.16): some layouts have the digits
+  // in another order, or type them with Shift, and one press must never be two of them.
+  if (/^[0-9]$/.test(c.key) && event.code.startsWith("Digit")) {
+    return event.code === `Digit${c.key}`;
+  }
   if (event.key.toUpperCase() === c.key) return true;
-  // Shift or the layout changes punctuation and digits ("{" for ⇧[), Option a letter (π for
-  // ⌥P): those also match by their physical key.
-  const code = /^[0-9]$/.test(c.key) ? `Digit${c.key}` : PUNCTUATION[c.key];
+  // Shift or the layout changes punctuation ("{" for ⇧[), Option a letter (π for ⌥P): those also
+  // match by their physical key.
+  const code = PUNCTUATION[c.key];
   return event.code === (code ?? (c.alt ? `Key${c.key}` : undefined));
 }
 
@@ -556,6 +562,13 @@ export const COMMAND_TABLE: readonly Bindable[] = [
     defaults: { windows: ["Ctrl+Shift+R"], mac: ["Shift+Cmd+R"] },
   },
   {
+    // 36.16: the previous agent is the one picked, so these keys then Enter go back and forth.
+    id: "switch-agent",
+    label: "Switch to an agent visited lately",
+    context: "any",
+    defaults: { windows: ["Ctrl+Shift+E"], mac: ["Shift+Cmd+E"] },
+  },
+  {
     // 17.21: ⌘F on macOS (D17.2); elsewhere Ctrl+F is the shell's, so #35's Ctrl+Shift+F.
     id: "find-in-terminal",
     label: "Search the terminal",
@@ -600,6 +613,23 @@ export const COMMAND_TABLE: readonly Bindable[] = [
       label: `Show tab ${n}`,
       context: "any",
       defaults: { windows: none, mac: [`Cmd+${n}`] },
+    }),
+  ),
+  // 36.16: ⌃1–9 are macOS' spaces, ⇧⌘3–6 its screenshots and ⌥1–9 type characters.
+  ...PLACE_NUMBERS.map(
+    (n): Bindable => ({
+      id: `go-to-place-${n}`,
+      label: `Go to the agent in place ${n}`,
+      context: "any",
+      defaults: { windows: [`Ctrl+Shift+${n}`], mac: [`Ctrl+Cmd+${n}`] },
+    }),
+  ),
+  ...PLACE_NUMBERS.map(
+    (n): Bindable => ({
+      id: `put-in-place-${n}`,
+      label: `Put the agent in place ${n}`,
+      context: "any",
+      defaults: { windows: [`Ctrl+Alt+${n}`], mac: [`Ctrl+Alt+Cmd+${n}`] },
     }),
   ),
   {
