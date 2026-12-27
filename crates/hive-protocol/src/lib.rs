@@ -2708,6 +2708,9 @@ pub struct NotificationSettings {
     /// A shell command that ran at least this many seconds notifies when it ends (17.25),
     /// 0 (never) to 3600.
     pub command_secs: u32,
+    /// Once Hive's window has been without the focus this many minutes, its return offers a
+    /// summary of what happened (36.13), 0 (never) to 240.
+    pub away_minutes: u32,
 }
 
 impl Default for NotificationSettings {
@@ -2717,6 +2720,7 @@ impl Default for NotificationSettings {
             bounce: true,
             menu_bar: true,
             command_secs: 10,
+            away_minutes: 10,
         }
     }
 }
@@ -6358,7 +6362,7 @@ mod tests {
         };
         assert_eq!(
             &Frame::control(0, &settings).payload[..],
-            br#"{"type":"settings","settings":{"terminal":{"font_family":null,"font_size":null,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10},"agents":{"silence_secs":5,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false,"share_instructions":true},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"diagnostics_off":[],"servers":[]},"layout":[]},"problems":["p"]}"#
+            br#"{"type":"settings","settings":{"terminal":{"font_family":null,"font_size":null,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10,"away_minutes":10},"agents":{"silence_secs":5,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false,"share_instructions":true},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"diagnostics_off":[],"servers":[]},"layout":[]},"problems":["p"]}"#
         );
         let partial: Control = serde_json::from_str(
             r#"{"type":"set_settings","settings":{"terminal":{"cursor_style":"bar","shell":"git_bash"},"appearance":{"theme":"dusk","light_theme":"paper","diff_colors":"color-blind"},"projects":{"/r":{"later":1}},"claude":{"accounts":[{"name":"Work","config_dir":"/w"}],"account":"/w"},"keymap":{"palette":"Cmd+K","comment":3},"unknown":1}}"#,

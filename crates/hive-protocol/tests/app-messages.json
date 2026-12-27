@@ -1280,7 +1280,8 @@
         "volume": 100,
         "bounce": true,
         "menu_bar": true,
-        "command_secs": 10
+        "command_secs": 10,
+        "away_minutes": 10
       },
       "agents": {
         "silence_secs": 5,
