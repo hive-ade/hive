@@ -832,3 +832,4 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 36.1 | The palette, the worktree and commit pickers and New worktree's branches are one listbox each, named from their field; every picker opens in a dialog's place and width, with one foot (navigate, its action, close). | pending |
 | 36.1 | A number outside a setting's bounds, or a fraction, is marked in its field and not saved, as before; nothing is written under it, since the bounds are in its help. | pending |
 | 36.1 | The styled tooltip (Q9 item 10, on probation) is not built: tooltips stay the system's (`title`). | pending |
+| 37.19 | A file with nothing to compare with (new, untracked, outside a repository) has no change column, as before, so its text starts 10 px further left than a tracked file's; it moves once if the file gets a base while open, never on scroll. | pending |
