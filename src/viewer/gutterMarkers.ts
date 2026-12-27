@@ -1,4 +1,4 @@
-import { Change, Chunk, diff } from "@codemirror/merge";
+import { Change, Chunk, type DiffConfig, diff } from "@codemirror/merge";
 import { type Extension, RangeSet, StateField, type Text } from "@codemirror/state";
 import { EditorView, GutterMarker, gutter } from "@codemirror/view";
 import { toText } from "./buffer";
@@ -18,6 +18,10 @@ const LINE_SCAN_LIMIT = 2000;
  * own views use.
  */
 const CHAR_SCAN_LIMIT = 500;
+
+/** The library's changes, without those it leaves empty on both sides: a line not changed (37.21). */
+const changesOf = (a: string, b: string, conf: DiffConfig) =>
+  diff(a, b, conf).filter((c) => c.fromA < c.toA || c.fromB < c.toB);
 
 /**
  * The differences of two texts, whole lines at a time (25.7): each distinct line becomes one
@@ -50,8 +54,8 @@ export function lineDiff(a: string, b: string): readonly Change[] {
     return { starts, codes: codes.join("") };
   };
   const [oldLines, newLines] = [encode(a), encode(b)];
-  if (ids.size > LINE_IDS) return diff(a, b, { scanLimit: CHAR_SCAN_LIMIT });
-  return diff(oldLines.codes, newLines.codes, { scanLimit: LINE_SCAN_LIMIT }).map(
+  if (ids.size > LINE_IDS) return changesOf(a, b, { scanLimit: CHAR_SCAN_LIMIT });
+  return changesOf(oldLines.codes, newLines.codes, { scanLimit: LINE_SCAN_LIMIT }).map(
     (c) =>
       new Change(
         oldLines.starts[c.fromA] as number,
@@ -96,7 +100,7 @@ export function textDiff(a: string, b: string, ms = TEXT_DIFF_MS): readonly Chan
     const timeout = end - Date.now();
     if (timeout <= 0) return [c];
     const [before, after] = [a.slice(c.fromA, c.toA), b.slice(c.fromB, c.toB)];
-    return diff(before, after, { scanLimit: CHAR_SCAN_LIMIT, timeout }).map(
+    return changesOf(before, after, { scanLimit: CHAR_SCAN_LIMIT, timeout }).map(
       (d) => new Change(c.fromA + d.fromA, c.fromA + d.toA, c.fromB + d.fromB, c.fromB + d.toB),
     );
   });

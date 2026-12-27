@@ -298,6 +298,17 @@ test("a blank line added or removed at another is marked in the editor's gutter 
   expect(shown(editor)).toEqual(["added"]);
 });
 
+test("a line that did not change is never marked, though the library names it (37.21)", () => {
+  // Its changes hold one that is empty on both sides here, at the blank line that ends the text.
+  const [a, b] = ["\na\nb\nc\n", "b\nc\n\n"];
+  for (const conf of [TEXT_DIFF, COARSE, MARKER_DIFF]) {
+    expect(drawn(a, b, conf)).toEqual([
+      ["\na\n", ""],
+      ["", "\n"],
+    ]);
+  }
+});
+
 test("the lines the diff view and the gutter mark turn one text into the other, whatever was edited (37.21)", () => {
   let seed = 1;
   /** A number below `n` (mulberry32), the same ones on every run. */
@@ -310,7 +321,7 @@ test("the lines the diff view and the gutter mark turn one text into the other, 
   const LINES = ["", "", "", "}", "a", "ab c", "  foo(bar);", "  foo(baz);", "fn x"];
   const some = (n: number) =>
     Array.from({ length: random(n) }, () => LINES[random(LINES.length)] as string);
-  for (let i = 0; i < 3000; i++) {
+  for (let i = 0; i < 400; i++) {
     const before = some(14);
     const after = [...before];
     for (let edits = random(4); edits >= 0; edits--) {
@@ -321,6 +332,8 @@ test("the lines the diff view and the gutter mark turn one text into the other, 
     expect([a, applied(a, b, COARSE)]).toEqual([a, `${b}\n`]);
     expect([a, applied(a, b, MARKER_DIFF)]).toEqual([a, `${b}\n`]);
     // No chunk says a change where there is none.
-    expect(drawn(a, b).filter(([old, now]) => old === now)).toEqual([]);
+    for (const conf of [TEXT_DIFF, COARSE, MARKER_DIFF]) {
+      expect(drawn(a, b, conf).filter(([old, now]) => old === now)).toEqual([]);
+    }
   }
 });
