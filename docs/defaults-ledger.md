@@ -855,4 +855,4 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 37.10 | Numbers that may be incomplete say "Some usage up to <day> may be missing: these numbers are partial.", even when it may only be a repeat of what was counted; a log that cannot be read is an error line until it can. | pending |
 | 37.10 | Days before the first count, or the oldest message the logs still had then, are hatched and "Not known", not zero. | pending |
 | 37.10 | Deleting or moving a session, and removing a worktree, wait at most 5 seconds for the count, then go on; what could not be counted is said to be missing. | pending |
-| 37.10 | A pass looks at 100,000 files at most; a removed worktree's logs are looked for during 400 days (5,000 worktrees at most). | pending |
+| 37.10 | A pass looks at 100,000 files at most, the project folders changed last first; past that the dialog says so at every count, but in one folder too large by itself the files left out follow the disk's order, not their age, and may be the same each time; a removed worktree's logs are looked for during 400 days (5,000 worktrees at most). | pending |
