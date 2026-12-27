@@ -1641,7 +1641,7 @@ export function createMockTransport(
     const status = agentStatus(state, activity, Date.now(), alert);
     const background = backgrounds.get(id) ?? [];
     const listed = background.length ? { background } : {};
-    const asked = asks ? { asks } : {};
+    const asked = asks ? { asks, asks_since_ms: Date.now() } : {};
     later({ type: "agent_state", id, ...status, subagents: [], ...asked, ...listed });
     // An update waiting for the agents mid-turn looks again (33.17).
     setTimeout(updates.changed, 0);

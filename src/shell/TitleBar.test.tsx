@@ -255,13 +255,17 @@ test("a pending row says what the agent asks, only read, until it is answered (3
     }
   });
   const since_ms = Date.now() - 3_000;
-  says("a", { since_ms, asks });
+  // Its wait is that of the question shown, not of the state (another dialog came first).
+  says("a", { since_ms: since_ms - 600_000, asks, asks_since_ms: since_ms });
   says("b", { ...agentStatus("waiting_you", null, since_ms) });
   fireEvent.click(document.querySelector(".pending-bell") as HTMLButtonElement);
-  expect(rows().map((r) => [r.textContent, r.title])).toEqual([
-    [`Claudewaiting for permission3s${asks}`, asks],
-    ["Claudewaiting for you3s", ""],
+  expect(rows().map((r) => r.textContent)).toEqual([
+    `Claudewaiting for permission3s${asks}`,
+    "Claudewaiting for you3s",
   ]);
+  // The whole of it is the line's tooltip; on the row, a screen reader would read it twice.
+  expect(rows()[0]?.querySelector<HTMLElement>(".inbox-asks")?.title).toBe(asks);
+  expect(rows().map((r) => r.title)).toEqual(["", ""]);
   // Text, never markup; and no line for one with nothing to say.
   expect(rows()[0]?.querySelector("b")).toBeNull();
   expect(rows().map((r) => r.querySelector(".inbox-asks") !== null)).toEqual([true, false]);
@@ -272,7 +276,6 @@ test("a pending row says what the agent asks, only read, until it is answered (3
   expect(rows()[0]?.querySelector(".inbox-asks")?.textContent).toBe("make");
   says("a", { since_ms });
   expect(rows()[0]?.textContent).toBe("Claudewaiting for permission3s");
-  expect(rows()[0]?.title).toBe("");
 });
 
 test("a terminal's inbox item shows that terminal while it is open (17.25)", () => {

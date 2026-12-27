@@ -763,7 +763,8 @@ button.presence-chip:focus-visible {
   gap: var(--space-4);
 }
 
-/* What it asks: one line, cut at its end, however long the command or without a space. */
+/* What it asks: one line, cut at its end, however long the command or without a space. The row the
+   keyboard is on shows all of it: its tooltip needs the pointer. */
 .inbox-asks {
   display: block;
   overflow: hidden;
@@ -771,6 +772,14 @@ button.presence-chip:focus-visible {
   white-space: nowrap;
   font-size: var(--fs-small);
   color: var(--text-2);
+}
+
+.inbox-pending:focus-visible .inbox-asks {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 /* When the row is tight the meta gives way before the item's own text. */

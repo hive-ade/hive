@@ -242,7 +242,6 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
             className="inbox-pending"
             aria-haspopup="menu"
             aria-keyshortcuts="ArrowRight"
-            title={status?.asks}
             onClick={go(a)}
             onContextMenu={(e) => actions(a, menuAt(e))}
             onKeyDown={(e) => {
@@ -259,9 +258,14 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
                 <span className="inbox-meta">
                   {[spaces[i], STATE_LABEL[state]].filter(Boolean).join(" · ")}
                 </span>
-                {status && <Since at={status.since_ms} />}
+                {status && <Since at={status.asks_since_ms ?? status.since_ms} />}
               </span>
-              {status?.asks && <span className="inbox-asks">{status.asks}</span>}
+              {/* The tooltip is the line's, not the row's: a screen reader reads it once. */}
+              {status?.asks && (
+                <span className="inbox-asks" title={status.asks}>
+                  {status.asks}
+                </span>
+              )}
             </span>
           </button>
         );

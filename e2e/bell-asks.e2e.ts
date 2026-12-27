@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { expectNoAxeViolations } from "./axe";
 import { pickTheme } from "./theme";
 
@@ -23,6 +23,14 @@ async function asking(page: Page, asks: string) {
   await page.keyboard.press("Enter");
 }
 
+/** How many lines `el`'s text is drawn on. */
+const lines = (el: Locator) =>
+  el.evaluate((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return new Set(Array.from(range.getClientRects(), (box) => box.top)).size;
+  });
+
 for (const theme of ["hive-dark", "hive-light"]) {
   test(`the bell's row says a very long question on one line, cut at its end (${theme})`, async ({
     page,
@@ -32,22 +40,19 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await asking(page, LONG);
     const bell = page.locator(".pending-bell");
     await expect(bell.locator(".pending-count")).toHaveText("1");
-    await bell.focus();
-    await page.keyboard.press("Enter");
+    // Opened with the pointer: the row says it on one line, cut at its end.
+    await bell.click();
     const list = page.getByRole("menu", { name: "Notifications" });
     const row = list.locator(".inbox-pending");
-    await expect(row).toBeFocused();
     await expect(row).toHaveText(/^Claude\s*waiting for permission\d+scurl https:/);
-    // The whole of it is the row's tooltip.
-    await expect(row).toHaveAttribute("title", LONG);
+    // The whole of it is its line's tooltip, never the row's: a screen reader reads it once.
     const asks = row.locator(".inbox-asks");
     await expect(asks).toHaveText(LONG);
-    const cut = await asks.evaluate((el) => ({
-      hidden: el.scrollWidth > el.clientWidth,
-      lines: Math.round(el.clientHeight / Number.parseFloat(getComputedStyle(el).lineHeight) || 1),
-      overflow: getComputedStyle(el).textOverflow,
-    }));
-    expect(cut).toEqual({ hidden: true, lines: 1, overflow: "ellipsis" });
+    await expect(asks).toHaveAttribute("title", LONG);
+    await expect(row).not.toHaveAttribute("title");
+    expect(await lines(asks)).toBe(1);
+    expect(await asks.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    await expect(asks).toHaveCSS("text-overflow", "ellipsis");
     // Nothing leaves the list, and its wait stays whole at the right.
     const [box, wait, inside, name, asked] = [
       await list.boundingBox(),
@@ -68,6 +73,18 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await expect(list.getByText(LONG)).toHaveCount(1);
     await expectNoAxeViolations(page, [".inbox"]);
     await page.screenshot({ path: `target/e2e/bell-asks-${theme}.png` });
+    // The row the keyboard is on shows all of it, on a few lines inside the list.
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowUp");
+    await expect(row).toBeFocused();
+    expect(await lines(asks)).toBeGreaterThan(2);
+    const shown = await asks.evaluate((el) => [
+      el.scrollHeight <= el.clientHeight,
+      el.scrollWidth <= el.clientWidth,
+    ]);
+    expect(shown).toEqual([true, true]);
+    await expectNoAxeViolations(page, [".inbox"]);
+    await page.screenshot({ path: `target/e2e/bell-asks-focus-${theme}.png` });
     // Only read here: Enter goes to the agent, still waiting.
     await page.keyboard.press("Enter");
     await expect(list).toHaveCount(0);
