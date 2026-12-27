@@ -157,11 +157,12 @@ protocol task, if the human wants the note.*
 
 The line of a draggable edge was the one from before the frame and the panes: 2 px over the window's full
 height, on the right panel's left hairline and along the terminals' pane, past their rounded corners.
-Only the drawing changed (`.resize-handle` in `src/styles.css`); `src/shell/resize.tsx` is as it was.
+Only the drawing changed (`.resize-handle` and the tree's right inset, `.sidebar-tree`, in
+`src/styles.css`); `src/shell/resize.tsx` is as it was.
 
 | Edge | The line now | Hit area, before → after |
 |---|---|---|
-| Sidebar | In the middle of the 4 px between the tree's rows and the terminals' pane (it touched the pane) | 6 px, 4 on the frame and 2 over the pane → the same |
+| Sidebar | In the middle of the 4 px between the tree's rows and the terminals' pane, 1 px from each (it touched the pane); a scrolling tree's thumb sits 1 px further left, so it is 1 px from the line too | 6 px, 4 on the frame and 2 over the pane → the same |
 | Right panel | In the middle of the 6 px between the two panes (it was on the panel's hairline) | 6 px, 3 on each side of the panel's edge → 7 px, one more on the frame, so the whole line can be grabbed |
 | Split | On the divider's hairline, which still shows at rest from the pane's top to its bottom | 6 px → the same |
 
@@ -174,7 +175,7 @@ Only the drawing changed (`.resize-handle` in `src/styles.css`); `src/shell/resi
 - No motion: it shows, follows and goes at once ([motion.md](motion.md)).
 
 `e2e/resize-line.e2e.ts` checks the line's box against the panes' and their radius for the three edges, in
-hover, drag and focus, in the four built-in themes, and the hit areas. Every state was looked at in the four
+hover, drag and focus, and its colour, in the four built-in themes, the hit areas and a tree that scrolls. Every state was looked at in the four
 themes at 1x and 2x; kept here at 2x, 1100 × 560 (headless WebKit, the mock transport):
 
 | Edge | Hive Dark | Hive Light | One's | Focus |
