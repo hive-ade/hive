@@ -214,6 +214,9 @@ fn a_prompt_that_comes_after_its_first_call_is_still_that_turns() {
     assert_eq!(fed.told(None)[0], turn("- unprompted", 2, None));
     fed.late(1, 3, "UserPromptSubmit", json!({}));
     assert_eq!(fed.told(None), [turn("-", 1, None), span("Bash", 2, None)]);
+    // The prompt come twice begins no second turn.
+    fed.late(1, 4, "UserPromptSubmit", json!({}));
+    assert_eq!(fed.told(None), [turn("-", 1, None), span("Bash", 2, None)]);
     // Two calls out of order are one turn's too.
     let mut fed = Fed::new();
     fed.late(4, 4, "PreToolUse", bash("b", "make"));
