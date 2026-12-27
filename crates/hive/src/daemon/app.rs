@@ -2409,13 +2409,16 @@ mod tests {
             state.reply(&state.apps.all()[0], 0, &told);
             serving
         };
-        let (mine, _theirs) = tokio::io::split(client);
+        let (mine, theirs) = tokio::io::split(client);
         let mut frames = FramedRead::new(mine, FrameCodec);
         let kept = Control::TerminalsKept {
             terminals: vec![place],
         };
         assert_eq!(controls(&mut frames, 2).await, [(0, kept), (0, told)]);
-        serving.abort();
+        // The app goes: its connection ends.
+        drop((frames, theirs));
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(10), serving).await;
+        assert!(ended.expect("still connected").unwrap().is_some());
     }
 
     #[tokio::test]
