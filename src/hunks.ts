@@ -104,7 +104,10 @@ export function hunksTold(
 export function applyHunk(of: KeptHunks, hunk: Hunk, action: HunkAction): void {
   const { worktree, path, version, index } = of;
   const key = fileKey(of);
-  if (useHive.getState().hunks[key]?.busy) return;
+  const { hunks, undoRestore } = useHive.getState();
+  if (hunks[key]?.busy) return;
+  // The answer of the Undo that runs is for the one offered now.
+  if (action === "discard" && undoRestore?.undoing) return;
   const set = (busy: boolean) =>
     useHive.setState((s) => {
       const kept = s.hunks[key];

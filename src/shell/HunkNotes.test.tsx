@@ -257,6 +257,11 @@ test("a change is discarded, its Undo offered until it is done, the ones before 
   fireEvent.click(button("Undo"));
   expect(undo.mock.calls).toEqual([[at, 8, null]]);
   expect(offer()).toBe("Undoing the discard of a change in b.ts…Undo");
+  // No other discard until the answer, which would be taken for its own.
+  asked.length = 0;
+  hunks({ hunks: [first] });
+  fireEvent.click(button(DISCARD));
+  expect(asked).toEqual([]);
   undid(null, "An agent works");
   const failed = "Cannot undo the discard of a change in b.ts: An agent works";
   expect(offer()).toBe(`${failed}Undo`);
