@@ -20,6 +20,7 @@ import {
   closeRefused,
   endRestore,
   type HiveState,
+  type Jumps,
   markdownShown,
   mayChange,
   mayOwn,
@@ -96,9 +97,10 @@ export function nextPending(): void {
 /**
  * Selects `agent`, opening its project and worktree, and shows its terminal; when it runs in
  * another space, that space becomes the current one (6.14). A jump (36.14): `goBack` returns to
- * where the user was before the first of the run.
+ * where the user was before the first of the run. `apart`: the run it leaves instead of joining
+ * the one the user is in (`jumpToAgent`).
  */
-export function goToAgent(agent: Agent): void {
+export function goToAgent(agent: Agent, apart?: Jumps | null): void {
   // The user's move: the launch restore ends (28.27).
   endRestore();
   const run = jumpsFrom(useHive.getState());
@@ -120,14 +122,25 @@ export function goToAgent(agent: Agent): void {
     activeTab: tab?.id ?? s.activeTab,
     fileShown: tab ? false : s.fileShown,
     openView: tab ? null : s.openView,
-    jumps: jumped(s, run, agent.id),
+    jumps: apart === undefined ? jumped(s, run, agent.id) : apart,
   });
+}
+
+/**
+ * Goes to an agent the user names, by its place or in the switcher (36.16): no part of F8's round,
+ * which ends, so F8 then starts from the most urgent; and `goBack` returns to where the user was
+ * just before it. One shown already moves nothing, so the way back stays.
+ */
+export function jumpToAgent(agent: Agent): void {
+  const s = useHive.getState();
+  const from = currentAgent(s) === agent.id ? s.jumps : jumpsFrom({ ...s, jumps: null });
+  goToAgent(agent, from && { ...from, visited: {} });
 }
 
 /** Goes to the agent in place `n` (36.16), from anywhere; with none there, a toast says so. */
 export function goToPlace(n: number): void {
   const agent = agentIn(useHive.getState(), n);
-  if (agent) goToAgent(agent);
+  if (agent) jumpToAgent(agent);
   else showNotice("info", `No agent runs in place ${n}`);
 }
 
@@ -339,8 +352,9 @@ export function shortcut(event: KeyboardEvent): (() => void) | null {
   const s = useHive.getState();
   // A key of a composition (an IME, a dead key: ´ ~ ^, Option+E) is never a shortcut, even
   // one whose physical key an Alt chord names: it is the field's or the terminal's.
-  // Ctrl's digits are none: Ctrl+Shift+6 is ABNT2's ¨ yet types nothing (36.16).
-  const digit = event.ctrlKey && !event.altKey && event.code.startsWith("Digit");
+  // Ctrl's digits are none (Ctrl+Shift+6 is ABNT2's ¨ yet types nothing), nor ⌃⌥⌘'s (36.16); one
+  // with Ctrl+Alt alone may be AltGr's.
+  const digit = event.ctrlKey && (!event.altKey || event.metaKey) && event.code.startsWith("Digit");
   const dead = composing(event) || (event.key === "Dead" && !digit);
   if (dead || commandsBlocked(s) || fieldsOwn(event) || altGr(event)) return null;
   const of = effective();

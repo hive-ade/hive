@@ -16,7 +16,7 @@ import { people, placeText, shownName } from "../presence";
 import { type AgentState, pluginLabel } from "../protocol";
 import { whoWrote } from "../provenance";
 import { runScript, worktreeScripts } from "../scripts";
-import { commandHolds, commandsOf, currentProject, goToAgent } from "../shortcuts";
+import { commandHolds, commandsOf, currentProject, goToAgent, jumpToAgent } from "../shortcuts";
 import {
   codeKey,
   everyHost,
@@ -296,7 +296,7 @@ export function recentItems(s: HiveState): PaletteItem[] {
       detail: `${STATE_LABEL[state]} · ${whereabouts(s, agent)}`,
       keys: (place !== null && shortcutText(`go-to-place-${place}`)) || undefined,
       state,
-      run: () => goToAgent(agent),
+      run: () => jumpToAgent(agent),
     };
   });
 }
@@ -557,10 +557,16 @@ export function Palette({ list }: { list?: ListName }) {
                   data-agent={item.state && true}
                   aria-pressed={i === index}
                   ref={i === index ? (row) => row?.scrollIntoView({ block: "nearest" }) : undefined}
-                  onMouseEnter={() => setIndex(i)}
+                  // Not on entering: a pointer at rest where the list opens or scrolls picks nothing.
+                  onMouseMove={() => setIndex(i)}
                   onClick={() => run(i)}
                 >
-                  {item.state && <StateCell state={item.state} />}
+                  {item.state && (
+                    // The row's text names the state.
+                    <span aria-hidden="true" className="picker-state">
+                      <StateCell state={item.state} />
+                    </span>
+                  )}
                   <span
                     className="picker-name"
                     style={item.indent ? { paddingInlineStart: `${item.indent}em` } : undefined}

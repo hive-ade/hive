@@ -82,6 +82,56 @@ test("from a terminal and the editor: the switcher toggles, a place is put and g
   await expect(switcher).toBeVisible();
 });
 
+/** Gives the states mock's agents a tab, a name, a place and a visit each; how many they are. */
+async function placed(page: Page): Promise<number> {
+  await expect(projects(page).locator(".tree-row.agent").first()).toBeVisible();
+  return page.evaluate(async () => {
+    const [store, places, reduce] = ["/src/store.ts", "/src/agentPlaces.ts", "/src/reduce.ts"];
+    const { useHive } = await import(/* @vite-ignore */ store);
+    const { putInPlace } = await import(/* @vite-ignore */ places);
+    const { apply } = await import(/* @vite-ignore */ reduce);
+    const agents: { id: string; terminal: number; cwd: string }[] = Object.values(
+      useHive.getState().agents,
+    );
+    // The mock's agents run in no tab: each gets one, to be gone to.
+    useHive.setState({ tabs: agents.map((a) => ({ id: a.terminal, cwd: a.cwd })) });
+    for (const [i, a] of agents.entries()) {
+      const title = i % 2 ? "fix login" : "rewrite the whole checkout flow of the shop, again";
+      apply({ type: "agent_title", channel: a.terminal, id: a.id, title });
+      if (i < 9) putInPlace(a.id, i + 1);
+    }
+    useHive.setState({ notices: [], agentVisits: agents.map((a) => a.id) });
+    return agents.length;
+  });
+}
+
+test("a pointer resting where the switcher opens picks nothing; one that moves does", async ({
+  page,
+}) => {
+  await page.goto("/?mock=states");
+  await placed(page);
+  const switcher = page.getByRole("dialog", { name: "Switch agent" });
+  const rows = switcher.locator(".picker-row");
+  await page.keyboard.press(SWITCH);
+  await rows.nth(1).hover();
+  await expect(rows.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(switcher).toHaveCount(0);
+  // Opened again under the same pointer: the previous agent is picked, and stays.
+  await page.keyboard.press(SWITCH);
+  await expect(rows.nth(1)).toBeVisible();
+  // Long enough for a browser to tell the page what came under the pointer.
+  await page.waitForTimeout(500);
+  await expect(rows.first()).toHaveAttribute("aria-pressed", "true");
+  // The arrows scroll or move the pick with the pointer still there: it is theirs.
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(rows.nth(2)).toHaveAttribute("aria-pressed", "true");
+  const box = await rows.nth(1).boundingBox();
+  await page.mouse.move((box?.x ?? 0) + 5, (box?.y ?? 0) + 5);
+  await expect(rows.nth(1)).toHaveAttribute("aria-pressed", "true");
+});
+
 for (const theme of ["one-dark", "one-light"]) {
   test(`a place's number shows whole beside a long name at the least width in ${theme}`, async ({
     page,
@@ -89,24 +139,7 @@ for (const theme of ["one-dark", "one-light"]) {
     await page.goto("/?mock=states");
     await pickTheme(page, theme);
     const tree = projects(page);
-    await expect(tree.locator(".tree-row.agent").first()).toBeVisible();
-    await page.evaluate(async () => {
-      const [store, places, reduce] = ["/src/store.ts", "/src/agentPlaces.ts", "/src/reduce.ts"];
-      const { useHive } = await import(/* @vite-ignore */ store);
-      const { putInPlace } = await import(/* @vite-ignore */ places);
-      const { apply } = await import(/* @vite-ignore */ reduce);
-      const agents: { id: string; terminal: number; cwd: string }[] = Object.values(
-        useHive.getState().agents,
-      );
-      // The mock's agents run in no tab: each gets one, to be gone to.
-      useHive.setState({ tabs: agents.map((a) => ({ id: a.terminal, cwd: a.cwd })) });
-      for (const [i, a] of agents.entries()) {
-        const title = i % 2 ? "fix login" : "rewrite the whole checkout flow of the shop, again";
-        apply({ type: "agent_title", channel: a.terminal, id: a.id, title });
-        if (i < 9) putInPlace(a.id, i + 1);
-      }
-      useHive.setState({ notices: [], agentVisits: agents.map((a) => a.id) });
-    });
+    const agents = await placed(page);
     const numbers = tree.locator(".agent-place");
     await expect(numbers.first()).toBeVisible();
     const edge = page.getByRole("separator", { name: "Resize the sidebar" });
@@ -123,7 +156,7 @@ for (const theme of ["one-dark", "one-light"]) {
         return { inside, wide: digit.width > 3, label: label.height, row: row.height };
       }),
     );
-    expect(rows.length).toBeGreaterThan(3);
+    expect(rows).toHaveLength(agents);
     const plain = await tree
       .locator(".tree-row.agent .label")
       .first()

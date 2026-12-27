@@ -7,7 +7,6 @@ import { App } from "./App";
 import {
   agentIn,
   followPlaced,
-  followVisits,
   placeCommands,
   placeOf,
   putHere,
@@ -23,7 +22,7 @@ import { saveAgentPlaces, savedAgentPlaces, VISITS_LIMIT } from "./persist";
 import type { HostMessage, Project, Space } from "./protocol";
 import { apply } from "./reduce";
 import { paletteCommands, recentItems } from "./shell/Palette";
-import { goToAgent, goToPlace, installShortcuts, shortcut } from "./shortcuts";
+import { goToPlace, installShortcuts, nextPending, shortcut } from "./shortcuts";
 import {
   activateTab,
   addTab,
@@ -132,7 +131,15 @@ test("a visit is a second in the focused window, not a tab passed on the way", (
   const { agentVisits } = s();
   look(2);
   expect(s().agentVisits).toBe(agentVisits);
-  followVisits(s());
+});
+
+test("what changes elsewhere while an agent is in view does not start its second again", () => {
+  agent("a", 1);
+  look(1, VISIT_MS - 1);
+  apply({ type: "agent_state", id: "a", ...agentStatus("working"), subagents: [] });
+  expect(s().agentVisits).toEqual([]);
+  jest.advanceTimersByTime(1);
+  expect(s().agentVisits).toEqual(["a"]);
 });
 
 test("the visits kept and listed are bounded", () => {
@@ -432,6 +439,8 @@ test("the keys: the digits by their place on any layout, on each platform, and r
   expect(s().selection).toBe("a");
   // AltGr's character is the terminal's (ABNT2's AltGr+1 is ¹).
   expect(press({ ...ctrl, altKey: true, key: "¹", code: "Digit1" })).toBe(false);
+  // So is its dead key.
+  expect(press({ ...ctrl, altKey: true, key: "Dead", code: "Digit1" })).toBe(false);
   expect(press({ ...ctrl, shiftKey: true, key: "E", code: "KeyE" })).toBe(true);
   expect(s().modal).toBe("agents");
   openModal(null);
@@ -457,6 +466,9 @@ test("macOS' keys: ⇧⌘E, ⌃⌘1–9 and ⌃⌥⌘1–9", () => {
   look(2);
   expect(press({ ...keys, key: "1", code: "Digit1" })).toBe(true);
   expect(s().selection).toBe("a");
+  // A layout where Option and a digit is a dead key: ⌘ types nothing, so it is the shortcut.
+  expect(press({ ...keys, altKey: true, key: "Dead", code: "Digit3" })).toBe(true);
+  expect([place(1), place(3)]).toEqual([undefined, "a"]);
   // ⌘1 is still the first tab's, ⌃1 the terminal's.
   expect(press({ ctrlKey: true, key: "1", code: "Digit1" })).toBe(false);
   expect(commandChords("tab-1")).toEqual(["Cmd+1"]);
@@ -487,8 +499,10 @@ test("the switcher: open and Enter go to the previous agent, again and again; it
   };
   open();
   expect(rows()).toEqual(["b agentidle · fix-login · home", "a agentidle · main · home"]);
-  // Each with its state's cell.
-  expect(within(screen.getByRole("dialog")).getAllByRole("img", { name: "idle" })).toHaveLength(2);
+  // Each with its state's cell, which the row's words name: a screen reader hears it once.
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.querySelectorAll('.state-icon[data-state="idle"]')).toHaveLength(2);
+  expect(within(dialog).queryAllByRole("img", { name: "idle" })).toEqual([]);
   enter();
   expect(s().selection).toBe("b");
   open();
@@ -597,16 +611,80 @@ test("the keys work with the focus in a terminal or the editor", () => {
   stop();
 });
 
-test("going to an agent again and again keeps one way back", () => {
-  agent("a", 1);
-  agent("b", 2, checkout.id);
-  putInPlace("a", 1);
-  putInPlace("b", 2);
+/** Three agents that ask, "one" the longest, then the others, with "one" and "two" in places. */
+function asking() {
+  for (const [i, id] of ["one", "two", "three"].entries()) {
+    agent(id, i + 1, [main, fixLogin, checkout][i]?.id);
+    const status = agentStatus("waiting_permission", null, i + 1);
+    apply({ type: "agent_state", id, ...status, subagents: [] });
+  }
+  putInPlace("one", 1);
+  putInPlace("two", 2);
   addTab(9, fixLogin.path);
   select(fixLogin.id);
+}
+const at = () => [s().selection, shownPane(s())];
+const next = () => {
+  nextPending();
+  return s().selection;
+};
+/** The switcher's row of agent `id`, run. */
+const switchTo = (id: string) =>
+  recentItems(s())
+    .find((i) => i.label === `${id} agent`)
+    ?.run();
+
+test("a jump to a place is no visit of F8's round: the most urgent agent left unanswered is next", () => {
+  asking();
   goToPlace(1);
   goToPlace(2);
-  goToAgent(s().agents.a as never);
+  expect([next(), next()]).toEqual(["one", "two"]);
+  // In the middle of a round, it ends it: F8 starts again from the most urgent but the one shown.
+  goToPlace(1);
+  expect([next(), next()]).toEqual(["two", "one"]);
+  // So does a jump to the one shown.
+  goToPlace(1);
+  expect(next()).toBe("two");
+});
+
+test("the way back from a place is where the user was just before it, not where a round began", () => {
+  asking();
+  // In the middle of an F8 round.
+  expect([next(), next()]).toEqual(["one", "two"]);
+  goToPlace(1);
   goBack();
-  expect([s().selection, shownPane(s())]).toEqual([fixLogin.id, 9]);
+  expect(at()).toEqual(["two", 2]);
+  // One jump back, and no further.
+  goBack();
+  expect(at()).toEqual(["two", 2]);
+  goToPlace(1);
+  goToPlace(2);
+  // Already there: nothing moves, so the way back stays.
+  goToPlace(2);
+  goBack();
+  expect(at()).toEqual(["one", 1]);
+  // F8 after a place goes on from it: one way back, to before the place.
+  select(null);
+  addTab(9, fixLogin.path);
+  select(fixLogin.id);
+  goToPlace(2);
+  expect(next()).toBe("one");
+  goBack();
+  expect(at()).toEqual([fixLogin.id, 9]);
+});
+
+test("a jump from the switcher starts F8's round and the way back again too", () => {
+  asking();
+  for (const id of [1, 2, 3]) look(id);
+  look(9);
+  select(fixLogin.id);
+  expect([next(), next()]).toEqual(["one", "two"]);
+  switchTo("three");
+  expect(at()).toEqual(["three", 3]);
+  goBack();
+  expect(at()).toEqual(["two", 2]);
+  switchTo("three");
+  switchTo("one");
+  switchTo("three");
+  expect([next(), next()]).toEqual(["one", "two"]);
 });
