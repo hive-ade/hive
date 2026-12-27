@@ -53,8 +53,8 @@ export function tokens(n: number): string {
   return `${(n / 1_000_000).toFixed(1)}M`;
 }
 
-/** The context from which a cache gone cold is said (36.17): reading it all again costs. */
-const LARGE_CONTEXT = 100_000;
+/** The tokens to read again from which a cache gone cold is said (36.17): reading them costs. */
+const LARGE_CACHE = 100_000;
 
 /** The whole minutes until `cache` goes cold at `now` (ms); null once it is. */
 export function cacheMinutes(cache: PromptCache, now: number): number | null {
@@ -64,27 +64,26 @@ export function cacheMinutes(cache: PromptCache, now: number): number | null {
 
 /**
  * What an agent waiting for you says of its prompt cache (36.17), `minutes` from going cold
- * (`cacheMinutes`): "cache 8 min", "cache <1 min"; once cold, "cache cold" with a large `context`
- * (tokens), else nothing (null). Its tooltip has the tokens read again, when they are known.
+ * (`cacheMinutes`): "cache 8 min", "cache <1 min"; once cold, "cache cold" when many tokens are
+ * read again, else nothing (null), as when they are not known (right after a compaction, whose
+ * context just shrank). `title` is its tooltip.
  */
 export function cacheNote(
-  cache: PromptCache,
+  { recache_tokens: again }: PromptCache,
   minutes: number | null,
-  context: number,
 ): { text: string; title: string } | null {
-  const again =
-    cache.recache_tokens === null ? "its context" : `${tokens(cache.recache_tokens)} tokens`;
   if (minutes !== null) {
     const left = minutes < 1 ? "<1 min" : `${minutes} min`;
+    const what = again === null ? "its context" : `${tokens(again)} tokens`;
     return {
       text: `cache ${left}`,
-      title: `The prompt cache goes cold in ${left}: a prompt after that reads ${again} again`,
+      title: `The prompt cache goes cold in ${left}: a prompt after that reads ${what} again`,
     };
   }
-  if (context < LARGE_CONTEXT) return null;
+  if (again === null || again < LARGE_CACHE) return null;
   return {
     text: "cache cold",
-    title: `The prompt cache went cold: the next prompt reads ${again} again`,
+    title: `The prompt cache went cold: the next prompt reads ${tokens(again)} tokens again`,
   };
 }
 

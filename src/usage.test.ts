@@ -69,24 +69,22 @@ test("a prompt cache counts whole minutes down to its expiry, then is cold (36.1
   expect(cacheMinutes({ expires_at: null, recache_tokens: 5 }, now)).toBeNull();
 });
 
-test("a prompt cache says its minutes, and once cold only a large session does (36.17)", () => {
-  const cache = { expires_at: 1, recache_tokens: 84_400 };
-  const unknown = { expires_at: 1, recache_tokens: null };
-  expect(cacheNote(cache, 8, 0)).toEqual({
+test("a prompt cache says its minutes, and once cold only a large one does (36.17)", () => {
+  const cache = (recache_tokens: number | null) => ({ expires_at: 1, recache_tokens });
+  expect(cacheNote(cache(84_400), 8)).toEqual({
     text: "cache 8 min",
     title: "The prompt cache goes cold in 8 min: a prompt after that reads 84k tokens again",
   });
-  expect(cacheNote(cache, 1, 0)?.text).toBe("cache 1 min");
-  expect(cacheNote(unknown, 0, 500_000)).toEqual({
+  expect(cacheNote(cache(84_400), 1)?.text).toBe("cache 1 min");
+  expect(cacheNote(cache(null), 0)).toEqual({
     text: "cache <1 min",
     title: "The prompt cache goes cold in <1 min: a prompt after that reads its context again",
   });
-  expect(cacheNote(cache, null, 99_999)).toBeNull();
-  expect(cacheNote(cache, null, 100_000)).toEqual({
+  expect(cacheNote(cache(99_999), null)).toBeNull();
+  expect(cacheNote(cache(100_000), null)).toEqual({
     text: "cache cold",
-    title: "The prompt cache went cold: the next prompt reads 84k tokens again",
+    title: "The prompt cache went cold: the next prompt reads 100k tokens again",
   });
-  expect(cacheNote(unknown, null, 100_000)?.title).toBe(
-    "The prompt cache went cold: the next prompt reads its context again",
-  );
+  // Not known (just compacted): nothing.
+  expect(cacheNote(cache(null), null)).toBeNull();
 });
