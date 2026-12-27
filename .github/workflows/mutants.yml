@@ -1,6 +1,6 @@
 # Mutation testing split into shards sized by the number of mutants (TODO 7.1), so the wall-clock
 # time stays close to constant whatever the size of the change. Called by ci.yml (the diff's
-# mutants, blocks the merge) and mutants-full.yml (a slice of every mutant, weekly). Every mutant
+# mutants, blocks the merge) and mutants-full.yml (some files' every week). Every mutant
 # asked for is tested: no sampling, no --iterate. `.cargo/mutants.toml` holds the shared configuration.
 name: mutants
 
@@ -17,7 +17,7 @@ on:
         default: ""
       files:
         description: >-
-          Only the mutants of these files, one path a line (the weekly slice; default every file).
+          Only the mutants of these files, one path a line (the week's; default every file).
           Not with `in-diff`.
         type: string
         default: ""
