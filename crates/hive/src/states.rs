@@ -712,6 +712,12 @@ impl Agent {
         &mut self.spans
     }
 
+    /// Those that look stuck, as the last message says (37.6): the agent itself (key `None`), its
+    /// subagents by id.
+    pub fn stuck(&self) -> &HashMap<Option<String>, Stuck> {
+        &self.stuck
+    }
+
     /// Looks again at which of them look stuck, one command being long after `long`; the new
     /// message when that changed.
     pub fn look_stuck(&mut self, id: &str, long: Duration, now: Instant) -> Option<Control> {
@@ -1752,6 +1758,8 @@ mod tests {
         let sent = again(&mut agent, None, 1, start);
         assert_eq!(stuck(&sent)[0], sign);
         // It only informs: nothing pending, nothing alerts.
+        assert_eq!(agent.stuck().get(&None), sign.as_ref());
+        assert_eq!(agent.stuck().len(), 1);
         assert_eq!(field(&sent, "pending"), Some(false));
         assert_eq!(field::<Alert>(&sent, "alert"), None);
         assert!(!field::<bool>(&sent, "notify").unwrap());
