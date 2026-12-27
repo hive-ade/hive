@@ -1714,8 +1714,10 @@ impl State {
         scripts::env(&root, &worktree, port.ok(), inherited.as_deref())
     }
 
-    /// Runs the archive script of the project `root`, if it has one, in `worktree` (6.8).
+    /// Before `worktree` goes: counts its usage (37.10), then runs the archive script of the
+    /// project `root`, if it has one, in it (6.8).
     fn archive(&self, root: &str, worktree: &str) -> io::Result<()> {
+        self.leave_usage(worktree);
         let Some(script) = self.settings.scripts(root).archive else {
             return Ok(());
         };

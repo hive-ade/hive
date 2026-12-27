@@ -42,13 +42,18 @@ async fn ask(app: &mut Conn, message: Control, is: impl Fn(&Control) -> bool) ->
     }
 }
 
-/// The input tokens of each worktree over the two days around now, once every log is counted.
-async fn used(app: &mut Conn, all_accounts: bool) -> Vec<(String, u64)> {
+/// Asks what was used over the two days around now; the answer once every log is counted.
+async fn counted(app: &mut Conn, all_accounts: bool) -> Control {
     let now = hive::hook::now_ms();
     let days = vec![now - 86_400_000, now, now + 86_400_000];
     let asked = Control::GetUsageHistory { days, all_accounts };
     let whole = |m: &Control| matches!(m, Control::UsageHistory { counting: None, .. });
-    let answer = ask(app, asked, whole).await;
+    ask(app, asked, whole).await
+}
+
+/// The input tokens of each worktree it says.
+async fn used(app: &mut Conn, all_accounts: bool) -> Vec<(String, u64)> {
+    let answer = counted(app, all_accounts).await;
     let Control::UsageHistory { projects, .. } = answer else {
         panic!("{answer:?}")
     };
@@ -69,11 +74,7 @@ async fn a_deleted_and_a_moved_sessions_tokens_stay_where_they_were_used() {
     std::fs::create_dir_all(work.join("projects")).unwrap();
     let daemon = repo.env.daemon();
     let mut app = repo.env.connect(Role::App).await;
-    let added = Control::AddProject { path: root.clone() };
-    ask(&mut app, added, |m| {
-        matches!(m, Control::ProjectAdded { .. })
-    })
-    .await;
+    follow(&mut app, &root).await;
     let mut settings = hive::settings::new_install();
     let work_dir = work.display().to_string();
     settings.claude.accounts.push(Account {
@@ -112,6 +113,79 @@ async fn a_deleted_and_a_moved_sessions_tokens_stay_where_they_were_used() {
     session(&work, &root, "three", 3000);
     assert_eq!(used(&mut app, false).await, main(210));
     assert_eq!(used(&mut app, true).await, main(3210));
+    drop(app);
+    stop(daemon);
+}
+
+/// Follows `root` as a project.
+async fn follow(app: &mut Conn, root: &str) {
+    let path = root.to_owned();
+    ask(app, Control::AddProject { path }, |m| {
+        matches!(m, Control::ProjectAdded { .. })
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_worktree_removed_before_any_count_keeps_its_tokens() {
+    let repo = Repo::new();
+    let root = repo.root.display().to_string();
+    let far = repo.root.with_file_name("far").display().to_string();
+    repo.git(&["worktree", "add", "-q", "-b", "far", &far]);
+    let home = repo.env.path("home/.claude");
+    session(&home, &far, "one", 10);
+    let daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    follow(&mut app, &root).await;
+    let remove = Control::RemoveWorktree {
+        path: far.clone(),
+        force: false,
+    };
+    ask(&mut app, remove, |m| {
+        matches!(m, Control::WorktreeRemoved { .. })
+    })
+    .await;
+    std::fs::remove_dir_all(home.join("projects")).unwrap();
+    assert_eq!(used(&mut app, false).await, [("far".to_owned(), 10)]);
+    drop(app);
+    stop(daemon);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_session_deleted_before_it_could_be_counted_is_said_to_be_missing() {
+    let repo = Repo::new();
+    let root = repo.root.display().to_string();
+    let home = repo.env.path("home/.claude");
+    session(&home, &root, "one", 10);
+    session(&home, &root, "two", 200);
+    let folder = std::fs::read_dir(home.join("projects")).unwrap().next();
+    let folder = folder.unwrap().unwrap().path();
+    let daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    follow(&mut app, &root).await;
+    let missing = |answer: Control| match answer {
+        Control::UsageHistory { missing_ms, .. } => missing_ms.is_some(),
+        _ => panic!("{answer:?}"),
+    };
+    let delete = async |app: &mut Conn, id: &str| {
+        let delete = Control::DeleteSession { id: id.into() };
+        ask(app, delete, |m| matches!(m, Control::SessionDeleted { .. })).await;
+    };
+    delete(&mut app, "one").await;
+    assert!(!missing(counted(&mut app, false).await));
+    // One of its subagents' logs cannot be read: it is deleted all the same.
+    let mode = std::os::unix::fs::PermissionsExt::from_mode;
+    let subagents = folder.join("two/subagents");
+    std::fs::create_dir_all(&subagents).unwrap();
+    std::fs::write(subagents.join("a.jsonl"), "{}\n").unwrap();
+    std::fs::set_permissions(subagents.join("a.jsonl"), mode(0)).unwrap();
+    delete(&mut app, "two").await;
+    assert!(!folder.join("two").exists());
+    // Root reads it all the same.
+    let unread = !nix::unistd::geteuid().is_root();
+    assert_eq!(missing(counted(&mut app, false).await), unread);
+    assert_eq!(used(&mut app, false).await, [("main".to_owned(), 210)]);
     drop(app);
     stop(daemon);
 }

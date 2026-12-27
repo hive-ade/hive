@@ -1935,8 +1935,10 @@ export type UsageProject = {
 
 /**
  * The tokens used on some days (37.10), each since `from_ms`, by project, the most first; of the
- * current space's `account`, or of all the `accounts` there are (`all_accounts`). `counting`: the bytes of logs read so far, while the
- * numbers are only theirs.
+ * current space's `account`, or of all the `accounts` there are (`all_accounts`). Before
+ * `since_ms` nothing is known; tokens used until `missing_ms` may not be counted. `counting`:
+ * the bytes of logs read so far, while the numbers are only theirs. `error`: why some logs are
+ * not counted.
  */
 export type UsageHistory = {
   days: { from_ms: number; tokens: UsageTokens }[];
@@ -1944,6 +1946,8 @@ export type UsageHistory = {
   account: string;
   accounts: number;
   projects: UsageProject[];
+  since_ms: number;
+  missing_ms: number | null;
   counting: { done: number; total: number } | null;
   error: string | null;
 };

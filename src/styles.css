@@ -3001,8 +3001,12 @@ div.media-view {
   align-items: flex-end;
 }
 
+.usage-bars > span[data-unknown] {
+  background: repeating-linear-gradient(135deg, var(--border) 0 1px, transparent 1px 5px);
+}
+
 .usage-bars > span[data-chosen] {
-  background: var(--hover);
+  background-color: var(--hover);
 }
 
 .usage-bars i {

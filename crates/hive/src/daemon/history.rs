@@ -2,7 +2,8 @@
 //! task counts the logs ([`crate::usage_history`]) when an app asks and every [`EVERY`], since
 //! Claude Code deletes its old logs whether or not anybody looked.
 
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -19,11 +20,14 @@ pub(super) const FIRST: Duration = Duration::from_secs(300);
 pub(super) const EVERY: Duration = Duration::from_secs(3600);
 /// With nobody waiting, it rests this many times as long as it worked: a quarter of a core.
 const REST: u32 = 3;
+/// How long deleting or moving a session, or removing a worktree, waits at most for its logs to
+/// be counted.
+const FINISH: Duration = Duration::from_secs(5);
 
 /// The apps waiting for a `usage_history`, each with the last one it asked.
 #[derive(Default)]
 pub(super) struct Asks {
-    waiting: Mutex<Vec<Ask>>,
+    waiting: Mutex<Vec<Arc<Ask>>>,
     poke: Notify,
 }
 
@@ -34,8 +38,14 @@ struct Ask {
 }
 
 impl Asks {
-    fn waiting(&self) -> MutexGuard<'_, Vec<Ask>> {
+    fn waiting(&self) -> MutexGuard<'_, Vec<Arc<Ask>>> {
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `asks` wait no more; what was asked since does.
+    fn answered(&self, asks: &[Arc<Ask>]) {
+        let done = |ask: &Arc<Ask>| asks.iter().any(|done| Arc::ptr_eq(done, ask));
+        self.waiting().retain(|ask| !done(ask));
     }
 }
 
@@ -76,11 +86,11 @@ impl State {
         }
         let mut waiting = self.usage_asks.waiting();
         waiting.retain(|ask| ask.session.id != session.id);
-        waiting.push(Ask {
+        waiting.push(Arc::new(Ask {
             session: session.clone(),
             days,
             all_accounts,
-        });
+        }));
         self.usage_asks.poke.notify_one();
     }
 
@@ -116,24 +126,22 @@ impl State {
 
     /// Answers every app that waits; while logs are still to be counted, it waits on.
     fn answer_usage(&self, pass: &Pass, done: u64) {
-        let asks = std::mem::take(&mut *self.usage_asks.waiting());
+        let open: HashSet<u64> = self.apps.all().iter().map(|s| s.id).collect();
+        let asks = {
+            let mut waiting = self.usage_asks.waiting();
+            waiting.retain(|ask| open.contains(&ask.session.id));
+            waiting.clone()
+        };
         let counting = (pass.left > 0).then_some(UsageCounting {
             done,
             total: done + pass.left,
         });
-        let open = self.apps.all();
-        for ask in asks {
-            // It left meanwhile.
-            if !open.iter().any(|s| s.id == ask.session.id) {
-                continue;
-            }
-            let answer = self.usage_answer(&ask, counting.clone(), pass.error.clone());
+        for ask in &asks {
+            let answer = self.usage_answer(ask, counting.clone(), pass.error.clone());
             self.reply(&ask.session, 0, &answer);
-            let mut waiting = self.usage_asks.waiting();
-            let again = waiting.iter().any(|w| w.session.id == ask.session.id);
-            if counting.is_some() && !again {
-                waiting.push(ask);
-            }
+        }
+        if counting.is_none() {
+            self.usage_asks.answered(&asks);
         }
     }
 
@@ -151,26 +159,34 @@ impl State {
         };
         let root = (!ask.all_accounts).then(root);
         let projects = self.projects.list();
-        let (days, projects) = (self.usage_history).report(&projects, &ask.days, root.as_deref());
+        let report = (self.usage_history).report(&projects, &ask.days, root.as_deref());
         Control::UsageHistory {
-            days,
+            days: report.days,
             all_accounts: ask.all_accounts,
             account: self.settings.account_name(dir.as_deref()),
             accounts: self.settings.account_dirs().len() as u32 + 1,
-            projects,
+            projects: report.projects,
+            since_ms: report.since_ms,
+            missing_ms: report.missing_ms,
             counting,
             error,
         }
     }
 
     /// Counts what the log of a session still holds before it is deleted or moves to another
-    /// account (its folder says whose it is).
-    pub(super) fn finish_usage(&self, log: &str) {
-        let roots = self.accounts_sessions(None).roots();
-        let projects = self.projects.list();
-        let now = crate::hook::now_ms();
-        self.usage_history
-            .finish(log.as_ref(), &roots, &projects, now);
+    /// account (its folder says whose it is), for [`FINISH`] at most; whether it could.
+    pub(super) fn finish_usage(&self, log: &str) -> bool {
+        let (roots, projects) = (self.accounts_sessions(None).roots(), self.projects.list());
+        let (now, deadline) = (crate::hook::now_ms(), std::time::Instant::now() + FINISH);
+        (self.usage_history).finish(Path::new(log), &roots, &projects, now, deadline)
+    }
+
+    /// Counts what the logs of the worktree `path` hold before it is removed, for [`FINISH`] at
+    /// most: the rest is counted after it.
+    pub(super) fn leave_usage(&self, path: &str) {
+        let (roots, projects) = (self.accounts_sessions(None).roots(), self.projects.list());
+        let (now, deadline) = (crate::hook::now_ms(), std::time::Instant::now() + FINISH);
+        (self.usage_history).leave(path, &roots, &projects, now, deadline);
     }
 }
 
@@ -256,13 +272,16 @@ mod tests {
             account,
             accounts,
             projects,
+            since_ms,
+            missing_ms,
             counting,
             error,
         } = answer
         else {
             panic!("{answer:?}")
         };
-        assert_eq!(error, None);
+        assert_eq!((error, missing_ms), (None, None));
+        assert!(since_ms > 0);
         let input: u64 = projects.iter().map(|p| p.tokens.input).sum();
         let each = |days: &[UsageDay]| days.iter().map(|d| d.tokens.input).sum::<u64>();
         assert_eq!(each(&days), input);
@@ -346,6 +365,32 @@ mod tests {
         task.abort();
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_app_that_waits_is_answered_and_what_it_asks_meanwhile_is_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, shop) = state(tmp.path());
+        logged(&tmp.path().join("hive/claude-projects"), &shop, "a", 1);
+        let (one, mut one_rx, _) = test_app(&state, None);
+        let (two, mut two_rx, _) = test_app(&state, None);
+        state.ask_usage(&one, days(), false);
+        state.ask_usage(&two, days(), true);
+        state.count_usage().await;
+        assert!(!said(next(&mut one_rx).await).1);
+        assert!(said(next(&mut two_rx).await).1);
+        assert!(one_rx.try_recv().is_err() && two_rx.try_recv().is_err());
+        // Another question of one's, before the answers to both are done.
+        state.ask_usage(&one, days(), false);
+        state.ask_usage(&two, days(), false);
+        let asks = state.usage_asks.waiting().clone();
+        state.ask_usage(&one, vec![1, 2], false);
+        state.usage_asks.answered(&asks);
+        let waiting: Vec<Vec<u64>> = {
+            let waiting = state.usage_asks.waiting();
+            waiting.iter().map(|ask| ask.days.clone()).collect()
+        };
+        assert_eq!(waiting, [[1, 2]]);
+    }
+
     #[tokio::test]
     async fn only_some_days_in_order_can_be_asked() {
         let tmp = tempfile::tempdir().unwrap();
@@ -361,6 +406,7 @@ mod tests {
         for days in [vec![1, 2], most] {
             state.ask_usage(&app, days.clone(), false);
             assert_eq!(state.usage_asks.waiting()[0].days, days);
+            assert_eq!(state.usage_asks.waiting().len(), 1);
         }
         assert!(rx.try_recv().is_err());
     }

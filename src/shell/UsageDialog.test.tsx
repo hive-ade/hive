@@ -4,7 +4,7 @@ import type { UsageHistory, UsageProject, UsageTokens } from "../protocol";
 import { apply } from "../reduce";
 import { initialState, useHive } from "../store";
 import { transport } from "../transport";
-import { midnights, weekday } from "../usageDays";
+import { dayOf, midnights, weekday } from "../usageDays";
 import { UsageDialog } from "./UsageDialog";
 
 const used = (input: number, output = 0, cache_read = 0, cache_written = 0): UsageTokens => ({
@@ -53,6 +53,8 @@ const answer = (count: number, more: Partial<UsageHistory> = {}): UsageHistory =
     account: "Work",
     accounts: 1,
     projects: [shop],
+    since_ms: 0,
+    missing_ms: null,
     counting: null,
     error: null,
     ...more,
@@ -76,9 +78,14 @@ test("opened, it asks the last 30 days of the space's account and says it counts
   expect(screen.getByRole("dialog", { name: "Usage history" })).toBeTruthy();
   expect(ask.mock.calls).toEqual([[midnights(30, new Date()), false]]);
   expect(screen.getByText("Counting…")).toBeTruthy();
+  // Said by the same live region as its end.
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe("Counting…");
   // One account: no choice of it.
   says(answer(30));
-  expect(screen.queryByText("Counting…")).toBeNull();
+  expect(screen.getByRole("status")).toBe(status);
+  expect(status.textContent).toBe("Counted");
+  expect(status.parentElement?.className).toBe("sr-only");
   expect(screen.queryByText("All accounts")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(useHive.getState().modal).toBeNull();
@@ -102,6 +109,64 @@ test("the figures say what was used and choose what the bars draw, today's first
   const input = screen.getByRole("slider", { name: "Input by day" });
   expect(input.getAttribute("aria-valuetext")).toBe(`${weekday(today)}: 0 tokens`);
   expect(screen.getByText("Highest 100")).toBeTruthy();
+  fireEvent.click(figures.getByRole("button", { name: /^Cache written/ }));
+  expect(screen.getByText("Highest 0")).toBeTruthy();
+});
+
+test("what the numbers are of is said, and a day before anything was known is not one of none", () => {
+  render(<UsageDialog />);
+  const days = midnights(30, new Date());
+  const scope = (whose: string, end: string) =>
+    `${whose}, in every space, in the projects Hive follows: what the session logs still there ` +
+    `at Hive's first count said, and all since. Claude Code deletes old logs${end}.`;
+  says(answer(30));
+  expect(screen.getByText(scope("Work account", ""))).toBeTruthy();
+  const unknown = () => screen.getByRole("slider").querySelectorAll("[data-unknown]");
+  expect(unknown()).toHaveLength(0);
+  says(answer(30, { since_ms: (days[2] ?? 0) + 1 }));
+  expect(
+    screen.getByText(scope("Work account", ", so the hatched days are not known")),
+  ).toBeTruthy();
+  expect(unknown()).toHaveLength(2);
+  const bars = screen.getByRole("slider");
+  const text = () => bars.getAttribute("aria-valuetext");
+  fireEvent.keyDown(bars, { key: "Home" });
+  fireEvent.keyDown(bars, { key: "ArrowRight" });
+  expect(text()).toBe(`${weekday(days[1] ?? 0)}: Not known`);
+  fireEvent.keyDown(bars, { key: "ArrowRight" });
+  expect(text()).toBe(`${weekday(days[2] ?? 0)}: 0 tokens`);
+});
+
+test("numbers that may be partial say until when", () => {
+  render(<UsageDialog />);
+  says(answer(30));
+  expect(screen.queryByText(/partial/)).toBeNull();
+  const days = midnights(30, new Date());
+  const missing = (day: number) =>
+    screen.getByText(`Some usage up to ${dayOf(day)} may be missing: these numbers are partial.`);
+  says(answer(30, { missing_ms: days[3] ?? 0 }));
+  expect(missing(days[3] ?? 0)).toBeTruthy();
+  // A date no clock has is today's.
+  says(answer(30, { missing_ms: 2 ** 63 }));
+  expect(missing(days[29] ?? 0)).toBeTruthy();
+});
+
+test("an answer of other days, or to another opening, is not shown", () => {
+  render(<UsageDialog />);
+  const old = answer(30);
+  const other = answer(30);
+  other.days = other.days.map((d, i) => (i === 4 ? { ...d, from_ms: 2 ** 63 } : d));
+  says(other);
+  expect(screen.queryByRole("slider")).toBeNull();
+  says(old);
+  expect(screen.getByRole("slider")).toBeTruthy();
+  cleanup();
+  // Opened again, in another space maybe.
+  render(<UsageDialog />);
+  expect(screen.queryByRole("slider")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe("Counting…");
+  says(answer(30));
+  expect(screen.getByRole("slider")).toBeTruthy();
 });
 
 test("the arrow keys and the pointer choose the day, within the range", () => {
@@ -156,6 +221,7 @@ test("with more accounts, all of them can be shown", () => {
   expect(ask.mock.calls.at(-1)?.[1]).toBe(true);
   expect(screen.queryByRole("table")).toBeNull();
   says(answer(30, { accounts: 2, all_accounts: true }));
+  expect(screen.getByText(/^All accounts, in every space, /)).toBeTruthy();
   expect(screen.getByRole("table")).toBeTruthy();
   fireEvent.click(accounts.getByRole("button", { name: "Work" }));
   expect(ask.mock.calls.at(-1)?.[1]).toBe(false);

@@ -1366,9 +1366,16 @@ pub enum Control {
         /// How many Claude accounts there are.
         accounts: u32,
         projects: Vec<UsageProject>,
+        /// When what is known begins: what was used before is only what the logs still there at
+        /// the first count said.
+        since_ms: u64,
+        /// Tokens used until then may not be counted (a bound reached, a log gone before it was
+        /// read), when it is in the days asked: the numbers are partial.
+        missing_ms: Option<u64>,
         /// The logs still being counted: another answer follows. `None`: every one is.
         counting: Option<UsageCounting>,
-        /// Why a projects folder could not be read, or the count not kept.
+        /// Why some logs are not counted, or the count not kept: the numbers are partial, and
+        /// each is tried again at the next count.
         error: Option<String>,
     },
     /// App → service: where Windows sees a listed session's log or working folder, to open or
@@ -3317,6 +3324,11 @@ pub struct Worktree {
 
 /// The most days a `get_usage_history` asks for.
 pub const USAGE_DAYS: usize = 90;
+/// The most worktrees a `usage_history` lists, all its projects' together.
+pub const USAGE_WORKTREES: usize = 1000;
+/// The most models a `usage_history` lists of a project or a worktree, the ones of no name
+/// included.
+pub const USAGE_MODELS: usize = 9;
 
 /// Tokens, as the API counts them (37.10).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -6133,10 +6145,12 @@ mod tests {
                     account: "Work".into(),
                     accounts: 1,
                     projects: vec![],
+                    since_ms: 5,
+                    missing_ms: Some(6),
                     counting: Some(UsageCounting { done: 1, total: 2 }),
                     error: None,
                 },
-                r#"{"type":"usage_history","days":[{"from_ms":1,"tokens":{"input":1,"output":2,"cache_read":3,"cache_written":4}}],"all_accounts":true,"account":"Work","accounts":1,"projects":[],"counting":{"done":1,"total":2},"error":null}"#,
+                r#"{"type":"usage_history","days":[{"from_ms":1,"tokens":{"input":1,"output":2,"cache_read":3,"cache_written":4}}],"all_accounts":true,"account":"Work","accounts":1,"projects":[],"since_ms":5,"missing_ms":6,"counting":{"done":1,"total":2},"error":null}"#,
             ),
             (
                 Control::GetResumeCard { id: "s".into() },

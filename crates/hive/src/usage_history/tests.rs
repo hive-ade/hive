@@ -3,6 +3,7 @@ use std::io::Write as _;
 use std::time::{Duration, SystemTime};
 
 use hive_protocol::Worktree;
+use serde::de::IntoDeserializer;
 use serde_json::json;
 
 use super::*;
@@ -70,6 +71,17 @@ impl Lab {
         folder.join(name)
     }
 
+    /// The logs of the shop, as a pass lists them.
+    fn listed(&self) -> Listing {
+        let folders = Counted::default().folders(&[self.shop()]);
+        listed(&[self.root()], &folders, &self.limits)
+    }
+
+    /// Counts the log `path` before it goes, waiting until `deadline`; whether it could.
+    fn finish(&self, usage: &UsageHistory, path: &Path, deadline: Instant) -> bool {
+        usage.finish(path, &[self.root()], &[self.shop()], NOW, deadline)
+    }
+
     fn pass(&self, usage: &UsageHistory) -> Pass {
         usage.pass(&[self.root()], &[self.shop()], NOW)
     }
@@ -81,13 +93,18 @@ impl Lab {
     }
 
     /// The report of the shop over the two days up to tomorrow's midnight.
-    fn report(&self, usage: &UsageHistory) -> (Vec<UsageDay>, Vec<UsageProject>) {
+    fn report(&self, usage: &UsageHistory) -> Report {
         usage.report(&[self.shop()], &DAYS, None)
     }
 }
 
 /// The midnights (UTC) around yesterday and today.
 const DAYS: [u64; 3] = [NOW - 36 * HOUR, NOW - 12 * HOUR, NOW + 12 * HOUR];
+
+/// A deadline never reached.
+fn never() -> Instant {
+    Instant::now() + Duration::from_secs(1000)
+}
 
 fn project(path: &str, name: &str, worktrees: &[(&str, &str)]) -> Project {
     let worktree = |&(path, name): &(&str, &str)| Worktree {
@@ -159,15 +176,15 @@ fn used(n: [u64; 4]) -> UsageTokens {
 }
 
 /// What each day of the report says.
-fn by_day(report: &(Vec<UsageDay>, Vec<UsageProject>)) -> Vec<[u64; 4]> {
-    report.0.iter().map(|day| parts(&day.tokens)).collect()
+fn by_day(report: &Report) -> Vec<[u64; 4]> {
+    report.days.iter().map(|day| parts(&day.tokens)).collect()
 }
 
 /// A project's name, and each worktree's name, whether it is removed, and tokens.
 type Row<'a> = (&'a str, Vec<(&'a str, bool, [u64; 4])>);
 
-fn by_place(report: &(Vec<UsageDay>, Vec<UsageProject>)) -> Vec<Row<'_>> {
-    let projects = report.1.iter();
+fn by_place(report: &Report) -> Vec<Row<'_>> {
+    let projects = report.projects.iter();
     projects
         .map(|p| {
             let worktrees = p.worktrees.iter();
@@ -199,6 +216,7 @@ fn a_times_quarter_of_an_hour_is_the_one_since_the_epoch() {
     assert_eq!(slot(&time(NOW)), Some(slot_of(NOW)));
     assert_eq!(slot_of(NOW + SLOT_MS - 1), slot_of(NOW));
     assert_eq!(slot_of(NOW + SLOT_MS), slot_of(NOW) + 1);
+    assert_eq!(slot_of(u64::MAX), u32::MAX / 2);
     for odd in [
         "",
         "Z",
@@ -274,13 +292,13 @@ fn tokens_are_counted_once_a_message_by_day_worktree_and_model() {
     assert_eq!(lab.pass(&usage), all);
     let report = lab.report(&usage);
     assert_eq!(by_day(&report), [[3, 50, 100, 10], [16, 27, 33, 1044]]);
-    assert_eq!(report.0[0].from_ms, DAYS[0]);
+    assert_eq!(report.days[0].from_ms, DAYS[0]);
     let rows = [
         ("fix", false, [11, 22, 33, 1044]),
         ("main", false, [8, 55, 100, 10]),
     ];
     assert_eq!(by_place(&report), [("shop", rows.to_vec())]);
-    let shop = &report.1[0];
+    let shop = &report.projects[0];
     assert_eq!(shop.tokens, used([19, 77, 133, 1054]));
     let model = |name: Option<&str>, n| UsageModel {
         model: name.map(str::to_owned),
@@ -351,9 +369,10 @@ fn a_day_begins_and_ends_where_the_app_says() {
     );
     // No days, no project followed any more: nothing.
     let none = usage.report(&[lab.shop()], &[], None);
-    assert_eq!(none, (vec![], vec![]));
+    assert_eq!((none.days, none.projects), (vec![], vec![]));
+    assert_eq!(none.missing_ms, None);
     let left = usage.report(&[], &DAYS, None);
-    assert_eq!((by_day(&left), left.1), (vec![[0; 4]; 2], vec![]));
+    assert_eq!((by_day(&left), left.projects), (vec![[0; 4]; 2], vec![]));
 }
 
 /// A small deterministic generator (no `proptest` in the workspace).
@@ -414,7 +433,7 @@ fn any_split_of_reads_crash_truncation_or_copy_gives_the_total_of_one_clean_read
         let clean = lab.usage();
         assert_eq!(lab.count(&clean), 1);
         let clean = lab.report(&clean);
-        assert_ne!(clean.1, []);
+        assert_ne!(clean.projects, []);
 
         // The same logs growing by any number of bytes, read a little at a time.
         let mut lab = Lab {
@@ -498,12 +517,11 @@ fn a_pass_reads_so_much_the_newest_logs_first() {
     let last = lab.pass(&usage);
     assert_eq!((last.read, last.left), (sizes(1) - size, 0));
     assert_eq!(by_day(&lab.report(&usage))[1][0], 111);
-    // Only the newest logs are followed.
-    lab.limits.logs = 1;
-    fs::remove_file(lab.file()).unwrap();
-    let newest = lab.usage();
-    lab.count(&newest);
-    assert_eq!(by_day(&lab.report(&newest))[1][0], 100);
+    // What was added, and no more.
+    append(&new, &line("d", 1000));
+    let added = lab.pass(&usage);
+    assert_eq!((added.read, added.left), (line("d", 1000).len() as u64, 0));
+    assert_eq!(by_day(&lab.report(&usage))[1][0], 1111);
 }
 
 #[test]
@@ -581,17 +599,20 @@ fn a_log_is_untrusted() {
     // A log swapped for a link after it was listed is not read.
     #[cfg(unix)]
     {
-        let (mut logs, _) = listed(&[lab.root()], &[lab.shop()], &lab.limits);
+        let mut logs = lab.listed().logs;
         logs.retain(|l| l.path.ends_with("s.jsonl"));
         fs::remove_file(&log).unwrap();
         std::os::unix::fs::symlink(&secret, &log).unwrap();
         let mut counted = Counted::default();
         let projects = [lab.shop()];
         let mut reading = Reading::new(&mut counted, &projects, lab.limits, NOW);
-        assert_eq!(reading.log(&logs[0], 1000), 0);
+        let error = reading.log(&logs[0], 1000).unwrap_err();
+        let begin = format!(
+            "Some session logs are not counted: cannot read {}: ",
+            log.display()
+        );
+        assert!(error.starts_with(&begin), "{error}");
         assert!(counted.messages.is_empty());
-        // Nor tried again until it changes.
-        assert_eq!(logs[0].left(counted.logs.get(&logs[0].key())), 0);
     }
 }
 
@@ -603,7 +624,62 @@ fn a_line_as_long_as_the_most_is_read() {
     write(&lab.log("shop", "s.jsonl"), &line);
     let usage = lab.usage();
     lab.count(&usage);
-    assert_eq!(by_day(&lab.report(&usage))[1][0], 1);
+    let report = lab.report(&usage);
+    assert_eq!((by_day(&report)[1][0], report.missing_ms), (1, None));
+}
+
+#[test]
+fn an_assistants_line_too_long_to_read_is_said_to_be_missing() {
+    let missing = |line: &str| {
+        let mut lab = Lab::new();
+        lab.limits.line = 100;
+        write(&lab.log("shop", "s.jsonl"), line);
+        let usage = lab.usage();
+        lab.count(&usage);
+        // Once, and after a restart.
+        let report = lab.report(&lab.usage());
+        assert_eq!(lab.report(&usage), report);
+        report.missing_ms
+    };
+    let long = "y".repeat(200);
+    let line = |first: &str, last: &str| format!("{{{first}\"text\":\"{long}\"{last}}}\n");
+    let kind = "\"type\":\"assistant\"";
+    assert_eq!(missing(&line(&format!("{kind},"), "")), Some(NOW));
+    assert_eq!(missing(&line("", &format!(",{kind}"))), Some(NOW));
+    assert_eq!(missing(&line("\"type\":\"user\",", "")), None);
+    // A text that only quotes one.
+    let quoted = kind.replace('"', "\\\"");
+    assert_eq!(missing(&line(&format!("\"a\":\"{quoted}\","), "")), None);
+}
+
+#[test]
+fn a_field_keeps_a_string_or_a_whole_number_only() {
+    let read = |json: &str| serde_json::from_str::<Plain>(json).unwrap();
+    assert_eq!(read("\"a\\n\""), Plain::Text("a\n".into()));
+    assert_eq!(read("7"), Plain::Number(7));
+    let record: Record = serde_json::from_str("{}").unwrap();
+    assert_eq!((record.kind, record.cwd), (Plain::Missing, Plain::Missing));
+    for other in ["-1", "1.5", "true", "null", "[0, [1]]", "{\"a\": [1]}"] {
+        assert_eq!(read(other), Plain::Other, "{other}");
+    }
+    let bytes = Plain::deserialize(b"x".as_slice().into_deserializer());
+    let error: serde::de::value::Error = bytes.unwrap_err();
+    assert!(
+        error.to_string().ends_with("expected a JSON value"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_messages_time_is_its_first_records() {
+    let lab = Lab::new();
+    let shop = lab.text("shop");
+    let line = |ms: u64, n| said("a", ms, &shop, "m", [n, 0, 0, 0]);
+    let log = lab.log("shop", "s.jsonl");
+    write(&log, &(line(DAYS[1], 1) + &line(DAYS[1] - SLOT_MS, 2)));
+    let usage = lab.usage();
+    lab.count(&usage);
+    assert_eq!(by_day(&lab.report(&usage)), [[2, 0, 0, 0], [0; 4]]);
 }
 
 #[test]
@@ -647,7 +723,13 @@ fn a_removed_worktrees_tokens_stay_under_its_project() {
         ("far", true, [11, 0, 0, 0]),
     ];
     assert_eq!(by_place(&report), [("shop", rows)]);
-    assert_eq!(report.1[0].worktrees[2].path, far);
+    assert_eq!(report.projects[0].worktrees[2].path, far);
+    // Never counted before it was gone, its own log is still looked for.
+    append(&lab.log("far", "s.jsonl"), &line("late", &far, 100_000));
+    usage.pass(&[lab.root()], &shop, NOW);
+    let report = usage.report(&shop, &DAYS, None);
+    let used = &report.projects[0].worktrees[0];
+    assert_eq!((&*used.name, used.tokens.input), ("far", 100_011));
     // Followed since: what was in no project then is in one now.
     let two = project(
         &lab.text("shop-two"),
@@ -683,12 +765,12 @@ fn an_account_is_its_projects_folder() {
     let pass = usage.pass(&roots, &[lab.shop()], NOW);
     let error = pass.error.unwrap();
     assert!(
-        error.starts_with(&format!("Cannot read {}: ", file.display())),
+        error.starts_with(&uncounted(format!("cannot read {}: ", file.display()))),
         "{error}"
     );
     let of = |root: Option<&Path>| {
         let report = usage.report(&[lab.shop()], &DAYS, root);
-        assert_eq!(by_day(&report)[1], parts(&report.1[0].tokens));
+        assert_eq!(by_day(&report)[1], parts(&report.projects[0].tokens));
         by_day(&report)[1][0]
     };
     assert_eq!(
@@ -696,7 +778,7 @@ fn an_account_is_its_projects_folder() {
         (1, 10, 11)
     );
     let nobody = usage.report(&[lab.shop()], &DAYS, Some(Path::new("/nobody")));
-    assert_eq!(nobody.1, []);
+    assert_eq!(nobody.projects, []);
 }
 
 #[test]
@@ -710,31 +792,283 @@ fn a_log_is_counted_to_its_end_before_it_goes() {
     write(&lab.log("shop", "s/subagents/x.jsonl"), &line("c", 100));
     write(&lab.log("shop", "other.jsonl"), &line("d", 1000));
     let usage = lab.usage();
-    let (roots, projects) = ([lab.root()], [lab.shop()]);
     // Outside every projects folder: nothing.
-    usage.finish(&lab.path("shop/s.jsonl"), &roots, &projects, NOW);
+    assert!(lab.finish(&usage, &lab.path("shop/s.jsonl"), never()));
     assert!(!lab.file().exists());
-    usage.finish(&log, &roots, &projects, NOW);
+    // With no time for it, it is not counted, and whoever deletes it says so.
+    assert!(!lab.finish(&usage, &log, Instant::now()));
+    assert_eq!(by_day(&lab.report(&usage))[1][0], 0);
+    assert!(lab.finish(&usage, &log, never()));
     assert_eq!(by_day(&lab.report(&lab.usage()))[1][0], 111);
+    assert_eq!(lab.report(&usage).missing_ms, None);
+    usage.lose(NOW);
+    usage.lose(NOW - DAY);
+    assert_eq!(lab.report(&usage).missing_ms, Some(NOW));
     // Nothing more to count: nothing is written.
+    lab.count(&usage);
     let before = fs::metadata(lab.file()).unwrap().modified().unwrap();
-    usage.finish(&log, &roots, &projects, NOW);
+    assert!(lab.finish(&usage, &log, never()));
     assert_eq!(
         fs::metadata(lab.file()).unwrap().modified().unwrap(),
         before
     );
-    // One that cannot be kept is only a warning.
+    // One that cannot be kept is only a warning; it is said, and kept once it can be.
     fs::remove_dir_all(lab.path("hive")).unwrap();
     write(&lab.path("hive"), "");
     append(&log, &line("e", 5));
-    usage.finish(&log, &roots, &projects, NOW);
-    assert_eq!(by_day(&lab.report(&usage))[1][0], 116);
-    let pass = lab.pass(&usage);
-    let error = pass.error.unwrap();
+    assert!(lab.finish(&usage, &log, never()));
+    fs::remove_file(&log).unwrap();
+    assert_eq!(by_day(&lab.report(&usage))[1][0], 1116);
+    let error = lab.pass(&usage).error.unwrap();
     assert!(
         error.starts_with("Cannot keep the usage counted: "),
         "{error}"
     );
+    fs::remove_file(lab.path("hive")).unwrap();
+    assert_eq!(lab.pass(&usage).error, None);
+    assert_eq!(by_day(&lab.report(&lab.usage()))[1][0], 1116);
+}
+
+#[test]
+fn a_log_of_many_slices_is_counted_before_it_goes() {
+    let lab = Lab::new();
+    let shop = lab.text("shop");
+    let log = lab.log("shop", "s.jsonl");
+    let blank = format!("{}\n", " ".repeat(1 << 20));
+    let last = said("a", NOW, &shop, "m", [1, 0, 0, 0]);
+    write(&log, &(blank.repeat(33) + &last));
+    let usage = lab.usage();
+    assert!(lab.finish(&usage, &log, never()));
+    assert_eq!(by_day(&lab.report(&usage))[1][0], 1);
+}
+
+#[test]
+fn what_goes_does_not_wait_for_a_count_going_on() {
+    let lab = Lab::new();
+    let shop = lab.text("shop");
+    let log = lab.log("shop", "s.jsonl");
+    write(&log, &said("a", NOW, &shop, "m", [1, 0, 0, 0]));
+    let usage = lab.usage();
+    let soon = || Instant::now() + Duration::from_millis(50);
+    {
+        let _counting = usage.counted();
+        assert!(!lab.finish(&usage, &log, soon()));
+        let deadline = soon();
+        usage.leave(&shop, &[lab.root()], &[lab.shop()], NOW, deadline);
+        assert!(Instant::now() >= deadline);
+    }
+    // The worktree could not be kept as known: what it used may be lost.
+    assert_eq!(lab.report(&usage).missing_ms, Some(NOW));
+    // It waits for one that ends in time.
+    std::thread::scope(|scope| {
+        let counting = usage.counted();
+        let finishing = scope.spawn(|| lab.finish(&usage, &log, never()));
+        std::thread::sleep(Duration::from_millis(50));
+        drop(counting);
+        assert!(finishing.join().unwrap());
+    });
+    // One that panicked holds nobody.
+    let panicked = std::thread::scope(|scope| {
+        let count = scope.spawn(|| {
+            let _counting = usage.counted();
+            panic!("counting");
+        });
+        count.join().is_err()
+    });
+    assert!(panicked && lab.finish(&usage, &log, never()));
+    assert_eq!(by_day(&lab.report(&usage))[1][0], 1);
+}
+
+#[test]
+fn a_worktree_never_counted_is_before_it_goes() {
+    let lab = Lab::new();
+    let far = lab.text("far");
+    fs::create_dir_all(lab.path("far")).unwrap();
+    let line = |id: &str, n| said(id, NOW, &far, "m", [n, 0, 0, 0]);
+    write(&lab.log("far", "s.jsonl"), &line("a", 1));
+    write(&lab.log("shop", "s.jsonl"), &line("b", 10));
+    let mut with = lab.shop();
+    let more = project("", "", &[(&far, "far")]).worktrees;
+    with.worktrees.extend(more);
+    let usage = lab.usage();
+    usage.leave(&far, &[lab.root()], &[with.clone()], NOW, never());
+    // Its own logs only.
+    assert_eq!(by_day(&lab.report(&usage))[1][0], 1);
+    // With no time for it, it is known: its logs are counted once it is gone.
+    let late = Lab::new();
+    let other = late.text("far");
+    write(
+        &late.log("far", "s.jsonl"),
+        &said("a", NOW, &other, "m", [1, 0, 0, 0]),
+    );
+    let mut with = late.shop();
+    with.worktrees
+        .extend(project("", "", &[(&other, "far")]).worktrees);
+    let usage = late.usage();
+    usage.leave(&other, &[late.root()], &[with], NOW, Instant::now());
+    assert_eq!(by_day(&late.report(&usage))[1][0], 0);
+    late.count(&usage);
+    let report = late.report(&usage);
+    assert_eq!(
+        by_place(&report),
+        [("shop", vec![("far", true, [1, 0, 0, 0])])]
+    );
+    assert_eq!(report.missing_ms, None);
+}
+
+#[test]
+fn a_worktree_gone_is_known_as_long_as_its_tokens() {
+    let limits = Limits {
+        places: 2,
+        ..Limits::default()
+    };
+    let now = slot_of(NOW);
+    let of = |paths: &[&str]| {
+        let worktrees: Vec<_> = paths.iter().map(|p| (*p, *p)).collect();
+        [project("/shop", "shop", &worktrees)]
+    };
+    let mut counted = Counted::default();
+    let known = |counted: &Counted| -> Vec<(String, u32)> {
+        let known = counted.worktrees.iter();
+        known.map(|(id, (_, gone))| (id.clone(), *gone)).collect()
+    };
+    let is = |id: &str, gone: u32| (id.to_owned(), gone);
+    counted.meet(&of(&["/a", "/b"]), now, &limits);
+    assert!(std::mem::take(&mut counted.unsaved));
+    counted.meet(&of(&["/a", "/b"]), now + 1, &limits);
+    assert!(!counted.unsaved);
+    counted.meet(&of(&["/a"]), now + 2, &limits);
+    counted.meet(&of(&["/a"]), now + 3, &limits);
+    assert_eq!(known(&counted), [is("/a", 0), is("/b", now + 2)]);
+    // Its logs are looked for while its project is followed.
+    assert_eq!(counted.folders(&of(&[])), ["-a", "-b", "-shop"]);
+    let mut other = of(&[]);
+    other[0].id = "/other".into();
+    assert_eq!(counted.folders(&other), ["-shop"]);
+    // None twice, nor one inside another.
+    assert_eq!(
+        counted.folders(&of(&["/shop/in", "/shop2"])),
+        ["-a", "-b", "-shop"]
+    );
+    // Back, and gone for good.
+    let year = KEEP_DAYS * SLOTS_A_DAY;
+    counted.meet(&of(&["/a"]), now + 2 + year, &limits);
+    assert_eq!(known(&counted), [is("/a", 0), is("/b", now + 2)]);
+    counted.meet(&of(&["/a"]), now + 3 + year, &limits);
+    assert_eq!((known(&counted), counted.missing), (vec![is("/a", 0)], 0));
+    // Past the most, the first gone goes, and that is said; one there never does.
+    counted.meet(&of(&["/b"]), now, &limits);
+    counted.meet(&of(&["/c"]), now + 1, &limits);
+    assert_eq!(known(&counted), [is("/b", now + 1), is("/c", 0)]);
+    assert_eq!(counted.missing, now + 1);
+    counted.meet(&of(&["/c", "/d", "/e"]), now + 2, &limits);
+    assert_eq!(known(&counted), [is("/c", 0), is("/d", 0), is("/e", 0)]);
+}
+
+#[test]
+fn a_log_that_went_before_it_was_read_is_said() {
+    let mut lab = Lab::new();
+    let shop = lab.text("shop");
+    let line = |id: &str| said(id, NOW, &shop, "m", [1, 0, 0, 0]);
+    let logs = ["a.jsonl", "b.jsonl"].map(|name| lab.log("shop", name));
+    logs.iter()
+        .for_each(|log| write(log, &line(&log.to_string_lossy())));
+    aged(&logs[1], 60);
+    lab.limits.pass = 1;
+    let usage = lab.usage();
+    assert!(lab.pass(&usage).left > 0);
+    // Read to its end, it took nothing with it.
+    fs::remove_file(&logs[0]).unwrap();
+    // Not followed any more, a log is still there.
+    usage.pass(&[lab.root()], &[], NOW);
+    assert_eq!(lab.report(&usage).missing_ms, None);
+    lab.pass(&usage);
+    let kept = fs::read(lab.file()).unwrap();
+    append(&logs[1], &line("more"));
+    append(&logs[1], &line("still more"));
+    assert!(lab.pass(&usage).left > 0);
+    fs::remove_file(&logs[1]).unwrap();
+    assert_eq!(lab.pass(&usage).left, 0);
+    assert_eq!(lab.report(&lab.usage()).missing_ms, Some(NOW));
+    // Never read at all, the same.
+    fs::write(lab.file(), kept).unwrap();
+    write(&logs[0], &line("new"));
+    write(&logs[1], &line("old"));
+    aged(&logs[1], 60);
+    let usage = lab.usage();
+    assert!(lab.pass(&usage).left > 0);
+    fs::remove_file(&logs[1]).unwrap();
+    lab.pass(&usage);
+    assert_eq!(lab.report(&usage).missing_ms, Some(NOW));
+    // Of days not asked, it is not said.
+    let before = usage.report(&[lab.shop()], &[NOW + 1, NOW + 2], None);
+    assert_eq!(before.missing_ms, None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_log_that_cannot_be_read_keeps_its_place_and_is_tried_again() {
+    use std::os::unix::fs::PermissionsExt;
+    if nix::unistd::geteuid().is_root() {
+        // Root reads every log.
+        return;
+    }
+    let may = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let lab = Lab::new();
+    let shop = lab.text("shop");
+    let line = |id: &str, n| said(id, NOW, &shop, "m", [n, 0, 0, 0]);
+    let (log, other) = (lab.log("shop", "a.jsonl"), lab.log("shop", "b.jsonl"));
+    write(&log, &line("a", 1));
+    let usage = lab.usage();
+    lab.count(&usage);
+    let at = |usage: &UsageHistory| {
+        let kept = usage.counted();
+        kept.as_ref().unwrap().logs[&log.display().to_string()]
+    };
+    let before = at(&usage);
+    append(&log, &line("b", 10));
+    write(&other, &line("c", 100));
+    may(&log, 0);
+    let error = format!(
+        "Some session logs are not counted: cannot read {}: Permission denied (os error 13)",
+        log.display()
+    );
+    for first in [true, false] {
+        let pass = lab.pass(&usage);
+        assert_eq!((pass.left, pass.error), (0, Some(error.clone())));
+        let kept = Log {
+            unread: true,
+            ..before
+        };
+        assert_eq!(at(&usage), kept);
+        assert_eq!(by_day(&lab.report(&usage))[1][0], 101);
+        // Kept the first time only: nothing is new the second.
+        assert_eq!(fs::remove_file(lab.file()).is_ok(), first);
+    }
+    assert!(!lab.finish(&usage, &log, never()));
+    assert!(!at(&usage).unread);
+    usage.leave(&shop, &[lab.root()], &[lab.shop()], NOW, never());
+    assert!(at(&usage).unread);
+    may(&log, 0o600);
+    assert_eq!(lab.pass(&usage).error, None);
+    let report = lab.report(&usage);
+    assert_eq!((by_day(&report)[1][0], report.missing_ms), (111, None));
+    // A folder whose logs cannot be listed, or looked at, has not lost them.
+    let folder = log.parent().unwrap();
+    let begin = format!(
+        "Some session logs are not counted: cannot read {}",
+        folder.display()
+    );
+    for mode in [0o000, 0o600] {
+        may(folder, mode);
+        let pass = lab.pass(&usage);
+        may(folder, 0o700);
+        assert!(pass.error.unwrap().starts_with(&begin));
+        assert!(!at(&usage).unread);
+    }
+    assert_eq!(lab.pass(&usage), Pass::default());
 }
 
 #[test]
@@ -772,10 +1106,15 @@ fn past_the_most_messages_the_oldest_become_sums_that_never_change() {
     assert_eq!(state(&usage), (7, 4, hour(5) + 1));
     let report = lab.report(&usage);
     assert_eq!(by_day(&report)[1][0], 12);
-    let models: Vec<u64> = report.1[0].models.iter().map(|m| m.tokens.input).collect();
+    let models: Vec<u64> = report.projects[0]
+        .models
+        .iter()
+        .map(|m| m.tokens.input)
+        .collect();
     assert_eq!(models, [11, 1]);
-    // Read again from its start, with one of the closed time never seen: nothing changes there;
-    // one known there still grows.
+    assert_eq!(report.missing_ms, None);
+    // Read again from its start, with one of the closed time never seen: nothing changes there,
+    // and that is said; one known there still grows.
     let grown = line(5).replace("\"input_tokens\":1", "\"input_tokens\":3");
     let never = said("late", NOW - 8 * HOUR, &shop, "m", [50, 0, 0, 0]);
     write(
@@ -783,7 +1122,9 @@ fn past_the_most_messages_the_oldest_become_sums_that_never_change() {
         &format!("{never}{grown}{}", (0..12).map(line).collect::<String>()),
     );
     lab.count(&usage);
-    assert_eq!(by_day(&lab.report(&usage))[1][0], 14);
+    let report = lab.report(&usage);
+    assert_eq!(by_day(&report)[1][0], 14);
+    assert_eq!(report.missing_ms, Some(NOW - 8 * HOUR));
     // Many at one time: closed all the same.
     let many = |n: u64| said(&format!("x{n}"), NOW, &shop, "m", [100, 0, 0, 0]);
     append(&log, &(0..20).map(many).collect::<String>());
@@ -824,44 +1165,123 @@ fn everything_goes_after_thirteen_months() {
 }
 
 #[test]
-fn past_the_most_places_the_ones_in_no_worktree_go() {
+fn time_is_not_closed_while_older_logs_are_unread() {
+    let mut lab = Lab::new();
+    lab.limits.messages = 4;
+    lab.limits.pass = 1;
+    let shop = lab.text("shop");
+    let line = |n: u64| said(&format!("m{n}"), NOW - n * HOUR, &shop, "m", [1, 0, 0, 0]);
+    // The newest log first, each one message a pass.
+    let (old, new) = (lab.log("shop", "a.jsonl"), lab.log("shop", "b.jsonl"));
+    write(&new, &(0..6).map(line).collect::<String>());
+    write(&old, &(6..12).map(line).collect::<String>());
+    aged(&old, 60);
+    let usage = lab.usage();
+    lab.count(&usage);
+    let report = lab.report(&usage);
+    assert_eq!((by_day(&report)[1][0], report.missing_ms), (12, None));
+    assert!(usage.counted().as_ref().unwrap().messages.len() <= 4);
+    // Unless they are far too many: what is left out then is said.
+    fs::remove_dir_all(lab.path("hive")).unwrap();
+    lab.limits.unread = 6;
+    let usage = lab.usage();
+    lab.count(&usage);
+    let report = lab.report(&usage);
+    assert!(by_day(&report)[1][0] < 12);
+    let missing = report.missing_ms.unwrap();
+    assert!((NOW - 11 * HOUR..=NOW - 6 * HOUR).contains(&missing));
+}
+
+#[test]
+fn what_is_known_begins_at_the_first_count_or_what_the_logs_still_said() {
+    let lab = Lab::new();
+    let shop = lab.text("shop");
+    let work = lab.path("work/projects");
+    let usage = lab.usage();
+    assert_eq!(lab.report(&usage).since_ms, 0);
+    lab.count(&usage);
+    assert_eq!(lab.report(&usage).since_ms, NOW);
+    let log = lab.log("shop", "s.jsonl");
+    write(&log, &said("a", NOW - HOUR, &shop, "m", [1, 0, 0, 0]));
+    let later = NOW + DAY;
+    usage.pass(&[lab.root(), work.clone()], &[lab.shop()], later);
+    let since = |root: Option<&Path>| usage.report(&[lab.shop()], &DAYS, root).since_ms;
+    // Another account's is its own.
+    assert_eq!(since(Some(&lab.root())), NOW - HOUR);
+    assert_eq!(since(Some(&work)), later);
+    assert_eq!(since(None), NOW - HOUR);
+}
+
+#[test]
+fn past_the_most_places_messages_are_in_none_and_that_is_said() {
     let mut lab = Lab::new();
     lab.limits.places = 2;
     let (shop, fix) = (lab.text("shop"), lab.text("shop/.claude/worktrees/fix"));
     let line = |n: u64, cwd: &str| said(&format!("m{n}"), NOW, cwd, "m", [n, 0, 0, 0]);
+    let log = lab.log("shop", "s.jsonl");
+    // Folders in no worktree take no worktree's place.
     let lines = [
         line(1, "/away/1"),
         line(2, "/away/2"),
         line(4, &shop),
         line(8, &fix),
     ];
-    write(&lab.log("shop", "s.jsonl"), &lines.concat());
+    write(&log, &lines.concat());
     let usage = lab.usage();
     lab.count(&usage);
     let report = lab.report(&usage);
     let rows = vec![("fix", false, [8, 0, 0, 0]), ("main", false, [4, 0, 0, 0])];
-    assert_eq!(by_place(&report), [("shop", rows)]);
-    let places: Vec<(bool, String)> = {
+    assert_eq!(by_place(&report), [("shop", rows.clone())]);
+    assert_eq!(report.missing_ms, None);
+    let places = |usage: &UsageHistory| -> Vec<(bool, String)> {
         let kept = usage.counted();
         let places = kept.as_ref().unwrap().places.iter();
         places.map(|p| (p.at.is_some(), p.cwd.clone())).collect()
     };
     let none = String::new;
-    assert_eq!(places, [(true, none()), (true, none()), (false, none())]);
-    // A file written by hand with a place that is not there: no place still.
+    let four = [
+        (false, "/away/1".to_owned()),
+        (false, "/away/2".to_owned()),
+        (true, none()),
+        (true, none()),
+    ];
+    assert_eq!(places(&usage), four);
+    append(&log, &line(16, "/away/3"));
+    append(&log, &line(32, &lab.text("shop/.claude/worktrees/old")));
+    lab.count(&usage);
+    let report = lab.report(&usage);
+    assert_eq!(by_place(&report), [("shop", rows)]);
+    assert_eq!(report.missing_ms, Some(NOW));
+    assert_eq!(places(&usage), [&four[..], &[(false, none())]].concat());
+    // As many folders as are looked for in one pass.
+    fs::remove_dir_all(lab.path("hive")).unwrap();
+    lab.limits.folders = 3;
+    let few = lab.usage();
+    lab.count(&few);
+    let report = lab.report(&few);
+    assert_eq!(
+        by_place(&report),
+        [("shop", vec![("main", false, [4, 0, 0, 0])])]
+    );
+    assert_eq!(report.missing_ms, Some(NOW));
+}
+
+#[test]
+fn a_file_written_by_hand_with_no_such_place_stops_nothing() {
+    let lab = Lab::new();
     let mut counted = Counted::default();
     let message = Message(slot_of(NOW), 9, 0, [1; 4]);
     counted.messages.insert(1, message);
     counted.sums.insert(slot_of(NOW), vec![(9, 0, [1; 4])]);
-    counted.forget_places(0);
+    counted.forget_places();
     assert_eq!(counted.messages[&1].1, u32::MAX);
     assert_eq!(counted.sums[&slot_of(NOW)][0].0, u32::MAX);
-    // Nor do sums no log could say, or a time past the last one, stop the service.
+    // Nor do sums no log could say, or a time past the last one.
     counted
         .sums
         .insert(u32::MAX, vec![(0, 0, [u64::MAX; 4]); 2]);
     lab.usage().file.write(&counted).unwrap();
-    assert_eq!(lab.report(&lab.usage()).1, []);
+    assert_eq!(lab.report(&lab.usage()).projects, []);
 }
 
 #[test]
@@ -872,30 +1292,69 @@ fn a_folder_that_is_none_is_no_place() {
     let mut reading = Reading::new(&mut counted, &projects, lab.limits, NOW);
     let long = "d".repeat(CWD_LIMIT);
     for cwd in [&long, &format!("{long}d"), "/a\nb", "/ab"] {
-        reading.folder(&lab.root(), cwd);
+        reading.folder(&lab.root(), cwd, 5);
     }
     let places: Vec<&str> = counted.places.iter().map(|p| p.cwd.as_str()).collect();
     assert_eq!(places, [&long, "", "/ab"]);
+    // What is no folder is not one there was no room for.
+    assert_eq!(counted.missing, 0);
 }
 
 #[test]
-fn only_so_many_entries_of_a_folder_are_looked_at() {
+fn only_so_many_files_are_looked_at_in_all_and_more_are_said() {
     let mut lab = Lab::new();
-    for name in ["a.jsonl", "b.jsonl", "c.jsonl"] {
+    for name in [
+        "a.jsonl",
+        "b.jsonl",
+        "s/subagents/c.jsonl",
+        "s/subagents/d/e.jsonl",
+    ] {
         write(&lab.log("shop", name), "\n");
     }
+    // The project's folder, four in it, two in `subagents`, one in `d`.
     let mut found = |entries: usize| {
         lab.limits.entries = entries;
-        listed(&[lab.root()], &[lab.shop()], &lab.limits).0.len()
+        let listing = lab.listed();
+        (listing.logs.len(), listing.error)
     };
-    assert_eq!([found(2), found(3), found(4)], [2, 3, 3]);
-    // Of a session's folders together.
-    for name in ["s/subagents/a.jsonl", "s/subagents/b.jsonl"] {
-        write(&lab.log("one", name), "\n");
-    }
-    let mut logs = Vec::new();
-    in_folder(&lab.root(), &lab.log("one", ""), None, 2, &mut logs);
-    assert_eq!(logs.len(), 1);
+    assert_eq!(found(7), (4, None));
+    let over = |n| {
+        Some(format!(
+            "Some session logs are not counted: there are over {n} files to look at"
+        ))
+    };
+    let (logs, error) = found(6);
+    assert_eq!((logs, error), (3, over(6)));
+    assert_eq!(found(1), (0, over(1)));
+    assert_eq!(found(0), (0, over(0)));
+    // What was read of the others is kept, unless they are too many.
+    lab.limits.entries = 7;
+    let usage = lab.usage();
+    lab.count(&usage);
+    let logs = |usage: &UsageHistory| usage.counted().as_ref().unwrap().logs.len();
+    assert_eq!(logs(&usage), 4);
+    lab.limits.entries = 4;
+    let four = lab.usage();
+    assert!(lab.pass(&four).error.is_some());
+    assert_eq!(logs(&four), 4);
+    lab.limits.entries = 1;
+    let few = lab.usage();
+    lab.pass(&few);
+    assert_eq!(logs(&few), 0);
+}
+
+#[test]
+fn a_logs_folder_is_one_of_a_project_or_in_it() {
+    let lab = Lab::new();
+    write(&lab.log("shop", "a.jsonl"), "\n");
+    write(&lab.log("shop/in/it", "b.jsonl"), "\n");
+    write(&lab.log("sho", "c.jsonl"), "\n");
+    write(&lab.log("zoo", "d.jsonl"), "\n");
+    let mut found: Vec<String> = (lab.listed().logs.iter())
+        .map(|log| log.path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    found.sort();
+    assert_eq!(found, ["a.jsonl", "b.jsonl"]);
 }
 
 #[test]
@@ -916,8 +1375,19 @@ fn what_is_within_the_limits_is_kept_as_it_is() {
         at: None,
         cwd: "/ab".into(),
     };
-    counted.place(place.clone());
-    counted.bound(now, &limits);
+    counted.place(place.clone(), 1);
+    let (again, other) = (
+        counted.place(place.clone(), 1),
+        Place {
+            cwd: "/c".into(),
+            ..place.clone()
+        },
+    );
+    assert_eq!((again, counted.place(other, 1)), (Some(0), None));
+    // Not while logs are unread.
+    counted.bound(now, &limits, false);
+    assert_eq!((counted.messages.len(), counted.closed), (5, oldest(now)));
+    counted.bound(now, &limits, true);
     // One too many: the oldest is a sum; the ones in the last hour of the closed time stay.
     assert_eq!((counted.messages.len(), counted.closed), (4, now - 2));
     assert_eq!(counted.places, [place]);
@@ -939,7 +1409,7 @@ fn a_file_written_by_hand_never_overflows() {
             .messages
             .insert(key, Message(u32::MAX, 0, 0, [1; 4]));
     }
-    counted.bound(slot_of(NOW), &limits);
+    counted.bound(slot_of(NOW), &limits, true);
     assert_eq!(counted.closed, u32::MAX);
 }
 
@@ -1005,4 +1475,49 @@ fn a_report_lists_so_many_models_and_worktrees_and_sums_the_rest() {
     // No more than what is needed.
     let one = BTreeMap::from([("/p0", BTreeMap::from([("/p0/w", used(0, 1))]))]);
     assert_eq!(super::rows(&projects, &one, &names)[0].others, None);
+}
+
+#[test]
+fn only_a_new_message_before_the_closed_time_is_left_out() {
+    let lab = Lab::new();
+    let shop = lab.text("shop");
+    let projects = [lab.shop()];
+    let mut counted = Counted {
+        closed: slot_of(NOW),
+        ..Counted::default()
+    };
+    let mut reading = Reading::new(&mut counted, &projects, lab.limits, NOW);
+    let mut read = |id: &str, ms: u64| {
+        reading.record(said(id, ms, &shop, "m", [1; 4]).as_bytes(), &lab.root());
+        let mut slots: Vec<u32> = reading.counted.messages.values().map(|m| m.0).collect();
+        slots.sort_unstable();
+        (slots, reading.counted.missing)
+    };
+    let now = slot_of(NOW);
+    assert_eq!(read("a", NOW + SLOT_MS), (vec![now + 1], 0));
+    // Its first record's time, down to the closed one.
+    assert_eq!(read("a", NOW - SLOT_MS), (vec![now + 1], 0));
+    assert_eq!(read("a", NOW), (vec![now], 0));
+    assert_eq!(read("b", NOW), (vec![now, now], 0));
+    assert_eq!(read("c", NOW - SLOT_MS), (vec![now, now], now - 1));
+}
+
+#[test]
+fn past_the_most_sums_the_oldest_go_and_that_is_said() {
+    let now = slot_of(NOW);
+    let limits = Limits {
+        sums: 3,
+        ..Limits::default()
+    };
+    let mut counted = Counted::default();
+    for (back, sums) in [(3, 1), (2, 2), (1, 1), (0, 2)] {
+        let sums = (0..sums).map(|model| (0, model, [1; 4])).collect();
+        counted.sums.insert(now - back, sums);
+    }
+    counted.bound(now, &limits, true);
+    let kept: Vec<u32> = counted.sums.keys().copied().collect();
+    assert_eq!((kept, counted.missing), (vec![now - 1, now], now - 2));
+    counted.missing = 0;
+    counted.bound(now, &limits, true);
+    assert_eq!((counted.sums.len(), counted.missing), (2, 0));
 }

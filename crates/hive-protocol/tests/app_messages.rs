@@ -1579,6 +1579,8 @@ fn samples() -> Vec<Control> {
                     tokens: used(),
                 }),
             }],
+            since_ms: 1,
+            missing_ms: Some(2),
             counting: Some(UsageCounting { done: 1, total: 2 }),
             error: Some(m()),
         },

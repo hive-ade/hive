@@ -1329,11 +1329,16 @@ pub(super) async fn app_frame(
                 let deleted = if running.contains(&id) {
                     Err(io::Error::other("the session is running: end it first"))
                 } else {
-                    // Its tokens stay (37.10).
+                    // Its tokens stay (37.10): counted first, or said to be missing.
                     let found = sessions.find(projects, &id);
                     found.and_then(|session| {
-                        noted.finish_usage(&session.log);
-                        sessions.delete(projects, &id)
+                        let counted = noted.finish_usage(&session.log);
+                        let deleted = sessions.delete(projects, &id);
+                        // The log goes first, even when its folder cannot.
+                        if !counted && !Path::new(&session.log).exists() {
+                            noted.usage_history.lose(crate::hook::now_ms());
+                        }
+                        deleted
                     })
                 };
                 match deleted {

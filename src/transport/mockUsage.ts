@@ -26,6 +26,9 @@ const weight = (t: UsageTokens) => t.input + t.output + t.cache_read + t.cache_w
 const most = <T extends { tokens: UsageTokens }>(rows: T[]) =>
   rows.sort((a, b) => weight(b.tokens) - weight(a.tokens));
 
+/** How many days back the fake logs go, as Claude Code keeps its own. */
+const LOGS = 30;
+
 /** What the `n`th worktree's model used on the day `day` (days since 1970): none on some. */
 function used(day: number, n: number, times: number): UsageTokens {
   const much = day % 7 === 3 ? 0 : ((day * 5 + n * 3) % 11) * times;
@@ -47,13 +50,16 @@ export function mockUsage(later: (message: ServiceMessage) => void) {
   let counted = false;
   return (from: number[], all: boolean, { projects, account, accounts }: Of) => {
     const starts = from.slice(0, -1);
+    const known = (from.at(-1) ?? 0) - LOGS * DAY;
     const answer = (half: boolean): UsageHistory => {
       const days = starts.map((from_ms) => ({ from_ms, tokens: NO_TOKENS }));
       let n = 0;
       const row = (path: string, name: string, removed: boolean, models: string[]) => {
         const by = models.map((model): UsageModel => {
           n += 1;
-          const each = starts.map((ms) => used(Math.floor(ms / DAY), n, all ? 2 : 1));
+          const each = starts.map((ms) =>
+            ms < known ? NO_TOKENS : used(Math.floor(ms / DAY), n, all ? 2 : 1),
+          );
           each.forEach((tokens, i) => {
             const day = days[i];
             if (day) day.tokens = addTokens(day.tokens, tokens);
@@ -91,6 +97,8 @@ export function mockUsage(later: (message: ServiceMessage) => void) {
         account,
         accounts,
         projects: most(rows.filter((r) => weight(r.tokens) > 0)),
+        since_ms: known,
+        missing_ms: null,
         counting: half ? { done: 40 << 20, total: 100 << 20 } : null,
         error: null,
       };

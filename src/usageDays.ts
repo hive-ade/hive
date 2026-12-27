@@ -30,6 +30,16 @@ export function midnights(count: number, now: Date): number[] {
   return Array.from({ length: count + 1 }, (_, i) => at(i - count + 1));
 }
 
+/** Whether `days`, as answered, are the ones asked with `midnights`. */
+export const areOf = (days: { from_ms: number }[], midnights: number[]): boolean =>
+  days.length === midnights.length - 1 && days.every((day, i) => day.from_ms === midnights[i]);
+
+/** How many of the first `days` ended before anything was known, at `since`. */
+export function unknownDays(days: { from_ms: number }[], since: number): number {
+  const known = days.slice(1).findIndex((next) => next.from_ms > since);
+  return known < 0 ? Math.max(0, days.length - 1) : known;
+}
+
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = [
   ["Jan", "Feb", "Mar", "Apr", "May", "Jun"],

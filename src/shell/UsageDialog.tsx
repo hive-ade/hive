@@ -7,6 +7,7 @@ import { Dialog } from "../ui/Dialog";
 import { Segments } from "../ui/Segments";
 import { tokens } from "../usage";
 import {
+  areOf,
   dayOf,
   exact,
   MEASURES,
@@ -14,6 +15,7 @@ import {
   measured,
   midnights,
   totalOf,
+  unknownDays,
   weekday,
 } from "../usageDays";
 
@@ -34,18 +36,21 @@ function Count({ n }: { n: number }) {
 
 /**
  * One bar a day of `of`, and the day chosen written above them: under the pointer, or with the
- * arrow keys (one stop for the keyboard, as a slider), today at first.
+ * arrow keys (one stop for the keyboard, as a slider), today at first. A day that ended before
+ * anything was known is not one of no use.
  */
-function Bars({ days, of, label }: { days: UsageHistory["days"]; of: Measure; label: string }) {
+function Bars({ usage, of, label }: { usage: UsageHistory; of: Measure; label: string }) {
+  const { days, since_ms } = usage;
   const last = days.length - 1;
   const [chosen, setChosen] = useState(last);
   const at = Math.min(chosen, last);
   const values = days.map((d) => measured(d.tokens, of));
-  const most = Math.max(1, ...values);
+  const most = Math.max(0, ...values);
+  const unknown = unknownDays(days, since_ms);
   const day = days[at];
   const [first, end] = [days[0], days[last]];
   if (!day || !first || !end) return null;
-  const value = `${exact(values[at] ?? 0)} tokens`;
+  const value = at < unknown ? "Not known" : `${exact(values[at] ?? 0)} tokens`;
   const move = (e: KeyboardEvent) => {
     const to = {
       ArrowLeft: at - 1,
@@ -87,10 +92,14 @@ function Bars({ days, of, label }: { days: UsageHistory["days"]; of: Measure; la
         onPointerDown={point}
       >
         {days.map((d, i) => (
-          <span key={d.from_ms} data-chosen={i === at || undefined}>
+          <span
+            key={d.from_ms}
+            data-chosen={i === at || undefined}
+            data-unknown={i < unknown || undefined}
+          >
             <i
               data-none={values[i] === 0 || undefined}
-              style={{ height: `${((values[i] ?? 0) / most) * 100}%` }}
+              style={{ height: `${((values[i] ?? 0) / (most || 1)) * 100}%` }}
             />
           </span>
         ))}
@@ -194,7 +203,7 @@ function Used({ usage, range }: { usage: UsageHistory; range: string }) {
         ))}
       </fieldset>
       {/* Another range begins at its last day. */}
-      <Bars key={range} days={usage.days} of={of} label={label} />
+      <Bars key={range} usage={usage} of={of} label={label} />
       <table className="usage-table">
         <thead>
           <tr>
@@ -214,18 +223,43 @@ function Used({ usage, range }: { usage: UsageHistory; range: string }) {
   );
 }
 
+/** What the numbers are of, and what they cannot be. */
+function Scope({ usage }: { usage: UsageHistory }) {
+  const whose = usage.all_accounts ? "All accounts" : `${usage.account} account`;
+  const old = unknownDays(usage.days, usage.since_ms) > 0;
+  const last = (usage.days.at(-1)?.from_ms ?? 0) + 1;
+  return (
+    <>
+      {usage.missing_ms !== null && (
+        <p className="field-help">
+          Some usage up to {dayOf(Math.min(usage.missing_ms, last))} may be missing: these numbers
+          are partial.
+        </p>
+      )}
+      <p className="field-help">
+        {whose}, in every space, in the projects Hive follows: what the session logs still there at
+        Hive's first count said, and all since. Claude Code deletes old logs
+        {old ? ", so the hatched days are not known" : ""}.
+      </p>
+    </>
+  );
+}
+
 export function UsageDialog() {
-  const [range, setRange] = useState("30");
+  const [days, setDays] = useState(() => midnights(30, new Date()));
   const [all, setAll] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const usage = useHive((s) => s.usageHistory);
+  // What another opening was answered: of another day or account, maybe.
+  const [before] = useState(usage);
   const host = useHive((s) => s.host);
   // Asked again once a dropped link is back: the service forgot the question.
   const link = useHive((s) => s.links[hostKey(s.host)]?.state);
+  const range = `${days.length - 1}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: `host` and `link` ask again
   useEffect(() => {
     let left = false;
-    const asked = transport.getUsageHistory(midnights(Number(range), new Date()), all);
+    const asked = transport.getUsageHistory(days, all);
     asked.then(
       () => left || setFailed(null),
       (err) => left || setFailed(`${err}`),
@@ -233,10 +267,10 @@ export function UsageDialog() {
     return () => {
       left = true;
     };
-  }, [range, all, host, link]);
+  }, [days, all, host, link]);
   // The last answer stays until this question's comes, unless it was another one's.
-  const answered =
-    usage && usage.days.length === Number(range) && usage.all_accounts === all ? usage : null;
+  const asked = usage !== before && usage?.all_accounts === all && areOf(usage.days, days);
+  const answered = asked ? usage : null;
   const error = failed ?? answered?.error;
   const counting = answered?.counting;
   const accounts = usage?.accounts ?? 1;
@@ -252,7 +286,7 @@ export function UsageDialog() {
             aria-labelledby="usage-range"
             value={range}
             options={RANGES}
-            onChange={setRange}
+            onChange={(count) => setDays(midnights(Number(count), new Date()))}
           />
           {accounts > 1 && (
             <>
@@ -276,15 +310,22 @@ export function UsageDialog() {
             {error}
           </p>
         )}
-        {!answered && !failed && <p className="field-help">Counting…</p>}
-        {counting && (
-          <p className="usage-counting">
-            <span id="usage-counting">
-              Counting the session logs: the numbers grow until it is done.
-            </span>
+        {/* One place, there from the start, so a screen reader hears it begin and end. */}
+        <div className={counting || !(answered || failed) ? "usage-counting" : "sr-only"}>
+          <span id="usage-counting" role="status">
+            {counting
+              ? "Counting the session logs: the numbers grow until it is done."
+              : answered
+                ? "Counted"
+                : failed
+                  ? ""
+                  : "Counting…"}
+          </span>
+          {counting && (
             <progress aria-labelledby="usage-counting" max={counting.total} value={counting.done} />
-          </p>
-        )}
+          )}
+        </div>
+        {answered && <Scope usage={answered} />}
         {answered && <Used usage={answered} range={range} />}
       </Dialog.Body>
       <Dialog.Footer>

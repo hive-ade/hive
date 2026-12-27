@@ -59,6 +59,14 @@ for (const theme of ["hive-dark", "hive-light"]) {
 
     await usage.getByRole("button", { name: "90 days" }).click();
     await expect(usage.locator(".usage-bars > span")).toHaveCount(90);
+    // The days before the logs there were are not known, and drawn so.
+    const unknown = usage.locator(".usage-bars > span[data-unknown]");
+    expect(await unknown.count()).toBeGreaterThan(50);
+    await expect(unknown.first()).toHaveCSS("background-image", /repeating-linear-gradient/);
+    await expect(usage.getByText(/so the hatched days are not known/)).toBeVisible();
+    await expect.poll(() => overflows(page)).toEqual(FITS);
+    await expectNoAxeViolations(page, [".dialog.usage"]);
+    await page.screenshot({ path: `target/e2e/usage-history-90-${theme}.png` });
     await usage.getByRole("button", { name: /^Output/ }).click();
     await expect(usage.getByRole("slider", { name: "Output by day" })).toBeVisible();
     await page.keyboard.press("Escape");

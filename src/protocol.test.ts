@@ -272,6 +272,8 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
     account: true,
     accounts: true,
     projects: true,
+    since_ms: true,
+    missing_ms: true,
     counting: true,
     error: true,
   },
