@@ -112,7 +112,7 @@ export function App() {
         {!blocked && <LinePopover />}
         <ConnectionBlock />
       </div>
-      {/* Settings covers the window: its own shows them there (36.1). */}
+      {/* Settings shows them itself, where their buttons work (36.1). */}
       {!inSettings && <Toasts />}
       <StatusBar />
     </div>
