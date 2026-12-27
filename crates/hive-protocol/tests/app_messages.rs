@@ -102,6 +102,8 @@ sort! {
         | ResumeSession
         | WhoWrote
         | ListSessionFiles
+        | GetResumeCard
+        | SetNote
         | SearchFiles
         | ListDirs
         | OpenFile
@@ -247,6 +249,9 @@ sort! {
         | ResumeSessionFailed
         | LineAuthor
         | SessionFiles
+        | ResumeCard
+        | Notes
+        | NoteFailed
         | SearchResults
         | Dirs
         | File
@@ -925,6 +930,22 @@ fn samples() -> Vec<Control> {
             }],
             truncated: false,
         },
+        ResumeCard {
+            id: s("s"),
+            prompt: Some(s("p")),
+            answer: Some(s("a")),
+            files: Some(TurnFiles {
+                paths: vec![s("a.rs")],
+                total: 2,
+            }),
+        },
+        Notes {
+            items: vec![Note {
+                target: NoteTarget::Session { id: s("s") },
+                text: s("t"),
+            }],
+        },
+        NoteFailed { message: s("m") },
         SearchResults {
             worktree: s("/r"),
             query: s("q"),

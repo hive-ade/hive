@@ -1315,6 +1315,36 @@ pub enum Control {
         files: Vec<SessionFile>,
         truncated: bool,
     },
+    /// App → service (36.12), the owner's only: what the resume card of the session `id` shows,
+    /// read from its log and Hive's snapshots now. Answered by `ResumeCard`.
+    GetResumeCard {
+        id: String,
+    },
+    /// The last turn of the session `id`: the user's last prompt and Claude's last answer to it
+    /// (each cleaned and cut at the service's cap; `None` when its log has none), and the files
+    /// that turn changed (`None` when no snapshot was taken at its prompt).
+    ResumeCard {
+        id: String,
+        prompt: Option<String>,
+        answer: Option<String>,
+        files: Option<TurnFiles>,
+    },
+    /// App → service (36.12), the owner's only: the user's note on a session or a worktree is now
+    /// `text`, one plain line cut at the service's cap; an empty one deletes it. Answered by
+    /// `Notes` to every app of the owner's, or by `NoteFailed`.
+    SetNote {
+        target: NoteTarget,
+        text: String,
+    },
+    /// Every note the user has (36.12), never a teammate's: sent after `welcome` when there are
+    /// some, and whenever one changes.
+    Notes {
+        items: Vec<Note>,
+    },
+    /// No note was saved, and why (shown as is).
+    NoteFailed {
+        message: String,
+    },
     /// App → service: the lines of a followed worktree's files holding `query` (fixed string,
     /// any case; ignored and binary files skipped), answered by `SearchResults`.
     SearchFiles {
@@ -3227,6 +3257,31 @@ pub struct Session {
     /// The files Hive recorded it changing (27.5), 0 when none.
     #[serde(default)]
     pub files_changed: u64,
+}
+
+/// The files a session's last turn changed (36.12): the first of them by path, and how many in all.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnFiles {
+    /// Relative to the session's worktree, at most the service's cap.
+    pub paths: Vec<String>,
+    pub total: u64,
+}
+
+/// What a note of the user's is on (36.12).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NoteTarget {
+    /// The session `id`.
+    Session { id: String },
+    /// The worktree of a followed project at `path`.
+    Worktree { path: String },
+}
+
+/// A note of the user's (36.12): one plain line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    pub target: NoteTarget,
+    pub text: String,
 }
 
 /// A Claude account's usage window (`rate_limits.five_hour` of Claude Code's statusline input,
@@ -5624,6 +5679,65 @@ mod tests {
             },
         ] {
             assert_eq!(Frame::control(0, &message).to_control().unwrap(), message);
+        }
+    }
+
+    #[test]
+    fn the_resume_card_and_notes_round_trip() {
+        let session = NoteTarget::Session { id: "s".into() };
+        let worktree = NoteTarget::Worktree { path: "/r".into() };
+        for (message, json) in [
+            (
+                Control::GetResumeCard { id: "s".into() },
+                r#"{"type":"get_resume_card","id":"s"}"#,
+            ),
+            (
+                Control::ResumeCard {
+                    id: "s".into(),
+                    prompt: Some("fix it".into()),
+                    answer: Some("done".into()),
+                    files: Some(TurnFiles {
+                        paths: vec!["a.rs".into()],
+                        total: 3,
+                    }),
+                },
+                r#"{"type":"resume_card","id":"s","prompt":"fix it","answer":"done","files":{"paths":["a.rs"],"total":3}}"#,
+            ),
+            (
+                Control::ResumeCard {
+                    id: "s".into(),
+                    prompt: None,
+                    answer: None,
+                    files: None,
+                },
+                r#"{"type":"resume_card","id":"s","prompt":null,"answer":null,"files":null}"#,
+            ),
+            (
+                Control::SetNote {
+                    target: session.clone(),
+                    text: "test the login".into(),
+                },
+                r#"{"type":"set_note","target":{"kind":"session","id":"s"},"text":"test the login"}"#,
+            ),
+            (
+                Control::Notes {
+                    items: vec![Note {
+                        target: worktree,
+                        text: "n".into(),
+                    }],
+                },
+                r#"{"type":"notes","items":[{"target":{"kind":"worktree","path":"/r"},"text":"n"}]}"#,
+            ),
+            (
+                Control::NoteFailed {
+                    message: "m".into(),
+                },
+                r#"{"type":"note_failed","message":"m"}"#,
+            ),
+        ] {
+            let frame = Frame::control(0, &message);
+            assert_eq!(&frame.payload[..], json.as_bytes());
+            assert_eq!(frame.to_control().unwrap(), message);
         }
     }
 

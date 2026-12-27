@@ -86,6 +86,18 @@ impl<T: Serialize + DeserializeOwned + Default + PartialEq> WorktreeStore<T> {
         self.file.write(&all)
     }
 
+    /// Moves the data of the worktree `from`, just renamed, to `to`; nothing is written when it
+    /// has none.
+    pub fn rename(&self, from: &str, to: &str) -> io::Result<()> {
+        let _lock = self.lock();
+        let mut all = self.file.peek().unwrap_or_default();
+        let Some(data) = all.remove(from) else {
+            return Ok(());
+        };
+        all.insert(to.to_owned(), data);
+        self.file.write(&all)
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, ()> {
         self.lock.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -189,6 +201,22 @@ mod tests {
         store.forget(&[a.clone(), "/x".into()]).unwrap();
         assert_eq!(store.get(&a), data(&[]));
         assert_eq!(store.get(&b), data(&[("k", "v")]));
+    }
+
+    #[test]
+    fn a_renamed_worktree_keeps_its_data() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("hive/store.json");
+        let store = Store::new(file.clone(), 4096);
+        store.rename("/x", "/y").unwrap();
+        assert!(!file.exists());
+        let (a, b) = (folder(&tmp, "a"), folder(&tmp, "b"));
+        store.update(&a, |d| d.extend(data(&[("x", "1")]))).unwrap();
+        store.update(&b, |d| d.extend(data(&[("y", "2")]))).unwrap();
+        store.rename(&a, "/new").unwrap();
+        assert_eq!(store.get(&a), data(&[]));
+        assert_eq!(store.get("/new"), data(&[("x", "1")]));
+        assert_eq!(store.get(&b), data(&[("y", "2")]));
     }
 
     #[test]

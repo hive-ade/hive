@@ -428,6 +428,7 @@ where
     shared_terminals(state, &session);
     // The owner's: from memory, nothing to list (a teammate's are sent from `share`).
     state.welcome_mentions(&session);
+    state.welcome_notes(&session);
     resync(state).await;
     // Only the first app after a restart resumes the sessions the last one left.
     let restore = std::mem::take(&mut *state.restore.pending.lock().await);
@@ -1068,6 +1069,7 @@ pub(super) async fn app_frame(
                             .worktree_removed(&project.id, &path, now);
                         archiving.forget_seen(std::slice::from_ref(&path));
                         archiving.forget_comments(std::slice::from_ref(&path));
+                        archiving.forget_notes(std::slice::from_ref(&path));
                         Control::WorktreeRemoved { project, path }
                     }
                     Err(err) => Control::RemoveWorktreeFailed {
@@ -1078,13 +1080,17 @@ pub(super) async fn app_frame(
             })
         }
         Ok(Control::RenameWorktree { path, name }) => {
+            let noted = state.clone();
             state.change_worktrees(session, move |projects| {
                 match projects.rename_worktree(&path, &name, procs::Source::System) {
-                    Ok((project, to)) => Control::WorktreeRenamed {
-                        project,
-                        from: path,
-                        path: to,
-                    },
+                    Ok((project, to)) => {
+                        noted.move_notes(&path, &to);
+                        Control::WorktreeRenamed {
+                            project,
+                            from: path,
+                            path: to,
+                        }
+                    }
                     Err(err) => Control::RenameWorktreeFailed {
                         path,
                         name,
@@ -1245,6 +1251,8 @@ pub(super) async fn app_frame(
                 state2.provenance.session_files(&projects.list(), id, now)
             })
         }
+        Ok(Control::GetResumeCard { id }) => state.resume_card(session, id),
+        Ok(Control::SetNote { target, text }) => state.set_note(session, target, text),
         Ok(Control::LocateSession { id, target }) => {
             state.sessions(session, move |projects, sessions, _| {
                 let wslpath = OsStr::new("wslpath");
@@ -1267,6 +1275,7 @@ pub(super) async fn app_frame(
             })
         }
         Ok(Control::DeleteSession { id }) => {
+            let noted = state.clone();
             state.sessions(session, move |projects, sessions, running| {
                 // A running session keeps writing its log.
                 let deleted = if running.contains(&id) {
@@ -1275,7 +1284,10 @@ pub(super) async fn app_frame(
                     sessions.delete(projects, &id)
                 };
                 match deleted {
-                    Ok(()) => Control::SessionDeleted { id },
+                    Ok(()) => {
+                        noted.forget_note(&id);
+                        Control::SessionDeleted { id }
+                    }
                     Err(err) => Control::DeleteSessionFailed {
                         id,
                         message: err.to_string(),

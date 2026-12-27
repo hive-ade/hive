@@ -46,6 +46,7 @@ pub const COMMAND_IDS: &[&str] = &[
     "comment",
     "next-pending",
     "find-in-terminal",
+    "resume-card",
     "toggle-markdown",
     "close-tab",
     "pin-tab",

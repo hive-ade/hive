@@ -29,7 +29,7 @@ pub fn transcript_path(raw: &Value) -> Option<PathBuf> {
 
 /// Opens `path` only when, links resolved, it is a regular file inside one of `roots` (every
 /// Claude account's projects folder, 12.2).
-fn open_inside(roots: &[PathBuf], path: &Path) -> io::Result<File> {
+pub(crate) fn open_inside(roots: &[PathBuf], path: &Path) -> io::Result<File> {
     let real = canonical(path)?;
     let inside = |root: &PathBuf| canonical(root).is_ok_and(|root| real.starts_with(root));
     if !roots.iter().any(inside) {
