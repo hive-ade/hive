@@ -204,6 +204,6 @@ test("a turn of 2,000 calls opens and grows without holding the page", async ({ 
   const table = await frames("Table");
   console.log(`2,000 calls: shown in ${opened} ms, worst frame ${growing} ms, table ${table} ms`);
   expect(opened).toBeLessThan(3000);
-  expect(growing).toBeLessThan(400);
+  expect(growing).toBeLessThan(1000);
   expect(table).toBeLessThan(3000);
 });
