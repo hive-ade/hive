@@ -41,6 +41,7 @@ import type {
   DiffBase,
   FileStatus,
   FileText,
+  PastTurn,
   PluginInfo,
   Project,
   SearchMatch,
@@ -49,6 +50,7 @@ import type {
   TableText,
   Worktree,
 } from "../protocol";
+import { askRestore, openTurnHistory, restoreFrom, turnAt, turnTime } from "../restore";
 import {
   baseKey,
   diffBase,
@@ -61,6 +63,7 @@ import {
   isWorkbook,
   keepFile,
   mayChange,
+  mayOwn,
   type OpenFile,
   onRemote,
   openFileMenu,
@@ -306,7 +309,8 @@ function openTreeMenu(worktree: string, row: FileRow | undefined, at?: Element |
     const pointer = event.clientX || event.clientY;
     const x = pointer ? event.clientX : box.left;
     const y = pointer ? event.clientY : box.bottom;
-    openFileMenu({ ...fileTarget(worktree, row), x, y });
+    const file = row?.kind === "file" ? { file: row.key } : {};
+    openFileMenu({ ...fileTarget(worktree, row), ...file, x, y });
   };
 }
 
@@ -865,11 +869,20 @@ function ContentResults({ worktree, query }: { worktree: string; query: string }
   );
 }
 
-/** The base menu's item that opens the commit picker (27.2). */
+/** The base menu's items that open the commit picker (27.2) and the turn history (37.13). */
 const PICK_COMMIT = "pick-commit";
+const TURN_HISTORY = "turn-history";
 
-/** The base menu's items for `changes`, `asked` being the base picked (9.11, 27.2). */
-export function baseOptions(changes: Changes, asked: DiffBase): SelectOption[] {
+/**
+ * The base menu's items for `changes`, `asked` being the base picked (9.11, 27.2): with the turn
+ * history (37.13) when it is the `owner`'s, `turn` being the one of it compared with.
+ */
+export function baseOptions(
+  changes: Changes,
+  asked: DiffBase,
+  owner = false,
+  turn?: PastTurn,
+): SelectOption[] {
   const branch = changes.branch;
   const failed = baseKey(asked) !== baseKey(changes.base);
   const options: SelectOption[] = [
@@ -895,9 +908,20 @@ export function baseOptions(changes: Changes, asked: DiffBase): SelectOption[] {
     });
   }
   const base = changes.base;
+  if (typeof base === "object" && "past_turn" in base) {
+    options.push({
+      value: baseKey(base),
+      label: turn ? `Since ${turnTime(turn.started_ms)}, ${turn.title}` : "Since an earlier turn",
+      title: turn?.prompt ?? "Compare with the worktree when that turn started",
+    });
+  }
   if (typeof base === "object" && "commit" in base) {
     const id = base.commit.id;
     options.push({ value: baseKey(base), label: id.slice(0, 7), title: `Compare with ${id}` });
+  }
+  if (owner) {
+    const title = "Compare with an earlier turn, or restore what a restore replaced";
+    options.push({ value: TURN_HISTORY, label: "Turn history…", title });
   }
   options.push({ value: PICK_COMMIT, label: "A commit…", title: "Compare with a commit you pick" });
   return options;
@@ -911,9 +935,17 @@ export function baseOptions(changes: Changes, asked: DiffBase): SelectOption[] {
  */
 function BaseMenu({ changes }: { changes: Changes }) {
   const asked = useHive((s) => diffBase(s, changes.path));
+  const owner = useHive(mayOwn);
+  const turn = useHive((s) => turnAt(s, changes.path, changes.base));
   const [picking, setPicking] = useState(false);
+  // A turn picked in an earlier run: the history names it.
+  const unnamed = owner && !turn && typeof changes.base === "object" && "past_turn" in changes.base;
+  useEffect(() => {
+    if (unnamed) void transport.listTurns(changes.path);
+  }, [unnamed, changes.path]);
   const pick = (value: string) => {
     if (value === PICK_COMMIT) setPicking(true);
+    else if (value === TURN_HISTORY) openTurnHistory(changes.path);
     else if (value === "head" || value === "branch") setDiffBase(changes.path, value);
     else setDiffBase(changes.path, { turn: { session: value.slice("turn:".length) } });
   };
@@ -923,7 +955,7 @@ function BaseMenu({ changes }: { changes: Changes }) {
         className="diff-base"
         aria-label="Compare with"
         value={baseKey(changes.base)}
-        options={baseOptions(changes, asked)}
+        options={baseOptions(changes, asked, owner, turn)}
         onChange={pick}
       />
       {picking && <CommitPicker path={changes.path} onClose={() => setPicking(false)} />}
@@ -947,9 +979,11 @@ export const unseenFiles = (changes: Changes) => changes.files.filter((f) => f.s
 function Summary({ worktree }: { worktree: string }) {
   const changes = useHive((s) => s.changes[worktree]);
   const unseenOnly = useHive((s) => s.unseenOnly);
+  const own = useHive(mayOwn);
   if (!changes) return null;
   const n = changes.files.length;
   const seen = n - unseenFiles(changes).length;
+  const from = own ? restoreFrom(changes.base) : null;
   return (
     <>
       <div className="files-summary">
@@ -972,6 +1006,16 @@ function Summary({ worktree }: { worktree: string }) {
           >
             Unseen only
           </button>
+          {from && (
+            <button
+              type="button"
+              className="ghost text"
+              title="Put the worktree's files back as they were when this turn started"
+              onClick={() => askRestore(worktree, from)}
+            >
+              Restore…
+            </button>
+          )}
           <span className="files-seen-count">
             {`${seen} of ${n} seen`}
             <SeenIcon seen />

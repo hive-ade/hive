@@ -1,9 +1,11 @@
 import { useState } from "react";
+import { askRestore, restoreFrom } from "../restore";
 import {
   ask,
   type FileDialogKind,
   type FileTarget,
   mayChange,
+  mayOwn,
   onRemote,
   openFileDialog,
   openFileMenu,
@@ -26,8 +28,13 @@ export function FileMenu() {
   const remote = useHive(onRemote);
   // A Viewer of a joined Hive changes no file; nothing on it opens here either (29.13c).
   const change = useHive(mayChange);
+  // Compared with a turn, a file it changed can go back to it (37.13).
+  const own = useHive(mayOwn);
+  const changes = useHive((s) => menu && s.changes[menu.worktree]);
+  const changed = changes?.files.some((f) => f.path === menu?.file);
+  const from = own && changes && changed ? restoreFrom(changes.base) : null;
   if (!menu || !change) return null;
-  const { x, y, ...target } = menu;
+  const { x, y, file = null, ...target } = menu;
   const item = (label: string, kind: FileDialogKind) => (
     <button
       type="button"
@@ -67,6 +74,18 @@ export function FileMenu() {
       {item("New folder…", "folder")}
       {outside(isMac() ? "Reveal in Finder" : "Show in Explorer", true)}
       {path !== target.folder && outside("Open with default app", false)}
+      {from && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            closeMenu();
+            askRestore(worktree, from, file);
+          }}
+        >
+          Restore this file…
+        </button>
+      )}
       {target.path !== null && item("Rename…", "rename")}
       {target.path !== null && (
         <button

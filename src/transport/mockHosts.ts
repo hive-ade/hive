@@ -115,6 +115,9 @@ const HOSTED = [
   "expandIgnored",
   "setView",
   "listChanges",
+  "listTurns",
+  "planRestore",
+  "restore",
   "markSeen",
   "listComments",
   "addComment",
@@ -402,6 +405,12 @@ export async function createHostsTransport(
     async setNote(target, text, host) {
       if (host !== null && host === guest.host()) return guest.ask("setNote", [target, text, null]);
       return (host === MOCK_HOST ? remote : local).setNote(target, text, null);
+    },
+    // An undo is of the host its restore was made on (37.13).
+    async undoRestore(path, save, host) {
+      if (host !== null && host === guest.host())
+        return guest.ask("undoRestore", [path, save, null]);
+      return (host === MOCK_HOST ? remote : local).undoRestore(path, save, null);
     },
     async readMention(id, host) {
       if (host !== null && host === guest.host()) return guest.ask("readMention", [id, null]);

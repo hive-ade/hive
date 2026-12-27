@@ -65,6 +65,10 @@ export const REMOTE_TYPES = [
   "resume_card",
   "notes",
   "note_failed",
+  // Its own turn history and restores (37.13), the same.
+  "turns",
+  "restore_plan",
+  "restored",
   "files",
   "changes",
   "comments",

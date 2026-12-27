@@ -126,6 +126,11 @@ const OWNERS = [
   // Their prompts and notes (36.12).
   "getResumeCard",
   "setNote",
+  // The turn history and its restores (37.13).
+  "listTurns",
+  "planRestore",
+  "restore",
+  "undoRestore",
 ] as const satisfies readonly (keyof Transport)[];
 
 /** A request's type on the wire, from its method's name: `saveFile` is `save_file`. */

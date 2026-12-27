@@ -387,6 +387,10 @@ export type ServiceMessage =
   | ({ type: "resume_card"; id: string } & ResumeTurn)
   | { type: "notes"; items: Note[] }
   | { type: "note_failed"; message: string }
+  // A worktree's turn history (37.13), what a restore would change, and a restore's end.
+  | ({ type: "turns" } & Turns)
+  | ({ type: "restore_plan" } & RestorePlan)
+  | ({ type: "restored" } & Restored)
   | { type: "file_saved"; worktree: string; path: string; version: string }
   | { type: "save_failed"; worktree: string; path: string; error: SaveError; message: string }
   | { type: "file_created"; worktree: string; path: string }
@@ -860,10 +864,15 @@ export type SeenMark = "seen" | "changed";
 /**
  * What a worktree's changes are compared with (9.11, 27.2): its HEAD, the merge-base with the main
  * worktree's branch (the service finds it), the worktree as it was when an agent's last turn
- * started (the service's snapshot), or a commit picked by its full id.
+ * started (the service's snapshot), when turn `n` of a session did (37.13), or a commit picked by
+ * its full id.
  */
 export type DiffBase =
-  "head" | "branch" | { turn: { session: string } } | { commit: { id: string } };
+  | "head"
+  | "branch"
+  | { turn: { session: string } }
+  | { past_turn: { session: string; n: number } }
+  | { commit: { id: string } };
 
 /** Mirrors `hive_protocol::TurnBase`: an agent whose last turn the worktree can be compared with. */
 export type TurnBase = {
@@ -996,7 +1005,64 @@ export type ResumeTurn = {
   prompt: string | null;
   answer: string | null;
   /** The files the turn changed: the first by path, and how many in all. */
-  files: { paths: string[]; total: number } | null;
+  files: TurnFiles | null;
+};
+
+/** The files a turn, or a restore, changed: the first by path, and how many in all. */
+export type TurnFiles = { paths: string[]; total: number };
+
+/** Mirrors `hive_protocol::PastTurn` (37.13): a turn a worktree can be compared with and restored to. */
+export type PastTurn = {
+  session: string;
+  n: number;
+  /** The agent's title, or the start of its session id. */
+  title: string;
+  /** The first line of its prompt; null when it was not told. */
+  prompt: string | null;
+  started_ms: number;
+  /** As `TurnBase`'s. */
+  late: boolean;
+  /** Changed until the next turn, or until now for the latest; null when that is not known. */
+  files: TurnFiles | null;
+};
+
+/** Mirrors `hive_protocol::SavedFiles`: what one restore replaced, which can come back (37.13). */
+export type SavedFiles = { id: number; made_ms: number; files: TurnFiles };
+
+/** A worktree's turns kept and what its restores replaced, each the latest first (37.13). */
+export type Turns = {
+  path: string;
+  turns: PastTurn[];
+  saves: SavedFiles[];
+  error: string | null;
+};
+
+/** Mirrors `hive_protocol::RestoreFrom`: a session's turn (its last without `n`), or a save. */
+export type RestoreFrom =
+  { turn: { session: string; n: number | null } } | { save: { id: number } };
+
+/** A file there gets its older content, one that was not there goes, one gone comes back. */
+export type RestoreChange = "write" | "delete" | "bring_back";
+
+/** What a restore of the worktree `path` (or of its one `file`) changes and what it leaves. */
+export type RestorePlan = {
+  path: string;
+  from: RestoreFrom;
+  file: string | null;
+  files: { path: string; change: RestoreChange }[];
+  kept: { path: string; why: string }[];
+  /** Names this plan to `restore`, which does nothing once anything in it changed. */
+  token: string;
+  error: string | null;
+};
+
+/** A restore, or the undo of one, that ended: `save` puts back the files it changed, if any. */
+export type Restored = {
+  path: string;
+  files: number;
+  save: number | null;
+  undone: boolean;
+  error: string | null;
 };
 
 /** A file a session changed (27.5): `path` relative to `worktree`, `first_line` to open it at. */

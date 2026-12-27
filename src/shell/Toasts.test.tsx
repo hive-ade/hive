@@ -1,6 +1,7 @@
-import { afterEach, expect, jest, test } from "bun:test";
+import { afterEach, expect, jest, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { initialState, showNotice, useHive } from "../store";
+import { transport } from "../transport";
 import { INFO_MS, Toasts } from "./Toasts";
 
 afterEach(() => {
@@ -53,4 +54,21 @@ test("a confirmation dismissed early leaves no timer behind; the newest 3 show",
     for (const t of ["1", "2", "3", "4"]) showNotice("error", t);
   });
   expect(texts()).toEqual(["2", "3", "4"]);
+});
+
+test("the last restore offers its undo until it is dismissed; one that stopped says why", () => {
+  const undo = spyOn(transport, "undoRestore").mockResolvedValue();
+  render(<Toasts />);
+  const last = { host: null, path: "/w", save: 4, files: 3, error: null };
+  act(() => useHive.setState({ undoRestore: last }));
+  expect(texts()).toEqual(["Restored 3 files"]);
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(undo.mock.calls).toEqual([["/w", 4, null]]);
+  expect(texts()).toEqual([]);
+  act(() => useHive.setState({ undoRestore: { ...last, error: "disk full" } }));
+  expect(texts()).toEqual(["The restore stopped: disk full"]);
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(texts()).toEqual([]);
+  expect(undo).toHaveBeenCalledTimes(1);
+  undo.mockRestore();
 });

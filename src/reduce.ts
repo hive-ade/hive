@@ -6,6 +6,7 @@ import type {
   FileText,
   HostMessage,
   Project,
+  RestorePlan,
   ServiceMessage,
   Worktree,
   WorktreeFiles,
@@ -29,6 +30,7 @@ import {
   owner,
   type PaneId,
   type Question,
+  type RestoreAsked,
   ROLE_NAME,
   runsKey,
   selected,
@@ -720,6 +722,19 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     }
     case "note_failed":
       return withNotice(s, "error", m.message);
+    case "turns": {
+      const { type: _, ...turns } = m;
+      return { turns: { ...s.turns, [m.path]: turns } };
+    }
+    case "restore_plan": {
+      // The dialog closed meanwhile, or asks about another restore.
+      const { restoreAsked } = s;
+      if (!restoreAsked || !plans(restoreAsked, m)) return {};
+      const { type: _, ...plan } = m;
+      return { restoreAsked: { ...restoreAsked, plan } };
+    }
+    case "restored":
+      return restored(s, m);
     case "search_results": {
       const { type: _, ...searchResults } = m;
       return { searchResults };
@@ -1177,6 +1192,34 @@ const answered = (s: HiveState, f: OpenFile, answer: (b: EditBuffer) => EditBuff
   closed: closedAnswered(s, f, answer),
 });
 
+/** Whether `plan` is of the restore `asked` about. */
+const plans = (asked: RestoreAsked, plan: RestorePlan) =>
+  asked.path === plan.path &&
+  asked.file === plan.file &&
+  JSON.stringify(asked.from) === JSON.stringify(plan.from);
+
+const inFiles = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
+
+/** A restore, or an undo, ended (37.13): whatever it changed can be undone, though it stopped. */
+function restored(s: HiveState, m: Extract<HostMessage, { type: "restored" }>): Partial<HiveState> {
+  const { path, files, save, error } = m;
+  const asked = s.restoreAsked?.path === path && s.restoreAsked.busy ? s.restoreAsked : null;
+  if (save === null) {
+    const why = error ?? "nothing changed";
+    // Nothing changed: the dialog says why, and looks again.
+    if (asked && !m.undone) {
+      return { restoreAsked: { ...asked, plan: null, busy: false, refused: why } };
+    }
+    const what = m.undone ? "Cannot undo the restore" : "Cannot restore";
+    return withNotice(s, "error", `${what}: ${why}`, why);
+  }
+  const done = asked && s.modal === "restore" ? { restoreAsked: null, modal: null } : {};
+  if (m.undone && !error) {
+    return { ...done, ...withNotice(s, "info", `Undid the restore of ${inFiles(files)}`) };
+  }
+  return { ...done, undoRestore: { host: m.host ?? null, path, save, files, error } };
+}
+
 /** Closes the file dialog when the answer is for its worktree. */
 function fileDialogDone(s: HiveState, worktree: string): Partial<HiveState> {
   return s.fileDialog?.worktree === worktree ? { fileDialog: null, modal: null } : {};
@@ -1195,6 +1238,8 @@ const SHARED_FIELDS = [
   "notices",
   // The closed tabs Undo brings back (36.20), each with its host.
   "closed",
+  // The last restore's Undo (37.13), with its host.
+  "undoRestore",
   "pendingSeen",
   // The calls (33.23): one sequence for every host, so a cell compares any host's calls.
   "callSeq",

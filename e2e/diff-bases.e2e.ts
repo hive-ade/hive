@@ -25,6 +25,7 @@ test("diff bases: since an agent's last turn, and since a commit picked", async 
     "main",
     "Since fix login redirect's last turn",
     "Since write the tests's last turn (may miss its first edit)",
+    "Turn history…",
     "A commit…",
   ]);
   await page.getByRole("option", { name: "Since fix login redirect's last turn" }).click();
@@ -78,7 +79,7 @@ test("diff bases: the menu stays inside the window with the panel at its narrowe
   const panel = page.getByRole("complementary", { name: "Side panel" });
   await panel.getByRole("tablist", { name: "Panel" }).getByRole("tab", { name: "Diff" }).click();
   await panel.getByRole("combobox", { name: "Compare with" }).click();
-  await expect(page.getByRole("option")).toHaveCount(5);
+  await expect(page.getByRole("option")).toHaveCount(6);
   const outside = await page.getByRole("listbox").evaluate((list) => {
     const out: string[] = [];
     for (const e of [list, ...list.querySelectorAll('[role="option"], .select-value')]) {

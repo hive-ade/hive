@@ -13,6 +13,7 @@ import { NoteDialog } from "./shell/NoteDialog";
 import { Palette } from "./shell/Palette";
 import { PluginInstallDialog } from "./shell/PluginInstallDialog";
 import { PushDialog } from "./shell/PushDialog";
+import { RestoreDialog } from "./shell/RestoreDialog";
 import { BringBackDialog, DiscardReviewDialog, ReviewWorktreeDialog } from "./shell/ReviewDialogs";
 import { RightPanel } from "./shell/RightPanel";
 import { RunWorkflowDialog } from "./shell/RunWorkflowDialog";
@@ -26,6 +27,7 @@ import { TerminalArea } from "./shell/TerminalArea";
 import { TitleBar } from "./shell/TitleBar";
 import { Toasts } from "./shell/Toasts";
 import { TranslocatedDialog } from "./shell/TranslocatedDialog";
+import { TurnHistory } from "./shell/TurnHistory";
 import { UninstallDialog } from "./shell/UninstallDialog";
 import { UpdateWaitingDialog } from "./shell/UpdateSlot";
 import {
@@ -77,6 +79,8 @@ export function App() {
         {modal === "remove-worktree" && !blocked && <RemoveWorktreeDialog />}
         {modal === "rename-worktree" && !blocked && <RenameWorktreeDialog />}
         {modal === "note" && !blocked && <NoteDialog />}
+        {modal === "turn-history" && !blocked && <TurnHistory />}
+        {modal === "restore" && !blocked && <RestoreDialog />}
         {modal === "review-worktree" && !blocked && <ReviewWorktreeDialog />}
         {modal === "bring-back" && !blocked && <BringBackDialog />}
         {modal === "discard-review" && !blocked && <DiscardReviewDialog />}

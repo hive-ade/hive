@@ -191,6 +191,7 @@ test("a folder project is removed from the palette as a project, with no worktre
   expect(labels).toContain("Remove project…");
   expect(labels).not.toContain("Remove group…");
   expect(labels).not.toContain("Remove merged worktrees…");
+  expect(labels).not.toContain("Turn history…");
   // Only the two views a folder has (25.3).
   expect(labels.filter((l) => /^Show \w+$/.test(l))).toEqual(["Show Files", "Show Sessions"]);
 });
@@ -405,6 +406,16 @@ test("agents show their name, state and worktree; Enter goes to the agent", () =
     activeTab: 7,
     collapsed: { [shop.id]: false, [`worktree:${fixLogin.id}`]: false },
   });
+});
+
+test("the turn history of the shown worktree opens, without a shortcut (37.13)", () => {
+  open();
+  act(() => useHive.setState({ selection: fixLogin.id }));
+  const command = paletteCommands(useHive.getState()).find((c) => c.label === "Turn history…");
+  expect([command?.detail, command?.keys]).toEqual([fixLogin.name, undefined]);
+  act(() => command?.run());
+  const { modal, modalWorktree } = useHive.getState();
+  expect([modal, modalWorktree]).toEqual(["turn-history", fixLogin.path]);
 });
 
 test("Send open comments shows once the shown worktree has some and an agent", () => {
