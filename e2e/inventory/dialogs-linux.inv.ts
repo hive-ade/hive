@@ -28,7 +28,7 @@ state(AREA, "off a Mac: the palette's keys", "/", async (page, shot) => {
   await expect(tree(page)).toBeVisible();
   await page.keyboard.press("Control+Shift+P");
   const dialog = page.getByRole("dialog", { name: "Command palette" });
-  await expect(dialog.getByRole("textbox")).toBeFocused();
+  await expect(dialog.getByRole("combobox")).toBeFocused();
   await park(page);
   await shot("linux-palette-empty", dialog, AROUND);
 });
