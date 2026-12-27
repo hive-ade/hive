@@ -78,6 +78,9 @@ system's, whole.
   U+FE0F with a 🐈 in the sign's place (`fontForCombiningCharacterSequence`), so Twemoji draws ⚠️ and ❤️
   there whatever the range; a plain ⚠ or ❤ is unchanged. WebKit turns that rule
   (`ENABLE_EMOJI_POLICY_FONT_MATCHING`) off on Apple's platforms, so WKWebView should not show it.
+  In the editor there, ❤️‍🔥 is therefore Twemoji's and shows as ❤ and 🔥: that port also hands HarfBuzz the
+  plain ❤ for ❤ and U+FE0F (`SkiaHarfBuzzFont::glyph`), and the font's sequence is spelled with U+FE0F.
+  `hb-shape` shows the same: one glyph with U+FE0F, two without. Hive's app does not run on that port.
 - **Mixed sequences.** ❤️‍🔥 begins with ❤: in the editor it is the system's, whole. In a terminal each part
   has its own cells (WebGL), so the two styles meet: the system's ❤️ beside Twemoji's 🔥, and Twemoji's 🤷
   beside the system's ♀️ for 🤷‍♀️. Before, both parts were the system's.
