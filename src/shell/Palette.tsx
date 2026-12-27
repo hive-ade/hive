@@ -8,6 +8,7 @@ import {
 } from "@phosphor-icons/react";
 import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { undoable } from "../closed";
 import { follow } from "../following";
 import { shortcutText } from "../keymap";
 import { people, placeText, shownName } from "../presence";
@@ -207,7 +208,11 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
   // "Pin the tab" says what it does to the tab shown, and shows only with one (29.2).
   const tab = shownTab(s);
   const pin = tab && isPinned(s, tab) ? "Unpin the tab" : "Pin the tab";
-  const offered = (id: string) => id !== "palette" && (id !== "pin-tab" || !!tab);
+  // "Reopen the closed tab" only while one can be (36.20).
+  const offered = (id: string) =>
+    id !== "palette" &&
+    (id !== "pin-tab" || !!tab) &&
+    (id !== "undo-close" || undoable(s).length > 0);
   // The plugins' commands in use too (31.2d), after the app's, as "<plugin>: <label>".
   const all = commandsOf(s.plugins.plugins);
   const commands = all

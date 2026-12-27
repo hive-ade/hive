@@ -15,6 +15,7 @@ export const REMOTE_TYPES = [
   "terminal_opened",
   "resume_session_failed",
   "terminal_exited",
+  "terminal_held",
   "error",
   "badge",
   "command_finished",

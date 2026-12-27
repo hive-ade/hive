@@ -1110,6 +1110,9 @@ function nameError(project: Project, name: string): string | null {
  * the previous one; `cast` is the URL of an asciinema recording to replay instead of the
  * generated one.
  */
+/** The most closed terminals held at once, as the service's `MAX_HELD` (36.20). */
+const MAX_HELD = 10;
+
 /** How a fake service differs from the default one (26.18: a remote host's, `mockHosts.ts`). */
 export type MockOptions = {
   /** The repositories followed from the start. */
@@ -1118,6 +1121,8 @@ export type MockOptions = {
   settings?: Settings;
   /** The last terminal id given, shared by every fake service of the app (26.17). */
   ids?: { last: number };
+  /** How long it holds a closed terminal (36.20), in ms; 8 s when left out. */
+  hold?: number;
   /** Called with each line typed in one of its terminals. */
   onLine?: (line: string) => void;
   /** Whether it finds a `claude` (27.11); true when left out. */
@@ -1432,7 +1437,16 @@ export function createMockTransport(
     };
     setTimeout(step, start - performance.now());
   };
+  /** The closed terminals held for their Undo (36.20), each with its end's timer. */
+  const held = new Map<number, ReturnType<typeof setTimeout>>();
+  /** The held terminal `id` is over: it ends as a closed one. */
+  const endHeld = (id: number) => {
+    later({ type: "terminal_held", channel: id, held: false });
+    exit(id, null);
+  };
   const exit = (id: number, code: number | null) => {
+    clearTimeout(held.get(id));
+    held.delete(id);
     const agent = terminals.get(id)?.agent;
     if (agent) later({ type: "agent_removed", channel: id, id: agent });
     if (terminals.delete(id)) later({ type: "terminal_exited", channel: id, code });
@@ -1471,8 +1485,9 @@ export function createMockTransport(
     return worktreeAt(path)?.main ? `${path} is the project's main worktree` : null;
   };
   // A terminal's shell standing in a worktree, as the service finds it in `/proc`.
+  const inside = (t: MockTerminal | undefined, path: string) => `${t?.cwd}/`.startsWith(`${path}/`);
   const inUse = (path: string) => {
-    const ids = [...terminals].filter(([, t]) => `${t.cwd}/`.startsWith(`${path}/`));
+    const ids = [...terminals].filter(([, t]) => inside(t, path));
     if (ids.length === 0) return null;
     return `in use by ${ids.map(([id]) => `fish (${id})`).join(", ")}: close its terminals first`;
   };
@@ -1483,6 +1498,7 @@ export function createMockTransport(
       void later({ type: "remove_worktree_failed", path, message });
     const refused = linkedRefusal(path);
     if (refused) return failed(refused);
+    for (const id of held.keys()) if (inside(terminals.get(id), path)) endHeld(id);
     if (!force && inUse(path)) return failed(inUse(path) as string);
     if (!force && MOCK_CHANGES[path]?.length) {
       return failed(
@@ -1890,6 +1906,12 @@ export function createMockTransport(
   return {
     async connect(onMessage) {
       send = onMessage;
+      // What the session before it held ended with it (36.20).
+      for (const [id, timer] of held) {
+        clearTimeout(timer);
+        terminals.delete(id);
+      }
+      held.clear();
       if (scenario === "choose") later({ type: "app_mode", mode, wsl: true });
       if (scenario !== "choose" || mode) handshake();
     },
@@ -3003,6 +3025,24 @@ export function createMockTransport(
     async ackTerminal() {},
     async closeTerminal(id) {
       exit(id, null);
+    },
+    async holdTerminal(id) {
+      const terminal = terminals.get(id);
+      later({ type: "terminal_held", channel: id, held: !!terminal });
+      if (!terminal) return;
+      if (terminal.agent) later({ type: "agent_removed", channel: id, id: terminal.agent });
+      held.set(id, setTimeout(endHeld, options.hold ?? 8000, id));
+      const [oldest] = held.keys();
+      if (held.size > MAX_HELD) endHeld(oldest as number);
+    },
+    async undoClose(id) {
+      clearTimeout(held.get(id));
+      const terminal = terminals.get(id);
+      if (!held.delete(id) || !terminal?.agent) return;
+      // Its agent again, in the state it had.
+      const state = states.get(terminal.agent) ?? "idle";
+      detect(id, terminal, terminal.agent);
+      setState(terminal.agent, state);
     },
   };
 }

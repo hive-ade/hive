@@ -81,6 +81,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
   },
   terminal_opened: { channel: true, worktree: true, account: true },
   resume_session_failed: { channel: true, id: true, message: true },
+  terminal_held: { channel: true, held: true },
   terminal_exited: { channel: true, code: true },
   unhooked_agent: { channel: true },
   badge: { channel: true, text: true },

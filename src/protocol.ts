@@ -157,6 +157,8 @@ export type ServiceMessage =
   // No terminal opened for the `resume_session` asked on `channel` (32.8q), and why (shown as is).
   | { type: "resume_session_failed"; channel: number; id: string; message: string }
   | { type: "terminal_exited"; channel: number; code: number | null }
+  // 36.20: a closed terminal is held for its Undo, or no longer.
+  | { type: "terminal_held"; channel: number; held: boolean }
   | { type: "unhooked_agent"; channel: number }
   // `hive badge` in that terminal; empty clears it.
   | { type: "badge"; channel: number; text: string }

@@ -576,6 +576,13 @@ export const COMMAND_TABLE: readonly Bindable[] = [
     defaults: { windows: none, mac: none },
   },
   {
+    // 36.20: as `pin-tab`, no default on either platform.
+    id: "undo-close",
+    label: "Reopen the closed tab",
+    context: "any",
+    defaults: { windows: none, mac: none },
+  },
+  {
     id: "next-tab",
     label: "Show the next tab",
     context: "any",

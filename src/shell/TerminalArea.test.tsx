@@ -26,7 +26,7 @@ import {
   useHive,
 } from "../store";
 import * as tabsModule from "../tabs";
-import { closeTerminal, terminal } from "../terminals";
+import { closeTerminal, openTerminal, terminal } from "../terminals";
 import { transport } from "../transport";
 import { agentStatus, MOCK_REPOS } from "../transport/mock";
 import { toText } from "../viewer/buffer";
@@ -339,12 +339,12 @@ test("an agent's cell on its tab arrives only for a status with the service's al
   expect(cell().hasAttribute("data-arrive")).toBe(true);
 });
 
-test("the close button ends the terminal and removes its tab", () => {
-  const close = spyOn(transport, "closeTerminal");
+test("the close button closes the terminal, held for its Undo, and removes its tab", async () => {
+  const close = spyOn(transport, "holdTerminal");
   show();
-  act(() => addTab(7, fixLogin.path));
-  fireEvent.click(screen.getByRole("button", { name: "Close terminal fix-login" }));
-  expect(close).toHaveBeenCalledWith(7);
+  const id = await openTerminal(fixLogin.path);
+  fireEvent.click(await screen.findByRole("button", { name: "Close terminal fix-login" }));
+  expect(close.mock.calls).toEqual([[id]]);
   expect(bar().queryByRole("tab")).toBeNull();
   close.mockRestore();
 });
