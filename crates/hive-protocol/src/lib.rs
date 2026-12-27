@@ -422,6 +422,10 @@ pub enum Control {
         /// ended in the last 10 s; omitted when there are none.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         background: Vec<BackgroundCommand>,
+        /// This app's person keeps it pending (36.9, `MarkAgent`): `pending` for them, looked at
+        /// or not, until its `state` changes. Omitted when they do not.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        kept: bool,
         /// This app's person asked to be reminded of it (36.9, `MarkAgent`) at this wall clock
         /// (ms since the Unix epoch): not `pending` for them until then. Omitted without one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4725,11 +4729,12 @@ mod tests {
             activity: None,
             since_ms: 5,
             background: vec![running, ended],
+            kept: true,
             remind_at: Some(6),
         };
         assert_eq!(
             std::str::from_utf8(&Frame::control(1, &msg).payload).unwrap(),
-            r#"{"type":"agent_state","id":"s","state":"waiting_you","urgency":4,"pending":true,"interrupted":false,"alert":null,"notify":false,"subagents":[],"activity":null,"since_ms":5,"background":[{"id":"b1","kind":"shell","command":"sleep 20","description":"Wait","by":null,"since_ms":3},{"id":"m1","kind":"monitor","command":"","description":null,"by":"a","since_ms":4,"ended":{"status":"unknown","exit":null,"ms":9,"alert":"quiet"}}],"remind_at":6}"#
+            r#"{"type":"agent_state","id":"s","state":"waiting_you","urgency":4,"pending":true,"interrupted":false,"alert":null,"notify":false,"subagents":[],"activity":null,"since_ms":5,"background":[{"id":"b1","kind":"shell","command":"sleep 20","description":"Wait","by":null,"since_ms":3},{"id":"m1","kind":"monitor","command":"","description":null,"by":"a","since_ms":4,"ended":{"status":"unknown","exit":null,"ms":9,"alert":"quiet"}}],"kept":true,"remind_at":6}"#
         );
         assert_eq!(Frame::control(1, &msg).to_control().unwrap(), msg);
         let finished = Control::BackgroundFinished {
@@ -4808,6 +4813,7 @@ mod tests {
             activity: None,
             since_ms: 5,
             background: vec![],
+            kept: false,
             remind_at: None,
         };
         assert_eq!(
