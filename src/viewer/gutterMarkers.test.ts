@@ -282,7 +282,23 @@ test("lines added or removed at a blank line are all marked, the blank ones too 
   }
 });
 
-test("the lines the diff view marks turn one text into the other, whatever was edited (37.21)", () => {
+test("a blank line added or removed at another is marked in the editor's gutter (37.21)", () => {
+  expect(marks("\na\n", "\n\na\n")).toEqual([{ line: 2, kind: "added" }]);
+  expect(marks("\na\n", "\n\n\na\n")).toEqual([
+    { line: 2, kind: "added" },
+    { line: 3, kind: "added" },
+  ]);
+  // Its chunk took out nothing, though the mark was drawn.
+  expect(marks("\n\na\n", "\na\n")).toEqual([{ line: 2, kind: "deleted" }]);
+  expect(drawn("\n\na\n", "\na\n", MARKER_DIFF)).toEqual([["\n", ""]]);
+  // So as it is typed.
+  const editor = editing("\na\n");
+  editor.setBase("\na\n");
+  editor.view.dispatch({ changes: { from: 0, insert: "\n" } });
+  expect(shown(editor)).toEqual(["added"]);
+});
+
+test("the lines the diff view and the gutter mark turn one text into the other, whatever was edited (37.21)", () => {
   let seed = 1;
   /** A number below `n` (mulberry32), the same ones on every run. */
   const random = (n: number) => {
@@ -303,6 +319,7 @@ test("the lines the diff view marks turn one text into the other, whatever was e
     const [a, b] = [before.join("\n"), after.join("\n")];
     expect([a, applied(a, b)]).toEqual([a, `${b}\n`]);
     expect([a, applied(a, b, COARSE)]).toEqual([a, `${b}\n`]);
+    expect([a, applied(a, b, MARKER_DIFF)]).toEqual([a, `${b}\n`]);
     // No chunk says a change where there is none.
     expect(drawn(a, b).filter(([old, now]) => old === now)).toEqual([]);
   }

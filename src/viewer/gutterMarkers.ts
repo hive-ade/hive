@@ -107,7 +107,9 @@ export function textDiff(a: string, b: string, ms = TEXT_DIFF_MS): readonly Chan
 export const TEXT_DIFF = { override: (a: string, b: string) => textDiff(a, b) };
 
 /** How the markers' chunks are diffed: by lines, for `Chunk.build` and `Chunk.updateB`. */
-export const MARKER_DIFF = { override: lineDiff };
+export const MARKER_DIFF = {
+  override: (a: string, b: string) => lineDiff(a, b).map((c) => wholeLines(a, b, c)),
+};
 
 /**
  * Each changed line of `doc` (1-based) and how it changed. A deletion marks the line the
