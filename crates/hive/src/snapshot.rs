@@ -406,6 +406,14 @@ impl Since {
         self.store.work(&self.worktree, &index, &args(&ls))
     }
 
+    /// Git in the worktree with the store as its object folder, for a read of the turn's tree
+    /// that goes through no filter and no index.
+    pub fn git(&self) -> io::Result<Command> {
+        let mut command = self.store.command(&self.worktree)?;
+        command.env("GIT_OBJECT_DIRECTORY", self.store.objects());
+        Ok(command)
+    }
+
     /// The blob `oid` (from [`Since::ls_tree`]'s output).
     pub fn blob(&self, oid: &str) -> io::Result<Vec<u8>> {
         let index = self.store.index(&self.turn.worktree);

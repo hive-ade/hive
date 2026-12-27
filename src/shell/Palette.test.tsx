@@ -547,6 +547,12 @@ test("each group of the reading order with an unseen file is marked at once (37.
   ]);
   labels()[3]?.run();
   expect(marked.mock.calls).toEqual([[fixLogin.path, "branch", ["src/api/client.ts"], true]]);
+  // Seen whole, it is unmarked the same way.
+  const lockSeen = files.filter((f) => f.class !== "generated" || f === seen);
+  act(() => apply({ type: "changes", path: fixLogin.path, ...listed, ...totals, files: lockSeen }));
+  expect(labels()[3]?.label).toBe("Mark the group as not seen: Generated");
+  labels()[3]?.run();
+  expect(marked).toHaveBeenLastCalledWith(fixLogin.path, "branch", [seen.path], false);
   // No default keys; Settings → Keyboard binds some.
   expect(next()?.keys).toBeUndefined();
   act(() => next()?.run());

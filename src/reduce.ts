@@ -11,6 +11,7 @@ import type {
   WorktreeFiles,
 } from "./protocol";
 import { authorAnswered } from "./provenance";
+import { READING_GROUPS, treeKey } from "./reading";
 import {
   codeKey,
   type FileTab,
@@ -171,7 +172,9 @@ function removedProject(s: HiveState, id: string): Partial<HiveState> {
     places.some(
       (p) =>
         key === `worktree:${p}` ||
-        [`files:${p}/`, `changes:${p}/`, `file:${p}\n`].some((start) => key.startsWith(start)),
+        [`files:${p}/`, `changes:${p}/`, `group:${p}/`, `file:${p}\n`].some((start) =>
+          key.startsWith(start),
+        ),
     );
   const keep = <T>(record: Record<string, T>) =>
     Object.fromEntries(Object.entries(record).filter(([key]) => !inside(key)));
@@ -770,7 +773,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       };
       // Keys that end in a path of the worktree: bar keys and the trees' folders.
       const prefixes = [fileKey({ worktree: m.worktree, path: "" })].concat(
-        ["files", "changes"].map((tree) => `${tree}:${m.worktree}/`),
+        READING_GROUPS.map((group) => `${treeKey(m.worktree, "changes", group.id)}/`),
+        (["files", "changes"] as const).map((tree) => `${treeKey(m.worktree, tree)}/`),
       );
       const rekey = (key: string) => {
         const prefix = prefixes.find((p) => key.startsWith(p));

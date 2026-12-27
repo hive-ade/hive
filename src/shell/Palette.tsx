@@ -147,14 +147,16 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
         run: () => markSeen(changes, paths, true),
       });
     }
-    // One group of the reading order (37.14), in one request: the keyboard's way to its eye.
+    // One group of the reading order (37.14), in one request: the keyboard's way to its eye,
+    // which unmarks a group seen whole.
     for (const group of changes && s.fileOrder === "reading" ? grouped(changes.files) : []) {
-      const unseen = group.files.filter((f) => f.seen !== "seen").map((f) => f.path);
-      if (unseen.length === 0) continue;
+      const unseen = group.files.filter((f) => f.seen !== "seen");
+      const some = unseen.length > 0;
+      const paths = (some ? unseen : group.files).map((f) => f.path);
       extra.push({
-        label: `Mark the group as seen: ${group.label}`,
+        label: `Mark the group as ${some ? "seen" : "not seen"}: ${group.label}`,
         detail: worktree.name,
-        run: () => markSeen(changes as Changes, unseen, true),
+        run: () => markSeen(changes as Changes, paths, some),
       });
     }
   }

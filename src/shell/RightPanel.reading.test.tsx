@@ -98,6 +98,9 @@ test("the files show in groups, what holds nothing to read folded with its count
     "Generated2+508−394",
     "Renamed only1",
   ]);
+  // Its count has its unit for a screen reader.
+  const said = (name: string) => within(group(name)).getByRole("img", { name: /file/ }).title;
+  expect([said("Generated"), said("Renamed only")]).toEqual(["2 files", "1 file"]);
   const open = (name: string) => group(name).getAttribute("aria-expanded");
   expect(["Code", "Tests", "Docs and settings"].map(open)).toEqual(["true", "true", "true"]);
   expect(["Generated", "Renamed only"].map(open)).toEqual(["false", "false"]);
@@ -175,7 +178,7 @@ test("a folded group says the comments on its files; an open one leaves them to 
   ];
   act(() => apply({ type: "comments", path: at, comments }));
   expect(said()).toEqual(["2 comments", "1 comment"]);
-  expect(within(group("Generated")).getByRole("img").textContent).toBe("2");
+  expect(within(group("Generated")).getByRole("img", { name: "2 comments" }).textContent).toBe("2");
   fireEvent.click(group("Generated"));
   expect(said()).toEqual(["1 comment"]);
   // By path nothing is folded away.
@@ -330,10 +333,32 @@ test("moving among the groups neither rebuilds nor walks their trees", () => {
   // Folding one builds nothing and walks only what stays open.
   key("ArrowLeft");
   expect(calls()).toEqual([0, 2]);
+  // The same listing again builds nothing (19.13).
+  send(noise());
+  expect(calls()).toEqual([0, 2]);
   // Another worktree's group or comments walk nothing.
   act(() =>
     useHive.setState((now) => ({ collapsed: { ...now.collapsed, "group:/elsewhere/code": true } })),
   );
   act(() => apply({ type: "comments", path: "/elsewhere", comments: [] }));
   expect(calls()).toEqual([0, 2]);
+});
+
+test("each worktree keeps its active row and scroll among the groups", () => {
+  send(noise());
+  const scroller = () => document.querySelector(".files-tree") as HTMLElement;
+  for (let i = 0; i < 7; i++) key("ArrowDown");
+  expect(active()).toBe("Generated2+508−394");
+  scroller().scrollTop = 40;
+  fireEvent.scroll(scroller());
+  // Another worktree starts on its first group, at the top.
+  const other = shop.worktrees[1];
+  act(() => apply({ type: "changes", ...changes(noise().slice(4, 5)), path: other.path }));
+  act(() => select(other.id));
+  expect([active(), scroller().scrollTop]).toEqual(["Code1", 0]);
+  act(() => select(checkout.id));
+  expect([active(), scroller().scrollTop]).toEqual(["Generated2+508−394", 40]);
+  // The group gone: the same place in the list.
+  send(noise().filter((f) => f.class !== "generated"));
+  expect(active()).toBe("Renamed only1");
 });

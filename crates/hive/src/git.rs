@@ -783,16 +783,6 @@ pub fn output_off(dir: &Path, off: &FiltersOff, args: &[&str], ok: &[i32]) -> io
     limited(git, "git", &args, &[], ok, keep, TIME_LIMIT)
 }
 
-/// [`output_with`] as a read Hive makes on its own ([`background`]: nothing fetched), for a
-/// command that goes through no filter.
-pub fn background_with(dir: &Path, args: &[&str], input: &[u8]) -> io::Result<Vec<u8>> {
-    let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-    let mut git = background(dir)?;
-    git.args(&args);
-    let keep = Stdout::Max(OUTPUT_LIMIT);
-    limited(git, "git", &args, input, &[0], keep, TIME_LIMIT)
-}
-
 /// Reads at most `limit` bytes; more is an error.
 pub fn read_limited(input: &mut dyn Read, limit: u64) -> io::Result<Vec<u8>> {
     let mut buf = Vec::new();

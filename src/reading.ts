@@ -51,6 +51,13 @@ export const seenByIn = (seenBy: SeenBy[], order: FileOrder): SeenBy[] =>
 /** The key of a group in `collapsed` (`byDefault` in `store.ts` knows which start folded). */
 export const groupKey = (worktree: string, id: FileClass) => `group:${worktree}/${id}`;
 
+/**
+ * What the keys of a tree's folders start with, before `/<path>`: the Files tree, the Diff by path,
+ * or one group of it (its `//` is in no path).
+ */
+export const treeKey = (worktree: string, tree: "files" | "changes", group?: FileClass) =>
+  `${tree}:${worktree}${group ? `//${group}` : ""}`;
+
 /** Whether the group `key` is folded until opened. */
 export const startsFolded = (key: string) =>
   key.startsWith("group:") && READING_GROUPS.some((g) => g.noise && key.endsWith(`/${g.id}`));

@@ -51,7 +51,7 @@ import type {
   TableText,
   Worktree,
 } from "../protocol";
-import { grouped, groupKey, leftToRead, seenByIn, toRead } from "../reading";
+import { grouped, groupKey, leftToRead, seenByIn, toRead, treeKey } from "../reading";
 import {
   baseKey,
   diffBase,
@@ -306,10 +306,6 @@ export function fileRows(
   walk(root, "", 0);
   return rows;
 }
-
-/** What the keys of a tree's folders start with. */
-const treeKey = (worktree: string, tree: "files" | "changes", group?: FileClass) =>
-  `${tree}:${worktree}${group ? `//${group}` : ""}`;
 
 /** The groups of the Diff's reading order (37.14), each with its files as a tree. */
 const readingTrees = (files: ChangedFile[]) =>
@@ -1368,12 +1364,15 @@ function SeenMarkButton({ file }: { file: { path: string; seen?: SeenMark } }) {
  */
 function GroupContent({ row }: { row: GroupRow }) {
   const seen = row.files.every((f) => f.seen === "seen");
+  const files = `${row.files.length} ${row.files.length === 1 ? "file" : "files"}`;
   const comments = `${row.comments} ${row.comments === 1 ? "comment" : "comments"}`;
   return (
     <>
       <ChevronIcon open={row.open} />
       <span className="name">{row.name}</span>
-      <span className="panel-count">{row.files.length}</span>
+      <span className="panel-count" role="img" aria-label={files} title={files}>
+        {row.files.length}
+      </span>
       <span className="group-space" />
       {!row.open && row.comments > 0 && (
         <span className="group-comments" role="img" aria-label={comments} title={comments}>
