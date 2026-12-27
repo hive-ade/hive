@@ -28,7 +28,7 @@ use std::time::Instant;
 
 use hive_protocol::{KeptFile, RestoreChange, RestoreFile, RestoreFrom, SavedFiles};
 
-use super::disk::{Disk, Kind, Look, Seen};
+use super::disk::{Disk, Kind, Look, Seen, is_left};
 use super::proof::{Proof, UNSEEN, over};
 use super::saves::{self, Journal, Kept, Now, Save, Saved};
 use super::{NOT_KEPT, Repo, Snapshots, Store, args, lock};
@@ -159,6 +159,14 @@ impl Snapshots {
             disk,
             _lock,
         })
+    }
+
+    /// Waits until the files of the worktree `at` are no longer being compared with a turn's: what
+    /// restores there waits for that too, and this may be done before anything else is held.
+    pub fn compared(&self, at: Place) -> io::Result<()> {
+        let (store, _) = self.store(&Repo::of(at.dir)?);
+        drop(lock(&self.comparing(&store, at.id)));
+        Ok(())
     }
 
     /// What restoring the worktree `at`, or its one file `file`, to `from` would change now.
@@ -826,18 +834,7 @@ impl Held<'_> {
                 None => seen.map_or(Ok(()), |seen| self.disk.remove(path, seen, id)),
             };
             if let Err(err) = changed {
-                journal.end();
-                if done == 0 {
-                    saves::drop_dir(&dir);
-                }
-                return Err(Failed {
-                    message: format!(
-                        "Stopped at {}, after {done} of {total} files: {err}",
-                        shown(&step.path)
-                    ),
-                    files: done as u64,
-                    save: (done > 0).then_some(id),
-                });
+                return Err(stopped((id, &dir), journal, (done, total), (path, &err)));
             }
             journal.step();
         }
@@ -981,6 +978,33 @@ impl Held<'_> {
             }
         }
         Ok(())
+    }
+}
+
+/// The end of the restore `id`, kept in `dir`, that `err` stopped at `path`, `done` of `total`
+/// files before it. A file that could not go back to its place did change: it counts, and what
+/// undoes it is kept.
+fn stopped(
+    (id, dir): (u64, &Path),
+    mut journal: Journal,
+    (done, total): (usize, usize),
+    (path, err): (&str, &io::Error),
+) -> Failed {
+    let done = if is_left(err) {
+        journal.step();
+        done + 1
+    } else {
+        done
+    };
+    journal.end();
+    if done == 0 {
+        saves::drop_dir(dir);
+    }
+    let path = shown(path);
+    Failed {
+        message: format!("Stopped at {path}, after {done} of {total} files: {err}"),
+        files: done as u64,
+        save: (done > 0).then_some(id),
     }
 }
 

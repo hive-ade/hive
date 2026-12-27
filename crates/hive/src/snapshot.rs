@@ -65,6 +65,9 @@ const TURN_FILES: usize = 5;
 const NAME_CHARS: usize = 200;
 /// A store is pruned at most this often, unless snapshots were dropped.
 const PRUNE_EVERY: Duration = Duration::from_secs(60);
+/// The files a restore writes, or leaves, beside those it puts in place (`disk::temp`): in no
+/// snapshot.
+const LEFT: &str = ":(glob)**/.hive-restore-*.tmp";
 /// The tools whose `PostToolUse` is an edit: one before the snapshot is done makes it late.
 pub const EDITS: [&str; 4] = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
 /// Why "since this turn" falls back to `HEAD` when the agent's turn has no snapshot kept.
@@ -259,20 +262,34 @@ impl Snapshots {
             ended: false,
             proof: None,
         };
-        let turn = self.keep(worktree, &repo, (&store, &held), turn)?;
+        #[cfg(unix)]
+        let mut unseen = Ok(Vec::new());
+        let listed = |tree: &str| {
+            // Right after the tree and with the store still held, not once the files can be
+            // compared, which may be minutes later: what was there and is gone by then would
+            // count as never there.
+            #[cfg(unix)]
+            {
+                unseen = store.unseen(worktree, &store.index(id), tree);
+            }
+            #[cfg(windows)]
+            let _ = tree;
+        };
+        let turn = self.keep(worktree, &repo, (&store, &held), turn, listed)?;
         // Nothing is restored on native Windows.
         #[cfg(unix)]
-        let turn = self.proven(worktree, (&store, &held), turn);
+        let turn = self.proven(worktree, (&store, &held), turn, unseen);
         Ok(turn)
     }
 
-    /// Takes the tree of `turn`, just started, and keeps it.
+    /// Takes the tree of `turn`, just started, tells `listed` of it at once, and keeps it.
     fn keep(
         &self,
         worktree: &Path,
         repo: &Repo,
         (store, held): (&Store, &Mutex<Instant>),
         turn: Turn,
+        listed: impl FnOnce(&str),
     ) -> io::Result<Turn> {
         let (id, session, now_ms) = (&turn.worktree, &turn.session, turn.started_ms);
         let mut pruned = lock(held);
@@ -284,6 +301,7 @@ impl Snapshots {
         store.create(repo)?;
         let index = store.index(id);
         let tree = store.snapshot(worktree, repo, &index)?;
+        listed(&tree);
         // An edit after this point is not in the tree.
         let late = self.finished(session);
         // Here too, so that a service that runs for long keeps them no longer.
@@ -340,21 +358,24 @@ impl Snapshots {
         Ok(turn)
     }
 
-    /// `turn`, just kept, with what it proves of its files noted. Proving nothing is no failure:
-    /// it is a diff's base all the same.
+    /// `turn`, just kept, with what it proves of its files noted; `unseen` is what was there and
+    /// not in its tree. Proving nothing is no failure: it is a diff's base all the same.
     #[cfg(unix)]
     fn proven(
         &self,
         worktree: &Path,
         (store, held): (&Store, &Mutex<Instant>),
         turn: Turn,
+        unseen: io::Result<Vec<Vec<u8>>>,
     ) -> Turn {
         let comparing = self.comparing(store, &turn.worktree);
         let _comparing = lock(&comparing);
-        let noted = store.prove(worktree, &turn).and_then(|noted| {
-            let _held = lock(held);
-            store.note(&turn, &noted)
-        });
+        let noted = unseen
+            .and_then(|unseen| store.prove(worktree, &turn, unseen))
+            .and_then(|noted| {
+                let _held = lock(held);
+                store.note(&turn, &noted)
+            });
         match noted {
             Ok(proof) => Turn { proof, ..turn },
             Err(err) => {
@@ -370,6 +391,18 @@ impl Snapshots {
         let mut all = lock(&self.comparing);
         all.retain(|_, one| Arc::strong_count(one) > 1);
         all.entry(store.exact(id)).or_default().clone()
+    }
+
+    /// Runs `work` while the files of the worktree at `worktree` (id `id`) are being compared,
+    /// given what tells whether something waits for that.
+    #[cfg(unix)]
+    #[cfg(test)]
+    pub fn while_comparing(&self, worktree: &Path, id: &str, work: impl FnOnce(&dyn Fn() -> bool)) {
+        let (store, _) = self.store(&Repo::of(worktree).unwrap());
+        let one = self.comparing(&store, id);
+        let _comparing = lock(&one);
+        // The map's, this one, and another's.
+        work(&|| Arc::strong_count(&one) > 2);
     }
 
     /// The store of `repo`, and its lock.
@@ -882,17 +915,32 @@ impl Store {
         git::filters_off(worktree, Some(index), most, &command, TIME_LIMIT)
     }
 
-    /// Brings `index` up to the worktree at `worktree` (`git add -A`): seeded from a copy of
+    /// Brings `index` up to the worktree at `worktree` (`git add -A`, but what a restore could
+    /// not put back beside its files, which is none of the worktree's): seeded from a copy of
     /// the user's index when it is missing (a read only). A failure removes it, so the next one
     /// starts afresh.
     fn refresh(&self, worktree: &Path, repo: &Repo, index: &Path) -> io::Result<()> {
         let refreshed = (|| {
             // No index yet (nothing ever staged): the snapshot index starts empty.
             if !index.exists() && repo.index.exists() {
+                // As old as the user's, read first: a file as recent as its index is one git
+                // compares, since it may have changed in the tick it was staged. A newer copy
+                // (Linux) would have it taken as it was staged.
+                let staged = repo.index.metadata()?.modified()?;
                 std::fs::copy(&repo.index, index)?;
+                let copy = std::fs::File::options().write(true).open(index)?;
+                copy.set_modified(staged)?;
             }
             let filters = self.nested_filters(worktree, index, git::NESTED)?;
-            self.work_with(worktree, index, &filters, &args(&["add", "-A"]))
+            self.work_with(worktree, index, &filters, &args(&["add", "-A"]))?;
+            // Not a pathspec of `git add`: one the user staged is in the index this starts from.
+            let left = args(&["ls-files", "-z", "--", LEFT]);
+            let left = self.work_with(worktree, index, &filters, &left)?;
+            if left.is_empty() {
+                return Ok(());
+            }
+            let out = args(&["update-index", "--force-remove", "-z", "--stdin"]);
+            self.run(self.working(worktree, index, &filters)?, &out, &left)
                 .map(drop)
         })();
         if refreshed.is_err() {

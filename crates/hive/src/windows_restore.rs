@@ -51,6 +51,10 @@ impl From<io::Error> for Failed {
 }
 
 impl Snapshots {
+    pub fn compared(&self, _: Place) -> io::Result<()> {
+        Ok(())
+    }
+
     pub fn plan(&self, _: Place, _: &RestoreFrom, _: Option<&str>) -> io::Result<Plan> {
         Err(io::Error::other(REFUSED))
     }
@@ -104,6 +108,7 @@ mod tests {
             dir: tmp.path(),
             id: "w",
         };
+        assert!(snapshots.compared(at).is_ok());
         let from = RestoreFrom::Save { id: 1 };
         let refused = snapshots.plan(at, &from, None).unwrap_err();
         assert_eq!(refused.to_string(), REFUSED);

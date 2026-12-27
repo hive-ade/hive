@@ -15,6 +15,7 @@
 //! the worktree removed in Hive: never because a folder is missing or something cannot be read.
 
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -282,8 +283,20 @@ pub(super) fn sweep(all: &Path, now_ms: u64) {
 }
 
 /// Removes the file that a restore Hive was stopped in the middle of was writing beside the one it
-/// was to replace, in every worktree of `all` that is there.
+/// was to replace, in every worktree of `all` that is there, and says how many others are left by
+/// such a name: what Hive has nowhere else is not its to delete.
 pub(super) fn tidy(all: &Path) {
+    for (id, left) in tidied(all) {
+        eprintln!(
+            "hive: warning: a restore could not put back what changed meanwhile: it is in a \
+             worktree as .hive-restore-{id}.tmp (files: {left})"
+        );
+    }
+}
+
+/// [`tidy`]: how many files each restore left, by its id.
+pub(super) fn tidied(all: &Path) -> Vec<(u64, usize)> {
+    let mut found = Vec::new();
     for saves in worktrees(all) {
         let Ok(worktree) = std::fs::read(saves.join(WORKTREE)) else {
             continue;
@@ -301,8 +314,17 @@ pub(super) fn tidy(all: &Path) {
             for (i, file) in save.files.iter().enumerate().skip(at).take(most) {
                 let _ = disk.clear(&file.path, id, &before(&dir, i), &after(&dir, i));
             }
+            // One in each folder at most.
+            let folder = |file: &Saved| file.path.rsplit_once('/').map(|(over, _)| over.to_owned());
+            let folders: BTreeMap<_, _> = save.files.iter().map(|f| (folder(f), f)).collect();
+            let left = folders.values().filter(|f| disk.beside(&f.path, id));
+            match left.count() {
+                0 => {}
+                left => found.push((id, left)),
+            }
         }
     }
+    found
 }
 
 /// The saves in `from` are now the worktree `id`'s, in `to`, beside those that an earlier
