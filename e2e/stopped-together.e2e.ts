@@ -76,9 +76,10 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await expect(own.nth(1)).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(list).toHaveCount(0);
-    await expect(
-      page.getByRole("tablist").getByRole("tab", { name: "feat-checkout" }),
-    ).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tablist").getByRole("tab", { name: "second" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     // It works again: the other is alone, a plain row; the alerts still say what happened.
     await page.locator(".xterm-helper-textarea:visible").focus();
     await page.keyboard.insertText("go on");
