@@ -459,6 +459,8 @@ fn samples() -> Vec<Control> {
                 worktree: None,
                 activity: None,
                 since_ms: 1,
+                model: Some(s("claude-haiku-4-5")),
+                effort: Some(Effort::Low),
             }],
             activity: Some(s("Reading a.rs")),
             since_ms: 1,
@@ -511,6 +513,8 @@ fn samples() -> Vec<Control> {
             context_tokens: 1,
             context_limit: 200_000,
             output_tokens: 2,
+            model: Some(s("claude-opus-5-5")),
+            effort: Some(Effort::High),
         },
         AgentCache {
             id: s("s"),

@@ -134,7 +134,9 @@
         "state": "working",
         "worktree": null,
         "activity": null,
-        "since_ms": 1
+        "since_ms": 1,
+        "model": "claude-haiku-4-5",
+        "effort": "low"
       }
     ],
     "activity": "Reading a.rs",
@@ -192,7 +194,9 @@
     "id": "s",
     "context_tokens": 1,
     "context_limit": 200000,
-    "output_tokens": 2
+    "output_tokens": 2,
+    "model": "claude-opus-5-5",
+    "effort": "high"
   },
   {
     "type": "agent_cache",

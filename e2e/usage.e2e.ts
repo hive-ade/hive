@@ -84,6 +84,11 @@ for (const theme of ["Hive Dark", "Hive Light"]) {
       note.locator("xpath=ancestor::*[contains(@class, 'tree-row')]");
     await expect(tooltip(warm)).toHaveAttribute("title", /cold in 8 min: .* 46k tokens again$/);
     await expect(tooltip(cold)).toHaveAttribute("title", /next prompt reads 124k tokens again$/);
+    // What it runs with comes before it (36.18), a subagent's own on its line.
+    const runs = /\nModel: claude-opus-5-5 · Effort: high\nThe prompt cache/;
+    await expect(tooltip(warm)).toHaveAttribute("title", runs);
+    const explore = tree.locator(".subagent-line", { hasText: "Searching useSession" });
+    await expect(explore).toHaveAttribute("title", "Model: claude-haiku-4-5 · Effort: low");
     // Only on the agents that wait; a screen reader reads it with the row's name.
     await expect(tree.locator(".state-cache")).toHaveCount(2);
     await expect(tree.getByRole("button", { name: /waiting for you.*cache cold/ })).toBeVisible();

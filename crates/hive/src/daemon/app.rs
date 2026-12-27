@@ -2403,6 +2403,8 @@ mod tests {
             context_tokens: 7,
             context_limit: 200_000,
             output_tokens: 2,
+            model: None,
+            effort: None,
         };
         let read = named.usage.read("s", &[dir.path().to_owned()], &log);
         assert_eq!(read, Some(usage.clone()));
