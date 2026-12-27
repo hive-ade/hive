@@ -1569,6 +1569,136 @@ button.presence-chip:focus-visible {
   color: var(--text-4);
 }
 
+/* The resume card (36.12): one line over the top of its agent's pane, or the whole card under it.
+   Laid over the terminal, it never takes room from it: the terminal keeps its columns and rows.
+   It ends before the terminal's scrollbar. */
+.resume-strip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: var(--space-7);
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  max-height: 70%;
+  background: var(--raised);
+  border: var(--border-w) solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elevation-bar);
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+
+/* Under a shared terminal's note of who drives it, which has the same corner. */
+.terminal-pane:has(> .drive-note) > .resume-strip {
+  top: 34px;
+}
+
+.resume-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 30px;
+  padding: 0 var(--space-1);
+}
+
+.resume-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--button-ghost-h);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius);
+  color: inherit;
+  text-align: left;
+}
+
+.resume-toggle:hover {
+  background: var(--hover);
+}
+
+.resume-line {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resume-line b {
+  color: var(--text);
+}
+
+.resume-note {
+  margin-right: var(--space-4);
+}
+
+.resume-bar .ghost {
+  flex: none;
+  width: 24px;
+}
+
+.resume-details {
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-top: var(--border-w) solid var(--border-subtle);
+}
+
+.resume-details dl {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.resume-details dt {
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+}
+
+.resume-details dd {
+  margin: var(--space-1) 0 0;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.resume-details ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--font-mono);
+}
+
+.resume-more {
+  color: var(--text-3);
+}
+
+.resume-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: var(--space-4);
+}
+
+.resume-field label {
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+}
+
+.resume-field input {
+  height: var(--field-h);
+  padding: 0 var(--space-3);
+  background: var(--bg);
+  border: var(--border-w) solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font: inherit;
+}
+
 /* Split terminals (6.11): the left pane ends 12px before the divider at --split (a 0-1 share
    of the terminal body), the right one starts 12px after it, so the text beside the divider has
    room as at the pane's outer edges (34.2). */
@@ -5750,7 +5880,15 @@ button.result-file:hover,
   overflow-wrap: anywhere;
 }
 
-.session-last b {
+/* The user's note on it (36.12). */
+.session-note {
+  font-size: var(--fs-small);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.session-last b,
+.session-note b {
   color: var(--text);
 }
 

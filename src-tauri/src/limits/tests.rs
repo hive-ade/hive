@@ -392,6 +392,17 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
     let mut other = json!({"type": "error", "request": long});
     check(&mut other).unwrap();
     assert_eq!(other["request"], long);
+    // A resume card and notes (36.12); a prompt elsewhere is not one.
+    let mut card = json!({"type": "resume_card", "prompt": long, "answer": long,
+        "files": {"paths": [long], "total": 1}});
+    check(&mut card).unwrap();
+    assert_eq!(card["prompt"], clipped);
+    assert_eq!(card["answer"], clipped);
+    assert_eq!(card["files"]["paths"][0], clipped);
+    let mut notes = json!({"type": "notes", "items": [{"target": {"kind": "session", "id": "s"},
+        "text": long}]});
+    check(&mut notes).unwrap();
+    assert_eq!(notes["items"][0]["text"], clipped);
     // A person in presence (29.15): their display name, app and place.
     let mut presence = json!({"type": "presence", "people": [{
         "name": long, "display": long, "app": long, "worktree": long,

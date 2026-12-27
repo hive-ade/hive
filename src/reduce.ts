@@ -23,6 +23,7 @@ import {
   hostView,
   inCurrentSpace,
   leaveSpace,
+  noteKey,
   type OpenFile,
   onHost,
   owner,
@@ -201,6 +202,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         mentions: withoutHost(s.mentions, m.host),
         // So do its silenced spaces (36.15).
         silences: {},
+        // So does its list of the user's notes (36.12).
+        notes: withoutHost(s.notes, m.host),
         connection: {
           status: "connected",
           version: m.version,
@@ -332,7 +335,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const { [m.id]: ____, ...agentUsage } = s.agentUsage;
       const { [m.id]: _____, ...pendingSeen } = s.pendingSeen;
       const { [m.id]: ______, ...agentCalls } = s.agentCalls;
-      const { [m.id]: _______, ...agentCaches } = s.agentCaches;
+      const { [m.id]: _______, ...resumeCards } = s.resumeCards;
+      const { [m.id]: ________, ...agentCaches } = s.agentCaches;
       // A selected agent (the inbox, the palette) that ends, e.g. on `/clear` (20.3), leaves the
       // place it showed selected, so its terminal stays shown.
       const selection = s.selection === m.id ? tabsPlace(s) : s.selection;
@@ -346,6 +350,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         agentCaches,
         pendingSeen,
         agentCalls,
+        resumeCards,
         selection,
         pinnedTabs,
       };
@@ -700,6 +705,19 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return {
         sessionFiles: { ...s.sessionFiles, [m.id]: { files: m.files, truncated: m.truncated } },
       };
+    case "resume_card": {
+      // Closed meanwhile: nothing to show it in.
+      const card = s.resumeCards[m.id];
+      if (!card) return {};
+      const turn = { prompt: m.prompt, answer: m.answer, files: m.files };
+      return { resumeCards: { ...s.resumeCards, [m.id]: { ...card, turn } } };
+    }
+    case "notes": {
+      const notes = Object.fromEntries(m.items.map((n) => [noteKey(n.target), n.text]));
+      return { notes: { ...s.notes, [hostKey(m.host)]: notes } };
+    }
+    case "note_failed":
+      return withNotice(s, "error", m.message);
     case "search_results": {
       const { type: _, ...searchResults } = m;
       return { searchResults };
@@ -879,6 +897,10 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         subagentWorktrees: [],
         worktreeFiles: null,
         spaceAsked: [],
+        // Their cards too (36.12); another host's agents still run.
+        resumeCards: Object.fromEntries(
+          Object.entries(s.resumeCards).filter(([key]) => agentHost(key) !== null),
+        ),
       };
     // An error about a terminal (Q17: its input refused, its program not reading the 4 MiB
     // already waiting) is never silent: a toast says it, once while it shows.
@@ -1178,6 +1200,9 @@ const SHARED_FIELDS = [
   "claudeLogins",
   "sharing",
   "mentions",
+  // The user's notes, by host, and the open resume cards, their agents keyed by host (36.12).
+  "notes",
+  "resumeCards",
   "links",
   // A query's answer (30.2b): its editor takes it by its id, whichever host is shown.
   "occurrences",
@@ -1240,16 +1265,25 @@ function hostLinked(
     const shown = switchedHost(s, s.host === host ? null : s.host);
     const { [host]: ___, ...stash } = shown.stash ?? s.stash;
     const mentions = withoutHost(s.mentions, host);
-    return { ...shown, links, stash, mentions, ...withoutHostAgents(s, host) };
+    return {
+      ...shown,
+      links,
+      stash,
+      mentions,
+      notes: withoutHost(s.notes, host),
+      ...withoutHostAgents(s, host),
+    };
   }
   const was = s.links[host];
   const since = was?.state === link.state ? was.since : Date.now();
   const links = { ...s.links, [host]: { ...link, since } };
-  // Linked again: its service sends the user's mentions anew, when it has some (29.17), and its
-  // silenced spaces (36.15), and answers nothing asked of the link before (36.14).
+  // Linked again: its service sends the user's mentions (29.17) and notes (36.12) anew,
+  // when it has some, and its silenced spaces (36.15), and answers nothing asked of the link
+  // before (36.14).
   if (link.state === "connected" && was?.state !== "connected") {
     const anew = onHost(s, host, () => ({ silences: {}, spaceAsked: [] }));
-    return { ...anew, links, mentions: withoutHost(s.mentions, host) };
+    const mentions = withoutHost(s.mentions, host);
+    return { ...anew, links, mentions, notes: withoutHost(s.notes, host) };
   }
   // Its link down (29.15): who was there is no longer known, and nobody there is followed; a
   // new link is sent anew who is there.
@@ -1278,8 +1312,8 @@ function withoutHostAgents(s: HiveState, host: string) {
 }
 
 /** `mentions` without `host`'s (29.17). */
-function withoutHost(mentions: HiveState["mentions"], host: string | undefined) {
-  const { [hostKey(host)]: _, ...others } = mentions;
+function withoutHost<T>(byHost: Record<string, T>, host: string | undefined): Record<string, T> {
+  const { [hostKey(host)]: _, ...others } = byHost;
   return others;
 }
 

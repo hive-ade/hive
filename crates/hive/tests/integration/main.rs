@@ -57,6 +57,9 @@ mod keep;
 mod locale;
 #[cfg(unix)]
 #[cfg(test)]
+mod notes;
+#[cfg(unix)]
+#[cfg(test)]
 mod plugins;
 #[cfg(unix)]
 #[cfg(test)]

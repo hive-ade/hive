@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { placeOf } from "../agentPlaces";
+import { sessionOf } from "../hosts";
 import { useKeymap, useShortcut, withKeys } from "../keymap";
 import type {
   Agent,
@@ -17,6 +18,7 @@ import type {
   AgentUsage,
   BackgroundCommand,
   Doing,
+  NoteTarget,
   Project,
   PromptCache,
   SharedTerminal,
@@ -37,6 +39,7 @@ import {
   mostUrgent,
   moveAgent,
   muted,
+  noteOn,
   openAgentMenu,
   openMenu,
   openModal,
@@ -396,9 +399,15 @@ const WorktreeNode = memo(function WorktreeNode({
   const drag = useReorder(`agents:${w.id}`, moveAgent);
   // A Viewer opens no chat (29.13c).
   const change = useHive(mayChange);
+  const note = useNoteLine({ kind: "worktree", path: w.path });
   return (
     <li className={reviewed ? "in-review" : undefined}>
-      <div ref={keepPlus} className="tree-row worktree" title={w.path} data-selected={selected}>
+      <div
+        ref={keepPlus}
+        className="tree-row worktree"
+        title={[w.path, note].filter(Boolean).join("\n")}
+        data-selected={selected}
+      >
         {/* One fixed box with or without agents, so every worktree's icon lines up (7.13). */}
         <span className="chevron-box">
           {agents.length + reviews.length + shared.length > 0 && (
@@ -636,6 +645,12 @@ function PlaceNumber({ place }: { place: number }) {
   );
 }
 
+/** The user's note on `target` of the shown host (36.12), as a line of its row's tooltip. */
+function useNoteLine(target: NoteTarget): string | undefined {
+  const note = useHive((s) => noteOn(s, s.host, target));
+  return note && `Note: ${note}`;
+}
+
 /**
  * An agent, under the worktree the service placed it in, with its live subagents as quiet lines
  * (9.35); clicking the agent shows its terminal. States are the service's (#37); until the first
@@ -665,6 +680,7 @@ function AgentRow({
   const badge = useHive((s) => s.terminals[agent.terminal]?.badge);
   const shared = useHive((s) => s.terminals[agent.terminal]?.shared);
   const account = useHive((s) => accountLine(s, agent.terminal));
+  const noted = useNoteLine({ kind: "session", id: sessionOf(agent.id) });
   const show = () => tab && activateTab(tab);
   const note = reminderNote(status);
   const place = useHive((s) => placeOf(s, agent.id));
@@ -679,7 +695,7 @@ function AgentRow({
         ref={row}
         className="tree-row agent"
         title={
-          [agent.cwd, account, runsWith(usage), cache?.title, reminderLine(status)]
+          [agent.cwd, account, noted, runsWith(usage), cache?.title, reminderLine(status)]
             .filter(Boolean)
             .join("\n") || undefined
         }

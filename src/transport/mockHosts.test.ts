@@ -374,3 +374,26 @@ test("the fake service refuses a Sharing list as the real one would (29.12)", ()
     `${MOCK_OWNER} is you: this Hive is yours`,
   );
 });
+
+test("a card and a note are asked of the host named (36.12)", async () => {
+  const { transport, got } = await linked(1);
+  const answers = async (request: () => Promise<void>) => {
+    got.length = 0;
+    await request();
+    await settle();
+    return got.map((m) => [m.host, m.type]);
+  };
+  const target = { kind: "worktree", path: "/nope" } as const;
+  expect(await answers(() => transport.getResumeCard("s", null))).toEqual([
+    [undefined, "resume_card"],
+  ]);
+  expect(await answers(() => transport.getResumeCard("s", MOCK_HOST))).toEqual([
+    [MOCK_HOST, "resume_card"],
+  ]);
+  expect(await answers(() => transport.setNote(target, "x", null))).toEqual([
+    [undefined, "note_failed"],
+  ]);
+  expect(await answers(() => transport.setNote(target, "x", MOCK_HOST))).toEqual([
+    [MOCK_HOST, "note_failed"],
+  ]);
+});

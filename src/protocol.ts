@@ -383,6 +383,10 @@ export type ServiceMessage =
     }
   // The files a session changed (27.5), kept by session (`sessionFiles` in the store).
   | { type: "session_files"; id: string; files: SessionFile[]; truncated: boolean }
+  // A session's last turn (36.12), for its resume card; and the user's notes, all of them.
+  | ({ type: "resume_card"; id: string } & ResumeTurn)
+  | { type: "notes"; items: Note[] }
+  | { type: "note_failed"; message: string }
   | { type: "file_saved"; worktree: string; path: string; version: string }
   | { type: "save_failed"; worktree: string; path: string; error: SaveError; message: string }
   | { type: "file_created"; worktree: string; path: string }
@@ -980,6 +984,20 @@ export type LineOrigin =
   | { kind: "session"; edit: LineEdit; commit: LineCommit | null }
   | { kind: "editor"; ms: number }
   | { kind: "unknown"; commit: LineCommit | null };
+
+/** What a note of the user's is on (36.12). */
+export type NoteTarget = { kind: "session"; id: string } | { kind: "worktree"; path: string };
+
+/** A note of the user's (36.12): one plain line. */
+export type Note = { target: NoteTarget; text: string };
+
+/** A session's last turn (36.12), each part null when its service has none. */
+export type ResumeTurn = {
+  prompt: string | null;
+  answer: string | null;
+  /** The files the turn changed: the first by path, and how many in all. */
+  files: { paths: string[]; total: number } | null;
+};
 
 /** A file a session changed (27.5): `path` relative to `worktree`, `first_line` to open it at. */
 export type SessionFile = {

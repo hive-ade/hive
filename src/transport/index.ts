@@ -8,6 +8,7 @@ import type {
   DiffBase,
   GhAccount,
   LineSide,
+  NoteTarget,
   PluginFrom,
   PluginPermission,
   ServiceMessage,
@@ -388,6 +389,16 @@ export interface Transport {
   ): Promise<void>;
   /** The files the session `id` changed, as Hive recorded (27.5); answered by `session_files`. */
   listSessionFiles(id: string): Promise<void>;
+  /**
+   * The last turn of the session `id` that a terminal of `host` runs (null: this Mac's), for its
+   * resume card (36.12); answered by `resume_card`. The owner's only.
+   */
+  getResumeCard(id: string, host: string | null): Promise<void>;
+  /**
+   * The user's note on a session or a worktree of `host` (null: this Mac's) is now `text`, none
+   * when empty (36.12); answered by `notes` or `note_failed`. The owner's only.
+   */
+  setNote(target: NoteTarget, text: string, host: string | null): Promise<void>;
   /**
    * Moves a session's log into the Claude account `configDir`'s folder (null: the default
    * one); answered by `session_moved` or `move_session_failed`.

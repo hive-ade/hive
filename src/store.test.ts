@@ -14,6 +14,7 @@ import {
   mayChange,
   mayOwn,
   NOTICE_LIMIT,
+  noteOn,
   openFileDialog,
   openFileMenu,
   openModal,
@@ -1113,4 +1114,40 @@ test("changed projects keep the objects of what did not change (R32.4.6)", () =>
     expect(Object.values(projects())).toEqual(list);
     expect(projects()).not.toBe(was);
   }
+});
+
+test("notes are kept by host; a refused one is a toast; a new link starts with none (36.12)", () => {
+  const tree = { kind: "worktree", path: "/r" } as const;
+  const session = { kind: "session", id: "/r" } as const;
+  const on = (host: string | null, target: typeof tree | typeof session) =>
+    noteOn(useHive.getState(), host, target);
+  apply({
+    type: "notes",
+    items: [
+      { target: tree, text: "a" },
+      { target: session, text: "b" },
+    ],
+  });
+  apply({ type: "notes", items: [{ target: tree, text: "there" }], host: "gpu" });
+  expect([on(null, tree), on(null, session), on("gpu", tree), on("gpu", session)]).toEqual([
+    "a",
+    "b",
+    "there",
+    undefined,
+  ]);
+  apply({ type: "notes", items: [] });
+  expect([on(null, tree), on("gpu", tree)]).toEqual([undefined, "there"]);
+  apply({ type: "note_failed", message: "Cannot save the note: no" });
+  expect(useHive.getState().notices.at(-1)).toMatchObject({
+    kind: "error",
+    text: "Cannot save the note: no",
+  });
+  // The service gone, its agents' cards go with them, another host's stay.
+  const card = { expanded: false, asked: false, turn: null };
+  useHive.setState({ resumeCards: { s: card, "gpu s": card } });
+  apply({ type: "disconnected", reason: "gone", bundled: false });
+  expect(Object.keys(useHive.getState().resumeCards)).toEqual(["gpu s"]);
+  apply({ type: "notes", items: [{ target: tree, text: "a" }] });
+  apply({ type: "welcome", version: "0.1.0", distro: null });
+  expect([on(null, tree), on("gpu", tree)]).toEqual([undefined, "there"]);
 });

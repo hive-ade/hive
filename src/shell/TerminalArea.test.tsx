@@ -555,6 +555,14 @@ test("a right click in a terminal opens its menu: Copy, Paste, Clear and Split, 
   fireEvent.contextMenu(host);
   expect(screen.queryByRole("menu")).toBeNull();
 
+  // Nor does a field laid over the terminal: the WebView's own, to paste in it (36.12).
+  const field = (inside.closest(".terminal-pane") as HTMLElement).appendChild(
+    document.createElement("input"),
+  );
+  expect(fireEvent.contextMenu(field)).toBe(true);
+  expect(screen.queryByRole("menu")).toBeNull();
+  field.remove();
+
   expect(fireEvent.contextMenu(inside, { clientX: 40, clientY: 50 })).toBe(false);
   expect(paneItems()).toEqual([
     "Copy Ctrl+Shift+C",

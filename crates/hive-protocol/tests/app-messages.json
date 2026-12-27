@@ -1007,6 +1007,34 @@
     "truncated": false
   },
   {
+    "type": "resume_card",
+    "id": "s",
+    "prompt": "p",
+    "answer": "a",
+    "files": {
+      "paths": [
+        "a.rs"
+      ],
+      "total": 2
+    }
+  },
+  {
+    "type": "notes",
+    "items": [
+      {
+        "target": {
+          "kind": "session",
+          "id": "s"
+        },
+        "text": "t"
+      }
+    ]
+  },
+  {
+    "type": "note_failed",
+    "message": "m"
+  },
+  {
     "type": "search_results",
     "worktree": "/r",
     "query": "q",

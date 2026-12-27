@@ -129,6 +129,10 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     ("mentions", "id"),
     ("mentions", "by"),
     ("mentions", "file"),
+    // A resume card (36.12; its service keeps 1000 characters of each text; a note is `text`).
+    ("resume_card", "prompt"),
+    ("resume_card", "answer"),
+    ("resume_card", "paths"),
     // A language server's progress line (30.2a; its service keeps 120 characters).
     ("code_status", "progress"),
     // The word references were asked for (30.3; its service takes 256 bytes).

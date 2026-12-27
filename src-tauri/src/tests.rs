@@ -1610,6 +1610,14 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
     hive.list_session_files("s".into()).unwrap();
     let files = Control::ListSessionFiles { id: "s".into() };
     assert_eq!(service.control().await, (0, files));
+    hive.get_resume_card("s".into()).unwrap();
+    let card = Control::GetResumeCard { id: "s".into() };
+    assert_eq!(service.control().await, (0, card));
+    let target = NoteTarget::Worktree { path: "/r".into() };
+    hive.set_note(target.clone(), "n".into()).unwrap();
+    let text = "n".into();
+    let note = Control::SetNote { target, text };
+    assert_eq!(service.control().await, (0, note));
     hive.move_session("s".into(), Some("/w".into())).unwrap();
     let moved = Control::MoveSession {
         id: "s".into(),
@@ -2923,6 +2931,9 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     );
     assert_eq!(who, not_connected);
     assert_eq!(hive.list_session_files("s".into()), not_connected);
+    assert_eq!(hive.get_resume_card("s".into()), not_connected);
+    let target = NoteTarget::Session { id: "s".into() };
+    assert_eq!(hive.set_note(target, "n".into()), not_connected);
     assert_eq!(hive.move_session("s".into(), None), not_connected);
     assert_eq!(hive.remove_worktree("/r/w".into(), false), not_connected);
     assert_eq!(
@@ -3246,6 +3257,8 @@ fn commands_reach_the_managed_hive() {
             delete_session,
             who_wrote,
             list_session_files,
+            get_resume_card,
+            set_note,
             move_session,
             save_file,
             create_file,
@@ -3434,6 +3447,7 @@ fn commands_reach_the_managed_hive() {
     let delete = json!({"id": "s"});
     let who = json!({"worktree": "/r", "path": "a", "line": 2, "side": "base", "base": "head"});
     let move_session = json!({"id": "s", "configDir": "/w"});
+    let note = json!({"target": {"kind": "session", "id": "s"}, "text": "n"});
     let save = json!({"worktree": "/r", "path": "a", "content": "x", "version": null});
     let create_file = json!({"worktree": "/r", "folder": "", "name": "a"});
     let rename_file = json!({"worktree": "/r", "path": "a", "name": "b"});
@@ -3516,6 +3530,8 @@ fn commands_reach_the_managed_hive() {
         ("delete_session", &delete),
         ("who_wrote", &who),
         ("list_session_files", &delete),
+        ("get_resume_card", &delete),
+        ("set_note", &note),
         ("move_session", &move_session),
         ("save_file", &save),
         ("create_file", &create_file),
@@ -3720,7 +3736,9 @@ fn commands_reach_the_managed_hive() {
         ("locate_session", locate),
         ("delete_session", delete.clone()),
         ("who_wrote", who),
-        ("list_session_files", delete),
+        ("list_session_files", delete.clone()),
+        ("get_resume_card", delete),
+        ("set_note", note),
         ("move_session", move_session),
         ("save_file", save),
         ("create_file", create_file),

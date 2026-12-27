@@ -48,6 +48,7 @@ pub const COMMAND_IDS: &[&str] = &[
     "go-back",
     "switch-agent",
     "find-in-terminal",
+    "resume-card",
     "toggle-markdown",
     "close-tab",
     "pin-tab",

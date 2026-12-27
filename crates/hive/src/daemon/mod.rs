@@ -15,6 +15,7 @@ mod claim;
 mod code;
 mod drive;
 mod hold;
+mod notes;
 mod paths;
 mod plugins;
 mod presence;
@@ -649,6 +650,10 @@ struct State {
     seen: crate::seen::Seen,
     /// The review comments of each worktree (27.3).
     comments: crate::comments::Comments,
+    /// The user's notes on worktrees and sessions (36.12).
+    notes: crate::notes::Notes,
+    /// Held from listing the notes to queuing them: two sends never pass each other.
+    notes_sent: std::sync::Mutex<()>,
     /// The people the review comments of shared spaces mention (29.17).
     mentions: crate::mentions::Mentions,
     /// Held from listing a person's mentions to queuing them (29.17): two sends never pass each
@@ -829,6 +834,8 @@ impl State {
             // In Hive's folder, with the open sessions: `<data>/seen.json`.
             seen: crate::seen::Seen::new(restore.file.with_file_name("seen.json")),
             comments: crate::comments::Comments::new(restore.file.with_file_name("comments.json")),
+            notes: crate::notes::Notes::new(restore.file.with_file_name("notes.json")),
+            notes_sent: std::sync::Mutex::default(),
             mentions: crate::mentions::Mentions::load(restore.file.with_file_name("mentions.json")),
             mentions_sent: std::sync::Mutex::default(),
             reminders: crate::reminders::Reminders::load(
@@ -2458,6 +2465,7 @@ impl State {
         }
         tokio::task::block_in_place(|| self.forget_seen(&worktrees));
         tokio::task::block_in_place(|| self.forget_comments(&worktrees));
+        tokio::task::block_in_place(|| self.forget_notes(&worktrees));
         for id in inside.into_iter().chain([id]) {
             let reply = match tokio::task::block_in_place(|| self.settings.forget(&id)) {
                 Ok(settings) => settings.map(|settings| self.settings.message(settings)),

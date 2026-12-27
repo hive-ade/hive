@@ -3118,3 +3118,67 @@ test("a theme the mock writes has the identity's hint on One's pair only, as the
   themes.create("ember", "Ember", "hive-dark");
   expect(shown("ember")).toEqual([]);
 });
+
+test("an agent's resume card, and notes that follow their worktree (36.12)", async () => {
+  const messages: ServiceMessage[] = [];
+  const transport = createMockTransport();
+  await transport.connect((m) => messages.push(m));
+  await tick();
+  const answers = async (request: () => Promise<void>) => {
+    messages.length = 0;
+    await request();
+    await tick();
+    return [...messages];
+  };
+  const path = `${MOCK_REPOS[0].path}/.claude/worktrees/feat-checkout`;
+  expect(await answers(() => transport.getResumeCard("s", null))).toMatchObject([
+    { type: "resume_card", id: "s", files: { total: 2 } },
+  ]);
+  const items = [{ target: { kind: "worktree" as const, path }, text: "for the demo" }];
+  expect(await answers(() => transport.setNote(items[0].target, "for the demo", null))).toEqual([
+    { type: "notes", items },
+  ]);
+  const nowhere = { kind: "worktree" as const, path: "/nope" };
+  expect(await answers(() => transport.setNote(nowhere, "x", null))).toEqual([
+    {
+      type: "note_failed",
+      message: "Cannot save the note: /nope is not a worktree of a followed project",
+    },
+  ]);
+  // A session listed, or running in a terminal, takes one; no other does.
+  const on = (id: string) => ({ kind: "session" as const, id });
+  const [listed] = MOCK_SESSIONS;
+  expect(await answers(() => transport.setNote(on(listed.id), "its", null))).toEqual([
+    { type: "notes", items: [...items, { target: on(listed.id), text: "its" }] },
+  ]);
+  await answers(() => transport.setNote(on(listed.id), "", null));
+  expect(await answers(() => transport.setNote(on("gone"), "x", null))).toEqual([
+    {
+      type: "note_failed",
+      message: "Cannot save the note: no session gone in the followed projects",
+    },
+  ]);
+  const terminal = await transport.openTerminal("/tmp", 80, 24, () => {});
+  await transport.writeTerminal(terminal, "claude\r");
+  const running = on(`mock-session-${terminal}`);
+  expect(await answers(() => transport.setNote(running, "now", null))).toContainEqual({
+    type: "notes",
+    items: [...items, { target: running, text: "now" }],
+  });
+  await answers(() => transport.setNote(running, "", null));
+  // A page connected again gets them after its projects.
+  expect(await answers(() => transport.connect((m) => messages.push(m)))).toContainEqual({
+    type: "notes",
+    items,
+  });
+  const renamed = await answers(() => transport.renameWorktree(path, "cart"));
+  const to = path.replace("feat-checkout", "cart");
+  expect(renamed).toContainEqual({
+    type: "notes",
+    items: [{ target: { kind: "worktree", path: to }, text: "for the demo" }],
+  });
+  expect(await answers(() => transport.removeWorktree(to, true))).toContainEqual({
+    type: "notes",
+    items: [],
+  });
+});

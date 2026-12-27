@@ -576,6 +576,13 @@ export const COMMAND_TABLE: readonly Bindable[] = [
     defaults: { windows: ["Ctrl+Shift+F"], mac: ["Cmd+F", "Shift+Cmd+F"] },
   },
   {
+    // 36.12: no default on either platform, as `pin-tab`; the card opens by itself.
+    id: "resume-card",
+    label: "Show or hide the resume card",
+    context: "terminal",
+    defaults: { windows: none, mac: none },
+  },
+  {
     // 11.2: VS Code's key, the terminal's paste everywhere but on a Markdown file's tab.
     id: "toggle-markdown",
     label: "Show a Markdown file rendered or as text",
