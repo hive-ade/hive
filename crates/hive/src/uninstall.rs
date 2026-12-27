@@ -31,7 +31,7 @@ const PROGRAM: [&str; 3] = ["bin", "shell", "hive-hooks.json"];
 /// What else Hive writes in its folder ([`Paths`]), and nothing else is removed from it: a
 /// `HIVE_HOME` naming another folder (`~/.claude`, a projects folder) loses nothing of its own.
 /// A name followed by a `.` and more is that file's own (`spaces.json.corrupt`, a `.tmp`).
-const DATA: [&str; 13] = [
+const DATA: [&str; 14] = [
     "settings.json",
     "spaces.json",
     "projects.json",
@@ -41,6 +41,7 @@ const DATA: [&str; 13] = [
     "open-sessions.json",
     "seen.json",
     "comments.json",
+    "notes.json",
     "shared",
     "accounts",
     // The user's themes (30.5c).
@@ -462,6 +463,7 @@ mod tests {
                 ".hive/bin/hive",
                 ".hive/hive-hooks.json",
                 ".hive/settings.json",
+                ".hive/notes.json",
                 ".hive/spaces.json",
                 "Library/Preferences/com.lucas.hive.plist",
                 "Library/Preferences/com.other.plist",
@@ -518,6 +520,7 @@ mod tests {
         assert_eq!(
             s.listed(&Choice::default()),
             owned(&[
+                ("~/.hive/notes.json", Data),
                 ("~/.hive/settings.json", Data),
                 ("~/.hive/shared", Data),
                 ("~/.hive/spaces.json", Data),

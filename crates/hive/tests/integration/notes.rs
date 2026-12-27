@@ -248,6 +248,13 @@ async fn a_live_agents_card_shows_its_last_turn_and_its_note() {
     let note = on_session("s1", "ask Ana");
     let items = vec![note.clone()];
     assert_eq!(set(&mut app, note).await, Control::Notes { items });
+    // An id Claude never writes, though a hook gave it to a live agent: no key of the file's.
+    app.open_terminal(2, &repo.root).await;
+    let start = json!({"session_id": "../s 2", "cwd": root});
+    hook(&repo, &mut app, "2", "SessionStart", start).await;
+    let refused = set(&mut app, on_session("../s 2", "x")).await;
+    let message = r#"Cannot save the note: invalid session id "../s 2""#.into();
+    assert_eq!(refused, Control::NoteFailed { message });
     settled(&mut app).await;
     drop(app);
     stop(daemon);

@@ -13,13 +13,39 @@ use crate::adapter::invisible;
 use crate::changes;
 use crate::snapshot::Since;
 
-/// How much of the log's end is read: 1 MiB, then, when no prompt is in it (a long turn), at
-/// most 64 MiB.
-const WINDOWS: [u64; 2] = [1_048_576, 67_108_864];
+/// How much of the log's end is read: 1 MiB, then, while no prompt is in it (a long turn), 8 and
+/// at most 64 MiB.
+const WINDOWS: [u64; 3] = [1_048_576, 8_388_608, 67_108_864];
+/// The longest line read, 8 MiB: a longer one (a pasted image, a huge tool result) is skipped.
+const LINE_LIMIT: u64 = 8_388_608;
 /// The most characters kept of a prompt and of an answer; a longer one is cut.
 const TEXT_LIMIT: usize = 1000;
 /// The most files named.
 const FILES_LIMIT: usize = 50;
+
+/// The tags Claude Code writes its own notes to Claude in, as the user's messages: a command and
+/// its output, what the editor shows, a reminder, a finished background task, a teammate's word.
+/// Any other text that starts with `<` is the user's own ("<div> is not centred").
+const OWN_TAGS: [&str; 18] = [
+    "command-name",
+    "command-message",
+    "command-args",
+    "command-contents",
+    "local-command-stdout",
+    "local-command-stderr",
+    "local-command-caveat",
+    "bash-input",
+    "bash-stdout",
+    "bash-stderr",
+    "system-reminder",
+    "ide_opened_file",
+    "ide_selection",
+    "ide_diagnostics",
+    "task-notification",
+    "teammate-message",
+    "user-prompt-submit-hook",
+    "user-memory-input",
+];
 
 /// The user's last prompt in a log and Claude's last text after it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -72,12 +98,31 @@ fn last_exchange(log: &mut (impl Read + Seek), windows: &[u64]) -> io::Result<Ex
 fn exchange_in(log: &mut (impl Read + Seek), len: u64, window: u64) -> io::Result<Exchange> {
     log.seek(SeekFrom::Start(len.saturating_sub(window)))?;
     let mut reader = Reader::default();
-    for line in BufReader::new(log.take(window)).split(b'\n') {
-        if let Ok(record) = serde_json::from_slice::<Value>(&line?) {
+    let mut end = BufReader::new(log.take(window));
+    each_line(&mut end, LINE_LIMIT, &mut |line| {
+        if let Ok(record) = serde_json::from_slice::<Value>(line) {
             reader.record(&record);
         }
-    }
+    })?;
     Ok(reader.last)
+}
+
+/// Gives `take` each line of `log`, without its end; one longer than `limit` bytes is skipped,
+/// never held whole.
+fn each_line(log: &mut dyn BufRead, limit: u64, take: &mut dyn FnMut(&[u8])) -> io::Result<()> {
+    let mut line = Vec::new();
+    // One byte more than a line of `limit` bytes: its end, or that it is longer.
+    while log.take(limit + 1).read_until(b'\n', &mut line)? > 0 {
+        let ended = line.last() == Some(&b'\n');
+        let text = &line[..line.len() - usize::from(ended)];
+        if text.len() as u64 <= limit {
+            take(text);
+        } else {
+            log.skip_until(b'\n')?;
+        }
+        line.clear();
+    }
+    Ok(())
 }
 
 /// Reads a log's records in order.
@@ -89,11 +134,19 @@ struct Reader {
 }
 
 impl Reader {
-    /// Takes one record; subagents' and meta messages, and a compaction's summary, are not the
+    /// Takes one record; subagents' and meta messages, a compaction's summary, and what Claude
+    /// Code writes in Claude's name (an API error, "No response requested.") are not the
     /// conversation's.
     fn record(&mut self, record: &Value) {
         let flag = |key: &str| record.get(key).and_then(Value::as_bool) == Some(true);
-        if flag("isSidechain") || flag("isMeta") || flag("isCompactSummary") {
+        let skipped = [
+            "isSidechain",
+            "isMeta",
+            "isCompactSummary",
+            "isApiErrorMessage",
+        ];
+        let model = record.pointer("/message/model").and_then(Value::as_str);
+        if skipped.into_iter().any(flag) || model == Some("<synthetic>") {
             return;
         }
         let content = record.pointer("/message/content");
@@ -115,7 +168,7 @@ impl Reader {
     fn user(&mut self, texts: &[&str]) {
         // Claude Code writes its own notes to Claude (a command, its output, what the editor
         // shows) as tags, beside what the user wrote.
-        let written = texts.iter().find(|text| !text.starts_with('<'));
+        let written = texts.iter().find(|text| !own_tag(text));
         if let Some(text) = written {
             if !text.starts_with("[Request interrupted by user") {
                 self.prompt(text);
@@ -139,6 +192,16 @@ impl Reader {
             answer: None,
         };
     }
+}
+
+/// Whether `text` starts with one of [`OWN_TAGS`], with or without attributes.
+fn own_tag(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix('<') else {
+        return false;
+    };
+    let after = |tag: &&str| rest.strip_prefix(*tag);
+    let mut opened = OWN_TAGS.iter().filter_map(after);
+    opened.any(|rest| rest.starts_with(['>', ' ']))
 }
 
 /// A message's texts, trimmed, without the empty ones.
@@ -192,6 +255,13 @@ mod tests {
     fn assistant(text: &str) -> Value {
         let content = json!([{ "type": "text", "text": text }]);
         json!({ "type": "assistant", "message": { "role": "assistant", "content": content } })
+    }
+
+    /// A message Claude Code writes as Claude's.
+    fn synthetic(text: &str) -> Value {
+        let mut record = assistant(text);
+        record["message"]["model"] = json!("<synthetic>");
+        record
     }
 
     fn flagged(mut record: Value, flag: &str) -> Value {
@@ -256,6 +326,13 @@ mod tests {
             user(json!("[Request interrupted by user]")),
             user(json!([{ "type": "text", "text": "[Request interrupted by user for tool use]" }])),
             user(json!("<task-notification>done</task-notification>")),
+            user(json!("<system-reminder>\nnote\n</system-reminder>")),
+            user(json!("<ide_opened_file>a.rs</ide_opened_file>")),
+            user(json!(
+                "<bash-stdout>ok</bash-stdout><bash-stderr></bash-stderr>"
+            )),
+            synthetic("No response requested."),
+            flagged(assistant("API Error: 529"), "isApiErrorMessage"),
             user(json!(" \n ")),
             user(json!(7)),
             json!({ "type": "user" }),
@@ -265,6 +342,28 @@ mod tests {
             let records = [&base[..], std::slice::from_ref(&other)].concat();
             assert_eq!(read(&records), some("fix it", "Done."), "{other}");
         }
+    }
+
+    /// Only Claude Code's own tags are its notes: a user may write any other.
+    #[test]
+    fn a_prompt_that_starts_with_a_tag_of_the_users_is_a_prompt() {
+        for prompt in [
+            "<div> is not centred",
+            "<T> does not infer here",
+            "< 5 items breaks it",
+            "<ide> is a typo",
+            "<bash-inputs> too",
+            "<command-name",
+        ] {
+            let records = [user(json!("before")), user(json!(prompt)), assistant("ok")];
+            assert_eq!(read(&records), some(prompt, "ok"));
+        }
+        // A tag with attributes is still its own.
+        let own = user(json!(
+            "<teammate-message teammate_id=\"a\">hi</teammate-message>"
+        ));
+        let records = [user(json!("fix it")), own, assistant("ok")];
+        assert_eq!(read(&records), some("fix it", "ok"));
     }
 
     #[test]
@@ -291,6 +390,10 @@ mod tests {
         assert_eq!(read(&records), some("fix it", "Done."));
         records.push(assistant("On it."));
         assert_eq!(read(&records), some("/stage 36", "On it."));
+        // What Claude Code writes in Claude's name answers nothing.
+        let mut local = before.to_vec();
+        local.extend([command("/compact", ""), synthetic("No response requested.")]);
+        assert_eq!(read(&local), some("fix it", "Done."));
         // Its answer goes on being its own.
         records.push(assistant("Finished."));
         assert_eq!(read(&records), some("/stage 36", "Finished."));
@@ -352,6 +455,39 @@ mod tests {
         bytes.extend(br#"{"type":"assistant","message":{"content":"half"#);
         let last = last_exchange(&mut Cursor::new(bytes), &WINDOWS).unwrap();
         assert_eq!((last.prompt, last.answer), some("fix it", "Done."));
+    }
+
+    /// A line too long to be a prompt or an answer (a pasted image, a huge tool result) is
+    /// skipped without being held; the lines around it are read.
+    #[test]
+    fn a_line_over_the_limit_is_skipped() {
+        let records = [user(json!("fix it")), assistant("Done.")];
+        let exact = log(&records[..1]).len() as u64 - 1;
+        let read = |bytes: &[u8], limit: u64| {
+            let mut reader = Reader::default();
+            each_line(&mut Cursor::new(bytes), limit, &mut |line| {
+                if let Ok(record) = serde_json::from_slice(line) {
+                    reader.record(&record);
+                }
+            })
+            .unwrap();
+            (reader.last.prompt, reader.last.answer)
+        };
+        let long = format!("{}\n", "x".repeat(LINE_LIMIT as usize + 1));
+        let all = [&log(&records[..1]), long.as_bytes(), &log(&records[1..])].concat();
+        assert_eq!(read(&all, LINE_LIMIT), some("fix it", "Done."));
+        // As long as the limit is read, one more byte is not; the last line needs no end.
+        let line = log(&records[..1]);
+        let line = &line[..line.len() - 1];
+        assert_eq!(read(line, exact), (Some("fix it".into()), None));
+        assert_eq!(read(line, exact - 1), (None, None));
+        let ended = log(&records[..1]);
+        assert_eq!(read(&ended, exact), (Some("fix it".into()), None));
+        assert_eq!(read(&ended, exact - 1), (None, None));
+        let mut lines = Vec::new();
+        let mut keep = |line: &[u8]| lines.push(line.to_vec());
+        each_line(&mut Cursor::new(b"a\n\nbcd\nef"), 2, &mut keep).unwrap();
+        assert_eq!(lines, [b"a".to_vec(), b"".to_vec(), b"ef".to_vec()]);
     }
 
     /// Wherever the window starts, a log cut there is read to its end.
