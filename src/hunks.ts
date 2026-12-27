@@ -37,7 +37,7 @@ export type Hunk = {
 /**
  * The `file_hunks` message: a file's hunks, made from its `version` on disk and an `index` (both
  * opaque). `note`: why there are none, or what they leave out; `failed`: why the last
- * `apply_hunk` did nothing; `save`: a discard was done, and what puts the file back.
+ * `apply_hunk` did nothing, or stopped; `save`: a discard changed the file, and what puts it back.
  */
 export type FileHunks = {
   worktree: string;
@@ -109,7 +109,8 @@ export function hunksTold(
   // One that says neither is the answer to a list asked meanwhile.
   if (counts === undefined || (m.save === null && m.failed === null)) return { hunks };
   if (m.save === null) return { hunks, discards };
-  const offer = { host, path: m.worktree, save: m.save, files: 1, error: null };
+  // One that stopped with the file changed all the same (`failed`) is undone as well.
+  const offer = { host, path: m.worktree, save: m.save, files: 1, error: m.failed };
   return { hunks, discards, undoRestore: offered(s, { ...offer, discarded: m.path, counts }) };
 }
 

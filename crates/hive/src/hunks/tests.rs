@@ -922,3 +922,19 @@ fn a_discard_that_may_not_be_changes_nothing() {
     assert!(note.unwrap().contains("/nowhere"));
     assert!(kept.tmp.path().exists());
 }
+
+#[test]
+fn a_discard_that_stopped_with_the_file_changed_tells_its_save_too() {
+    let of = || ("w".to_owned(), "a.txt".to_owned());
+    let saved = |done: Doing| match told(of(), done, Err("n".to_owned())) {
+        Control::FileHunks {
+            save, failed, note, ..
+        } => (save, failed, note),
+        other => panic!("{other:?}"),
+    };
+    let (why, note) = (|| Some("why".to_owned()), || Some("n".to_owned()));
+    assert_eq!(saved(Ok(Some(7))), (Some(7), None, note()));
+    assert_eq!(saved(Err(("why".into(), None))), (None, why(), note()));
+    let left = Err(("why".into(), Some(7)));
+    assert_eq!(saved(left), (Some(7), why(), note()));
+}

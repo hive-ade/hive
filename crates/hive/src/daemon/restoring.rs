@@ -112,9 +112,10 @@ impl State {
     ) {
         let (state, session, on) = (self.clone(), session.clone(), session.clone());
         on.spawn(async move {
+            let path = file.0.clone();
+            state.compared(&path).await;
             let _turn = state.changing.lock().await;
             let sessions = state.followed_sessions().await;
-            let path = file.0.clone();
             let reply = tokio::task::block_in_place(|| {
                 let of = (&state.projects, &*state.snapshots);
                 let may = || state.may_restore(&path, &sessions);
@@ -124,6 +125,22 @@ impl State {
                 state.rewatch(Some(&path)).await;
             }
             state.reply(&session, 0, &reply);
+        });
+    }
+
+    /// Waits until the files of the worktree `path` are no longer being compared, before
+    /// `changing` is held: that may read a whole worktree, and the other worktrees' changes need
+    /// not wait for it. What fails here fails again in what waits.
+    async fn compared(&self, path: &str) {
+        let sessions = self.followed_sessions().await;
+        let _ = tokio::task::block_in_place(|| {
+            self.may_restore(path, &sessions)?;
+            let dir = self.projects.worktree(path)?;
+            let at = Place {
+                dir: &dir,
+                id: path,
+            };
+            self.snapshots.compared(at)
         });
     }
 
@@ -141,18 +158,7 @@ impl State {
     ) {
         let (state, session, on) = (self.clone(), session.clone(), session.clone());
         on.spawn(async move {
-            let sessions = state.followed_sessions().await;
-            // A comparison may read a whole worktree, and the other worktrees' changes need not
-            // wait for it. What fails here fails again below.
-            let _ = tokio::task::block_in_place(|| {
-                state.may_restore(&path, &sessions)?;
-                let dir = state.projects.worktree(&path)?;
-                let at = Place {
-                    dir: &dir,
-                    id: &path,
-                };
-                state.snapshots.compared(at)
-            });
+            state.compared(&path).await;
             let _turn = state.changing.lock().await;
             let sessions = state.followed_sessions().await;
             let done = tokio::task::block_in_place(|| {
@@ -500,6 +506,40 @@ mod tests {
         s.state.undo_restore(&s.session, s.path.clone(), save);
         assert_eq!(s.restored().await[3], json!(null));
         assert_eq!(std::fs::read_to_string(&on_disk).unwrap(), "one\n2\n");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_discard_that_waits_for_a_comparison_keeps_no_other_worktree_waiting() {
+        use hive_protocol::HunkAction;
+        let mut s = Setup::new();
+        s.turn("s", None);
+        s.write("a.txt", "1\n");
+        run(Path::new(&s.path), &["add", "a.txt"]);
+        s.write("a.txt", "one\n");
+        let file = || (s.path.clone(), "a.txt".to_owned());
+        let listed = hunks::answer(&s.state.projects, file().0, file().1, None);
+        let listed = serde_json::to_value(&listed).unwrap();
+        let ask = HunkAsk {
+            action: HunkAction::Discard,
+            id: 1,
+            version: listed["version"].as_str().map(str::to_owned),
+            index: listed["index"].as_str().unwrap().to_owned(),
+        };
+        let (state, dir) = (s.state.clone(), Path::new(&s.path).to_owned());
+        let text = || std::fs::read_to_string(dir.join("a.txt")).unwrap();
+        tokio::task::block_in_place(|| {
+            state.snapshots.while_comparing(&dir, &s.path, |waited| {
+                state.discard_hunk(&s.session, file(), ask);
+                let started = Instant::now();
+                while !waited() && started.elapsed() < Duration::from_secs(10) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                assert!(waited() && state.changing.try_lock().is_ok());
+                assert_eq!(text(), "one\n");
+            });
+        });
+        assert_eq!(s.answer("file_hunks").await["failed"], json!(null));
+        assert_eq!(text(), "1\n");
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -137,6 +137,10 @@ pub fn place(spans: &[Span], line: usize) -> usize {
     at
 }
 
+/// What was done: a discard's save. Else why not, with the save when a discard's file changed all
+/// the same.
+type Doing = Result<Option<u64>, (String, Option<u64>)>;
+
 /// `list_hunks`, or `apply_hunk` with its `ask` (a discard is [`discard`]'s): the hunks of `path`
 /// of `worktree` (of a followed git project) as they are now, once what was asked is done or
 /// refused.
@@ -148,7 +152,7 @@ pub fn answer(
 ) -> Control {
     let mut done = |dir: &Path| {
         let done = ask.as_ref().map_or(Ok(()), |ask| apply(dir, &path, ask));
-        done.map(|()| None)
+        done.map(|()| None).map_err(|why| (why, None))
     };
     let (done, read) = with(projects, &worktree, &path, &mut done);
     told((worktree, path), done, read)
@@ -165,11 +169,12 @@ pub fn discard(
 ) -> Control {
     let mut done = |dir: &Path| {
         // Before the work too: the reason said is this one.
-        may().map_err(text)?;
+        may().map_err(|err| (text(err), None))?;
         let at = Place { dir, id: &worktree };
         let without = || without(dir, &path, ask).map_err(io::Error::other);
         let done = snapshots.rewrite(at, &path, without, now_ms, may);
-        done.map(|done| Some(done.save)).map_err(|err| err.message)
+        done.map(|done| Some(done.save))
+            .map_err(|err| (err.message, err.save))
     };
     let (done, read) = with(projects, &worktree, &path, &mut done);
     told((worktree, path), done, read)
@@ -180,8 +185,8 @@ fn with(
     projects: &Projects,
     worktree: &str,
     path: &str,
-    work: &mut dyn FnMut(&Path) -> Result<Option<u64>, String>,
-) -> (Result<Option<u64>, String>, Result<Read, String>) {
+    work: &mut dyn FnMut(&Path) -> Doing,
+) -> (Doing, Result<Read, String>) {
     match projects.holding(worktree) {
         Ok((_, held)) => {
             let dir = PathBuf::from(held.path);
@@ -191,19 +196,15 @@ fn with(
     }
 }
 
-/// The `file_hunks` of what was `done` (its save, or why not) and `read`.
-fn told(
-    (worktree, path): (String, String),
-    done: Result<Option<u64>, String>,
-    read: Result<Read, String>,
-) -> Control {
+/// The `file_hunks` of what was `done` and `read`.
+fn told((worktree, path): (String, String), done: Doing, read: Result<Read, String>) -> Control {
     let read = read.unwrap_or_else(|why| Read {
         note: Some(why),
         ..Read::default()
     });
     let (save, failed) = match done {
         Ok(save) => (save, None),
-        Err(why) => (None, Some(why)),
+        Err((why, save)) => (save, Some(why)),
     };
     Control::FileHunks {
         worktree,

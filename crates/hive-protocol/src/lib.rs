@@ -926,7 +926,8 @@ pub enum Control {
         note: Option<String>,
         /// Why the `ApplyHunk` this answers did nothing.
         failed: Option<String>,
-        /// A discard was done: what puts the file back (`UndoRestore`).
+        /// A discard changed the file, though it may have stopped (`failed`): what puts it back
+        /// (`UndoRestore`).
         save: Option<u64>,
     },
     /// App → service: commits what is staged in `worktree` with `message` (`git commit`, the

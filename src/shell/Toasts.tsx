@@ -100,7 +100,8 @@ function LastRestore() {
   const more = earlierOf(last);
   const wrong = undoing
     ? null
-    : (last.failed ?? (last.error && `The restore stopped: ${last.error}`));
+    : (last.failed ??
+      (last.error && `The ${last.discarded ? "discard" : "restore"} stopped: ${last.error}`));
   return (
     <div className="toast" data-kind={wrong ? "error" : undefined}>
       <span className="toast-text">

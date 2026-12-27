@@ -347,6 +347,13 @@ test("only so many Undos wait, and only of discards this window asked for", () =
   fireEvent.click(button(STAGE_FIRST));
   hunks({ save: 1 });
   expect([s().undoRestore, s().discards]).toEqual([null, {}]);
+  // One that stopped, but changed the file: both are said.
+  render(<Toasts />);
+  fireEvent.click(button(DISCARD));
+  hunks({ save: 6, failed: "It is beside it." });
+  expect(offer()).toBe("The discard stopped: It is beside it.Undo");
+  expect(screen.getByRole("alert").textContent).toBe("It is beside it.");
+  act(() => useHive.setState({ undoRestore: null }));
   // Its tab closed meanwhile, the Undo is offered all the same.
   fireEvent.click(button(DISCARD));
   act(() => useHive.setState({ hunks: {}, openFiles: [] }));
