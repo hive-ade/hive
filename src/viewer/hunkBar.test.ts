@@ -18,7 +18,16 @@ const bar = (line: number, more: Partial<HunkBar> = {}): HunkBar => ({
   line,
   key: `${line}`,
   name: `Change at line ${line}`,
-  buttons: [{ label: "Stage", name: `Stage ${line}`, busy: false, run: () => {} }],
+  buttons: [
+    {
+      action: "stage",
+      why: null,
+      label: "Stage",
+      name: `Stage ${line}`,
+      busy: false,
+      run: () => {},
+    },
+  ],
   ...more,
 });
 const bars = () => [...viewer.view.dom.querySelectorAll<HTMLElement>(".hunk-bar")];
@@ -60,7 +69,12 @@ test("a bar is made again only when what it asks for changes", () => {
   const before = bars()[0];
   viewer.bars([bar(1)]);
   expect(bars()[0]).toBe(before as HTMLElement);
-  viewer.bars([bar(1, { key: "busy", buttons: [{ label: "S", name: "N", busy: true, run }] })]);
+  viewer.bars([
+    bar(1, {
+      key: "busy",
+      buttons: [{ action: "stage", why: null, label: "S", name: "N", busy: true, run }],
+    }),
+  ]);
   expect(bars()[0]).not.toBe(before as HTMLElement);
   const button = bars()[0]?.querySelector("button");
   expect([button?.textContent, button?.title, button?.getAttribute("aria-label")]).toEqual([
@@ -73,4 +87,38 @@ test("a bar is made again only when what it asks for changes", () => {
   // The same keys at another line are another bar.
   viewer.bars([bar(2, { key: "1" })]);
   expect(under()).toEqual(["line 2"]);
+});
+
+test("the focus goes back to the button that had it, else down, and from a Discard to the text", () => {
+  show();
+  const { view } = viewer;
+  const both = (line: number) => {
+    const button = (action: "stage" | "discard") => ({
+      ...{ action, why: null, label: action, name: `${action} ${line}` },
+      ...{ busy: false, run: () => {} },
+    });
+    return bar(line, { buttons: [button("stage"), button("discard")] });
+  };
+  const at = () => document.activeElement?.getAttribute("aria-label") ?? null;
+  const after = (from: string, next: HunkBar[]) => {
+    viewer.bars([]);
+    viewer.bars([both(1), both(3), both(30)]);
+    view.dom.querySelector<HTMLElement>(`[aria-label="${from}"]`)?.focus();
+    expect(at()).toBe(from);
+    viewer.bars(next);
+    return at();
+  };
+  expect(after("discard 3", [both(1), both(3)])).toBe("discard 3");
+  expect(after("stage 3", [both(1), both(3)])).toBe("stage 3");
+  // Its change is gone.
+  expect(after("stage 3", [both(1), both(30)])).toBe("stage 30");
+  expect(after("discard 3", [both(1), both(30)])).toBeNull();
+  expect(document.activeElement).toBe(view.contentDOM);
+  expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(3);
+  // Neither a Stage at the very line, nor a line past the text's end.
+  expect(after("discard 3", [bar(3, { key: "stage" })])).toBeNull();
+  viewer.bars([bar(3), both(99)]);
+  view.dom.querySelector<HTMLElement>('[aria-label="discard 99"]')?.focus();
+  viewer.bars([bar(3, { key: "stage" })]);
+  expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(41);
 });

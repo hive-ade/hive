@@ -1,7 +1,8 @@
 import { uncollapseUnchanged } from "@codemirror/merge";
 import type { EditorState, Extension, Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
-import type { HunkBar } from "../hunks";
+import type { HunkAction, HunkBar } from "../hunks";
+import { tabStops } from "./tabStops";
 
 // The buttons of a diff's hunks (37.15): one bar over the first line of each, at the right end of
 // the view, drawn from the service's hunks and never from the editor's own diff, which may split
@@ -25,13 +26,16 @@ class BarWidget extends WidgetType {
     group.className = "hunk-actions";
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", this.bar.name);
-    for (const { label, name, busy, run } of this.bar.buttons) {
+    for (const { action, label, name, why, busy, run } of this.bar.buttons) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "ghost text";
       button.dataset.line = String(this.bar.line);
+      button.dataset.action = action;
+      // The Tab key goes through those in view alone (`tabStops`).
+      button.tabIndex = -1;
       button.textContent = label;
-      button.title = name;
+      button.title = why ? `${name}. ${why}` : name;
       button.setAttribute("aria-label", name);
       // Not `disabled`: it would lose the focus while the service answers.
       button.setAttribute("aria-disabled", String(busy));
@@ -56,7 +60,7 @@ export function drawBars(bars: HunkBar[], doc: Text): Extension {
     const { at, side } = placeOf(doc, bar.line);
     return Decoration.widget({ widget: new BarWidget(bar), block: true, side }).range(at);
   });
-  return EditorView.decorations.of(Decoration.set(widgets, true));
+  return [EditorView.decorations.of(Decoration.set(widgets, true)), tabStops];
 }
 
 /**
@@ -83,17 +87,31 @@ function hiding(state: EditorState, at: number): number[] {
   return found;
 }
 
-/** The line of the bar the focus is in, in `view`, or null. */
-export function focusedBar(view: EditorView): number | null {
+/** A button of a bar: the bar's line, and what it does. */
+export type BarPlace = { line: number; action: HunkAction };
+
+/** The button of a bar the focus is on, in `view`, or null. */
+export function focusedBar(view: EditorView): BarPlace | null {
   const active = view.dom.ownerDocument.activeElement;
-  const line = view.dom.contains(active) ? (active as HTMLElement).dataset.line : undefined;
-  return line === undefined ? null : Number(line);
+  const { line, action } = view.dom.contains(active) ? (active as HTMLElement).dataset : {};
+  return line && action ? { line: Number(line), action: action as HunkAction } : null;
 }
 
-/** Puts the focus in the bar at `line`, else in the next one down, else in the text. */
-export function focusBar(view: EditorView, line: number): void {
+/**
+ * Gives the focus back to the button at `place`. When it is gone, to the first one of that line or
+ * of the next bar down, else to the text; from a Discard only ever to the text, at that line: the
+ * Enter that discarded one change must do nothing to another.
+ */
+export function focusBar(view: EditorView, { line, action }: BarPlace): void {
   const buttons = [...view.dom.querySelectorAll<HTMLElement>(".hunk-actions button")];
-  const next = buttons.find((b) => Number(b.dataset.line) >= line);
-  if (next) next.focus({ preventScroll: true });
-  else view.focus();
+  const same = buttons.find((b) => b.dataset.line === `${line}` && b.dataset.action === action);
+  const discarded = action === "discard";
+  const next = same ?? (discarded ? null : buttons.find((b) => Number(b.dataset.line) >= line));
+  if (next) {
+    next.focus({ preventScroll: true });
+    return;
+  }
+  const { doc } = view.state;
+  if (discarded) view.dispatch({ selection: { anchor: doc.line(Math.min(line, doc.lines)).from } });
+  view.focus();
 }

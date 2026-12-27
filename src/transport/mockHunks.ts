@@ -67,7 +67,7 @@ export function createMockHunks(
       if (from === to) return;
       if (from === null || to === null) {
         const counts = { added: lines(to ?? ""), removed: lines(from ?? "") };
-        const hunk = { line: 1, ...counts, staged: isStaged, whole: true };
+        const hunk = { line: 1, ...counts, staged: isStaged, whole: true, coarse: false };
         found.push({ hunk, after: isStaged ? from : to });
         return;
       }
@@ -81,7 +81,8 @@ export function createMockHunks(
         const line = lines(to.slice(0, at)) + 1 + (isStaged ? shift(at) : 0);
         const counts = { added: lines(span.text), removed: lines(was) };
         const without = to.slice(0, at) + was + to.slice(span.to[1]);
-        found.push({ hunk: { line, ...counts, staged: isStaged, whole: false }, after, without });
+        const hunk = { line, ...counts, staged: isStaged, whole: false, coarse: false };
+        found.push({ hunk, after, without });
       }
     };
     add(base, now, true);

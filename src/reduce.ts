@@ -1,5 +1,5 @@
 import { agentHost } from "./hosts";
-import { hunksTold } from "./hunks";
+import { discardsUnanswered, hunksTold } from "./hunks";
 import { withMoved } from "./moved";
 import { actionFailed, viewRendered } from "./pluginViews";
 import type {
@@ -228,6 +228,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         },
         serviceLostAt: null,
         ...undoUnanswered(s, m.host ?? null),
+        ...discardsUnanswered(s, m.host ?? null),
         ...restoreUnanswered(s),
       };
     case "app_mode":
@@ -1319,6 +1320,8 @@ const SHARED_FIELDS = [
   "closed",
   // The last restore's Undo (37.13), with its host.
   "undoRestore",
+  // The discards asked for (37.15), by host.
+  "discards",
   "pendingSeen",
   // The calls (33.23): one sequence for every host, so a cell compares any host's calls.
   "callSeq",
@@ -1413,7 +1416,7 @@ function hostLinked(
       ...restoreUnanswered(view),
     }));
     const mentions = withoutHost(s.mentions, host);
-    const undo = undoUnanswered(s, host);
+    const undo = { ...undoUnanswered(s, host), ...discardsUnanswered(s, host) };
     return { ...anew, ...undo, links, mentions, notes: withoutHost(s.notes, host) };
   }
   // Its link down (29.15): who was there is no longer known, and nobody there is followed; a

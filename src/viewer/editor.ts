@@ -29,7 +29,7 @@ import { type Lines, useHive } from "../store";
 import { shownAppearance } from "../theme";
 import { diagnostics, setDiagnostics } from "./diagnostics";
 import { changeMarkers } from "./gutterMarkers";
-import { drawBars, focusBar, focusedBar, openHidden } from "./hunkBar";
+import { type BarPlace, drawBars, focusBar, focusedBar, openHidden } from "./hunkBar";
 import { codeHighlighter, languageFor } from "./languages";
 import { createSearchPanel } from "./searchPanel";
 
@@ -373,7 +373,7 @@ export function createViewer(
   let marked: Lines[] = [];
   const hunks = new Compartment();
   // The bar that had the focus when its text went, to give it back to.
-  let left: number | null = null;
+  let left: BarPlace | null = null;
   const over = new Compartment();
   let drawn: Extension = [];
   return {
@@ -420,12 +420,12 @@ export function createViewer(
       view.dispatch({ effects: marks.reconfigure(commentMarks(lines)) });
     },
     bars(bars) {
-      const line = focusedBar(view) ?? (view.hasFocus ? left : null);
+      const place = focusedBar(view) ?? (view.hasFocus ? left : null);
       view.dispatch({ effects: hunks.reconfigure(drawBars(bars, view.state.doc)) });
       openHidden(view, bars);
       // Without a bar yet, the next ones get it.
-      left = bars.length > 0 ? null : line;
-      if (line !== null) focusBar(view, line);
+      left = bars.length > 0 ? null : place;
+      if (place !== null) focusBar(view, place);
     },
     draw(extension) {
       drawn = extension;

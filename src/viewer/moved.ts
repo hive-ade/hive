@@ -4,6 +4,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view
 import { plainText } from "../plainText";
 import type { LineSide, MovedBlock } from "../protocol";
 import { revealLine } from "./editor";
+import { tabStops } from "./tabStops";
 
 // The blocks of a diff's lines that moved (37.16), drawn over CodeMirror's unified diff: a tint of
 // their own in place of the added or removed one, and over each block a label that says where its
@@ -95,7 +96,7 @@ function label(block: MovedBlock, lines: number, { path, go }: MovedLines): HTML
   const { way, end, line, rest } = movedWords(block, path, lines);
   const button = el("button", "cm-movedLink") as HTMLButtonElement;
   button.type = "button";
-  // The Tab key goes through those in view alone (`oldSide`).
+  // The Tab key goes through those in view alone (`tabStops`).
   button.tabIndex = -1;
   button.title = `${end ?? ""}${line}`;
   // Its words as they read, whatever is cut of them to fit.
@@ -211,31 +212,11 @@ const oldSide = (moved: MovedLines) =>
       });
     };
     draw();
-    // The labels in view are stops of the Tab key: WebKit skips a button inside an editable text,
-    // and all of a long diff's would be too many on the way out of it.
-    const tab = (event: KeyboardEvent) => {
-      if (event.key !== "Tab" || event.ctrlKey || event.altKey || event.metaKey) return;
-      const box = view.scrollDOM.getBoundingClientRect();
-      const active = document.activeElement;
-      const all = view.contentDOM.querySelectorAll<HTMLElement>(".cm-movedLink");
-      const links = [...all].filter((link) => {
-        const { top, bottom } = link.getBoundingClientRect();
-        return link === active || (top >= box.top && bottom <= box.bottom);
-      });
-      const at = links.indexOf(active as HTMLElement);
-      const back = at > 0 ? links[at - 1] : at === 0 ? view.contentDOM : undefined;
-      const next = event.shiftKey ? back : links[at + 1];
-      if (!next) return;
-      event.preventDefault();
-      next.focus();
-    };
-    view.contentDOM.addEventListener("keydown", tab);
     view.contentDOM.addEventListener("click", draw);
     return {
       update: draw,
       destroy() {
         gone = true;
-        view.contentDOM.removeEventListener("keydown", tab);
         view.contentDOM.removeEventListener("click", draw);
         for (const chunk of marked.keys()) clear(chunk);
       },
@@ -244,7 +225,7 @@ const oldSide = (moved: MovedLines) =>
 
 /** What marks `moved` in a diff; nothing without any. */
 export const movedCode = (moved: MovedLines | null): Extension =>
-  moved?.blocks.length ? [marksOf.of(moved.blocks), newSide(moved), oldSide(moved)] : [];
+  moved?.blocks.length ? [marksOf.of(moved.blocks), newSide(moved), oldSide(moved), tabStops] : [];
 
 /** The most frames {@link centre} takes: the chunk is drawn, opened and labelled in two or three. */
 const FRAMES = 10;

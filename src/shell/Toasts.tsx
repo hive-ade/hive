@@ -1,7 +1,7 @@
 import { XIcon } from "@phosphor-icons/react";
 import { type CSSProperties, Fragment, useEffect, useRef } from "react";
 import { undoable, undoClose } from "../closed";
-import { dismissRestored, offerNames, undoLastRestore } from "../restore";
+import { dismissRestored, earlierOf, offerNames, undoLastRestore } from "../restore";
 import { dismissNotice, type Notice, useHive } from "../store";
 import { dismissClosed } from "../terminals";
 import { ICON } from "./icons";
@@ -90,12 +90,14 @@ function ClosedTabs() {
 
 /**
  * The last restore (37.13), until it is undone or dismissed; one that stopped says why, and so
- * does an undo that could not be done or stopped, which can be tried again.
+ * does an undo that could not be done or stopped, which can be tried again. Those before it are
+ * offered once it is undone or dismissed, and counted.
  */
 function LastRestore() {
   const last = useHive((s) => s.undoRestore);
   if (!last) return null;
   const { undoing } = last;
+  const more = earlierOf(last);
   const wrong = undoing
     ? null
     : (last.failed ?? (last.error && `The restore stopped: ${last.error}`));
@@ -109,6 +111,11 @@ function LastRestore() {
         ) : (
           offerNames(last).done
         )}
+        {more > 0 && !undoing && (
+          <span>
+            {wrong ? ` ${more} more can be undone once this is dismissed.` : ` and ${more} more`}
+          </span>
+        )}
       </span>
       {/* Not disabled: it would lose the keyboard's focus. */}
       <button
@@ -119,7 +126,14 @@ function LastRestore() {
       >
         Undo
       </button>
-      <button type="button" className="toast-close" aria-label="Dismiss" onClick={dismissRestored}>
+      <button
+        type="button"
+        className="toast-close"
+        aria-label="Dismiss"
+        aria-disabled={undoing && more > 0}
+        title={more > 0 ? "Dismiss, and show the one before" : undefined}
+        onClick={dismissRestored}
+      >
         <XIcon {...ICON} />
       </button>
     </div>

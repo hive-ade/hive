@@ -97,25 +97,46 @@ export function confirmRestore(): void {
   });
 }
 
+/** The most Undos offered one after the other: as many as the service keeps of a worktree. */
+export const OFFERS = 20;
+
+/** `offer` and those before it, `most` in all, none of them running. */
+const cut = (offer: UndoRestore | null | undefined, most: number): UndoRestore | undefined =>
+  offer && most > 0
+    ? { ...offer, undoing: false, earlier: cut(offer.earlier, most - 1) }
+    : undefined;
+
 /** `offer` as the Undo to show, over the one that `s` shows. */
 export const offered = (
-  { undoRestore: earlier }: HiveState,
+  { undoRestore }: HiveState,
   offer: Omit<UndoRestore, "undoing" | "failed" | "earlier">,
 ): UndoRestore => ({
   ...offer,
   undoing: false,
   failed: null,
-  ...(earlier && { earlier: { ...earlier, undoing: false } }),
+  earlier: cut(undoRestore, OFFERS - 1),
 });
 
+/** How many are offered once `offer` is undone or dismissed. */
+export const earlierOf = ({ earlier }: UndoRestore): number =>
+  earlier ? 1 + earlierOf(earlier) : 0;
+
 /** `offer` said: `done`, and `what` it was, after "undo". */
-export function offerNames({ discarded, files }: UndoRestore): { done: string; what: string } {
+export function offerNames({ discarded, counts, files }: UndoRestore) {
   if (discarded === undefined) return { done: `Restored ${filesText(files)}`, what: "the restore" };
   const where = `a change in ${discarded.split("/").at(-1)}`;
-  return { done: `Discarded ${where}`, what: `the discard of ${where}` };
+  const done = `Discarded ${where}${counts ? ` (${counts})` : ""}`;
+  return { done, what: `the discard of ${where}` };
 }
 
-export const dismissRestored = () => useHive.setState({ undoRestore: null });
+/**
+ * Dismisses the Undo shown: the one before it is offered. Not while it runs and there is one
+ * before it, which its answer would be taken for.
+ */
+export const dismissRestored = () =>
+  useHive.setState(({ undoRestore: last }) =>
+    last?.undoing && last.earlier ? {} : { undoRestore: last?.earlier ?? null },
+  );
 
 /** Undo: what the last restore replaced comes back. It stays offered until it has. */
 export function undoLastRestore(): void {

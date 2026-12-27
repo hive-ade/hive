@@ -146,11 +146,11 @@ pub fn answer(
     path: String,
     ask: Option<HunkAsk>,
 ) -> Control {
-    let done = |dir: &Path| {
-        let done = ask.map_or(Ok(()), |ask| apply(dir, &path, &ask));
+    let mut done = |dir: &Path| {
+        let done = ask.as_ref().map_or(Ok(()), |ask| apply(dir, &path, ask));
         done.map(|()| None)
     };
-    let (done, read) = with(projects, &worktree, &path, done);
+    let (done, read) = with(projects, &worktree, &path, &mut done);
     told((worktree, path), done, read)
 }
 
@@ -163,7 +163,7 @@ pub fn discard(
     now_ms: u64,
     may: &dyn Fn() -> io::Result<()>,
 ) -> Control {
-    let done = |dir: &Path| {
+    let mut done = |dir: &Path| {
         // Before the work too: the reason said is this one.
         may().map_err(text)?;
         let at = Place { dir, id: &worktree };
@@ -171,7 +171,7 @@ pub fn discard(
         let done = snapshots.rewrite(at, &path, without, now_ms, may);
         done.map(|done| Some(done.save)).map_err(|err| err.message)
     };
-    let (done, read) = with(projects, &worktree, &path, done);
+    let (done, read) = with(projects, &worktree, &path, &mut done);
     told((worktree, path), done, read)
 }
 
@@ -180,7 +180,7 @@ fn with(
     projects: &Projects,
     worktree: &str,
     path: &str,
-    work: impl FnOnce(&Path) -> Result<Option<u64>, String>,
+    work: &mut dyn FnMut(&Path) -> Result<Option<u64>, String>,
 ) -> (Result<Option<u64>, String>, Result<Read, String>) {
     match projects.holding(worktree) {
         Ok((_, held)) => {

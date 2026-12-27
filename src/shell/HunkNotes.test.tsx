@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { FileHunks, Hunk } from "../hunks";
 import type { ChangedFile, FileText } from "../protocol";
 import { apply } from "../reduce";
+import { earlierOf, OFFERS } from "../restore";
 import {
   initialState,
   keepFile,
@@ -11,6 +12,7 @@ import {
   setOpenFile,
   setRendered,
   setSinceSeen,
+  type UndoRestore,
   useHive,
 } from "../store";
 import { fileKey } from "../tabs";
@@ -26,6 +28,7 @@ const [shop, api] = MOCK_REPOS;
 const checkout = shop.worktrees[2];
 const at = checkout.path;
 const PATH = "src/a.md";
+const KEY = fileKey({ worktree: at, path: PATH });
 const s = () => useHive.getState();
 
 const changed: ChangedFile = {
@@ -65,8 +68,24 @@ const answer = (more: Partial<FileText> = {}) =>
       ...more,
     }),
   );
-const first: Hunk = { id: 0, line: 1, added: 1, removed: 1, staged: false, whole: false };
-const last: Hunk = { id: 1, line: 4, added: 1, removed: 0, staged: false, whole: false };
+const first: Hunk = {
+  id: 0,
+  line: 1,
+  added: 1,
+  removed: 1,
+  staged: false,
+  whole: false,
+  coarse: false,
+};
+const last: Hunk = {
+  id: 1,
+  line: 4,
+  added: 1,
+  removed: 0,
+  staged: false,
+  whole: false,
+  coarse: false,
+};
 const hunks = (more: Partial<FileHunks> = {}) =>
   act(() =>
     apply({
@@ -142,6 +161,7 @@ test("a request that cannot go gives the buttons back", async () => {
     fireEvent.click(button(STAGE_FIRST));
   });
   expect(button(STAGE_FIRST).getAttribute("aria-disabled")).toBe("false");
+  expect(screen.getByRole("alert").textContent).toBe("Nothing was done: Error: gone");
   // Its tab closed meanwhile: nothing to give back.
   fireEvent.click(button(STAGE_FIRST));
   await act(async () => useHive.setState({ hunks: {} }));
@@ -237,44 +257,159 @@ test("a diff whose seen text is gone is the whole one, with its buttons", () => 
   expect([notes(), names()]).toEqual([[], [STAGE_FIRST, STAGE_LAST]]);
 });
 
+const DISCARD = "Discard the change at line 1 (1 line added, 1 removed)";
+const offer = () => document.querySelector(".toasts")?.textContent;
+const undid = (save: number | null, error: string | null = null) =>
+  act(() => apply({ type: "restored", path: at, files: 1, save, undone: true, error }));
+/** Discards the first change; `save` is what the service answers with. */
+function discard(save: number) {
+  hunks();
+  fireEvent.click(button(DISCARD));
+  hunks({ save });
+}
+
 test("a change is discarded, its Undo offered until it is done, the ones before it after", () => {
   const undo = spyOn(transport, "undoRestore").mockImplementation(async () => {});
   render(<Toasts />);
-  hunks({ hunks: [first, { ...last, staged: true }, { ...first, id: 2, line: 2, whole: true }] });
-  // Only a change of the disk, in a file that is there.
-  const DISCARD = "Discard the change at line 1 (1 line added, 1 removed)";
-  expect(discards()).toEqual([DISCARD]);
-  const offer = () => document.querySelector(".toasts")?.textContent;
-  const undid = (save: number | null, error: string | null = null) =>
-    act(() => apply({ type: "restored", path: at, files: 1, save, undone: true, error }));
+  hunks();
   fireEvent.click(button(DISCARD));
   expect(asked).toEqual([[at, PATH, { action: "discard", id: 0, version: "v", index: "i" }]]);
   expect(offer()).toBe("");
+  // The answer to a list asked meanwhile takes nothing from it.
+  hunks();
   hunks({ version: "w", hunks: [last], save: 7 });
-  expect(offer()).toBe("Discarded a change in a.mdUndo");
-  hunks({ path: "src/b.ts", save: 8 });
-  expect(offer()).toBe("Discarded a change in b.tsUndo");
+  expect(offer()).toBe("Discarded a change in a.md (1 line added, 1 removed)Undo");
+  discard(8);
+  expect(offer()).toBe("Discarded a change in a.md (1 line added, 1 removed) and 1 moreUndo");
   fireEvent.click(button("Undo"));
   expect(undo.mock.calls).toEqual([[at, 8, null]]);
-  expect(offer()).toBe("Undoing the discard of a change in b.ts…Undo");
-  // No other discard until the answer, which would be taken for its own.
+  expect(offer()).toBe("Undoing the discard of a change in a.md…Undo");
+  // No other discard until the answer, which would be taken for its own, and it says so.
   asked.length = 0;
   hunks({ hunks: [first] });
-  fireEvent.click(button(DISCARD));
+  const waits = button(DISCARD);
+  expect(waits.getAttribute("aria-disabled")).toBe("true");
+  expect(waits.title).toBe(`${DISCARD}. Wait until the undo ends.`);
+  expect(button(STAGE_FIRST).getAttribute("aria-disabled")).toBe("false");
+  expect(paletteCommands(s()).filter((c) => c.label.startsWith("Discard the"))).toEqual([]);
+  fireEvent.click(waits);
   expect(asked).toEqual([]);
-  undid(null, "An agent works");
-  const failed = "Cannot undo the discard of a change in b.ts: An agent works";
-  expect(offer()).toBe(`${failed}Undo`);
-  fireEvent.click(button("Undo"));
   undid(9);
-  expect(s().notices.map((n) => n.text)).toEqual(["Undid the discard of a change in b.ts"]);
+  expect(s().notices.map((n) => n.text)).toEqual(["Undid the discard of a change in a.md"]);
   expect(s().undoRestore).toMatchObject({ save: 7, discarded: PATH });
+  expect(button(DISCARD).getAttribute("aria-disabled")).toBe("false");
   fireEvent.click(button("Undo"));
   expect(undo.mock.calls.at(-1)).toEqual([at, 7, null]);
   // Its first answer was lost: it was done.
   undid(null);
   expect(s().notices.at(-1)?.text).toBe("The discard of a change in a.md was undone already");
   expect(s().undoRestore).toBeNull();
+});
+
+test("an undo refused, or one not wanted, is dismissed alone: those before it are offered", () => {
+  spyOn(transport, "undoRestore").mockImplementation(async () => {});
+  render(<Toasts />);
+  for (const save of [1, 2, 3]) discard(save);
+  const shown = () => [s().undoRestore?.save, earlierOf(s().undoRestore as UndoRestore)];
+  expect(shown()).toEqual([3, 2]);
+  fireEvent.click(button("Undo"));
+  const dismiss = () => screen.getAllByRole("button", { name: "Dismiss" }).at(-1) as HTMLElement;
+  // Its answer would be taken for that of the one before.
+  expect(dismiss().getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(dismiss());
+  expect(shown()).toEqual([3, 2]);
+  undid(null, "src/a.md changed since");
+  const failed = "Cannot undo the discard of a change in a.md: src/a.md changed since";
+  expect(offer()).toBe(`${failed} 2 more can be undone once this is dismissed.Undo`);
+  expect(dismiss().title).toBe("Dismiss, and show the one before");
+  fireEvent.click(dismiss());
+  expect(offer()).toBe("Discarded a change in a.md (1 line added, 1 removed) and 1 moreUndo");
+  fireEvent.click(button("Undo"));
+  undid(4);
+  expect(shown()).toEqual([1, 0]);
+  expect(dismiss().title).toBe("");
+  fireEvent.click(dismiss());
+  expect(s().undoRestore).toBeNull();
+});
+
+test("only so many Undos wait, and only of discards this window asked for", () => {
+  for (let save = 1; save <= OFFERS + 2; save++) discard(save);
+  expect(earlierOf(s().undoRestore as UndoRestore)).toBe(OFFERS - 1);
+  useHive.setState({ undoRestore: null });
+  // Nothing asked; another file's; a stage's; another host's; a second word on one refused.
+  hunks({ save: 1 });
+  fireEvent.click(button(DISCARD));
+  hunks({ path: "src/b.ts", save: 1 });
+  act(() => apply({ ...s().hunks[KEY], type: "file_hunks", host: "h", save: 1 } as never));
+  expect(s().undoRestore).toBeNull();
+  hunks({ failed: "It changed." });
+  hunks({ save: 1 });
+  fireEvent.click(button(STAGE_FIRST));
+  hunks({ save: 1 });
+  expect([s().undoRestore, s().discards]).toEqual([null, {}]);
+  // Its tab closed meanwhile, the Undo is offered all the same.
+  fireEvent.click(button(DISCARD));
+  act(() => useHive.setState({ hunks: {}, openFiles: [] }));
+  hunks({ save: 5 });
+  expect([s().undoRestore?.save, s().hunks]).toEqual([5, {}]);
+});
+
+test("a discard whose answer was lost with the connection says where the old text may be", () => {
+  const welcome = { type: "welcome", version: "1", distro: null, warning: null } as const;
+  hunks();
+  fireEvent.click(button(DISCARD));
+  const texts = () => s().notices.map((n) => n.text);
+  act(() => apply({ ...welcome, host: "h" } as never));
+  expect([texts(), Object.keys(s().discards).length]).toEqual([[], 1]);
+  act(() => apply(welcome as never));
+  expect(texts()).toEqual([
+    'The connection was lost before the discard in a.md was answered. If it was done, the turn history\'s "Before a restore" has what was there.',
+  ]);
+  expect(s().discards).toEqual({});
+  // A remote's, once its link is up again.
+  const mine = `\n${KEY}`;
+  useHive.setState({ discards: { [`h${mine}`]: "", [mine]: "" }, notices: [] });
+  act(() => apply({ type: "host_link", host: "h", state: "connected" } as never));
+  expect([texts().length, Object.keys(s().discards)]).toEqual([1, [mine]]);
+});
+
+test("a change that is not discarded says why", () => {
+  const whole = { ...first, id: 1, line: 2, whole: true };
+  const coarse = { ...last, id: 2, line: 3, coarse: true };
+  hunks({ hunks: [first, whole, coarse, { ...last, id: 3, staged: true }] });
+  expect(discards()).toEqual([DISCARD]);
+  const titles = [...document.querySelectorAll<HTMLElement>(".hunk-actions button")].map(
+    (b) => b.title,
+  );
+  expect(titles).toEqual([
+    STAGE_FIRST,
+    DISCARD,
+    "Stage the whole file (1 line added, 1 removed). Only a change inside a file can be discarded.",
+    "Stage the change at line 3 (1 line added). Too much changed for it to be discarded.",
+    "Unstage the change at line 4 (1 line added). To discard it, unstage it first.",
+  ]);
+});
+
+test("the keyboard on Discard stays there through a refusal, and goes to no other change", () => {
+  hunks();
+  const focused = () => document.activeElement?.getAttribute("aria-label");
+  button(DISCARD).focus();
+  fireEvent.click(button(DISCARD));
+  expect([focused(), button(DISCARD).getAttribute("aria-disabled")]).toEqual([DISCARD, "true"]);
+  hunks({ failed: "An agent works" });
+  expect(focused()).toBe(DISCARD);
+  // The same key again asks for the same thing.
+  fireEvent.click(document.activeElement as Element);
+  expect(asked.map(([, , ask]) => (ask as { action: string }).action)).toEqual([
+    "discard",
+    "discard",
+  ]);
+  expect(focused()).toBe(DISCARD);
+  // Done: Enter again, or held, must do nothing to the next one.
+  answer({ content: "zero\ntwo\nthree\nfour\n", version: "w" });
+  hunks({ version: "w", hunks: [last], save: 7 });
+  expect(names()).toEqual([STAGE_LAST]);
+  expect(document.activeElement?.classList.contains("cm-content")).toBe(true);
 });
 
 test("what cannot be done by change says so, with the whole file's way", () => {

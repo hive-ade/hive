@@ -7,6 +7,7 @@ import {
   sinceSeenOf,
   tableShown,
   useHive,
+  withNotice,
 } from "./store";
 import { fileKey } from "./tabs";
 import { transport } from "./transport";
@@ -21,7 +22,8 @@ export type HunkAction = "stage" | "unstage" | "discard";
 /**
  * Mirrors the protocol's `Hunk`: a change between the index and the disk or, `staged`, between
  * `HEAD` and the index. `line` (1-based) is where it starts on disk; `whole`: a new or deleted
- * file.
+ * file; `coarse`: too much changed to tell the changes apart, so it is all of it, which is not
+ * discarded.
  */
 export type Hunk = {
   id: number;
@@ -30,6 +32,7 @@ export type Hunk = {
   removed: number;
   staged: boolean;
   whole: boolean;
+  coarse: boolean;
 };
 /**
  * The `file_hunks` message: a file's hunks, made from its `version` on disk and an `index` (both
@@ -82,10 +85,17 @@ export function drawnHunks(s: HiveState): KeptHunks | null {
   return kept && kept.version === s.file?.version ? kept : null;
 }
 
-/** A file's hunks as told: kept while the file is open, and the Undo of a discard offered. */
+/** The key of a discard asked of `host` (`HiveState.discards`). */
+const discardKey = (host: string | null, file: { worktree: string; path: string }) =>
+  `${host ?? ""}\n${fileKey(file)}`;
+
+/**
+ * A file's hunks as told: kept while the file is open. The Undo of a discard is offered, when this
+ * window asked for one: a remote's word alone offers none.
+ */
 export function hunksTold(
   s: HiveState,
-  { host, ...m }: FileHunks & { host?: string },
+  { host = null, ...m }: FileHunks & { host?: string | null },
 ): Partial<HiveState> {
   const key = fileKey(m);
   const was = s.hunks[key];
@@ -95,43 +105,75 @@ export function hunksTold(
   const open = new Set(s.openFiles.map(fileKey));
   const all = { ...s.hunks, [key]: { ...m, failed, busy: false } };
   const hunks = Object.fromEntries(Object.entries(all).filter(([k]) => open.has(k)));
-  if (m.save === null) return { hunks };
-  const offer = { path: m.worktree, save: m.save, files: 1, error: null, discarded: m.path };
-  return { hunks, undoRestore: offered(s, { ...offer, host: host ?? null }) };
+  const { [discardKey(host, m)]: counts, ...discards } = s.discards;
+  // One that says neither is the answer to a list asked meanwhile.
+  if (counts === undefined || (m.save === null && m.failed === null)) return { hunks };
+  if (m.save === null) return { hunks, discards };
+  const offer = { host, path: m.worktree, save: m.save, files: 1, error: null };
+  return { hunks, discards, undoRestore: offered(s, { ...offer, discarded: m.path, counts }) };
+}
+
+/** The discards asked of `host` when its connection ended are never answered. */
+export function discardsUnanswered(s: HiveState, host: string | null): Partial<HiveState> {
+  const asked = Object.keys(s.discards).filter((key) => key.startsWith(`${host ?? ""}\n`));
+  if (asked.length === 0) return {};
+  const left = Object.entries(s.discards).filter(([key]) => !asked.includes(key));
+  const names = asked.map((key) => key.split(/[\n/]/).at(-1)).join(", ");
+  const text = `The connection was lost before the discard in ${names} was answered. If it was done, the turn history's "Before a restore" has what was there.`;
+  return { discards: Object.fromEntries(left), ...withNotice(s, "error", text) };
 }
 
 /** Asks the service for `action` with `hunk` of `of`, as it was told; one at a time. */
 export function applyHunk(of: KeptHunks, hunk: Hunk, action: HunkAction): void {
   const { worktree, path, version, index } = of;
   const key = fileKey(of);
-  const { hunks, undoRestore } = useHive.getState();
+  const { hunks, undoRestore, host } = useHive.getState();
   if (hunks[key]?.busy) return;
+  const discard = action === "discard";
   // The answer of the Undo that runs is for the one offered now.
-  if (action === "discard" && undoRestore?.undoing) return;
-  const set = (busy: boolean) =>
+  if (discard && undoRestore?.undoing) return;
+  const set = (busy: boolean, failed: string | null) =>
     useHive.setState((s) => {
+      const { [discardKey(host, of)]: _, ...left } = s.discards;
+      const discards =
+        busy && discard ? { ...left, [discardKey(host, of)]: hunkCounts(hunk) } : left;
       const kept = s.hunks[key];
-      return kept ? { hunks: { ...s.hunks, [key]: { ...kept, busy, failed: null } } } : s;
+      return kept
+        ? { discards, hunks: { ...s.hunks, [key]: { ...kept, busy, failed } } }
+        : { discards };
     });
-  set(true);
+  set(true, null);
   transport
     .applyHunk(worktree, path, { action, id: hunk.id, version, index })
-    .catch(() => set(false));
+    .catch((error: unknown) => set(false, `Nothing was done: ${error}`));
 }
 
 const lines = (n: number) => (n === 1 ? "1 line" : `${n} lines`);
 
+/** How many lines `hunk` adds and removes: "2 lines added, 1 removed". */
+const hunkCounts = ({ added, removed }: Hunk) =>
+  [added && `${lines(added)} added`, removed && `${added ? removed : lines(removed)} removed`]
+    .filter(Boolean)
+    .join(", ");
+
 /** What `hunk` is, for its buttons' names: "the change at line 3 (2 lines added, 1 removed)". */
-function hunkName({ whole, line, added, removed }: Hunk): string {
-  const what = whole ? "the whole file" : `the change at line ${line}`;
-  const counts = [added && `${lines(added)} added`, removed && `${removed} removed`];
-  const said = counts.filter(Boolean).join(", ");
+function hunkName(hunk: Hunk): string {
+  const what = hunk.whole ? "the whole file" : `the change at line ${hunk.line}`;
+  const said = hunkCounts(hunk);
   return said ? `${what} (${said})` : what;
 }
 
 /** One place of a diff with buttons: the hunks that start at `line` on disk. */
 export type HunkBar = { line: number; key: string; name: string; buttons: HunkButton[] };
-export type HunkButton = { label: string; name: string; busy: boolean; run: () => void };
+/** `why`: a word more on it, such as why there is no Discard beside it. */
+export type HunkButton = {
+  action: HunkAction;
+  label: string;
+  name: string;
+  why: string | null;
+  busy: boolean;
+  run: () => void;
+};
 
 const LABELS: Record<HunkAction, string> = {
   stage: "Stage",
@@ -139,12 +181,24 @@ const LABELS: Record<HunkAction, string> = {
   discard: "Discard",
 };
 
-/** What can be done with `hunk`: a new or a deleted file is not discarded as a change of one. */
-const actionsOf = ({ staged, whole }: Hunk): HunkAction[] =>
-  staged ? ["unstage"] : whole ? ["stage"] : ["stage", "discard"];
+/** Why `hunk` cannot be discarded, or null when it can. */
+function undiscarded({ staged, whole, coarse }: Hunk): string | null {
+  if (whole) return "Only a change inside a file can be discarded.";
+  if (staged) return "To discard it, unstage it first.";
+  return coarse ? "Too much changed for it to be discarded." : null;
+}
 
-/** What the diff draws for the hunks `of`: a bar for each line one starts at. */
-export function hunkBars(of: KeptHunks): HunkBar[] {
+/** What can be done with `hunk`. */
+const actionsOf = (hunk: Hunk): HunkAction[] => {
+  if (hunk.staged) return ["unstage"];
+  return undiscarded(hunk) ? ["stage"] : ["stage", "discard"];
+};
+
+/**
+ * What the diff draws for the hunks `of`: a bar for each line one starts at. While an Undo runs
+ * (`undoing`) nothing is discarded.
+ */
+export function hunkBars(of: KeptHunks, undoing: boolean): HunkBar[] {
   const bars = new Map<number, HunkBar>();
   for (const hunk of of.hunks) {
     const bar = bars.get(hunk.line) ?? { line: hunk.line, key: "", name: "", buttons: [] };
@@ -153,11 +207,14 @@ export function hunkBars(of: KeptHunks): HunkBar[] {
     for (const action of actionsOf(hunk)) {
       const label = LABELS[action];
       const name = `${label} ${hunkName(hunk)}`;
-      bar.buttons.push({ label, name, busy: of.busy, run: () => applyHunk(of, hunk, action) });
+      const waits = undoing && action === "discard";
+      const why = waits ? "Wait until the undo ends." : undiscarded(hunk);
+      const run = () => applyHunk(of, hunk, action);
+      bar.buttons.push({ action, label, name, why, busy: of.busy || waits, run });
     }
     // What its buttons ask for: another key, another bar.
-    const names = bar.buttons.map((b) => b.name);
-    bar.key = JSON.stringify([of.version, of.index, of.busy, names]);
+    const shown = bar.buttons.map((b) => [b.name, b.why, b.busy]);
+    bar.key = JSON.stringify([of.version, of.index, shown]);
   }
   return [...bars.values()];
 }
@@ -175,12 +232,14 @@ function hunkAt(hunks: Hunk[], line: number, staged: boolean): Hunk | undefined 
 export function hunkCommands(
   of: KeptHunks | null,
   line: number,
+  undoing: boolean,
 ): Pick<HunkButton, "run" | "label">[] {
   if (!of || of.busy) return [];
   return [false, true].flatMap((staged) => {
     const hunk = hunkAt(of.hunks, line, staged);
     if (!hunk) return [];
-    return actionsOf(hunk).map((action) => ({
+    const actions = actionsOf(hunk).filter((action) => !(undoing && action === "discard"));
+    return actions.map((action) => ({
       label: `${LABELS[action]} ${hunkName(hunk)}`,
       run: () => applyHunk(of, hunk, action),
     }));

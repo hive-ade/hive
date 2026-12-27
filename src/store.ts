@@ -538,6 +538,8 @@ export type UndoRestore = {
   failed: string | null;
   /** The file a change was discarded in (37.15); none: it was a restore. */
   discarded?: string;
+  /** How many lines that change has, in words. */
+  counts?: string;
   /** What was offered before it and not undone: offered again once this one is. */
   earlier?: UndoRestore;
 };
@@ -649,6 +651,11 @@ export type HiveState = {
   provenance: Provenance | null;
   /** The hunks of the open files' diffs (37.15), by `fileKey`. */
   hunks: Record<string, KeptHunks>;
+  /**
+   * The discards of a change this window asked for and no service answered yet (37.15), by their
+   * host and file: how many lines each has.
+   */
+  discards: Record<string, string>;
   /** The session edit the Sessions view shows (27.5), until another is asked. */
   sessionFocus: SessionFocus | null;
   /** The session rows whose "Files changed" list is open (27.5). */
@@ -1284,6 +1291,7 @@ export const initialState: HiveState = {
   lineMenu: null,
   provenance: null,
   hunks: {},
+  discards: {},
   sessionFocus: null,
   openSessionFiles: [],
   sessionFiles: {},

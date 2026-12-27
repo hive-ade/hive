@@ -203,7 +203,7 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
   // The change at the cursor of the diff shown (37.15), as its buttons.
   const hunks = s.fileShown ? drawnHunks(s) : null;
   const at = hunks && cursorAsk(hunks);
-  for (const command of hunkCommands(hunks, at?.line ?? 1)) {
+  for (const command of hunkCommands(hunks, at?.line ?? 1, !!s.undoRestore?.undoing)) {
     extra.push({ ...command, detail: hunks?.path });
   }
   const open = openComments(s);

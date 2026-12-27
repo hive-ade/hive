@@ -81,10 +81,11 @@ export function CodeView(props: {
     saved.current = null;
     place.current = undefined;
   }, [text, diff]);
+  const undoing = useHive((s) => !!s.undoRestore?.undoing);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new text or diff takes the bars away
   useEffect(() => {
-    viewer.current?.bars(hunks ? hunkBars(hunks) : []);
-  }, [hunks, text, diff]);
+    viewer.current?.bars(hunks ? hunkBars(hunks, undoing) : []);
+  }, [hunks, undoing, text, diff]);
   const moved = useHive((s) => (diff && onMoved ? movedIn(s, text) : null));
   useEffect(() => {
     const go = (block: MovedBlock) => onMoved?.(worktree, block);
