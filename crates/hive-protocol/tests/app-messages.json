@@ -438,7 +438,8 @@
     "mine": [],
     "review": [],
     "fetched_ms": 0,
-    "error": null
+    "error": "m",
+    "no_remote": true
   },
   {
     "type": "pull",
@@ -473,7 +474,8 @@
     "branch": null,
     "runs": [],
     "fetched_ms": 0,
-    "error": null
+    "error": "m",
+    "no_remote": true
   },
   {
     "type": "run",

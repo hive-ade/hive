@@ -41,6 +41,8 @@ export type Runs = {
   runs: RunSummary[];
   fetched_ms: number;
   error: string | null;
+  /** No remote is on the space's GitHub host: a lasting fact, not a failure (36.5). */
+  no_remote?: boolean;
 };
 /** The run whose jobs show, with them once they arrive. */
 export type OpenRun = {

@@ -2700,6 +2700,7 @@ async fn a_teammates_pull_request_list_raises_no_offer_of_the_owners() {
         review: Vec::new(),
         fetched_ms: 1,
         error: None,
+        no_remote: false,
     };
     let (bob, _, _) = super::super::test_guest(&state, ShareRole::Viewer, None);
     let (alice, _, _) = super::super::test_app(&state, None);
