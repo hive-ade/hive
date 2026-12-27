@@ -833,6 +833,13 @@ fn a_remotes_timeline_holds_no_time_a_date_cannot() {
         let typed = typed(sent(ms)).unwrap();
         assert_eq!(typed["timeline"], sent(shown)["timeline"]);
     }
+    // An agent with no turn shows none.
+    let mut empty = sent(TIME + 1);
+    empty["timeline"]["turns"] = json!([]);
+    empty["timeline"]["shown"] = Value::Null;
+    let typed = typed(empty).unwrap();
+    assert_eq!(typed["timeline"]["at_ms"], TIME);
+    assert_eq!(typed["timeline"]["shown"], Value::Null);
     // The sums the app makes of them, a turn's start and a bar's end or its length, fit a date.
     let most = 8_640_000_000_000_000;
     assert_eq!((3 * TIME).max(most), most);
