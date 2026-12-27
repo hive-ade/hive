@@ -547,8 +547,14 @@ pub(crate) fn remote(root: &Path, host: &str) -> Result<(String, Repo), NoRepo> 
     // Exit 1: no remote at all.
     let out = git::output(root, &args, &[0, 1]);
     let out = out.map_err(|err| multiline(&err.to_string(), ERROR_LIMIT))?;
-    pick_remote(&String::from_utf8_lossy(&out), host)
-        .ok_or_else(|| NoRepo::NoRemote(host.to_owned()))
+    if let Some(found) = pick_remote(&String::from_utf8_lossy(&out), host) {
+        return Ok(found);
+    }
+    // `git config` also exits 1 in a folder git does not take as a repository (another user's,
+    // no `HEAD`): this fails there, with the reason.
+    let usable = git::output(root, &["rev-parse", "--git-dir"], &[0]);
+    usable.map_err(|err| multiline(&err.to_string(), ERROR_LIMIT))?;
+    Err(NoRepo::NoRemote(host.to_owned()))
 }
 
 /// The remote `gh` takes as the base repository, and that repository, from

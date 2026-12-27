@@ -868,6 +868,15 @@ fn a_list_says_when_no_remote_is_on_github() {
     assert_eq!((repo, no_remote), (false, false));
     let error = error.unwrap();
     assert!(error.contains("fatal: bad config line"), "{error}");
+    // A folder git does not take as a repository: its `git config` finds nothing, as with no
+    // remote, so git is asked about the repository itself.
+    std::fs::write(root.join(".git/config"), "").unwrap();
+    assert!(list().2);
+    std::fs::remove_file(root.join(".git/HEAD")).unwrap();
+    let (repo, error, no_remote) = list();
+    assert_eq!((repo, no_remote), (false, false));
+    let error = error.unwrap();
+    assert!(error.contains("fatal: not a git repository"), "{error}");
 }
 
 #[cfg(unix)]
