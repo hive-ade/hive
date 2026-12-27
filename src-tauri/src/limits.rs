@@ -8,8 +8,8 @@
 //!   UI takes is read as its type ([`typed`]): a field of another type ends the link, an
 //!   unknown one is dropped.
 //! - **Lists:** at most [`PROJECTS`] projects, [`SESSIONS`] sessions, [`COMMITS`] commits,
-//!   [`COMMENTS`] review comments, [`DIAGNOSTICS`] diagnostics of a file, and [`LIST`] items
-//!   in any other list of a message.
+//!   [`COMMENTS`] review comments, [`DIAGNOSTICS`] diagnostics of a file, [`SILENCES`] silenced
+//!   spaces, and [`LIST`] items in any other list of a message.
 //! - **Terminal output:** at most [`UNACKED`] bytes of one terminal's output the UI has not
 //!   acknowledged (9.19), the service stopping at 512 KiB and a read, and [`LINK_UNACKED`] of
 //!   all of a link's terminals.
@@ -69,6 +69,9 @@ const SIZES: &[(&str, &str, (u64, u64))] = &[
 pub(crate) const PEOPLE: usize = 128;
 /// The most mentions a remote's `mentions` lists (29.17: its service keeps 100 a person).
 pub(crate) const MENTIONS: usize = hive_protocol::multiplayer::MENTIONS_MOST;
+/// The most spaces a remote's `silences` holds (36.15), a map the list caps do not count; the UI
+/// reads them at every change of its state.
+pub(crate) const SILENCES: usize = 1000;
 /// The most symbols in a remote's `symbols` (30.4c: its service sends at most 5,000).
 pub(crate) const SYMBOLS: usize = hive_protocol::CODE_SYMBOLS;
 /// The most diagnostics a remote's `code_diagnostics` lists (30.4b: its service sends at most
@@ -377,6 +380,12 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
     if kind == "presence" && people > PEOPLE {
         return Err(format!(
             "sent {people} people in presence, over the {PEOPLE} the app takes"
+        ));
+    }
+    let silenced = message["spaces"].as_object().map_or(0, |of| of.len());
+    if kind == "silences" && silenced > SILENCES {
+        return Err(format!(
+            "sent {silenced} silenced spaces, over the {SILENCES} the app takes"
         ));
     }
     for (list, most) in lists {
