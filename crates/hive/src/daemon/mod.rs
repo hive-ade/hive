@@ -654,6 +654,9 @@ struct State {
     reminders: crate::reminders::Reminders,
     /// The spaces the owner silenced (36.15), across restarts.
     silences: crate::silences::Silences,
+    /// Held from changing or listing the silences to queuing them (36.15), as `mentions_sent`:
+    /// an app's last `silences` is the newest, and each answer says what its request set.
+    silences_sent: tokio::sync::Mutex<()>,
     restore: Restore,
     /// The worktree statuses the apps have, so only changes are sent.
     sent: std::sync::Mutex<health::Sent>,
@@ -825,6 +828,7 @@ impl State {
                 restore.file.with_file_name("reminders.json"),
                 crate::hook::now_ms(),
             ),
+            silences_sent: tokio::sync::Mutex::default(),
             silences: crate::silences::Silences::load(
                 restore.file.with_file_name("silences.json"),
                 crate::hook::now_ms(),
