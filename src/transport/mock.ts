@@ -1857,6 +1857,8 @@ export function createMockTransport(
   // A stand-in for `hive::seen` (27.1): by `<worktree>\n<base>`, each marked file's text when
   // marked (its diff's identity here); a file written since is changed since seen.
   const seenMarks = new Map<string, Map<string, string>>();
+  // Their texts then (`hive::seen_texts`, 37.12), by the same keys and the file.
+  const seenTexts = new Map<string, string | null>();
   const textOf = (worktree: string, path: string) => written.get(`${worktree}/${path}`) ?? "";
   const markedChanges = (path: string, asked: DiffBase) => {
     const listed = changes(projects, path, asked, changed);
@@ -1864,7 +1866,9 @@ export function createMockTransport(
     const files = listed.files.map((f): ChangedFile => {
       const mark = marks.get(f.path);
       if (mark === undefined) return f;
-      return { ...f, seen: mark === textOf(path, f.path) ? "seen" : "changed" };
+      if (mark === textOf(path, f.path)) return { ...f, seen: "seen" };
+      const kept = seenTexts.get(`${path}\n${listed.base}\n${f.path}`) != null;
+      return { ...f, seen: "changed", ...(kept && { since_seen: true }) };
     });
     const seenBy = MOCK_SEEN_BY[path];
     return { ...listed, files, ...(seenBy && listed.files.length > 0 && { seen_by: seenBy }) };
@@ -2679,13 +2683,23 @@ export function createMockTransport(
       bases.set(path, base);
       later(markedChanges(path, base));
     },
-    async markSeen(path, base, paths, seen) {
+    async markSeen(path, base, paths, seen, shown) {
       const listed = changes(projects, path, base, changed);
+      // Changed since it was shown: not marked, and said (37.12).
+      const at = (f: ChangedFile) => fileAt(path, f.path).version ?? "";
+      const moved =
+        seen && shown !== undefined
+          ? listed.files.find((f) => paths.includes(f.path) && at(f) !== shown)
+          : undefined;
+      if (moved) {
+        return void later({ ...markedChanges(path, base), not_marked: moved.path });
+      }
       const key = `${path}\n${listed.base}`;
       const marks = seenMarks.get(key) ?? new Map<string, string>();
       for (const f of listed.files.filter((f) => paths.includes(f.path))) {
         if (seen) marks.set(f.path, textOf(path, f.path));
         else marks.delete(f.path);
+        seenTexts.set(`${key}\n${f.path}`, fileAt(path, f.path).content);
       }
       seenMarks.set(key, marks);
       later(markedChanges(path, base));
@@ -2834,7 +2848,7 @@ export function createMockTransport(
       );
       later({ type: "search_results", ...answer, matches, error: null });
     },
-    async openFile(worktree, path, base) {
+    async openFile(worktree, path, base, sinceSeen) {
       // A definition's file outside the worktree (30.3, Q5): read-only, only once one named it.
       if (path.startsWith("/")) {
         const named = code.named.has(path);
@@ -2851,7 +2865,10 @@ export function createMockTransport(
       const turn = typeof base === "object" && "turn" in base;
       const same = turn && !sinceTurn(changed, worktree).some((f) => f.path === path);
       const at = folder ? { base: null } : same ? { base: read.content } : {};
-      later({ type: "file", ...read, ...at });
+      // Its text when it was marked seen (37.12), while it is kept.
+      const marked = seenTexts.get(`${worktree}\n${base}\n${path}`);
+      const since = marked == null ? { since_seen: false } : { base: marked, since_seen: true };
+      later({ type: "file", ...read, ...at, ...(sinceSeen && since) });
     },
     async openTable(worktree, path) {
       later({ type: "table", ...table(fileAt(worktree, path)) });

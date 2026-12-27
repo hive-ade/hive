@@ -821,6 +821,7 @@
         "removed": 0,
         "staged": "partly",
         "seen": "seen",
+        "since_seen": true,
         "class": "tests"
       }
     ],
@@ -841,7 +842,8 @@
         "count": 1,
         "noise": 1
       }
-    ]
+    ],
+    "not_marked": "a"
   },
   {
     "type": "commits",
@@ -994,6 +996,27 @@
     }
   },
   {
+    "type": "moved",
+    "worktree": "/r",
+    "path": "a.rs",
+    "version": "v",
+    "base_version": "b",
+    "blocks": [
+      {
+        "side": "worktree",
+        "line": 3,
+        "lines": 14,
+        "other": {
+          "path": "src/new.rs",
+          "old_path": "src/old.rs",
+          "line": 120
+        },
+        "changed": true
+      }
+    ],
+    "error": null
+  },
+  {
     "type": "session_files",
     "id": "s",
     "files": [
@@ -1070,7 +1093,9 @@
       "token": "t",
       "version": "4-1"
     },
-    "external": false
+    "external": false,
+    "since_seen": true,
+    "base_version": "b"
   },
   {
     "type": "file_range",

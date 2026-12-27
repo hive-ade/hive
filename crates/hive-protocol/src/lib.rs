@@ -1202,6 +1202,11 @@ pub enum Control {
         base: DiffBase,
         files: Vec<String>,
         seen: bool,
+        /// The `version` `File` told when the file was shown, empty when it was gone (37.12): one
+        /// that changed since is not marked, and `Changes` names it (`not_marked`). `None`: the
+        /// files are marked as they are on disk. Left out when `None`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shown: Option<String>,
     },
     /// Every file that differs from the base (committed since it, staged, unstaged and
     /// untracked), sorted by path, with the line totals of all of them.
@@ -1230,6 +1235,10 @@ pub enum Control {
         /// out when empty.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         seen_by: Vec<multiplayer::SeenBy>,
+        /// The file a `MarkSeen` with `shown` asked for and did not mark: it changed since it was
+        /// shown (37.12). Left out otherwise.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        not_marked: Option<String>,
     },
     /// App → service: the commits of a worktree of a followed project to compare with (27.2),
     /// answered by `Commits`.
@@ -1515,11 +1524,15 @@ pub enum Control {
     },
     /// App → service: one file of a worktree of a followed project for the viewer and diff
     /// (#31), answered by `File`. `path` is relative to the worktree and must stay inside it.
-    /// Its base is the one `ListChanges` compares with for `base`.
+    /// Its base is the one `ListChanges` compares with for `base`; with `since_seen` (37.12),
+    /// the text it was marked seen with against that base, when the service still has it.
     OpenFile {
         worktree: String,
         path: String,
         base: DiffBase,
+        /// Left out when false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        since_seen: bool,
     },
     /// A file's text on disk and at its base; both `None` when binary or too large.
     File {
@@ -1547,6 +1560,11 @@ pub enum Control {
         /// `path` is absolute; shown read-only, never edited or saved.
         #[serde(default)]
         external: bool,
+        /// The answer to an `OpenFile` with `since_seen` (37.12): `base` is the text it was
+        /// marked seen with; false when that text is no longer there, and `base` is the diff's
+        /// base. Left out when it was not asked.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since_seen: Option<bool>,
         /// As `version`, for the bytes at the base: what a `Moved` answer is about. Left out when
         /// there are none, or too many.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4030,6 +4048,10 @@ pub struct ChangedFile {
     /// `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<SeenMark>,
+    /// Its text changed since it was marked, and the service still has the text of then:
+    /// `OpenFile` can compare with it (37.12). The owner's marks only. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub since_seen: bool,
     /// What kind of file it is, for reading the changes in order (37.14). Left out when code.
     #[serde(default, skip_serializing_if = "FileClass::is_code")]
     pub class: FileClass,
@@ -5848,6 +5870,7 @@ mod tests {
                 staged: Some(Staged::Partly),
                 seen: None,
                 class: FileClass::Code,
+                since_seen: false,
             }],
             added: 1,
             removed: 0,
@@ -5859,6 +5882,7 @@ mod tests {
                 late: true,
             }],
             seen_by,
+            not_marked: None,
         };
         let changes = changes_by(Vec::new());
         assert_eq!(
@@ -5881,6 +5905,14 @@ mod tests {
             "{json}"
         );
         assert_eq!(serde_json::from_str::<Control>(&json).unwrap(), seen);
+        // So does the file not marked, as it changed since it was shown (37.12).
+        let mut refused = changes_by(Vec::new());
+        if let Control::Changes { not_marked, .. } = &mut refused {
+            *not_marked = Some("b".into());
+        }
+        let json = serde_json::to_string(&refused).unwrap();
+        assert!(json.ends_with(r#","not_marked":"b"}"#), "{json}");
+        assert_eq!(serde_json::from_str::<Control>(&json).unwrap(), refused);
         let list = Control::ListChanges {
             path: "/r".into(),
             base: DiffBase::Branch,
@@ -5903,6 +5935,7 @@ mod tests {
                 worktree: "/r".into(),
                 path: "a".into(),
                 base,
+                since_seen: false,
             };
             assert_eq!(Frame::control(0, &list).to_control().unwrap(), list);
         }
@@ -5938,6 +5971,7 @@ mod tests {
             staged: None,
             seen: Some(SeenMark::Changed),
             class: FileClass::Code,
+            since_seen: false,
         }];
         let json = serde_json::to_string(&files[0]).unwrap();
         assert!(
@@ -5946,6 +5980,17 @@ mod tests {
         );
         let back: ChangedFile = serde_json::from_str(&json).unwrap();
         assert_eq!(back, files[0]);
+        // The text it was marked with is kept (37.12): left out when not.
+        let offered = ChangedFile {
+            since_seen: true,
+            ..files[0].clone()
+        };
+        let json = serde_json::to_string(&offered).unwrap();
+        assert!(
+            json.ends_with(r#","seen":"changed","since_seen":true}"#),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<ChangedFile>(&json).unwrap(), offered);
         // Its class (37.14), left out for code; one of a later service's reads as code.
         for (class, name, noise) in [
             (FileClass::Tests, "tests", false),
@@ -5977,12 +6022,24 @@ mod tests {
             base: DiffBase::Head,
             files: vec!["b".into()],
             seen: true,
+            shown: None,
         };
         assert_eq!(
             &Frame::control(0, &mark).payload[..],
             br#"{"type":"mark_seen","path":"/r","base":"head","files":["b"],"seen":true}"#
         );
         assert_eq!(Frame::control(0, &mark).to_control().unwrap(), mark);
+        // As it was shown (37.12).
+        let mark = Control::MarkSeen {
+            path: "/r".into(),
+            base: DiffBase::Head,
+            files: vec!["b".into()],
+            seen: true,
+            shown: Some("2-ab".into()),
+        };
+        let frame = Frame::control(0, &mark);
+        assert!(frame.payload.ends_with(br#","seen":true,"shown":"2-ab"}"#));
+        assert_eq!(frame.to_control().unwrap(), mark);
     }
 
     #[test]
@@ -6422,6 +6479,7 @@ mod tests {
             media: None,
             external: false,
             base_version: None,
+            since_seen: None,
         };
         assert_eq!(
             &Frame::control(0, &file).payload[..],
@@ -6439,12 +6497,38 @@ mod tests {
             worktree: "/r".into(),
             path: "a".into(),
             base: DiffBase::Head,
+            since_seen: false,
         };
         assert_eq!(
             &Frame::control(0, &open).payload[..],
             br#"{"type":"open_file","worktree":"/r","path":"a","base":"head"}"#
         );
         assert_eq!(Frame::control(0, &open).to_control().unwrap(), open);
+        // Since it was marked seen (37.12), asked and answered; left out above.
+        let since = Control::OpenFile {
+            worktree: "/r".into(),
+            path: "a".into(),
+            base: DiffBase::Head,
+            since_seen: true,
+        };
+        let frame = Frame::control(0, &since);
+        assert!(
+            frame
+                .payload
+                .ends_with(br#","base":"head","since_seen":true}"#)
+        );
+        assert_eq!(frame.to_control().unwrap(), since);
+        for kept in [true, false] {
+            let mut answer = file.clone();
+            let Control::File { since_seen, .. } = &mut answer else {
+                panic!("{answer:?}")
+            };
+            *since_seen = Some(kept);
+            let frame = Frame::control(0, &answer);
+            let end = format!(r#","external":false,"since_seen":{kept}}}"#);
+            assert!(frame.payload.ends_with(end.as_bytes()));
+            assert_eq!(frame.to_control().unwrap(), answer);
+        }
     }
 
     #[test]

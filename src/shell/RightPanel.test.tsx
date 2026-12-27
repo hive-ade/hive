@@ -721,7 +721,7 @@ test("a Viewer of a joined Hive reads a file, never edits it, and stages nothing
   // Its own seen marks are a Viewer's too (29.17): the diff header's box.
   const marked = spyOn(transport, "markSeen").mockImplementation(async () => {});
   fireEvent.click(screen.getByRole("checkbox", { name: "Seen" }));
-  expect(marked).toHaveBeenLastCalledWith(fixLogin.path, "head", ["src/a.ts"], true);
+  expect(marked).toHaveBeenLastCalledWith(fixLogin.path, "head", ["src/a.ts"], true, "v");
   // The Diff tree has no box to stage it, but each file's eye.
   act(() => setPanelView("changes"));
   cleanup();

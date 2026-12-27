@@ -136,6 +136,7 @@ async fn the_diff_since_an_agents_last_turn_shows_only_what_changed_since() {
         staged: Some(staged),
         seen: None,
         class: FileClass::Docs,
+        since_seen: false,
     };
     let Control::Changes {
         base,
@@ -163,6 +164,7 @@ async fn the_diff_since_an_agents_last_turn_shows_only_what_changed_since() {
         worktree: root.clone(),
         path: "a.txt".into(),
         base: turn.clone(),
+        since_seen: false,
     };
     app.send(0, open).await;
     let file = loop {

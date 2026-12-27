@@ -3,9 +3,10 @@ import { EditorSelection } from "@codemirror/state";
 import { act, cleanup, render } from "@testing-library/react";
 import type { FileText } from "../protocol";
 import { apply } from "../reduce";
-import { initialState, useHive } from "../store";
+import { initialState, setOpenFile, setSinceSeen, useHive } from "../store";
 import { CodeView } from "./CodeView";
 import * as editor from "./editor";
+import * as lineAuthor from "./lineAuthor";
 
 afterEach(() => {
   cleanup();
@@ -56,5 +57,20 @@ test("an equal answer is not shown again, so the selected lines stay (19.12)", (
   act(() => apply({ type: "file", ...answer, content: "one\n", version: "v2" }));
   expect(shows).toHaveLength(2);
   expect(useHive.getState().selectedLines).toBeNull();
+  spy.mockRestore();
+});
+
+test("who wrote a removed line is asked of the base only, never of the text seen (37.12)", () => {
+  const spy = spyOn(lineAuthor, "lineMenu");
+  setOpenFile({ worktree: answer.worktree, path: answer.path });
+  act(() => apply({ type: "file", ...answer }));
+  render(<Shown />);
+  const oldSide = spy.mock.calls[0]?.[1];
+  expect(oldSide?.()).toBe(true);
+  act(() => setSinceSeen(true));
+  act(() => apply({ type: "file", ...answer, base: "two\n", since_seen: true }));
+  expect(oldSide?.()).toBe(false);
+  act(() => apply({ type: "file", ...answer, since_seen: false }));
+  expect(oldSide?.()).toBe(true);
   spy.mockRestore();
 });

@@ -377,6 +377,7 @@ async fn serve(
     let registry = tokio::spawn(watch_registry(state.clone(), Registry::new()));
     let logs = tokio::spawn(watch_sessions(state.clone(), session_watch::Watch::new()));
     let provenance = tokio::spawn(keep_provenance(state.clone()));
+    let texts = tokio::spawn(sweep_seen_texts(state.clone()));
     let code = tokio::spawn(code::drive(state.clone()));
     // The plugins' processes, none at start (31.2f); a remote service has no plugins.
     let plugin_tasks = (state.plugins_dir.is_some()).then(|| {
@@ -465,7 +466,10 @@ async fn serve(
     state.plugin_hosts.shutdown();
     let files = watches_left(&state).await;
     let dev_plugins = std::mem::take(&mut *state.plugin_watches.lock().await).into_values();
-    for task in [watcher, health, registry, logs, provenance, code, plugins]
+    let tasks = [
+        watcher, health, registry, logs, provenance, texts, code, plugins,
+    ];
+    for task in tasks
         .into_iter()
         .chain(themes)
         .chain(files)
@@ -540,6 +544,16 @@ async fn keep_provenance(state: Arc<State>) {
     loop {
         every.tick().await;
         tokio::task::block_in_place(|| state.provenance.flush());
+    }
+}
+
+/// Drops the texts of files marked seen that no mark names or that are past their age (37.12),
+/// at start and every [`SEEN_SWEEP`].
+async fn sweep_seen_texts(state: Arc<State>) {
+    let mut every = tokio::time::interval(SEEN_SWEEP);
+    loop {
+        every.tick().await;
+        tokio::task::block_in_place(|| state.seen.sweep());
     }
 }
 
@@ -767,6 +781,8 @@ struct Restore {
 
 /// How often the line provenance store writes what changed (27.5).
 const PROVENANCE_FLUSH: Duration = Duration::from_secs(2);
+/// How often the texts kept of files marked seen are looked through (37.12).
+const SEEN_SWEEP: Duration = Duration::from_secs(3600);
 
 /// How long a new app's themes, a theme setting and a file's language server wait for the
 /// plugins' first read (31.2c).
@@ -2544,7 +2560,7 @@ impl State {
         self: &Arc<Self>,
         session: &Arc<Session>,
         (path, base): (String, DiffBase),
-        files: (Vec<String>, bool),
+        (files, seen, shown): (Vec<String>, bool, Option<String>),
     ) {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         let marking = self.marking(&session);
@@ -2553,7 +2569,11 @@ impl State {
             let reply = tokio::task::block_in_place(|| {
                 let projects = state.projects.list();
                 let turned = (state.snapshots.as_ref(), &titles);
-                let marks = (files.0.as_slice(), files.1);
+                let marks = crate::seen::Asked {
+                    paths: &files,
+                    seen,
+                    shown: shown.as_deref(),
+                };
                 let asker = marking.asker(&state.seen, state.as_ref());
                 changes::mark(&projects, turned, path, &base, asker, marks)
             });

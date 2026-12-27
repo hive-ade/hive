@@ -22,6 +22,8 @@ import {
   select,
   setPanelView,
   setRightPanel,
+  setSinceSeen,
+  sinceSeenShown,
   spaceProjects,
   treeAgents,
   useHive,
@@ -40,7 +42,14 @@ import { isMac } from "../window";
 import { askRemoveProject } from "./ConfirmDialog";
 import { BranchIcon } from "./icons";
 import { checkUpdates } from "./PluginsSettings";
-import { leaveFile, markSeen, panelViews, SEARCH_DELAY_MS, unseenFiles } from "./RightPanel";
+import {
+  leaveFile,
+  markSeen,
+  panelViews,
+  SEARCH_DELAY_MS,
+  sinceSeenOffered,
+  unseenFiles,
+} from "./RightPanel";
 import { openSettings, saveSettings } from "./SettingsDialog";
 import { STATE_LABEL, StateCell } from "./StateCell";
 
@@ -168,6 +177,17 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
         setPanelView(view);
         setRightPanel("files");
       },
+    });
+  }
+  // The open file's diff since it was marked seen, or whole again (37.12), as its header's button.
+  if (s.fileShown && sinceSeenOffered(s)) {
+    const since = sinceSeenShown(s);
+    extra.push({
+      label: since
+        ? "Since I saw it: show the whole diff"
+        : "Since I saw it: show only what changed",
+      detail: s.openFile?.path,
+      run: () => setSinceSeen(!since),
     });
   }
   const open = openComments(s);

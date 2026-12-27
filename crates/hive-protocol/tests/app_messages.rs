@@ -848,6 +848,7 @@ fn samples() -> Vec<Control> {
                 staged: Some(Staged::Partly),
                 seen: Some(SeenMark::Seen),
                 class: FileClass::Tests,
+                since_seen: true,
             }],
             added: 1,
             removed: 0,
@@ -863,6 +864,7 @@ fn samples() -> Vec<Control> {
                 count: 1,
                 noise: 1,
             }],
+            not_marked: Some(s("a")),
         },
         Commits {
             path: s("/r"),
@@ -1058,6 +1060,7 @@ fn samples() -> Vec<Control> {
             }),
             external: false,
             base_version: Some(s("b")),
+            since_seen: Some(true),
         },
         FileRange {
             id: 1,

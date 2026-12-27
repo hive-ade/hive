@@ -19,6 +19,7 @@ async fn open(conn: &mut Conn, worktree: &str, path: &str) -> Control {
             worktree,
             path,
             base,
+            since_seen: false,
         },
     )
     .await;
@@ -53,6 +54,7 @@ async fn sides(
             media,
             external,
             base_version,
+            since_seen: None,
         } => {
             assert_eq!((w.as_str(), p.as_str(), binary), (worktree, path, false));
             assert!(!external, "{path}");
