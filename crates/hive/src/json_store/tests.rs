@@ -53,6 +53,40 @@ fn nothing_past_the_cap_is_written() {
 }
 
 #[test]
+fn a_large_file_is_written_whole_or_not_at_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("large.json");
+    let store = |limit| JsonStore::<Vec<u32>>::new(file.clone(), limit);
+    store(8).write(&vec![1]).unwrap();
+    // Of many buffers.
+    let large = vec![1_234_567; 10_000];
+    let size = serde_json::to_vec(&large).unwrap().len() as u64;
+    let err = store(size - 1).write(&large).unwrap_err();
+    let over = format!("large.json would be over {} bytes", size - 1);
+    assert_eq!(err.to_string(), over);
+    assert_eq!(store(8).read(), Some(vec![1]));
+    // Nothing of it is left.
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    store(size).write(&large).unwrap();
+    assert_eq!(store(size).read(), Some(large));
+}
+
+#[test]
+fn what_is_capped_goes_on_when_flushed() {
+    let mut kept = Vec::new();
+    let mut capped = Capped {
+        to: BufWriter::new(&mut kept),
+        left: 2,
+        over: "over".into(),
+    };
+    assert_eq!(capped.write(b"ab").unwrap(), 2);
+    assert_eq!(capped.write(b"c").unwrap_err().to_string(), "over");
+    assert!(capped.to.get_ref().is_empty());
+    capped.flush().unwrap();
+    assert_eq!(*capped.to.get_ref(), b"ab");
+}
+
+#[test]
 fn a_bad_file_is_moved_aside_whole_and_said_once_without_its_content() {
     let tmp = tempfile::tempdir().unwrap();
     let file = tmp.path().join("store.json");
