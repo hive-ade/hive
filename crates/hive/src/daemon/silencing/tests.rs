@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use hive_protocol::{
     AgentMark, Alert, BackgroundAlert, Control, Frame, Guest, ShareRole, Sharing, Silence, SpaceEnv,
@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 use super::super::share::testing::*;
 use super::super::*;
 use crate::adapter::{Adapter, ClaudeCode};
+use crate::osc;
 use crate::spaces::DEFAULT_ID;
 use crate::states::Agent;
 
@@ -429,8 +430,11 @@ async fn a_terminals_own_alerts_are_held_back_in_a_silenced_space() {
         quiet,
     };
     let send = |state: &State| {
-        state.terminal_alert(8, &ended(false));
-        state.terminal_alert(8, &note(true, false));
+        let took = Duration::from_secs(90);
+        let exit = Some(1);
+        state.terminal_alert(8, &osc::Alert::Finished { exit, took }, false);
+        let (title, body) = ("make".to_owned(), "done".to_owned());
+        state.terminal_alert(8, &osc::Alert::Notification { title, body }, false);
     };
     let loud = [ended(false), note(true, false)];
     // A teammate's copy never notifies (29.13b), and says nothing of a silence.

@@ -3,14 +3,12 @@
 //! they hold back; here the app's requests are answered, and each message of an alert is made
 //! `quiet` for the owner's sessions.
 
-use std::borrow::Cow;
-
 use hive_protocol::multiplayer::Mention;
 use hive_protocol::{Control, Silence};
 
 use super::{Session, State};
 use crate::hook::now_ms;
-use crate::silences;
+use crate::{osc, silences};
 
 impl State {
     /// The owner, by their app `session`, silences the space `id` at `now_ms`, or (none) lets
@@ -107,18 +105,19 @@ impl State {
     /// Sends the terminal `channel`'s own alert (17.25: a long command's end, a program's
     /// notification) to every session, held back from the owner's in a silenced space. No agent
     /// of its asks for anything here, so "except" lets none through.
-    pub(super) fn terminal_alert(&self, channel: u32, message: &Control) {
+    pub(super) fn terminal_alert(&self, channel: u32, alert: &osc::Alert, watched: bool) {
         let worktree = (self.listed().get(&channel)).and_then(|t| t.worktree.clone());
         let silenced = worktree.is_some_and(|path| self.silenced_worktrees().contains(&path));
         let sessions = self.apps.all();
         let scope = self.scope(&sessions);
         let taken = self.held_terminals(&sessions);
+        let [loud, held] = [false, true].map(|quiet| osc::message(alert, watched, quiet));
         for session in &sessions {
             let message = match silenced && session.owner() {
-                true => Cow::Owned(hushed(message)),
-                false => Cow::Borrowed(message),
+                true => &held,
+                false => &loud,
             };
-            session.deliver(channel, &message, (scope.as_ref(), &taken));
+            session.deliver(channel, message, (scope.as_ref(), &taken));
         }
     }
 
@@ -138,20 +137,6 @@ impl State {
         }
         items
     }
-}
-
-/// A terminal's own alert, held back: its inbox item alone.
-fn hushed(message: &Control) -> Control {
-    let mut message = message.clone();
-    if let Control::TerminalNotification { notify, .. } = &mut message {
-        *notify = false;
-    }
-    if let Control::CommandFinished { quiet, .. } | Control::TerminalNotification { quiet, .. } =
-        &mut message
-    {
-        *quiet = true;
-    }
-    message
 }
 
 #[cfg(test)]

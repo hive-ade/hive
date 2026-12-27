@@ -585,9 +585,7 @@ impl Agent {
 
     /// It is in these groups, one for each person its stop alerts.
     pub fn grouped(&mut self, groups: HashMap<Who, Arc<Group>>) {
-        if let Some(stop) = &mut self.stopped {
-            stop.groups = groups;
-        }
+        self.stopped = self.stopped.take().map(|stop| Stopped { groups, ..stop });
     }
 
     /// `who`'s group it stopped in, while that is what it shows.
