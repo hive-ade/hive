@@ -55,7 +55,7 @@ The sidebar tree is **Project → Worktree → Agent**. Each live subagent is on
 
 The most urgent state wins: a subagent waiting for permission puts its agent in that state. A collapsed project or worktree shows the most urgent state inside it.
 
-**Pending bell.** Waiting for permission, a plan or an answer, error and waiting for you count as pending. The bell in the title bar shows how many pending agents you have not seen yet; clicking it opens the list of pending agents and past alerts. **F8** (also **⇧⌘J** on macOS) jumps to the next pending agent.
+**Pending bell.** Waiting for permission, a plan or an answer, error and waiting for you count as pending. The bell in the title bar shows how many pending agents you have not seen yet; clicking it opens the list of pending agents and past alerts. After 10 minutes or more without the focus (Settings → Notifications), the list also has one summary, "While you were away": who finished, who failed, who waits for you and which pull requests ended. **F8** (also **⇧⌘J** on macOS) jumps to the next pending agent.
 
 **Notifications.** A short tone when an agent enters a pending state, and an OS notification when it finishes its turn or needs an answer from you. A long command that ends in a terminal alerts too. Interrupting an agent yourself never alerts. No notification (and no pending count) when Hive has focus and that agent's terminal is the one you are looking at. On macOS the Dock icon and a menu bar icon also show what is pending.
 
