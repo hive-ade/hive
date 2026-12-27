@@ -830,6 +830,35 @@ test("an agent is kept pending, reminded of and left alone again, as the service
   expect(messages.at(-1)).toEqual({ type: "error", message: "That agent is no longer running" });
 });
 
+test("what the open terminals use names each one's worktree and its agent, by its title once it has one (37.7)", async () => {
+  const messages: ServiceMessage[] = [];
+  const transport = createMockTransport();
+  await transport.connect((m) => messages.push(m));
+  await transport.listProjects();
+  await tick();
+  const repo = MOCK_REPOS[0]?.path ?? "";
+  const plain = await transport.openTerminal("/tmp", 80, 24, () => {});
+  const id = await transport.openTerminal(repo, 80, 24, () => {});
+  await transport.writeTerminal(id, "claude\r");
+  await tick();
+  /** Each terminal of a new sample: where it is and its agent. */
+  const measured = async () => {
+    await transport.watchResources(null);
+    await tick();
+    await transport.unwatchResources(null);
+    const last = messages.filter((m) => m.type === "resources").at(-1);
+    return last?.terminals.map((t) => [t.id, t.cwd, t.worktree, t.agent]);
+  };
+  const agent = `mock-session-${id}`;
+  expect(await measured()).toEqual([
+    [id, repo, repo, { id: agent, title: null }],
+    [plain, "/tmp", null, null],
+  ]);
+  await transport.writeTerminal(id, "title fix the login\r");
+  await tick();
+  expect((await measured())?.[0]?.[3]).toEqual({ id: agent, title: "fix the login" });
+});
+
 test("agents stopped by one reason are one group, the first alone alerting (36.11)", async () => {
   const { transport, messages } = await connected();
   const stop = async (reason: string) => {
