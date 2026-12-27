@@ -123,6 +123,8 @@ impl Default for Limits {
 /// Input, output, cache read and cache written.
 type Counts = [u32; 4];
 type Sums = [u64; 4];
+/// A project and one of its worktrees, their ids.
+type Owner = (String, String);
 
 /// A message counted: its quarter of an hour, its place, its model (0: unknown, else one more
 /// than its index) and the most each count said.
@@ -161,8 +163,8 @@ struct Counted {
 struct Place {
     /// The projects folder of its log: its account.
     root: String,
-    /// The project and the worktree (their ids) that held the folder when it was read.
-    at: Option<(String, String)>,
+    /// The project and the worktree that held the folder when it was read.
+    at: Option<Owner>,
     /// The folder, when no worktree held it.
     cwd: String,
 }
@@ -419,7 +421,7 @@ impl UsageHistory {
         let of = |other: &str| root.as_ref().is_none_or(|root| *root == other);
         let homes = Homes::new(counted, projects);
         // Where each place's messages go now; none for another account's or in no project.
-        let places: Vec<Option<(String, String)>> = (counted.places.iter())
+        let places: Vec<Option<Owner>> = (counted.places.iter())
             .map(|place| {
                 let at = || homes.place(projects, &place.cwd);
                 let at = place.at.clone().or_else(at)?;
@@ -430,7 +432,7 @@ impl UsageHistory {
         let mut since = since.map(|(_, slot)| *slot).min().unwrap_or_default();
         let mut by_day = vec![[0; 4]; days.len().saturating_sub(1)];
         // With the project and the worktree of each place.
-        let mut by_place: HashMap<(u32, u32), (&(String, String), Sums)> = HashMap::new();
+        let mut by_place: HashMap<(u32, u32), (&Owner, Sums)> = HashMap::new();
         let messages = counted.messages.values();
         let messages = messages.map(|m| (m.0, m.1, m.2, m.3.map(u64::from)));
         let sums = counted.sums.iter();
@@ -617,7 +619,7 @@ impl Homes {
     /// The project and worktree (their ids) `cwd` lies in: the followed one holding it, else,
     /// once it is gone, the deepest its path was in: a worktree there is or was, or a removed
     /// one of Claude's (`<project>/.claude/worktrees/<name>`).
-    fn place(&self, projects: &[Project], cwd: &str) -> Option<(String, String)> {
+    fn place(&self, projects: &[Project], cwd: &str) -> Option<Owner> {
         if let Some(place) = projects::place(projects, cwd) {
             return Some(place);
         }
