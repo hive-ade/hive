@@ -392,6 +392,24 @@ test("agent usage is stored as sent and goes with the agent", () => {
   expect(Object.keys(useHive.getState().agentUsage)).toEqual(["b"]);
 });
 
+test("an agent's prompt cache is stored as sent until none, and goes with the agent (36.17)", () => {
+  const caches = () => useHive.getState().agentCaches;
+  const cache = { expires_at: 1_738_429_200, recache_tokens: 45_000 };
+  const cold = { expires_at: null, recache_tokens: null };
+  apply({ type: "agent_cache", id: "a", cache });
+  apply({ type: "agent_cache", id: "b", cache: cold });
+  expect(caches()).toEqual({ a: cache, b: cold });
+  apply({ type: "agent_cache", id: "b", cache: null });
+  expect(caches()).toEqual({ a: cache });
+  // The same session detected again (resumed): its old cache is not its own.
+  apply({ type: "agent_cache", id: "b", cache: cold });
+  const place = { project: null, worktree: null, cwd: null };
+  apply({ type: "agent_detected", channel: 2, id: "b", ...place });
+  expect(caches()).toEqual({ a: cache });
+  apply({ type: "agent_removed", channel: 1, id: "a" });
+  expect(caches()).toEqual({});
+});
+
 test("useTerminal reads one terminal", () => {
   apply({ type: "terminal_opened", channel: 4, worktree: null, account: "Default" });
   const { result } = renderHook(() => useTerminal(4));

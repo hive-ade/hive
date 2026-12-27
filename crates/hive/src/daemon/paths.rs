@@ -110,9 +110,7 @@ mod tests {
 
     /// The service's terminal `id` runs a shell of pid `pid`, whose folder is `cwd`.
     async fn shell_in(state: &State, (id, pid): (u32, i32), cwd: &Path) {
-        let procs::Source::Dir(procs) = state.procs() else {
-            panic!("the real process table");
-        };
+        let procs = state.procs_dir.as_ref().unwrap();
         let of = procs.join(pid.to_string());
         std::fs::create_dir_all(&of).unwrap();
         let _ = std::fs::remove_file(of.join("cwd"));

@@ -2233,6 +2233,11 @@ async fn a_teammates_reload_projects_and_space_are_its_own_sessions_alone() {
     let mut agents = state.agents.lock().await;
     let mut his = crate::states::Agent::new(7, Instant::now(), 0);
     his.title = Some("claude-3".into());
+    let cold = hive_protocol::PromptCache {
+        expires_at: None,
+        recache_tokens: Some(45_000),
+    };
+    his.cache = Some(cold);
     agents.insert("his".into(), his);
     agents.insert(
         "hers".into(),
@@ -2251,6 +2256,11 @@ async fn a_teammates_reload_projects_and_space_are_its_own_sessions_alone() {
     ));
     let (_, title) = queued(&mut bob_rx).await;
     assert!(matches!(title, Control::AgentTitle { .. }), "{title:?}");
+    let cache = Control::AgentCache {
+        id: "his".into(),
+        cache: Some(cold),
+    };
+    assert_eq!(queued(&mut bob_rx).await, (1, cache));
     assert!(bob_rx.try_recv().is_err());
     assert!(alice_rx.try_recv().is_err());
     // His projects as at his welcome: the shared space's, and nothing of the owner's lists
@@ -2690,6 +2700,7 @@ async fn a_teammates_pull_request_list_raises_no_offer_of_the_owners() {
         review: Vec::new(),
         fetched_ms: 1,
         error: None,
+        no_remote: false,
     };
     let (bob, _, _) = super::super::test_guest(&state, ShareRole::Viewer, None);
     let (alice, _, _) = super::super::test_app(&state, None);
@@ -5656,4 +5667,43 @@ fn a_path_longer_than_any_is_refused_before_its_folders_are_walked() {
     for out in ["../a", "/a", "a/../../b", ".git/config"] {
         assert!(!relative(out), "{out}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammates_find_paths_is_answered_on_the_terminal_they_watch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    std::fs::write(Path::new(&shared_repo).join("a.rs"), "a").unwrap();
+    let (alice, _alice_rx, _alice_out) = super::super::test_app(&state, None);
+    let _terminal = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    state.rescope(true);
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    assert!(matches!(next(&mut bob).await, Control::Terminals { .. }));
+    let watch = Control::WatchTerminal {
+        terminal: 5,
+        from: 0,
+    };
+    bob.1.send(Frame::control(3, &watch)).await.unwrap();
+    // Told it is open and who drives it.
+    for _ in 0..2 {
+        assert_eq!(next_watched(&mut bob).await.channel, 3);
+    }
+    let find = Control::FindPaths {
+        query: 4,
+        texts: vec!["a.rs:2".into(), "/etc/passwd".into()],
+    };
+    bob.1.send(Frame::control(3, &find)).await.unwrap();
+    let found = next_watched(&mut bob).await;
+    let file = hive_protocol::TerminalPath {
+        path: "a.rs".into(),
+        line: Some(2),
+    };
+    let expected = Control::TerminalPaths {
+        query: 4,
+        worktree: Some(shared_repo),
+        paths: vec![Some(file), None],
+    };
+    assert_eq!((found.channel, found.to_control().unwrap()), (3, expected));
+    state.end_sharing();
 }
