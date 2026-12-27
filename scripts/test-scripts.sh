@@ -680,6 +680,8 @@ if [ "$(uname)" = Darwin ]; then
   plutil -insert CFBundleIdentifier -string com.example.fake "$app/Contents/Info.plist"
   plutil -insert CFBundleIconName -string AppIcon "$app/Contents/Info.plist"
   cp src-tauri/icons/Assets.car "$app/Contents/Resources/Assets.car"
+  mkdir "$app/Contents/Resources/licenses"
+  cp src/assets/fonts/{LICENSE,README}-* "$app/Contents/Resources/licenses/"
   new_hive() { universal "$app/Contents/Resources/hive"; }
   plugins_bin=$app/Contents/Resources/hive-plugins
   new_plugins() { universal "$plugins_bin" && scripts/macos-bundle.sh sign-plugins "$plugins_bin" 2>/dev/null; }
@@ -832,6 +834,11 @@ EOF
   seal --entitlements src-tauri/Entitlements.plist
   check "bundle: no Assets.car fails" '! bundle_check'
   mv "$tmp/Assets.car" "$app/Contents/Resources/Assets.car"
+  # The fonts' licences (TODO 36.8): the emoji's credit has to reach the user.
+  mv "$app/Contents/Resources/licenses/LICENSE-Twemoji.txt" "$tmp/LICENSE-Twemoji.txt"
+  seal --entitlements src-tauri/Entitlements.plist
+  check "bundle: no emoji licence fails" 'plugins_says "no LICENSE-Twemoji.txt in"'
+  mv "$tmp/LICENSE-Twemoji.txt" "$app/Contents/Resources/licenses/LICENSE-Twemoji.txt"
   seal --entitlements src-tauri/Entitlements.plist
   check "bundle: restored, it passes again" 'bundle_check'
   # The remote Linux services (TODO 26.13): data to codesign, sealed by the app's signature.
