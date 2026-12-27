@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use hive_protocol::{
     AgentEvent, AgentState, Alert, BackgroundAlert, Control, EventKind, ListedAgent, Notification,
-    SubagentState,
+    PromptCache, SubagentState,
 };
 use serde_json::Value;
 
@@ -53,6 +53,8 @@ pub struct Agent {
     pub transcript: Option<std::path::PathBuf>,
     /// Its tokens, read from `transcript` by the daemon.
     pub usage: crate::transcript::Usage,
+    /// Its prompt cache as its statusline last said (36.17), bounded by the daemon.
+    pub cache: Option<PromptCache>,
     /// Its terminal's Claude config folder (see `Terminal::claude_dir`).
     pub claude_dir: Option<String>,
     state: AgentState,
@@ -122,6 +124,7 @@ impl Agent {
             title: None,
             transcript: None,
             usage: Default::default(),
+            cache: None,
             claude_dir: None,
             state: AgentState::Idle,
             subagents: Vec::new(),
@@ -588,6 +591,14 @@ impl Agent {
             worktree: self.worktree.clone(),
             cwd: self.cwd.clone(),
         }
+    }
+
+    /// The `agent_cache` of its prompt cache, when it has one (36.17).
+    pub fn cache_message(&self, id: &str) -> Option<Control> {
+        self.cache.map(|cache| Control::AgentCache {
+            id: id.to_owned(),
+            cache: Some(cache),
+        })
     }
 
     /// The agent for `hive agents` (28.10): what [`Self::detected`], [`Self::message`], its
