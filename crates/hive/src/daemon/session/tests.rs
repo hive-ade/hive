@@ -408,11 +408,13 @@ fn a_teammate_gets_its_terminals_worktrees_projects_and_sessions_its_way() {
         title: "t".into(),
         body: "b".into(),
         notify: true,
+        quiet: false,
     };
     let hushed = Control::TerminalNotification {
         title: "t".into(),
         body: "b".into(),
         notify: false,
+        quiet: false,
     };
     for message in [&opened, &alert] {
         to(message, 7);

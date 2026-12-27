@@ -1,5 +1,5 @@
 use hive_protocol::{
-    Control, GhAccount, GhLogin, ProjectError, Role, Space, SpaceEnv, SpaceGhAccount,
+    Control, GhAccount, GhLogin, ProjectError, Role, Silence, Space, SpaceEnv, SpaceGhAccount,
 };
 use serde_json::json;
 
@@ -608,6 +608,73 @@ async fn without_gh_the_accounts_say_so() {
         problem: Some("gh (the GitHub CLI) is not installed".into()),
     };
     assert_eq!(listed, missing);
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// 36.15: a silence is the service's, so it is there after a restart, and one whose time came
+/// meanwhile is not; the tick of a service with nothing else to do ends the one of an app that
+/// stays.
+#[tokio::test]
+async fn a_silenced_space_outlives_the_service_and_ends_by_the_clock() {
+    let repo = Repo::new();
+    let silence = |until_ms| Silence {
+        until_ms,
+        except_actions: true,
+    };
+    let silenced = |of: Option<Silence>| Control::Silences {
+        spaces: of.into_iter().map(|s| ("default".to_owned(), s)).collect(),
+    };
+    let ask_for = |of: Option<u64>| Control::SilenceSpace {
+        id: "default".into(),
+        silence: Some(silence(of)),
+    };
+    /// What `list_projects` is answered with but the spaces and the projects.
+    async fn listed(app: &mut Conn) -> Vec<Control> {
+        let spaces = ask(app, Control::ListProjects).await;
+        assert!(matches!(spaces, Control::Spaces { .. }), "{spaces:?}");
+        let mut between = Vec::new();
+        loop {
+            match app.any_control().await.1 {
+                Control::Projects { .. } => return between,
+                other => between.push(other),
+            }
+        }
+    }
+
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    assert_eq!(listed(&mut app).await, []);
+    // One ends while the app looks on.
+    let soon = hive::hook::now_ms() + 300;
+    let answer = ask(&mut app, ask_for(Some(soon))).await;
+    assert_eq!(answer, silenced(Some(silence(Some(soon)))));
+    assert_eq!(app.any_control().await.1, silenced(None));
+    assert!(hive::hook::now_ms() >= soon);
+    // One with no end is there for the next service.
+    let on = silenced(Some(silence(None)));
+    assert_eq!(ask(&mut app, ask_for(None)).await, on);
+    drop(app);
+    assert!(daemon.wait_exit().success());
+
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    assert_eq!(listed(&mut app).await, [on]);
+    // One whose time comes while no service runs is over.
+    let soon = hive::hook::now_ms() + 1500;
+    let answer = ask(&mut app, ask_for(Some(soon))).await;
+    assert_eq!(answer, silenced(Some(silence(Some(soon)))));
+    drop(app);
+    assert!(daemon.wait_exit().success());
+    let file = repo.env.path("data/hive/silences.json");
+    let kept = std::fs::read_to_string(&file).unwrap();
+    assert!(kept.contains(&soon.to_string()), "{kept}");
+    let left = soon.saturating_sub(hive::hook::now_ms()).min(1500);
+    tokio::time::sleep(std::time::Duration::from_millis(left)).await;
+
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    assert_eq!(listed(&mut app).await, []);
     drop(app);
     assert!(daemon.wait_exit().success());
 }

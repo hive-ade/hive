@@ -21,6 +21,7 @@ mod roles;
 mod session;
 #[cfg(unix)]
 mod share;
+mod silencing;
 mod terminals;
 mod usage;
 
@@ -651,6 +652,8 @@ struct State {
     mentions_sent: std::sync::Mutex<()>,
     /// What each person asked of the agents that wait for them (36.9), across restarts.
     reminders: crate::reminders::Reminders,
+    /// The spaces the owner silenced (36.15), across restarts.
+    silences: crate::silences::Silences,
     restore: Restore,
     /// The worktree statuses the apps have, so only changes are sent.
     sent: std::sync::Mutex<health::Sent>,
@@ -778,6 +781,8 @@ impl State {
         let settings_plugins = crate::plugins::dir(settings.file());
         // The user's own layout from the start, before the plugins are read (31.2e).
         let plugins = crate::plugins::Sent::new(&settings.get().0.layout.0);
+        let spaces: HashSet<String> =
+            (projects.space_choices().into_iter().map(|space| space.id)).collect();
         Self {
             apps: Default::default(),
             next_session: AtomicU64::new(0),
@@ -819,6 +824,11 @@ impl State {
             reminders: crate::reminders::Reminders::load(
                 restore.file.with_file_name("reminders.json"),
                 crate::hook::now_ms(),
+            ),
+            silences: crate::silences::Silences::load(
+                restore.file.with_file_name("silences.json"),
+                crate::hook::now_ms(),
+                |space| spaces.contains(space),
             ),
             restore,
             sent: Default::default(),
@@ -1930,6 +1940,8 @@ impl State {
                     true => self.space_switched.notify_one(),
                     false => self.refollow.notify_one(),
                 }
+                // Before the spaces: a deleted one's id may be given to a new one (36.15).
+                self.forget_silences().await;
                 self.projects.spaces_message()
             }
             Err(message) => Control::SpaceFailed { message },
@@ -2252,6 +2264,7 @@ impl State {
                 let items = self.mentions_of(&session, &login);
                 #[cfg(windows)]
                 let items = self.mentions.list(&login);
+                let items = self.hushed_mentions(&session, items);
                 self.reply(&session, 0, &Control::Mentions { items });
             }
         }

@@ -892,6 +892,7 @@ pub(super) async fn app_frame(
         Ok(Control::ListProjects) => {
             *session.listed() = None;
             state.reply(session, 0, &state.projects.spaces_message());
+            state.welcome_silences(session);
             // A new app, or a reloaded UI: listed afresh (e.g. a project folder moved), in turn
             // with git's registry, so an older list of it never follows this one.
             state.change_worktrees(session, |projects| {
@@ -962,6 +963,12 @@ pub(super) async fn app_frame(
             }
             #[cfg(unix)]
             tokio::task::block_in_place(|| state.after_space_deleted());
+        }
+        Ok(Control::SilenceSpace { id, silence }) => {
+            let asked = state.silence_space(session, &id, silence, crate::hook::now_ms());
+            if let Err(message) = asked.await {
+                state.reply(session, 0, &Control::SpaceFailed { message });
+            }
         }
         Ok(Control::SelectSpace { id }) => state.change_spaces(session, |s| s.select(&id)).await,
         Ok(Control::ListGhAccounts { gh_config_dir }) => {
@@ -2464,6 +2471,7 @@ mod tests {
             background: vec![],
             kept: false,
             remind_at: None,
+            quiet: false,
         };
         // Each agent's state; the named one's name too, and only after its state.
         let named = Control::AgentTitle {

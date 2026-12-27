@@ -282,6 +282,7 @@ impl Mentions {
                 by: comment.by.to_owned(),
                 ms: comment.ms,
                 read: false,
+                quiet: false,
             });
             if list.len() > MENTIONS_MOST {
                 drop_oldest(list);

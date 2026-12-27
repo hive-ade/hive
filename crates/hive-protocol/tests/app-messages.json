@@ -90,13 +90,15 @@
   {
     "type": "command_finished",
     "exit": 1,
-    "secs": 12
+    "secs": 12,
+    "quiet": true
   },
   {
     "type": "terminal_notification",
     "title": "build",
     "body": "done",
-    "notify": true
+    "notify": true,
+    "quiet": true
   },
   {
     "type": "agent_detected",
@@ -152,7 +154,8 @@
       }
     ],
     "kept": true,
-    "remind_at": 3
+    "remind_at": 3,
+    "quiet": true
   },
   {
     "type": "background_finished",
@@ -166,7 +169,8 @@
     "exit": 2,
     "secs": 4,
     "alert": "failed",
-    "notify": true
+    "notify": true,
+    "quiet": true
   },
   {
     "type": "subagent_worktrees",
@@ -360,6 +364,15 @@
       }
     ],
     "current": "default"
+  },
+  {
+    "type": "silences",
+    "spaces": {
+      "default": {
+        "until_ms": 3,
+        "except_actions": true
+      }
+    }
   },
   {
     "type": "space_failed",
@@ -817,7 +830,8 @@
         "line": 2,
         "by": "bob",
         "ms": 1700000000000,
-        "read": false
+        "read": false,
+        "quiet": true
       }
     ]
   },
