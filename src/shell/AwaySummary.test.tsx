@@ -128,7 +128,9 @@ test("each line opens its agent, or its pull request's dialog, with the keyboard
   const open = () => {
     act(() => bell().focus());
     fireEvent.click(bell());
-    while (focused() !== summary()) press("ArrowDown");
+    // Two pending rows are above it.
+    for (let i = 0; i < 2; i++) press("ArrowDown");
+    expect(focused()).toBe(summary());
     press("ArrowRight");
     press("ArrowRight");
   };

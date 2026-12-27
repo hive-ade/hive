@@ -1,3 +1,4 @@
+import { agentHost } from "./hosts";
 import type { AgentState, AgentStatus } from "./protocol";
 import {
   type AgentAlert,
@@ -13,12 +14,16 @@ import {
 // the setting's minutes (`notifications.away_minutes`), the notes become the bell's summary. The
 // service decided every alert (#37): this only gathers them, silenced ones too.
 
-/** How long after the return a pull request's end still joins the summary: its list refreshes then. */
+/**
+ * How long after the return what is learned late still joins the summary: a pull request's end (its
+ * list refreshes then), or a host whose link comes back (after the Mac slept, it does so then).
+ */
 export const LATE_MS = 30_000;
-/** At most this many agents, and as many pull requests, in one summary: the newest. */
+/** At most this many agents, and as many pull requests, of each host in one summary: the newest. */
 export const AWAY_LIMIT = 500;
 
-const NOTHING: Pick<Away, "agents" | "pulls"> = { agents: [], pulls: [] };
+type Notes = Pick<Away, "agents" | "pulls">;
+const NOTHING: Notes = { agents: [], pulls: [] };
 
 /** Since when the window is without the focus (wall clock); null while it has it. */
 let left: number | null = null;
@@ -27,32 +32,63 @@ let notes = NOTHING;
 /** The end of the last absence long enough for a summary. */
 let returned: number | null = null;
 
+/** The newest `AWAY_LIMIT` of each host's: one that floods it takes no other's place. */
+function capped<T>(items: T[], host: (item: T) => string | null | undefined): T[] {
+  const counts = new Map<string, number>();
+  return items.filter((item) => {
+    const key = host(item) ?? "";
+    const count = (counts.get(key) ?? 0) + 1;
+    counts.set(key, count);
+    return count <= AWAY_LIMIT;
+  });
+}
+
+/**
+ * Applies `change` to the notes while the window is away, and to the summary of an absence that
+ * ended at most `LATE_MS` before `late` (null: news of its own time, never late).
+ */
+function note(change: <T extends Notes>(away: T) => T, late: number | null): void {
+  if (left !== null) notes = change(notes);
+  if (late === null || returned === null || late - returned > LATE_MS) return;
+  const { away } = useHive.getState();
+  // With nothing else to say, the summary shown may be an older absence's.
+  useHive.setState({ away: change(away?.at === returned ? away : { ...NOTHING, at: returned }) });
+}
+
+/** What the notes take of an agent's state. */
+type Said = Pick<AgentStatus, "alert" | "pending" | "failed">;
+
 /** `agents` with what `item` says of its own first: how its turn ended, or that it waits. */
 function noted(
   agents: AwayAgent[],
   item: AgentAlert,
-  { alert, pending }: Pick<AgentStatus, "alert" | "pending">,
+  { alert, pending, failed }: Said,
   was: AgentState | undefined,
 ): AwayAgent[] {
   const { agent, state } = item;
   const old = agents.find((a) => a.agent === agent);
-  // Claude Code tells of a stopped agent that it is idle: it still failed (as in 36.11).
-  if (was === "error" && state === "waiting_you" && old?.ended?.state === "error") return agents;
+  // No new failure: a reminder of the one it had (36.9), or Claude Code telling of it idle.
+  const same = state === "error" ? was === "error" : failed;
+  if (same && old?.ended?.state === "error") return agents;
   const next =
-    alert === "finished" || state === "error"
+    alert === "finished" || (state === "error" && !same)
       ? { agent, ended: item, waits: false }
       : { agent, ended: old?.ended ?? null, waits: pending };
   const says = next.ended || next.waits ? [next] : [];
-  return [...says, ...agents.filter((a) => a !== old)].slice(0, AWAY_LIMIT);
+  return capped([...says, ...agents.filter((a) => a !== old)], (a) => agentHost(a.agent));
 }
 
-/** An agent alerted: `was` is the state it was in before. */
+/**
+ * An agent alerted, or came to `status` while its host's link was down, which came back at `late`:
+ * `was` is the state it was in before.
+ */
 export function noteAgent(
   item: AgentAlert,
-  status: Pick<AgentStatus, "alert" | "pending">,
+  status: Said,
   was: AgentState | undefined,
+  late: number | null = null,
 ): void {
-  if (left !== null) notes = { ...notes, agents: noted(notes.agents, item, status, was) };
+  note((away) => ({ ...away, agents: noted(away.agents, item, status, was) }), late);
 }
 
 /** `away` without `id` waiting; the same one when it did not wait. */
@@ -76,22 +112,25 @@ export function noLongerWaits(id: string): void {
   if (next !== away) useHive.setState({ away: next });
 }
 
+/** Of `host`'s agents only those of `pending` wait still: the others were answered meanwhile. */
+export function onlyWaiting(host: string, pending: ReadonlyMap<string, unknown>): void {
+  const known = [...notes.agents, ...(useHive.getState().away?.agents ?? [])];
+  for (const { agent } of known) {
+    if (agentHost(agent) === host && !pending.has(agent)) noLongerWaits(agent);
+  }
+}
+
 /** What names a line's pull request: two hosts may have the same worktree path. */
 export const pullKey = ({ host, offer }: Away["pulls"][number]) =>
   `${host ?? ""}\n${offer.worktree}\n${offer.number}`;
 
 /** A worktree's pull request ended, as learned at `item.at`; one reopened may end again. */
 export function notePull(item: Alerted<{ offer: RemoveOffer }>): void {
-  const others = (pulls: Away["pulls"]) => pulls.filter((p) => pullKey(p) !== pullKey(item));
-  const add = <T extends { pulls: Away["pulls"] }>(away: T): T => ({
-    ...away,
-    pulls: [item, ...others(away.pulls)].slice(0, AWAY_LIMIT),
-  });
-  if (left !== null) notes = add(notes);
-  if (returned === null || item.at - returned > LATE_MS) return;
-  const { away } = useHive.getState();
-  // With nothing else to say, the summary shown may be an older absence's.
-  useHive.setState({ away: add(away?.at === returned ? away : { ...NOTHING, at: returned }) });
+  const add = (pulls: Away["pulls"]) => [
+    item,
+    ...pulls.filter((p) => pullKey(p) !== pullKey(item)),
+  ];
+  note((away) => ({ ...away, pulls: capped(add(away.pulls), (p) => p.host) }), item.at);
 }
 
 /** The focus came back at `now`: the summary of the absence, if it was one and has something. */

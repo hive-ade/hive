@@ -1,4 +1,4 @@
-import { noLongerWaits, noteAgent, notePull } from "./away";
+import { noLongerWaits, noteAgent, notePull, onlyWaiting } from "./away";
 import { agentHost, spaceLabel } from "./hosts";
 import type {
   AgentState,
@@ -19,6 +19,7 @@ import {
   type HiveState,
   hostView,
   leaveSpace,
+  linkDown,
   owner,
   select,
   setOpenFile,
@@ -128,6 +129,11 @@ function agentAlert(s: HiveState, m: AgentStateMessage & { host?: string }, at: 
   return { ...item, ...stop, ...host } satisfies AgentAlert;
 }
 
+/** Forgets when the last tone was (tests). */
+export const forgetTone = () => {
+  lastTone = Number.NEGATIVE_INFINITY;
+};
+
 /** The tone, at most one per `TONE_GAP_MS`. */
 function toneAt(s: HiveState, now: number): void {
   const volume = s.settings.notifications.volume;
@@ -183,12 +189,15 @@ export function notify(
   }
   if (message.type === "agent_removed") noLongerWaits(message.id);
   if (message.type !== "agent_state") return;
-  if (!message.pending) noLongerWaits(message.id);
+  // Right after a reattach, the host's summary stands for its alerts (`summarize`), and says who
+  // still waits: a shared one tells no agent pending until it has this app's `alert_for` (29.16).
+  const settles = message.host !== undefined && settling.has(message.host);
+  if (!message.pending && !settles) noLongerWaits(message.id);
   if (!message.alert) return;
   const item = agentAlert(s, message, wall);
-  noteAgent(item, message, everyHost(s).agentStates[message.id]?.state);
-  // Right after a reattach, the host's summary stands for its alerts (`summarize`).
-  if (message.host !== undefined && settling.has(message.host)) return;
+  const all = everyHost(s);
+  if (all.agents[message.id]) noteAgent(item, message, all.agentStates[message.id]?.state);
+  if (settles) return;
   addToInbox(item);
   if (message.quiet) return;
   toneAt(s, now);
@@ -492,15 +501,18 @@ export function summarize(host: string, wall = Date.now(), s = useHive.getState(
   const before = settling.get(host);
   if (!before) return;
   settling.delete(host);
-  const fresh = [...pendingOn(s, host)].filter(([id, state]) => before.get(id) !== state);
+  const pending = pendingOn(s, host);
+  // Gone again already, it did not say.
+  if (!linkDown(s, host)) onlyWaiting(host, pending);
+  const fresh = [...pending].filter(([id, state]) => before.get(id) !== state);
   if (fresh.length === 0) return;
   addToInbox({ summary: true, at: wall, text: waitingOn(fresh.length, host), host });
   const states = hostView(s, host).agentStates;
-  // In the summary of an absence (36.13) each is a line of its own.
+  // In the summary of an absence (36.13) each is a line of its own, by when the link came back.
   for (const [id] of fresh) {
     const status = states[id] as AgentStatus;
     const item = agentAlert(s, { type: "agent_state", id, ...status, host }, wall);
-    noteAgent(item, status, before.get(id));
+    noteAgent(item, status, before.get(id), wall - SUMMARY_MS);
   }
   // Silenced, an agent stops in no group: one that has it (`stop`) is quiet for its group alone.
   const loud = fresh.filter(([id, state]) => {
