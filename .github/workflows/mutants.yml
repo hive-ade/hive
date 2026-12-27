@@ -1,7 +1,7 @@
 # Mutation testing split into shards sized by the number of mutants (TODO 7.1), so the wall-clock
 # time stays close to constant whatever the size of the change. Called by ci.yml (the diff's
-# mutants, blocks the merge) and mutants-full.yml (every mutant, weekly). Every mutant is
-# tested: no sampling, no --iterate. `.cargo/mutants.toml` holds the shared configuration.
+# mutants, blocks the merge) and mutants-full.yml (a slice of every mutant, weekly). Every mutant
+# asked for is tested: no sampling, no --iterate. `.cargo/mutants.toml` holds the shared configuration.
 name: mutants
 
 on:
@@ -13,6 +13,12 @@ on:
         required: true
       base:
         description: Diff base (default the merge base with origin/main; nothing runs on main).
+        type: string
+        default: ""
+      files:
+        description: >-
+          Only the mutants of these files, one path a line (the weekly slice; default every file).
+          Not with `in-diff`.
         type: string
         default: ""
       max-shards:
@@ -58,8 +64,12 @@ jobs:
         env:
           IN_DIFF: ${{ inputs.in-diff }}
           BASE: ${{ inputs.base }}
+          FILES: ${{ inputs.files }}
         run: |
           args=()
+          while IFS= read -r file; do
+            if [ -n "$file" ]; then args+=(-f "$file"); fi
+          done <<< "$FILES"
           if [ "$IN_DIFF" = true ]; then
             if [ -z "$BASE" ] && [ "$GITHUB_REF" = refs/heads/main ]; then
               echo "on main: nothing to test"; echo "n=0" >> "$GITHUB_OUTPUT"; exit 0
@@ -151,10 +161,14 @@ jobs:
       # Exit code 2 (missed) or 3 (timeout) fails the shard.
       - env:
           IN_DIFF: ${{ inputs.in-diff }}
+          FILES: ${{ inputs.files }}
           SHARD: ${{ matrix.k }}/${{ needs.plan.outputs.n }}
           TIMEOUT: ${{ needs.baseline.outputs.timeout }}
         run: |
           args=()
+          while IFS= read -r file; do
+            if [ -n "$file" ]; then args+=(-f "$file"); fi
+          done <<< "$FILES"
           if [ "$IN_DIFF" = true ]; then args=(--in-diff diff.patch); fi
           cargo mutants --in-place --baseline=skip --timeout "$TIMEOUT" \
             --shard "$SHARD" --sharding round-robin "${args[@]}"
@@ -196,7 +210,8 @@ jobs:
           SHARDS: ${{ needs.shard.result }}
           SHARDS_EXPECTED: ${{ needs.plan.outputs.n }}
         run: |
-          # Every shard that ran to the end wrote its `outcomes.json`.
+          # Every shard that started testing left an `outcomes.json`, a cancelled one too: the
+          # shards' result says whether they ended, this count that none was lost on the way.
           got=$(find mutants.out/shards -name outcomes.json | wc -l)
           if [ "$SHARDS" != success ] || [ "$got" != "$SHARDS_EXPECTED" ] \
             || [ -s mutants.out/missed.txt ] || [ -s mutants.out/timeout.txt ]; then
