@@ -1,5 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { notice, noticeKind } from "../../test/notice";
 import { LINK_DOWN, unsent } from "../../test/unsent";
 import { App } from "../App";
@@ -112,6 +112,11 @@ test("a click on the waiting slot updates now, or not yet", () => {
   expect(dialog.textContent).toContain(
     "Hive restarts to update to v0.2.0 once 2 agents finish their turn. Updating now ends every terminal and the agents in them.",
   );
+  // "Close" only closes: the update still waits (there is no × for the pointer since 36.1).
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(useHive.getState().update?.phase).toBe("waiting");
+  fireEvent.click(slotButton() as HTMLButtonElement);
   // Opens on "Don't update yet": Enter restarts nothing.
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Don't update yet" }));
   fireEvent.click(screen.getByRole("button", { name: "Don't update yet" }));

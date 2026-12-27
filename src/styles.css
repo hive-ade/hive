@@ -2226,7 +2226,8 @@ button.presence-chip:focus-visible {
   background: var(--hover);
 }
 
-.seen-box {
+/* `input`, so that the app's box (`input[type="checkbox"]`) does not take back its size and margin. */
+input[type].seen-box {
   flex: none;
   width: 12px;
   height: 12px;
@@ -8391,7 +8392,7 @@ button.link:hover {
   white-space: pre-wrap;
 }
 
-.stage-box {
+input[type].stage-box {
   flex: none;
   width: var(--stage-w);
   height: var(--stage-w);
