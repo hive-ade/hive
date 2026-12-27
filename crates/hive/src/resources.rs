@@ -17,7 +17,8 @@
 //!   in the table;
 //! - nor is any of them at work in a terminal: one with a controlling terminal
 //!   ([`Sample::terminal`]) explains itself, what is above it (the server of any multiplexer, an
-//!   editor with a terminal open) and all that is under those.
+//!   editor with a terminal open) and all that is under those; but not the system's own
+//!   ([`ADOPTERS`]), which only took it in.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -45,6 +46,9 @@ const HIVE: [&str; 4] = ["hive", "hive-app", "hive-plugins", "Hive"];
 /// A connection's master (`ControlPersist`) may carry other terminals' sessions, and Hive's own
 /// link: never listed as left behind.
 const SSH: &str = "ssh";
+/// The system's own, which take in every process whose parent is gone: a terminal somewhere under
+/// one (all of the desktop's are under `systemd --user`) says nothing of the others there.
+const ADOPTERS: [&str; 2] = ["systemd", "launchd"];
 /// The programs made to outlive a terminal, never left behind, nor anything under them. Any other
 /// is known by the terminals it holds; these also when Hive sees none: a pane whose program is
 /// over, or is another user's, which macOS hides.
@@ -181,7 +185,8 @@ impl<'a> Found<'a> {
         };
         // Those at work in a terminal, and all above them.
         let in_terminal = table().filter(|p| p.terminal).flat_map(line);
-        let at_work: HashSet<i32> = in_terminal.map(|p| p.pid).collect();
+        let at_work = in_terminal.filter(|p| !ADOPTERS.contains(&p.name.as_str()));
+        let at_work: HashSet<i32> = at_work.map(|p| p.pid).collect();
         // One that explains why it and what is under it run. The session 1 is launchd's: an app
         // opened from a terminal gets the terminal's environment.
         let explained = |p: &Sample| {
@@ -606,6 +611,37 @@ mod tests {
         assert_eq!(left(&[73]), [80]);
         assert_eq!(left(&[74]), [80]);
         assert_eq!(left(&[80]), [70, 71, 72, 73, 74]);
+    }
+
+    /// The user's `systemd` is above the desktop's terminals and takes in what a closed one left.
+    #[test]
+    fn a_terminal_under_the_systems_own_hides_nothing_beside_it() {
+        let closed = "500.9:3:/h/bin";
+        let left = |adopter: &str| {
+            let named = |name: &str, process| Sample {
+                name: name.into(),
+                ..process
+            };
+            let table = [
+                named(adopter, process(60, 1)),
+                keyed(70, 60, closed),
+                // A multiplexer it took in too, a terminal open there; and the desktop's.
+                keyed(71, 60, closed),
+                Sample {
+                    terminal: true,
+                    ..keyed(72, 71, closed)
+                },
+                named("gnome-terminal-server", process(80, 60)),
+                Sample {
+                    terminal: true,
+                    ..process(81, 80)
+                },
+            ];
+            found(&table).2
+        };
+        assert_eq!(left("systemd"), [70]);
+        assert_eq!(left("launchd"), [70]);
+        assert_eq!(left("dtach"), Vec::<i32>::new());
     }
 
     #[test]

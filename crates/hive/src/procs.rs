@@ -110,7 +110,8 @@ pub struct Sample {
     pub ppid: i32,
     pub session: i32,
     /// Whether it has a controlling terminal: someone may be at work in it. What a terminal left
-    /// behind has none: it left its session, or the session lost its terminal as it ended.
+    /// behind has none: it left its session, or the session lost its terminal as it ended. On macOS
+    /// also one above a process that has one and that the system hides (`login`, `sudo`).
     pub terminal: bool,
     /// When it started, in the system's own unit: with the pid, it names one process.
     pub started: u64,
@@ -198,7 +199,7 @@ pub fn samples(root: &Path) -> Vec<Sample> {
 /// When the process of a `/proc/<pid>` folder started.
 #[cfg(unix)]
 pub fn started(dir: &Path) -> Option<u64> {
-    let stat = std::fs::read_to_string(dir.join("stat")).ok()?;
+    let stat = text(&dir.join("stat"))?;
     let (_, _, fields) = stat_fields(&stat)?;
     fields.get(STARTED)?.parse().ok()
 }
@@ -224,7 +225,7 @@ const TICK_MS: u64 = 10;
 #[cfg(unix)]
 fn sample(dir: &Path) -> Option<Sample> {
     use std::os::unix::fs::MetadataExt as _;
-    let stat = std::fs::read_to_string(dir.join("stat")).ok()?;
+    let stat = text(&dir.join("stat"))?;
     let (pid, comm, fields) = stat_fields(&stat)?;
     let number = |at: usize| fields.get(at)?.parse::<u64>().ok();
     let id = |at: usize| fields.get(at)?.parse::<i32>().ok();
@@ -338,9 +339,16 @@ pub fn group_memory(source: Source, pgrp: i32) -> u64 {
     }
 }
 
+/// The text of a `/proc` file that names its process: a name the kernel cut at 15 bytes may end
+/// inside a character.
+fn text(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// The `VmRSS` of a `/proc/<pid>/status` file, in bytes.
 fn resident(status: &Path) -> Option<u64> {
-    let text = std::fs::read_to_string(status).ok()?;
+    let text = text(status)?;
     let line = text.lines().find_map(|line| line.strip_prefix("VmRSS:"))?;
     let kib: u64 = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
     Some(kib.saturating_mul(1024))
@@ -484,7 +492,7 @@ fn read_dir(root: &Path) -> Vec<Proc> {
     };
     entries
         .flatten()
-        .filter_map(|entry| std::fs::read_to_string(entry.path().join("stat")).ok())
+        .filter_map(|entry| text(&entry.path().join("stat")))
         .filter_map(|stat| parse_stat(&stat))
         .collect()
 }
@@ -612,6 +620,23 @@ mod tests {
             write("stat", &format!("10 (node) S {after}"));
             assert_eq!(read().terminal, terminal, "{number}");
         }
+        // A name cut inside a character takes nothing away with it.
+        let write = |name: &str, text: &[u8]| {
+            std::fs::write(root.path().join("10").join(name), text).unwrap()
+        };
+        let stat = [
+            b"10 (caf\xc3) S ",
+            after.replacen("7 0", "7 34816", 1).as_bytes(),
+        ]
+        .concat();
+        write("stat", &stat);
+        write("status", b"Name:\tcaf\xc3\nVmRSS:\t 2 kB\n");
+        let cut = read();
+        assert_eq!((cut.pid, cut.terminal, cut.memory), (10, true, 2048));
+        assert_eq!(of("10"), Some(4242));
+        let listed = list(Source::Dir(root.path()));
+        let listed = listed.iter().find(|p| p.pid == 10).unwrap();
+        assert_eq!(listed.comm, "caf\u{fffd}");
     }
 
     #[cfg(unix)]
