@@ -103,6 +103,9 @@ pub struct Agent {
     interrupted: bool,
     /// What the agent itself is doing, from its last tool call; cleared when its turn ends.
     activity: Option<String>,
+    /// What the dialog of the agent itself (key `None`) and of each subagent on one asks, with
+    /// the state it is of (36.10): forgotten when that one leaves that state.
+    asks: HashMap<Option<String>, (AgentState, String)>,
     /// Its state and activity when a compaction began (`PreCompact`), back at `PostCompact`.
     compacting: Option<(AgentState, Option<String>)>,
     /// Wall clock (ms since the epoch) when the displayed state began.
@@ -145,6 +148,7 @@ impl Agent {
             turn_ended: false,
             interrupted: false,
             activity: None,
+            asks: HashMap::new(),
             compacting: None,
             since_ms: wall_ms,
             background: Default::default(),
@@ -389,6 +393,7 @@ impl Agent {
                 }
                 if let Some(state) = state_of(&event.kind, agent.state) {
                     agent.state = state;
+                    agent.asking(None, state, event);
                 }
                 return follow(&mut agent.activity, event);
             };
@@ -450,6 +455,9 @@ impl Agent {
                     i = agent.subagents.len() - 1;
                 }
             }
+            if !stale {
+                agent.asking(Some(&sub.id), state, event);
+            }
             let known = &mut agent.subagents[i];
             if !stale {
                 known.state = state;
@@ -484,6 +492,41 @@ impl Agent {
             *last = sent_ns.max(*last);
         }
         message
+    }
+
+    /// The agent itself (`who` none) or a subagent goes to `state` with `event`: what it asks now
+    /// (36.10), if anything. A `Notification` only reminds of a dialog already open; what one that
+    /// left its dialog asked goes with [`Agent::forget_answered`].
+    fn asking(&mut self, who: Option<&String>, state: AgentState, event: &AgentEvent) {
+        if !dialog(state) || matches!(event.kind, EventKind::Notification { .. }) {
+            return;
+        }
+        match event.asks.clone() {
+            Some(asks) => self.asks.insert(who.cloned(), (state, asks)),
+            None => self.asks.remove(&who.cloned()),
+        };
+    }
+
+    /// Forgets what each one that left its dialog asked (36.10); a compaction gives the agent its
+    /// dialog back.
+    fn forget_answered(&mut self) {
+        let saved = self.compacting.as_ref().map(|(state, _)| *state);
+        self.asks.retain(|who, (state, _)| match who {
+            None => self.state == *state || saved == Some(*state),
+            Some(id) => (self.subagents.iter()).any(|s| s.id == *id && s.state == *state),
+        });
+    }
+
+    /// What the dialog `shown` asks (36.10): the agent's own first, then its subagents' in order.
+    fn asked(&self, shown: AgentState) -> Option<String> {
+        let own = (self.state == shown).then_some(None);
+        let subagents = self.subagents.iter().filter(|s| s.state == shown);
+        (own.into_iter())
+            .chain(subagents.map(|s| Some(s.id.clone())))
+            .filter_map(|who| self.asks.get(&who))
+            // Not the one a compaction set aside.
+            .find(|(state, _)| *state == shown)
+            .map(|(_, asks)| asks.clone())
     }
 
     /// The background commands an event tells of (28.8), whatever its order: a launch, a
@@ -699,6 +742,7 @@ impl Agent {
             notify: alert.is_some() && !self.watched,
             subagents: self.subagents.clone(),
             activity: self.activity.clone(),
+            asks: self.asked(state),
             since_ms: self.since_ms,
             background: self.background.listed(),
             // Each session's own (`daemon::alerting`).
@@ -759,6 +803,7 @@ impl Agent {
             .map(|s| (s.id.clone(), s.state))
             .collect();
         update(self);
+        self.forget_answered();
         let shown = self.displayed();
         let wall = self.wall(now);
         let mut alert = None;
@@ -1135,6 +1180,186 @@ mod tests {
         assert!(pending(&agent));
     }
 
+    /// What the agent's message says is asked.
+    fn asked(agent: &Agent) -> Option<String> {
+        match agent.message("s") {
+            Control::AgentState { asks, .. } => asks,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A permission for `command`, of the agent or of its subagent.
+    fn permission(sub: Option<&str>, command: &str) -> AgentEvent {
+        let input = json!({"command": command, "description": "Described"});
+        let call = json!({"tool_name": "Bash", "tool_input": input});
+        hook("PermissionRequest", sub, call)
+    }
+
+    fn asking_for(sub: Option<&str>, text: &str) -> AgentEvent {
+        let input = json!({"questions": [{"question": text}]});
+        let call = json!({"tool_name": "AskUserQuestion", "tool_input": input});
+        hook("PreToolUse", sub, call)
+    }
+
+    /// The question and the alert of a message sent.
+    fn sent_asks(sent: Option<Control>) -> (Option<String>, Option<Alert>) {
+        match sent {
+            Some(Control::AgentState { asks, alert, .. }) => (asks, alert),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_dialog_says_what_it_asks_until_the_agent_leaves_it() {
+        let now = Instant::now();
+        let plan = json!({"tool_name": "ExitPlanMode", "tool_input": {"plan": "Do it"}});
+        let dialogs = [
+            (permission(None, "make deploy"), "make deploy"),
+            (asking_for(None, "Red?"), "Red?"),
+            (hook("PreToolUse", None, plan), "Do it"),
+            (
+                hook("Elicitation", None, json!({"message": "Name?"})),
+                "Name?",
+            ),
+        ];
+        let answers = [
+            hook("PostToolUse", None, json!({"tool_name": "Bash"})),
+            hook("UserPromptSubmit", None, json!({})),
+            hook("Stop", None, json!({})),
+            hook("StopFailure", None, json!({})),
+            notification("elicitation_response"),
+            notification("idle_prompt"),
+        ];
+        for (dialog, text) in &dialogs {
+            for answer in &answers {
+                let mut agent = Agent::new(1, now, 0);
+                assert_eq!(asked(&agent), None);
+                let sent = sent_asks(agent.feed("s", dialog, now));
+                assert_eq!(sent, (Some((*text).to_owned()), Some(Alert::Action)));
+                // The late reminder and an event that changes no state keep it.
+                agent.feed("s", &notification("permission_prompt"), now);
+                agent.feed("s", &notification("auth_success"), now);
+                agent.feed("s", &hook("PostCompact", None, json!({})), now);
+                assert_eq!(asked(&agent).as_deref(), Some(*text));
+                agent.feed("s", answer, now);
+                assert_eq!(asked(&agent), None, "{text} {:?}", answer.kind);
+                assert!(agent.asks.is_empty());
+            }
+            // Interrupted: declined, it is not asked any more.
+            let mut agent = Agent::new(1, now, 0);
+            agent.feed("s", dialog, now);
+            agent.interrupt("s", now);
+            assert_eq!(asked(&agent), None);
+        }
+    }
+
+    #[test]
+    fn a_new_dialog_replaces_what_the_last_one_asked() {
+        let now = Instant::now();
+        let mut agent = Agent::new(1, now, 0);
+        agent.feed("s", &permission(None, "make a"), now);
+        // The same state, another question: sent, with no alert.
+        let sent = agent.feed("s", &permission(None, "make b"), now);
+        assert_eq!(sent_asks(sent), (Some("make b".into()), None));
+        // A dialog whose text is missing does not show the last one's.
+        let blank = hook("PermissionRequest", None, json!({"tool_name": "\u{200B}"}));
+        agent.feed("s", &blank, now);
+        assert_eq!((shown(&agent).0, asked(&agent)), (WaitingPermission, None));
+        // Nor does another kind of dialog known by its notification only.
+        agent.feed("s", &permission(None, "make c"), now);
+        agent.feed("s", &notification("agent_needs_input"), now);
+        assert_eq!((shown(&agent).0, asked(&agent)), (WaitingAnswer, None));
+    }
+
+    #[test]
+    fn a_question_that_arrives_late_does_not_replace_the_later_one() {
+        let now = Instant::now();
+        let mut agent = Agent::new(1, now, 0);
+        let at = |agent: &mut Agent, event: &AgentEvent, sent| {
+            agent.apply("s", event, sent, now, &|_| None)
+        };
+        at(&mut agent, &permission(None, "make b"), 20);
+        assert_eq!(at(&mut agent, &permission(None, "make a"), 10), None);
+        assert_eq!(asked(&agent).as_deref(), Some("make b"));
+        at(&mut agent, &permission(Some("a"), "sub b"), 20);
+        assert_eq!(at(&mut agent, &permission(Some("a"), "sub a"), 10), None);
+        let done = hook("PostToolUse", None, json!({"tool_name": "Bash"}));
+        at(&mut agent, &done, 21);
+        assert_eq!(asked(&agent).as_deref(), Some("sub b"));
+    }
+
+    #[test]
+    fn the_question_shown_is_that_of_the_state_shown_the_agents_own_first() {
+        let now = Instant::now();
+        let mut agent = Agent::new(1, now, 0);
+        agent.feed("s", &asking_for(None, "Red?"), now);
+        // A subagent's permission is more urgent: its state shows, and so does its question.
+        agent.feed("s", &permission(Some("a"), "make a"), now);
+        agent.feed("s", &permission(Some("b"), "make b"), now);
+        assert_eq!(asked(&agent).as_deref(), Some("make a"));
+        // Answered, the next one's.
+        let done = hook("PostToolUse", Some("a"), json!({"tool_name": "Bash"}));
+        assert!(agent.feed("s", &done, now).is_some());
+        assert_eq!(asked(&agent).as_deref(), Some("make b"));
+        // One that leaves takes its question with it: the agent's own again.
+        agent.feed("s", &hook("SubagentStop", Some("b"), json!({})), now);
+        assert_eq!(asked(&agent).as_deref(), Some("Red?"));
+        assert_eq!(agent.asks.len(), 1);
+        // The reminder of a subagent's dialog names no subagent: the agent waits too, with no
+        // text of its own.
+        let mut agent = Agent::new(1, now, 0);
+        agent.feed("s", &permission(Some("b"), "make b"), now);
+        agent.feed("s", &notification("permission_prompt"), now);
+        assert_eq!(asked(&agent).as_deref(), Some("make b"));
+        // Its own first, once it has one.
+        agent.feed("s", &permission(None, "make own"), now);
+        assert_eq!(asked(&agent).as_deref(), Some("make own"));
+    }
+
+    #[test]
+    fn at_most_one_question_is_kept_for_the_agent_and_each_listed_subagent() {
+        let now = Instant::now();
+        let mut agent = Agent::new(1, now, 0);
+        agent.feed("s", &permission(None, "make"), now);
+        for i in 0..=MAX_SUBAGENTS {
+            agent.feed("s", &permission(Some(&format!("n{i}")), "make"), now);
+        }
+        assert_eq!(agent.asks.len(), MAX_SUBAGENTS + 1);
+        agent.feed("s", &hook("SessionEnd", None, json!({})), now);
+        assert!(!agent.asks.contains_key(&None));
+    }
+
+    #[test]
+    fn a_compaction_gives_back_the_dialog_with_what_it_asks() {
+        let now = Instant::now();
+        let mut agent = Agent::new(1, now, 0);
+        agent.feed("s", &permission(None, "make deploy"), now);
+        agent.feed("s", &hook("PreCompact", None, json!({})), now);
+        assert_eq!((shown(&agent).0, asked(&agent)), (Working, None));
+        // A subagent's dialog meanwhile shows its own, not the one set aside.
+        agent.feed("s", &permission(Some("a"), "make a"), now);
+        assert_eq!(asked(&agent).as_deref(), Some("make a"));
+        agent.feed("s", &hook("SubagentStop", Some("a"), json!({})), now);
+        agent.feed("s", &hook("PostCompact", None, json!({})), now);
+        assert_eq!(asked(&agent).as_deref(), Some("make deploy"));
+        // Another event ends the compaction, and the dialog with it.
+        agent.feed("s", &hook("PreCompact", None, json!({})), now);
+        agent.feed("s", &hook("UserPromptSubmit", None, json!({})), now);
+        assert!(agent.asks.is_empty());
+    }
+
+    #[test]
+    fn what_is_asked_is_not_in_what_hive_agents_prints() {
+        let now = Instant::now();
+        let mut agent = Agent::new(1, now, 0);
+        agent.feed("s", &permission(None, "deploy --token MARKER"), now);
+        agent.feed("s", &permission(Some("a"), "deploy --token MARKER"), now);
+        assert!(asked(&agent).unwrap().contains("MARKER"));
+        let listed = agent.listed("s");
+        assert!(!serde_json::to_string(&listed).unwrap().contains("MARKER"));
+        assert_eq!(listed.activity.as_deref(), Some("Described"));
+    }
+
     #[test]
     fn a_compaction_works_then_gives_back_what_it_interrupted() {
         let now = Instant::now();
@@ -1308,6 +1533,7 @@ mod tests {
                 notify: false,
                 subagents: vec![],
                 activity: None,
+                asks: None,
                 since_ms: 1_005,
                 background: vec![],
                 remind_at: None,
@@ -1595,6 +1821,7 @@ mod tests {
                     since_ms: 0,
                 }],
                 activity: None,
+                asks: None,
                 since_ms: 0,
                 background: vec![],
                 remind_at: None,
@@ -1857,6 +2084,7 @@ mod tests {
                 notify: false,
                 subagents: listed.subagents.clone(),
                 activity: listed.activity.clone(),
+                asks: None,
                 since_ms: listed.since_ms,
                 background: vec![],
                 remind_at: None,

@@ -7,6 +7,9 @@ use std::path::Path;
 /// Longest activity kept, in characters.
 const MAX_ACTIVITY: usize = 120;
 
+/// Longest question kept (36.10), in characters.
+const MAX_ASKS: usize = 200;
+
 /// Longest teammate name kept, in characters (at most 256 bytes, the longest subagent id).
 const MAX_TEAMMATE_NAME: usize = 64;
 
@@ -64,6 +67,7 @@ impl Adapter for ClaudeCode {
             EventKind::CompactStarted => Some("Compacting".to_owned()),
             _ => None,
         };
+        let asks = asks(&kind, &payload);
         AgentEvent {
             provider: "claude-code".to_owned(),
             terminal_id,
@@ -78,6 +82,7 @@ impl Adapter for ClaudeCode {
             cwd: field("cwd"),
             kind,
             activity,
+            asks,
             raw: payload,
         }
     }
@@ -88,24 +93,12 @@ impl Adapter for ClaudeCode {
 /// pattern, a subagent's description, else the tool's name. Control characters are dropped
 /// and the text is cut at [`MAX_ACTIVITY`] characters.
 fn activity(tool: &str, payload: &Value) -> String {
-    let input = |name: &str| {
-        let value = payload.get("tool_input")?.get(name)?.as_str()?;
-        Some(value).filter(|v| !v.trim().is_empty())
-    };
+    let input = |name: &str| input(payload, name);
     let text = match tool {
-        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "Read" => {
-            let path = input("file_path").or_else(|| input("notebook_path"));
-            let cwd = payload.get("cwd").and_then(Value::as_str);
-            path.map(|path| {
-                let short = cwd
-                    .and_then(|cwd| Path::new(path).strip_prefix(cwd).ok())
-                    .and_then(Path::to_str)
-                    .filter(|p| !p.is_empty())
-                    .unwrap_or(path);
-                let verb = if tool == "Read" { "Reading" } else { "Editing" };
-                format!("{verb} {short}")
-            })
-        }
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "Read" => file(payload).map(|short| {
+            let verb = if tool == "Read" { "Reading" } else { "Editing" };
+            format!("{verb} {short}")
+        }),
         "Bash" => input("description")
             .or_else(|| input("command").and_then(|c| c.lines().find(|l| !l.trim().is_empty())))
             .map(str::to_owned),
@@ -116,6 +109,59 @@ fn activity(tool: &str, payload: &Value) -> String {
         _ => None,
     };
     clip(&text.unwrap_or_else(|| tool.to_owned()), MAX_ACTIVITY)
+}
+
+/// What the dialog an event opens asks (36.10), from its untrusted payload: a permission's
+/// command, or its tool and file (else its tool), the first of the questions, the plan or an MCP
+/// server's message; its first line with something to show, cleaned and cut at [`MAX_ASKS`]
+/// characters. `None` for a dialog whose text is missing, and for any other event.
+fn asks(kind: &EventKind, payload: &Value) -> Option<String> {
+    let (tool, permission) = match kind {
+        EventKind::ElicitationRequested => return first_line(payload.get("message")?.as_str()?),
+        EventKind::ToolStarted { tool } => (tool.as_deref()?, false),
+        EventKind::PermissionRequested { tool } => (tool.as_deref()?, true),
+        _ => return None,
+    };
+    match tool {
+        "AskUserQuestion" => {
+            let question = payload.pointer("/tool_input/questions/0/question")?;
+            first_line(question.as_str()?)
+        }
+        "ExitPlanMode" => first_line(input(payload, "plan")?),
+        _ if !permission => None,
+        "Bash" => (input(payload, "command").and_then(first_line)).or_else(|| first_line(tool)),
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "Read" => {
+            let file = file(payload).map(|short| format!(" {short}"));
+            Some(clip(
+                &(tool.to_owned() + &file.unwrap_or_default()),
+                MAX_ASKS,
+            ))
+        }
+        _ => first_line(tool),
+    }
+}
+
+/// The first line of `text` with something to show, made fit to ([`clip`]).
+fn first_line(text: &str) -> Option<String> {
+    let mut lines = text.lines().map(|line| clip(line, MAX_ASKS));
+    lines.find(|line| !line.is_empty())
+}
+
+/// The text `name` of a tool call's `tool_input`, when it is not blank.
+fn input<'a>(payload: &'a Value, name: &str) -> Option<&'a str> {
+    let value = payload.get("tool_input")?.get(name)?.as_str()?;
+    Some(value).filter(|v| !v.trim().is_empty())
+}
+
+/// The file a tool call is about, relative to the payload's `cwd` when inside it.
+fn file(payload: &Value) -> Option<&str> {
+    let path = input(payload, "file_path").or_else(|| input(payload, "notebook_path"))?;
+    let cwd = payload.get("cwd").and_then(Value::as_str);
+    let short = cwd
+        .and_then(|cwd| Path::new(path).strip_prefix(cwd).ok())
+        .and_then(Path::to_str)
+        .filter(|p| !p.is_empty());
+    Some(short.unwrap_or(path))
 }
 
 /// Control characters, and the format, separator and filler characters that would make shown text
@@ -196,6 +242,7 @@ mod tests {
                 cwd: Some("/repo/.claude/worktrees/x".into()),
                 kind: EventKind::SessionStarted,
                 activity: None,
+                asks: None,
                 raw: payload,
             }
         );
@@ -449,6 +496,142 @@ mod tests {
         assert_eq!(finished.activity, None);
         let form = json!({"mcp_server_name": "db", "mode": "form", "message": "Name?"});
         assert_eq!(kind("Elicitation", form), EventKind::ElicitationRequested);
+    }
+
+    fn asks_of(event: &str, tool: &str, input: Value) -> Option<String> {
+        let payload = json!({"tool_name": tool, "tool_input": input, "cwd": "/repo/w"});
+        ClaudeCode.translate(event, None, payload).asks
+    }
+
+    /// What a permission for a call of `tool` asks.
+    fn permission(tool: &str, input: Value) -> String {
+        asks_of("PermissionRequest", tool, input).unwrap()
+    }
+
+    #[test]
+    fn a_permission_asks_its_command_its_file_or_its_tool() {
+        let bash = |input| permission("Bash", input);
+        // The command, never the description that hides it.
+        let described = json!({"command": "rm -rf /tmp/x", "description": "Clean up"});
+        assert_eq!(bash(described), "rm -rf /tmp/x");
+        assert_eq!(
+            bash(json!({"command": "\n \t\n  make a\nmake b"})),
+            "make a"
+        );
+        // A line with nothing to show is not its first.
+        assert_eq!(bash(json!({"command": "\u{200B}\u{202E}\nmake"})), "make");
+        for tool in ["Edit", "Write", "MultiEdit", "Read"] {
+            let file = json!({"file_path": "/repo/w/src/x.ts"});
+            assert_eq!(permission(tool, file), format!("{tool} src/x.ts"));
+        }
+        let notebook = json!({"notebook_path": "/etc/n.ipynb"});
+        assert_eq!(
+            permission("NotebookEdit", notebook),
+            "NotebookEdit /etc/n.ipynb"
+        );
+        let url = json!({"url": "https://x"});
+        assert_eq!(permission("mcp__db__query", url), "mcp__db__query");
+    }
+
+    #[test]
+    fn a_question_a_plan_and_a_form_ask_their_first_line() {
+        let questions = json!({"questions": [
+            {"question": "\nRed or blue?\nPick one.", "options": []},
+            {"question": "Which size?"},
+        ]});
+        let plan = json!({"plan": "\n# Add a login\n1. Do it"});
+        // The dialog opens with the tool call; its permission request says the same.
+        for event in ["PreToolUse", "PermissionRequest"] {
+            assert_eq!(
+                asks_of(event, "AskUserQuestion", questions.clone()).as_deref(),
+                Some("Red or blue?")
+            );
+            assert_eq!(
+                asks_of(event, "ExitPlanMode", plan.clone()).as_deref(),
+                Some("# Add a login")
+            );
+        }
+        let form = json!({"mcp_server_name": "db", "message": "Your name?\nPlease."});
+        let form = ClaudeCode.translate("Elicitation", None, form);
+        assert_eq!(form.asks.as_deref(), Some("Your name?"));
+    }
+
+    #[test]
+    fn a_missing_or_malformed_question_is_none_and_a_permission_falls_back_to_its_tool() {
+        for input in [
+            json!({}),
+            json!("text"),
+            json!(null),
+            json!({"questions": []}),
+            json!({"questions": {"question": "x"}}),
+            json!({"questions": [{"question": 3}]}),
+            json!({"questions": [{"question": " \n\u{200B}"}]}),
+        ] {
+            let asked = asks_of("PreToolUse", "AskUserQuestion", input.clone());
+            assert_eq!(asked, None, "{input}");
+        }
+        for input in [
+            json!({}),
+            json!({"plan": 3}),
+            json!({"plan": "\n \u{FEFF}\n"}),
+        ] {
+            let asked = asks_of("PermissionRequest", "ExitPlanMode", input.clone());
+            assert_eq!(asked, None, "{input}");
+        }
+        for message in [json!({}), json!({"message": 3}), json!({"message": "\n"})] {
+            let form = ClaudeCode.translate("Elicitation", None, message.clone());
+            assert_eq!(form.asks, None, "{message}");
+        }
+        for command in [json!(3), json!(""), json!("\u{200B}\n")] {
+            assert_eq!(permission("Bash", json!({ "command": command })), "Bash");
+        }
+        for tool in ["Edit", "Read"] {
+            assert_eq!(permission(tool, json!({"file_path": ["x"]})), tool);
+        }
+        // Nothing but invisible characters in its name either.
+        assert_eq!(asks_of("PermissionRequest", "\u{202E}", json!({})), None);
+        assert_eq!(
+            asks_of("PermissionRequest", "\u{202E}Edit", json!({})),
+            Some("Edit".into())
+        );
+    }
+
+    #[test]
+    fn a_question_is_cleaned_and_cut_at_200_characters() {
+        let bash = |command: String| permission("Bash", json!({ "command": command }));
+        assert_eq!(
+            bash("echo \u{1b}[31ma\u{202E}b\u{2066}c\t\r".into()),
+            "echo [31mabc"
+        );
+        let exact = "é".repeat(200);
+        assert_eq!(bash(exact.clone()), exact);
+        // Huge, on one line or in a huge number of them.
+        let cut = bash("é".repeat(2_000_000));
+        assert_eq!(cut.chars().count(), 200);
+        assert!(cut.ends_with("é…"));
+        assert_eq!(bash("\n".repeat(1_000_000) + "make"), "make");
+        let path = json!({"file_path": format!("/repo/w/a\n{}", "b".repeat(500))});
+        let edit = permission("Edit", path);
+        assert!(edit.starts_with("Edit abb") && edit.ends_with("b…"));
+        assert_eq!(edit.chars().count(), 200);
+        assert_eq!(permission(&"t".repeat(500), json!({})).chars().count(), 200);
+    }
+
+    #[test]
+    fn only_an_event_that_opens_a_dialog_asks() {
+        let input = json!({"command": "make", "message": "m", "plan": "p"});
+        for event in [
+            "PreToolUse",
+            "PostToolUse",
+            "PostToolUseFailure",
+            "Stop",
+            "Notification",
+        ] {
+            assert_eq!(asks_of(event, "Bash", input.clone()), None, "{event}");
+        }
+        let nameless = json!({"tool_input": input});
+        let nameless = ClaudeCode.translate("PermissionRequest", None, nameless);
+        assert_eq!(nameless.asks, None);
     }
 
     #[test]

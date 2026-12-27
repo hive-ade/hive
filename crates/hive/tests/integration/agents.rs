@@ -75,6 +75,7 @@ fn state(id: &str, state: AgentState, subagents: Vec<SubagentState>) -> Control 
         notify: state.pending(),
         subagents,
         activity: None,
+        asks: None,
         since_ms: 0,
         background: vec![],
         remind_at: None,
@@ -717,13 +718,16 @@ async fn agent_states_follow_hook_events_and_terminal_silence() {
             "PermissionRequest",
             // What the subagent asks to do is its activity.
             subagent(json!({"tool_name": "Bash", "tool_input": {"command": "make\nx"}})),
-            vec![state(
-                "s",
-                WaitingPermission,
-                vec![SubagentState {
-                    activity: Some("make".into()),
-                    ..sub("a", WaitingPermission)
-                }],
+            vec![asks(
+                state(
+                    "s",
+                    WaitingPermission,
+                    vec![SubagentState {
+                        activity: Some("make".into()),
+                        ..sub("a", WaitingPermission)
+                    }],
+                ),
+                "make",
             )],
         ),
         // A failed tool is routine: still working, never an error.
@@ -890,6 +894,7 @@ async fn an_agent_finishing_in_view_of_the_focused_window_is_not_pending() {
             notify: pending,
             subagents: vec![],
             activity: None,
+            asks: None,
             since_ms: 0,
             background: vec![],
             remind_at: None,
@@ -955,6 +960,7 @@ async fn looking_at_an_agent_waiting_for_you_makes_it_not_pending_until_its_next
             notify: false,
             subagents: vec![],
             activity: None,
+            asks: None,
             since_ms: 0,
             background: vec![],
             remind_at: None,
@@ -1537,6 +1543,14 @@ async fn an_agents_tokens_are_read_from_its_transcript_after_its_events() {
     assert!(daemon.wait_exit().success());
 }
 
+/// `message` (an `agent_state`) with what the dialog shown asks (36.10).
+fn asks(mut message: Control, what: &str) -> Control {
+    if let Control::AgentState { asks, .. } = &mut message {
+        *asks = Some(what.into());
+    }
+    message
+}
+
 /// `message` (an `agent_state`) with the agent's own `activity`.
 fn doing(mut message: Control, what: &str) -> Control {
     if let Control::AgentState { activity, .. } = &mut message {
@@ -1585,6 +1599,7 @@ async fn an_interrupt_in_the_transcript_waits_for_you_and_a_compaction_keeps_the
     }));
     let seen = hook(&repo, &mut app, "1", "PreToolUse", ask).await;
     let asking = doing(state("s", WaitingAnswer, vec![]), "Asking a question");
+    let asking = asks(asking, "Red or blue?");
     assert_eq!(seen, [(1, asking)]);
     // The old interrupt was not news; the question stays past the silence.
     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
@@ -1844,6 +1859,48 @@ async fn hive_agents_lists_the_live_agents_without_touching_them() {
     assert_eq!(settled(&mut app).await, vec![]);
     drop(app);
     assert!(daemon.wait_exit().success());
+}
+
+#[tokio::test]
+async fn what_an_agent_asks_reaches_the_app_and_neither_the_log_nor_hive_agents() {
+    let repo = Repo::new();
+    let log = repo.env.path("daemon.log");
+    let file = std::fs::File::create(&log).unwrap();
+    let mut service = repo.env.hive();
+    service.stdout(file.try_clone().unwrap()).stderr(file);
+    let mut daemon = repo.env.daemon_with(&mut service);
+    let mut app = repo.env.connect(Role::App).await;
+    app.open_terminal(1, &repo.root).await;
+    let cwd = repo.root.display().to_string();
+    let start = json!({"session_id": "s", "cwd": cwd});
+    hook(&repo, &mut app, "1", "SessionStart", start).await;
+    let command = "deploy --token MARKER";
+    let ask = json!({"session_id": "s", "tool_name": "Bash",
+        "tool_input": {"command": command, "description": "Deploy"}});
+    let asking = asks(
+        doing(state("s", WaitingPermission, vec![]), "Deploy"),
+        command,
+    );
+    let sent = hook(&repo, &mut app, "1", "PermissionRequest", ask).await;
+    assert_eq!(sent, [(1, asking)]);
+    // A reloaded app is told again.
+    app.send(0, Control::Resync).await;
+    assert!(matches!(
+        next_state(&mut app).await,
+        Control::AgentState { asks: Some(asks), .. } if asks == command
+    ));
+    for args in [&["--json"][..], &[]] {
+        let out = hive_agents(&repo, args);
+        let shown = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(
+            shown.contains("Deploy") && !shown.contains("MARKER"),
+            "{shown}"
+        );
+    }
+    drop(app);
+    assert!(daemon.wait_exit().success());
+    let logged = std::fs::read_to_string(&log).unwrap();
+    assert!(!logged.contains("MARKER"), "{logged}");
 }
 
 #[test]

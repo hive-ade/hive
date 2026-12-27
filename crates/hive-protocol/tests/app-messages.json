@@ -126,6 +126,7 @@
       }
     ],
     "activity": "Reading a.rs",
+    "asks": "make deploy",
     "since_ms": 1,
     "background": [
       {
