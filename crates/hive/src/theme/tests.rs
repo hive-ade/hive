@@ -197,6 +197,8 @@ fn the_built_ins_keep_the_floors_33_19_set() {
         };
         for (name, surface) in [
             ("--window", frame),
+            // The scrim behind a dialog is the frame's colour (36.1).
+            ("--backdrop", frame),
             ("--pane", "--bg"),
             ("--raised", "--panel"),
         ] {
