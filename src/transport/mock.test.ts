@@ -1089,6 +1089,48 @@ test("a worktree renamed, or a project removed, ends the terminals held in it: c
   }
 });
 
+test("a refused rename or removal keeps the held terminal, and its Undo", async () => {
+  const messages: ServiceMessage[] = [];
+  const transport = createMockTransport("normal", undefined, { hold: 60_000 });
+  await transport.connect((m) => messages.push(m));
+  const [shop] = MOCK_REPOS;
+  const [, login, checkout] = shop.worktrees;
+  const group = MOCK_GROUP[0]?.id ?? "";
+  await transport.addProject(group);
+  await tick();
+  const grouped = MOCK_GROUP.find((p) => p.parent) as Project;
+  const asked: [string, () => Promise<void>][] = [
+    [login.path, () => transport.renameWorktree(login.path, checkout.name)],
+    [login.path, () => transport.renameWorktree(login.path, "Not a name")],
+    [grouped.worktrees[0]?.path ?? "", () => transport.removeProject(grouped.id)],
+  ];
+  for (const [cwd, ask] of asked) {
+    const id = await transport.openTerminal(cwd, 80, 24, () => {});
+    await transport.holdTerminal(id);
+    await tick();
+    messages.length = 0;
+    await ask();
+    await tick();
+    expect(messages.map((m) => m.type)).toEqual([expect.stringMatching(/_failed$/)]);
+    messages.length = 0;
+    await transport.undoClose(id);
+    await transport.closeTerminal(id);
+    await tick();
+    // Undone, then closed for good: it was still there.
+    expect(messages.map((m) => m.type)).toContain("terminal_exited");
+  }
+  // The group goes with its repositories, and what was held in one ends first.
+  const id = await transport.openTerminal(asked[2]?.[0] ?? "", 80, 24, () => {});
+  await transport.holdTerminal(id);
+  await tick();
+  messages.length = 0;
+  await transport.removeProject(group);
+  await tick();
+  const types = messages.map((m) => m.type);
+  expect(types).toContain("terminal_exited");
+  expect(types).not.toContain("remove_project_failed");
+});
+
 test("claude detects an idle agent where the terminal is; lines set it working; exit removes it first", async () => {
   const { transport, messages } = await connected();
   const [shop] = MOCK_REPOS;

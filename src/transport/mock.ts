@@ -2430,11 +2430,15 @@ export function createMockTransport(
     },
     async removeProject(id) {
       const project = find(id);
-      for (const w of project?.worktrees ?? []) endHeldIn(w.path);
-      const busy = project?.worktrees.map((w) => inUse(w.path)).find((m) => m !== null);
       const inGroup =
         project?.parent &&
         `${id} is in the group ${project.parent}: remove the group to stop following it`;
+      // As `Projects::leaving`: a group goes with its repositories; one of a group does not go,
+      // and its closed terminals stay held.
+      if (!inGroup)
+        for (const p of projects.filter((p) => p.id === id || p.parent === id))
+          for (const w of p.worktrees) endHeldIn(w.path);
+      const busy = project?.worktrees.map((w) => inUse(w.path)).find((m) => m !== null);
       const refused = project ? inGroup || busy : `${id} is not a followed project`;
       if (refused) return void later({ type: "remove_project_failed", id, message: refused });
       // A group goes with its repositories, removed before it (14.1).
@@ -2636,10 +2640,11 @@ export function createMockTransport(
         void later({ type: "rename_worktree_failed", path, name, message });
       const refused = linkedRefusal(path);
       if (refused) return failed(refused);
-      endHeldIn(path);
-      if (inUse(path)) return failed(inUse(path) as string);
       const project = holder(path) as Project;
       const taken = nameError(project, name);
+      // Refused whatever works in it (`Projects::renamable`): its closed terminals stay held.
+      if (!taken) endHeldIn(path);
+      if (inUse(path)) return failed(inUse(path) as string);
       if (taken) return failed(taken);
       const renamed = worktree(project.id, name);
       const updated = {
