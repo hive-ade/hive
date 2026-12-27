@@ -5014,6 +5014,11 @@ button.chevron:hover {
 }
 
 /* An agent's row (36.16): a long name gives way before its state and where it runs, cut last. */
+/* Only hides the cell from a screen reader: the cell is the row's item. */
+.picker-state {
+  display: contents;
+}
+
 .palette .picker-row[data-agent] .picker-name {
   flex: 1 1 auto;
   min-width: 0;

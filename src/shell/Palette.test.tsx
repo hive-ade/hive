@@ -157,10 +157,14 @@ test("says so when nothing matches; Enter then does nothing", () => {
 
 test("the mouse picks and runs a row; a click outside closes", () => {
   const dialog = open();
+  // At rest where the list opened, the pointer picks nothing (36.16); it does as it moves.
+  const second = dialog.querySelectorAll(".picker-row")[1] as Element;
+  fireEvent.mouseEnter(second);
+  expect(second.getAttribute("aria-pressed")).toBe("false");
+  fireEvent.mouseMove(second);
+  expect(second.getAttribute("aria-pressed")).toBe("true");
   type("remove merged");
   const row = screen.getByRole("button", { name: /Remove merged worktrees…/ });
-  fireEvent.mouseEnter(row);
-  expect(row.getAttribute("aria-pressed")).toBe("true");
   fireEvent.click(row);
   expect(useHive.getState()).toMatchObject({ modal: "remove-merged", modalProject: shop.id });
   act(() => openModal("palette"));
@@ -625,7 +629,7 @@ test("Theme: Select… previews each theme the arrows reach; Esc puts the one be
   arrow("ArrowDown");
   await waitFor(() => expect(theme()).toBe("one-light"));
   // The mouse only moves the highlight.
-  fireEvent.mouseEnter(screen.getByRole("button", { name: /^Dusk/ }));
+  fireEvent.mouseMove(screen.getByRole("button", { name: /^Dusk/ }));
   expect(theme()).toBe("one-light");
   // Back to a new install's Hive Dark (33.20).
   act(() => dialog.close());
