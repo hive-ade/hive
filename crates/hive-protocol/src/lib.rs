@@ -4604,15 +4604,16 @@ pub struct Bar {
     /// What names it in this agent's timeline.
     pub n: u64,
     pub start: u64,
-    /// `None` while it runs. Of an [`BarState::Unfinished`] one, the latest it can have ended.
+    /// `None` while it goes on, or may. Of an [`BarState::Unfinished`] one, the latest it can have
+    /// ended.
     pub end: Option<u64>,
     pub how: BarState,
     /// The subagent whose dialog or compaction it is; left out for the agent's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
-    /// How much of it was a wait for a permission and how much the command's run is not known, no
-    /// hook telling when the permission was given: a wait took this long at most, a call at least.
-    /// Left out when it is known.
+    /// No hook tells when a permission is given, so a wait took this long at most, its command's
+    /// run in it, and a call that did not say how long it ran has no time but its end. Left out
+    /// when it is known.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unsure: bool,
 }
@@ -4625,9 +4626,10 @@ pub enum BarState {
     Asking,
     Ok,
     Failed,
-    /// The user stopped it.
+    /// The user stopped it. A dialog: its turn ended with it open.
     Interrupted,
-    /// Nothing said how it ended, nor when: a refused call, or one cut by an interrupt.
+    /// Nothing said how it ended, nor when: a refused call, or one cut by an interrupt; a dialog the
+    /// agent did something else beside, before anything told that it was answered.
     Unfinished,
 }
 

@@ -211,14 +211,15 @@ fn a_call_that_waited_for_you_counts_only_while_it_ran() {
     let ran = ["Bash 40 of 1: 60-100 ok", "permission 49 of 0: 11-60 ok"];
     assert_eq!(told.lanes(100), ran);
     assert_eq!(waited(&told, 100), total(49, false, false));
-    // Else it ran from the end of its dialog, or before: the same time is never both, and which
-    // of the two is not known, even once it ended.
-    fed.dialogs(60, &[]);
-    let wait = "permission 49~ of 0: 11-60~ ok";
-    assert_eq!(fed.lanes(80), ["Bash 20+~ of 1: 60-~ running", wait]);
+    // Else it may have run all along, or not at all: it has no time but its end's.
     fed.done(100, "Bash", "a");
-    assert_eq!(fed.lanes(100), ["Bash 40~ of 1: 60-100~ ok", wait]);
-    assert_eq!(waited(&fed, 100), total(49, false, true));
+    fed.dialogs(100, &[]);
+    let either = [
+        "Bash 0~ of 1: 100-100~ ok",
+        "permission 89~ of 0: 11-100~ ok",
+    ];
+    assert_eq!(fed.lanes(120), either);
+    assert_eq!(waited(&fed, 120), total(89, false, true));
     // Nor when it was cut: its run is in the wait, and in no other total.
     let mut cut = Fed::asked();
     cut.begin(10, "Bash", "a");
@@ -227,7 +228,7 @@ fn a_call_that_waited_for_you_counts_only_while_it_ran() {
     cut.hook(90, "Stop", json!({}));
     let cut_short = [
         "Bash 0 of 1: 10-90 unfinished",
-        "permission 79~ of 0: 11-90~ ok",
+        "permission 79~ of 0: 11-90~ interrupted",
     ];
     assert_eq!(cut.lanes(120), cut_short);
     // Asked again after a first dialog closed: it waits, for the second now.
@@ -237,7 +238,7 @@ fn a_call_that_waited_for_you_counts_only_while_it_ran() {
     twice.dialogs(11, &[(None, PERMISSION)]);
     twice.dialogs(20, &[]);
     twice.dialogs(30, &[(None, PERMISSION)]);
-    assert_eq!(twice.lanes(50)[0], "Bash 0 of 1: 20-20 asking");
+    assert_eq!(twice.lanes(50)[0], "Bash 0 of 1: 10-10 asking");
     // A dialog open to its very end, or past it, leaves it no time.
     for closed in [100, 130] {
         let mut fed = Fed::asked();
@@ -276,6 +277,101 @@ fn a_wait_is_known_once_each_of_its_own_calls_said_how_long_it_ran() {
     assert_eq!(fed.lanes(40), lanes);
 }
 
+/// The bars of the permissions' lane at `ms`, and what the turn says it waited.
+fn waits(fed: &Fed, ms: u64) -> (String, u64) {
+    let shown = fed.at(ms).shown.unwrap();
+    let mut lanes = shown.lanes.iter();
+    let lane = lanes.find(|lane| lane.kind == LaneKind::Permission);
+    (read(lane.unwrap()), shown.waited.ms)
+}
+
+/// The agent's calls "a", which asks at 11, and "b", whose hook at 12 closes that dialog in the
+/// record while it is still on the screen.
+fn beside() -> Fed {
+    let mut fed = Fed::asked();
+    fed.begin(10, "Bash", "a");
+    fed.hook(11, "PermissionRequest", call("Bash", "a"));
+    fed.dialogs(11, &[(None, PERMISSION)]);
+    fed.begin(12, "Read", "b");
+    fed.dialogs(12, &[]);
+    fed
+}
+
+#[test]
+fn another_call_beside_a_dialog_does_not_end_the_wait() {
+    // Nothing tells whether it was answered: no length, and the command is not known to run.
+    let mut fed = beside();
+    let open = "permission 0 of 0: 11- unfinished".to_owned();
+    assert_eq!(waits(&fed, 600), (open, 0));
+    assert_eq!(fed.lanes(600)[0], "Bash 0 of 1: 10-10 asking");
+    // Its end says how long it ran, so when it was answered.
+    fed.ran(700, "Bash", "a", 40);
+    let known = "permission 649 of 0: 11-660 ok".to_owned();
+    assert_eq!(waits(&fed, 800), (known.clone(), 649));
+    assert_eq!(fed.lanes(800)[0], "Bash 40 of 1: 660-700 ok");
+    // The same when the other came after the answer.
+    let mut after = Fed::asked();
+    after.begin(10, "Bash", "a");
+    after.hook(11, "PermissionRequest", call("Bash", "a"));
+    after.dialogs(11, &[(None, PERMISSION)]);
+    after.begin(680, "Read", "b");
+    after.dialogs(680, &[]);
+    after.ran(700, "Bash", "a", 40);
+    assert_eq!(waits(&after, 800), (known, 649));
+}
+
+#[test]
+fn an_end_that_says_no_length_leaves_a_wait_with_none() {
+    let mut fed = beside();
+    fed.done(700, "Bash", "a");
+    let wait = "permission 0 of 0: 11-700 unfinished".to_owned();
+    assert_eq!(waits(&fed, 800), (wait, 0));
+    assert_eq!(fed.lanes(800)[0], "Bash 0~ of 1: 700-700~ ok");
+    // Nor does one cut with its turn.
+    let mut fed = beside();
+    let now = fed.now(700);
+    fed.spans.cut(None, Outcome::Interrupted, WALL + 700, now);
+    let wait = "permission 0 of 0: 11-700 unfinished".to_owned();
+    assert_eq!(waits(&fed, 800), (wait, 0));
+    assert_eq!(fed.lanes(800)[0], "Bash 0 of 1: 10-700 unfinished");
+    // Nor a dialog nobody is known to have asked in, gone by then.
+    let mut fed = Fed::asked();
+    fed.dialogs(10, &[(None, PERMISSION)]);
+    fed.begin(30, "Read", "b");
+    fed.dialogs(30, &[]);
+    let wait = "permission 0 of 0: 10-30 unfinished".to_owned();
+    assert_eq!(waits(&fed, 800), (wait, 0));
+}
+
+#[test]
+fn two_calls_that_ask_one_after_the_other_wait_each_until_it_ran() {
+    let mut fed = beside();
+    // "b" asks too, behind the first's dialog.
+    fed.hook(13, "PermissionRequest", call("Read", "b"));
+    fed.dialogs(13, &[(None, PERMISSION)]);
+    fed.ran(50, "Bash", "a", 10);
+    fed.dialogs(50, &[]);
+    let one = "permission 29 of 0: 11-40 ok, 13- unfinished".to_owned();
+    assert_eq!(waits(&fed, 60), (one, 29));
+    fed.ran(100, "Read", "b", 20);
+    let both = "permission 69 of 0: 11-40 ok, 13-80 ok".to_owned();
+    assert_eq!(waits(&fed, 120), (both, 69));
+    // In one dialog: until the last of them ran, and not known while one of them is not.
+    let mut fed = Fed::asked();
+    fed.begin(10, "Bash", "a");
+    fed.begin(10, "Read", "b");
+    fed.hook(11, "PermissionRequest", call("Bash", "a"));
+    fed.dialogs(11, &[(None, PERMISSION)]);
+    fed.hook(12, "PermissionRequest", call("Read", "b"));
+    fed.ran(50, "Bash", "a", 10);
+    fed.dialogs(50, &[]);
+    let open = "permission 0 of 0: 11- unfinished".to_owned();
+    assert_eq!(waits(&fed, 60), (open, 0));
+    fed.ran(100, "Read", "b", 20);
+    let both = "permission 69 of 0: 11-80 ok".to_owned();
+    assert_eq!(waits(&fed, 120), (both, 69));
+}
+
 #[test]
 fn only_its_own_dialogs_while_it_was_open_hold_a_call_up() {
     let mut fed = Fed::asked();
@@ -287,7 +383,7 @@ fn only_its_own_dialogs_while_it_was_open_hold_a_call_up() {
     fed.dialogs(12, &[(Some("x"), PERMISSION)]);
     fed.done(40, "Bash", "a");
     fed.dialogs(40, &[(None, PERMISSION)]);
-    assert_eq!(fed.lanes(50)[1], "Bash 30 of 1: 10-40 ok");
+    assert_eq!(fed.lanes(50)[1], "Bash 0~ of 1: 40-40~ ok");
     // Nor does any hold one that asked nothing.
     let mut fed = Fed::asked();
     fed.begin(10, "Read", "a");
@@ -338,7 +434,7 @@ fn a_call_nobody_ended_is_in_no_total() {
     fed.hook(60, "Stop", json!({}));
     let lanes = [
         "Bash 0 of 1: 10-60 unfinished",
-        "permission 29~ of 0: 11-40~ ok",
+        "permission 0 of 0: 11-60 unfinished",
         "Read 0 of 1: 40-60 unfinished",
     ];
     assert_eq!(fed.lanes(60), lanes);
@@ -346,7 +442,7 @@ fn a_call_nobody_ended_is_in_no_total() {
     let mut fed = Fed::asked();
     fed.dialogs(10, &[(None, PERMISSION)]);
     fed.hook(30, "Stop", json!({}));
-    assert_eq!(fed.lanes(60), ["permission 20~ of 0: 10-30~ ok"]);
+    assert_eq!(fed.lanes(60), ["permission 20~ of 0: 10-30~ interrupted"]);
 }
 
 #[test]
@@ -361,14 +457,14 @@ fn each_dialog_has_a_lane_and_together_they_count_once() {
     let lanes = [
         "Explore 69+ of 0: 1- running",
         "plan 20 of 0: 10-30 ok",
-        "permission 30~ of 0: 10-40~ ok Explore",
+        "permission 0 of 0: 10-40 unfinished Explore",
         "answer 20+ of 0: 30-40 ok subagent, 60- running",
     ];
     assert_eq!(fed.lanes(70), lanes);
     let waited = Total {
         ms: 40,
         running: true,
-        unsure: true,
+        unsure: false,
     };
     assert_eq!(fed.at(70).shown.unwrap().waited, waited);
 }
@@ -602,7 +698,10 @@ fn any_events_make_totals_that_fit_their_turn() {
                 assert_eq!(lane.total.unsure, bars.iter().any(|bar| bar.unsure));
                 assert!(bars.is_sorted_by_key(|bar| bar.start));
                 for bar in bars {
-                    assert_eq!(bar.end.is_none(), bar.how == BarState::Running);
+                    let dialog = lane.kind == LaneKind::Permission;
+                    let may = dialog && bar.how == BarState::Unfinished;
+                    assert!(bar.end.is_none() || bar.how != BarState::Running);
+                    assert!(bar.end.is_some() || bar.how == BarState::Running || may);
                     // What is not known is said of a wait, or of a call that had one.
                     let may = [BarState::Unfinished, BarState::Asking];
                     assert!(!bar.unsure || !may.contains(&bar.how), "{}", read(lane));

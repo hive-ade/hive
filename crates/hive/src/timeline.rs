@@ -5,9 +5,11 @@
 //! - **Time** is the wall clock's; the hooks' stamps only order what happened.
 //! - **A total** counts overlapping things once, so an agent's own is never more than its turn. What
 //!   ended with nobody saying when ([`BarState::Unfinished`]) is in none.
-//! - **A call** counts while it ran: its own `duration_ms` back from its end, else from the end
-//!   of the dialogs it waited in, so the time spent waiting for the user is counted once. No hook
-//!   tells when a permission was given, so in between the two are only bounds ([`Bar::unsure`]).
+//! - **A call** counts while it ran: its own `duration_ms` back from its end. No hook tells when a
+//!   permission was given, so one that asked for it and did not say that has no time.
+//! - **A dialog** a call asked in lasted until that call ran. The record's own end of it is only when
+//!   the agent did anything at all, which may be another call while the user has not answered: it
+//!   bounds the wait only when the call, or its turn, ended with it ([`Bar::unsure`]).
 //! - **A subagent** is in the turn it started in, and may outlive it. What the agent did between
 //!   two turns (a `/compact` typed by the user) is in none.
 
@@ -88,13 +90,6 @@ enum Key<'a> {
     Other(LaneKind),
 }
 
-/// A dialog's time, its end `None` while it is open.
-type Wait = (u64, Option<u64>);
-
-/// When the next of its own thing began that shows a bar was over, and, of a dialog, whether how
-/// long it took is not known.
-type Known = (Option<u64>, bool);
-
 /// A turn's own clock: ms from its start.
 #[derive(Clone, Copy)]
 struct Clock {
@@ -109,6 +104,15 @@ struct Clock {
 impl Clock {
     fn since(self, ms: u64) -> u64 {
         ms.saturating_sub(self.origin)
+    }
+
+    /// The latest `span` can go on to, and whether it is over: the agent's own is within its turn,
+    /// a subagent may outlive it.
+    fn limit(self, span: &Span) -> (u64, bool) {
+        match span.who {
+            None => (self.end, self.over),
+            Some(_) => (self.now, false),
+        }
     }
 }
 
@@ -139,26 +143,15 @@ impl Turn<'_> {
     fn lanes(&self, at_ms: u64, lost: Lost) -> TurnLanes {
         let clock = self.clock(at_ms);
         let mut names: HashMap<&str, &str> = HashMap::new();
-        let mut waits: HashMap<Option<&str>, Vec<Wait>> = HashMap::new();
         for span in &self.spans {
-            let who = span.who.as_deref();
-            match (&span.what, who) {
-                (What::Turn { name, .. }, Some(id)) => {
-                    names.insert(id, name.as_deref().unwrap_or(NAMELESS));
-                }
-                (What::Waiting(_), _) => {
-                    let end = span.end.map(|end| clock.since(end.at.ms));
-                    let wait = (clock.since(span.start.ms), end);
-                    waits.entry(who).or_default().push(wait);
-                }
-                _ => {}
+            if let (What::Turn { name, .. }, Some(id)) = (&span.what, span.who.as_deref()) {
+                names.insert(id, name.as_deref().unwrap_or(NAMELESS));
             }
         }
 
         let mut lanes: Vec<Lane> = Vec::new();
         let mut places: HashMap<Key, usize> = HashMap::new();
         for (span, next) in self.spans.iter().zip(self.nexts(clock)) {
-            let known = (next, self.unsure(span));
             let who = span.who.as_deref();
             let (key, kind, name) = match (&span.what, who) {
                 (What::Call(_), Some(id)) => {
@@ -200,8 +193,10 @@ impl Turn<'_> {
             });
             let lane = &mut lanes[lane];
             lane.calls += u32::from(kind == LaneKind::Tool);
-            let waits = waits.get(&who).map_or(&[][..], Vec::as_slice);
-            let mut bar = bar(span, known, waits, clock);
+            let mut bar = match span.what {
+                What::Waiting(_) => self.dialog(span, clock),
+                _ => bar(span, next, clock),
+            };
             // A tool's and a subagent's lanes say whose they are.
             if !matches!(kind, LaneKind::Tool | LaneKind::Subagent) {
                 bar.by = who.map(|id| (*names.get(id).unwrap_or(&NAMELESS)).to_owned());
@@ -257,66 +252,76 @@ impl Turn<'_> {
         nexts
     }
 
-    /// Whether `span` waited for a permission for a time that is not known: until each of the calls
-    /// that asked in it ended and said since when it ran.
-    fn unsure(&self, span: &Span) -> bool {
-        if span.what != What::Waiting(AgentState::WaitingPermission) {
-            return false;
-        }
-        // Given at once: nobody waited.
-        if (span.end).is_some_and(|end| end.at.ms == span.start.ms) {
-            return false;
-        }
+    /// The dialog `span` as a bar.
+    fn dialog(&self, span: &Span, clock: Clock) -> Bar {
+        let (limit, _) = clock.limit(span);
+        let start = clock.since(span.start.ms);
+        let bar = |end: Option<u64>, how, unsure| Bar {
+            n: span.n,
+            start: start.min(limit),
+            end: end.map(|end| end.max(start).min(limit)),
+            how,
+            by: None,
+            unsure,
+        };
         let asked = self.spans.iter().filter(|call| call.asked_in(span));
-        let ran: Vec<bool> = asked.map(|call| call.ran().is_some()).collect();
-        ran.is_empty() || ran.contains(&false)
+        let (known, unknown): (Vec<&Span>, Vec<&Span>) = asked.partition(|c| c.ran().is_some());
+        let ran = known.iter().filter_map(|call| call.ran());
+        let given = ran.map(|ran| clock.since(ran.ms)).max();
+        if given.is_some() && unknown.is_empty() {
+            return bar(given, BarState::Ok, false);
+        }
+        let unsure =
+            !unknown.is_empty() || span.what == What::Waiting(AgentState::WaitingPermission);
+        let Some(End { at, outcome }) = span.end else {
+            return bar(None, BarState::Running, unsure);
+        };
+        // Given at once, the record says.
+        let unsure = unsure && at != span.start;
+        let closed = given.max(Some(clock.since(at.ms)));
+        // Its turn ended with it open.
+        if outcome == Outcome::Unfinished {
+            return bar(closed, BarState::Interrupted, unsure);
+        }
+        // Closed by the end of what asked in it, not by something else meanwhile.
+        let own = |end: End| end.outcome != Outcome::Unfinished && end.at.sent_ns <= at.sent_ns;
+        let by_them = !unknown.is_empty() && unknown.iter().all(|call| call.end.is_some_and(own));
+        if !unsure || by_them {
+            return bar(closed, BarState::Ok, unsure);
+        }
+        let ends = unknown
+            .iter()
+            .map(|call| Some(clock.since(call.end?.at.ms)));
+        // Until the last of them is over it may go on.
+        let last = |ends: Vec<u64>| ends.into_iter().max().max(closed);
+        let ends: Option<Vec<u64>> = ends.collect();
+        bar(ends.and_then(last), BarState::Unfinished, false)
     }
 }
 
 /// How a subagent whose hooks gave no name is called.
 const NAMELESS: &str = "subagent";
 
-/// `span` as a bar, with what else is [`Known`] of it and its own dialogs, `waits`.
-fn bar(span: &Span, (next, mut unsure): Known, waits: &[Wait], clock: Clock) -> Bar {
-    // The agent's own is within its turn; a subagent may outlive it.
-    let (limit, over) = match span.who {
-        None => (clock.end, clock.over),
-        Some(_) => (clock.now, false),
-    };
+/// `span`, no dialog, as a bar; `next`: when the next thing began that shows it was over.
+fn bar(span: &Span, next: Option<u64>, clock: Clock) -> Bar {
+    let (limit, over) = clock.limit(span);
     let mut start = clock.since(span.start.ms);
     let mut end = span.end.map(|end| clock.since(end.at.ms));
     let mut state = how(span.end);
     if over && end.is_none() {
         (end, state) = (Some(limit), BarState::Unfinished);
     }
-    match &span.what {
-        // It ended with its turn, if not before: that is an answer too.
-        What::Waiting(_) if end.is_some() => state = BarState::Ok,
-        What::Call(call) => match span.ran() {
-            Some(ran) => start = start.max(clock.since(ran.ms)),
-            // Cut, it ran for no longer than since it began, its waits included.
-            None if call.asked && state != BarState::Unfinished => {
-                for &(from, to) in waits {
-                    match (end, to) {
-                        (None, None) => {
-                            (end, state, unsure) = (Some(start), BarState::Asking, false);
-                        }
-                        (Some(end), _) if end <= from => {}
-                        _ => {
-                            let closed = to.unwrap_or(limit);
-                            if closed > start {
-                                (start, unsure) = (closed, call.permission.is_some());
-                            }
-                        }
-                    }
-                }
-            }
-            None => {}
-        },
-        _ => {}
-    }
+    let mut unsure = false;
     if state == BarState::Unfinished {
+        // It ran for no longer than since it began, its waits included.
         end = end.min(next.or(end));
+    } else if let Some(ran) = span.ran() {
+        start = start.max(clock.since(ran.ms));
+    } else if span.call().is_some_and(|call| call.permission.is_some()) {
+        match end {
+            None => (end, state) = (Some(start), BarState::Asking),
+            Some(end) => (start, unsure) = (end, true),
+        }
     }
     let start = start.min(end.unwrap_or(limit)).min(limit);
     Bar {
