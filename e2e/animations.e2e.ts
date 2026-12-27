@@ -124,6 +124,25 @@ const animated = (el: Locator) =>
     })),
   );
 
+/**
+ * Holds each arrival of a tab's cell at its start, from now on: as the cell is drawn, before any
+ * frame, so what is read of it does not depend on how fast the page is. The list has each one with
+ * the play state it had.
+ */
+const holdArrivals = (page: Page) =>
+  page.evaluateHandle(() => {
+    const held: { arrival: Animation; state: AnimationPlayState }[] = [];
+    new MutationObserver(() => {
+      const cells = document.querySelectorAll("[role=tablist] .state-icon[data-arrive]");
+      for (const arrival of [...cells].flatMap((cell) => cell.getAnimations())) {
+        if (held.some((h) => h.arrival === arrival)) continue;
+        held.push({ arrival, state: arrival.playState });
+        arrival.pause();
+      }
+    }).observe(document.body, { subtree: true, childList: true, attributeFilter: ["data-arrive"] });
+    return held;
+  });
+
 for (const reduced of [false, true]) {
   test(`animations: a tab's cell arrives once, only for a status with an alert${reduced ? ", by its opacity under reduced motion" : ""}`, async ({
     page,
@@ -149,8 +168,12 @@ for (const reduced of [false, true]) {
     // Out of focus too, a call arrives: 140 ms of `--ease-out`, scale and opacity (opacity only
     // reduced), then still.
     await focus(page, "blur");
+    const arrivals = await holdArrivals(page);
     await status(page, "waiting_permission", "action");
     await expect(cell).toHaveAttribute("data-arrive", "true");
+    // One, that ran by itself until it was held.
+    const states = () => arrivals.evaluate((held) => held.map((h) => h.state));
+    await expect.poll(states).toEqual(["running"]);
     const style = await cell.evaluate((node) => {
       const s = getComputedStyle(node);
       return [
@@ -168,12 +191,15 @@ for (const reduced of [false, true]) {
     ]);
     const props = [...new Set((await animated(cell)).flatMap((a) => a.props))].sort();
     expect(props).toEqual(reduced ? ["opacity"] : ["opacity", "scale"]);
+    // Let go, it ends by itself.
+    await arrivals.evaluate((held) => held[0]?.arrival.play());
     await expect.poll(async () => (await animated(cell)).length).toBe(0);
     // Answered: at once, nothing moves.
     await focus(page, "focus");
     await status(page, "working", null);
     await expect(cell).toHaveAttribute("data-state", "working");
     expect(await animated(cell)).toEqual([]);
+    expect(await states()).toHaveLength(1);
   });
 }
 
