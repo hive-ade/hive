@@ -461,33 +461,19 @@ mod tests {
     /// skipped without being held; the lines around it are read.
     #[test]
     fn a_line_over_the_limit_is_skipped() {
-        let records = [user(json!("fix it")), assistant("Done.")];
-        let exact = log(&records[..1]).len() as u64 - 1;
-        let read = |bytes: &[u8], limit: u64| {
-            let mut reader = Reader::default();
-            each_line(&mut Cursor::new(bytes), limit, &mut |line| {
-                if let Ok(record) = serde_json::from_slice(line) {
-                    reader.record(&record);
-                }
-            })
-            .unwrap();
-            (reader.last.prompt, reader.last.answer)
-        };
-        let long = format!("{}\n", "x".repeat(LINE_LIMIT as usize + 1));
-        let all = [&log(&records[..1]), long.as_bytes(), &log(&records[1..])].concat();
-        assert_eq!(read(&all, LINE_LIMIT), some("fix it", "Done."));
+        let long = user(json!("x".repeat(LINE_LIMIT as usize)));
+        let records = [user(json!("fix it")), long, assistant("Done.")];
+        assert_eq!(read(&records), some("fix it", "Done."));
         // As long as the limit is read, one more byte is not; the last line needs no end.
-        let line = log(&records[..1]);
-        let line = &line[..line.len() - 1];
-        assert_eq!(read(line, exact), (Some("fix it".into()), None));
-        assert_eq!(read(line, exact - 1), (None, None));
-        let ended = log(&records[..1]);
-        assert_eq!(read(&ended, exact), (Some("fix it".into()), None));
-        assert_eq!(read(&ended, exact - 1), (None, None));
-        let mut lines = Vec::new();
-        let mut keep = |line: &[u8]| lines.push(line.to_vec());
-        each_line(&mut Cursor::new(b"a\n\nbcd\nef"), 2, &mut keep).unwrap();
-        assert_eq!(lines, [b"a".to_vec(), b"".to_vec(), b"ef".to_vec()]);
+        let lines = |bytes: &[u8], limit: u64| {
+            let mut lines = Vec::new();
+            let mut keep = |line: &[u8]| lines.push(String::from_utf8(line.to_vec()).unwrap());
+            each_line(&mut Cursor::new(bytes), limit, &mut keep).unwrap();
+            lines
+        };
+        assert_eq!(lines(b"ab\n\nabc\nabcdefg\ncd", 2), ["ab", "", "cd"]);
+        assert_eq!(lines(b"ab\nabc", 2), ["ab"]);
+        assert_eq!(lines(b"ab\nabc", 3), ["ab", "abc"]);
     }
 
     /// Wherever the window starts, a log cut there is read to its end.
