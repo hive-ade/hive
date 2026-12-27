@@ -27,14 +27,14 @@ four themes (`e2e/surfaces.e2e.ts`).
 
 | R (§5.3) | Now | Pictures |
 |---|---|---|
-| A dialog: rows of label and field, a foot with what will happen and the keys | One shell, `src/ui/Dialog.tsx`: the title with its subject in mono, label and control on one row between hairlines, a foot on the frame's colour with the literal facts at the left (folder, branch) and the buttons at the right, each with the key it answers to (`esc`, `↵`). No ×: where closing is not the same as Cancel (the waiting update), the foot has a Close | [New worktree](dialogs/new-worktree-initial-before-dark.webp) → [after](dialogs/new-worktree-initial-after-dark.webp) · [Silence](dialogs/silence-before-light.webp) → [after](dialogs/silence-after-light.webp) |
+| A dialog: rows of label and field, a foot with what will happen and the keys | One shell, `src/ui/Dialog.tsx`: the title with its subject in mono, label and control on one row between hairlines, a foot on the frame's colour with the literal facts at the left (folder, branch) and the buttons at the right, each with the key it answers to (`esc`, `↵`). No ×: where closing is not the same as Cancel (the waiting update), the foot has a Close, and the dialog opens on it | [New worktree](dialogs/new-worktree-initial-before-dark.webp) → [after](dialogs/new-worktree-initial-after-dark.webp) · [Silence](dialogs/silence-before-light.webp) → [after](dialogs/silence-after-light.webp) |
 | Buttons: order by weight, no filled white, no hue | The action is an outline in 600, Cancel is words; what deletes is plain ink in a dialog that opens on Cancel. The filled red and the inverted primary are gone, also from the right panel (Merge, Close) | [Delete dark](dialogs/delete-worktree-initial-before-dark.webp) → [after](dialogs/delete-worktree-initial-after-dark.webp) · [light](dialogs/delete-worktree-initial-before-light.webp) → [after](dialogs/delete-worktree-initial-after-light.webp) |
 | The palette: a list with its keys, no icons on its headings | One list for the palette, the worktree and commit pickers, the outline and the agent switcher (`src/ui/Picker.tsx`): the same place, width, rows and foot | [dark](dialogs/palette-empty-before-dark.webp) → [after](dialogs/palette-empty-after-dark.webp) · [light](dialogs/palette-empty-before-light.webp) → [after](dialogs/palette-empty-after-light.webp) · [switcher](dialogs/switcher-after-dark.webp) |
 | Settings is a view, not a card (Q9, 6; #47) | The sections are on the frame, where the tree is; the fields in the pane, at most 720 px wide; the file's path in the foot. Each row has its name, its key in `settings.json`, its help and its control. Still a modal view: Esc and Close leave it | [dark](dialogs/dialog-window-before-dark.webp) → [after](dialogs/dialog-window-after-dark.webp) · [light](dialogs/dialog-window-before-light.webp) → [after](dialogs/dialog-window-after-light.webp) · [Appearance](dialogs/appearance-before-light.webp) → [after](dialogs/appearance-after-light.webp) |
-| Menus: the subject on top, no icons (Q9, 7; 7.7) | The clicked thing's name, and the path of a worktree or project; a drawn mark only where it is a fact (an agent's state, a file's kind in "Replace with"). Words in sentence case | [dark](dialogs/menu-worktree-linked-before-dark.webp) → [after](dialogs/menu-worktree-linked-after-dark.webp) · [light](dialogs/menu-worktree-linked-before-light.webp) → [after](dialogs/menu-worktree-linked-after-light.webp) |
+| Menus: the subject on top, no icons (Q9, 7; 7.7) | The clicked thing's name, and where it is: the path of a worktree or project, a file's folder, cut at its start; a drawn mark only where it is a fact (an agent's state, a file's kind in "Replace with"). Words in sentence case | [dark](dialogs/menu-worktree-linked-before-dark.webp) → [after](dialogs/menu-worktree-linked-after-dark.webp) · [light](dialogs/menu-worktree-linked-before-light.webp) → [after](dialogs/menu-worktree-linked-after-light.webp) |
 | Toasts: what happened, then the system's words (Q9, 8) | No coloured edge. An error's sentence is bold with the reason in mono under it; a path is mono, and breaks at its slashes | [dark](dialogs/toast-stack-before-dark.webp) → [after](dialogs/toast-stack-after-dark.webp) · [light](dialogs/toast-stack-before-light.webp) → [after](dialogs/toast-stack-after-light.webp) |
 | A field's error in ink (Q9, 11) | Bold `--text` under the field, no red: red is an agent in error | [Rename](dialogs/rename-worktree-invalid-before-dark.webp) → [after](dialogs/rename-worktree-invalid-after-dark.webp) · [plugin](dialogs/plugins-plugin-unusable-before-dark.webp) → [after](dialogs/plugins-plugin-unusable-after-dark.webp) |
-| What is behind a dialog is dimmed, not blackened | The frame's own colour at 78 %, in every theme | above |
+| What is behind a dialog is dimmed, not blackened | The frame's own colour at 78 %, in every theme; at 45 % while a message waits beside the dialog, which a dialog's layer always covers; not at all behind the themes' list, whose preview is the window (30.5) | above |
 
 The connection block and the resume card take the same rows and foot
 ([block](dialogs/connection-disconnected-after-dark.webp), [card](dialogs/resume-card-open-after-dark.webp)).
@@ -44,7 +44,7 @@ The connection block and the resume card take the same rows and foot
 | Fault | Fix |
 |---|---|
 | After a dialog closed the focus was lost, or on the dialog under it | `Dialog` gives it back to what opened it, by Cancel, Esc or its submit (`e2e/surfaces.e2e.ts`, `e2e/silence.e2e.ts`) |
-| Push, Run workflow and Bring changes back opened on the ×, their action being disabled while it loads; the space dialog named no focus | They open on Cancel and the focus goes to the action once it can run, if it has not been moved; the space dialog opens on its name. [Push](dialogs/push-ahead-before-dark.webp) → [after](dialogs/push-ahead-after-dark.webp) |
+| Push, Run workflow and Bring changes back opened on the ×, their action being disabled while it loads; the space dialog named no focus | They open on Cancel and the focus goes to the action the first time it can run, if it has not been moved; the space dialog opens on its name. [Push](dialogs/push-ahead-before-dark.webp) → [after](dialogs/push-ahead-after-dark.webp) |
 | A picker chose the row that appeared under a pointer at rest | A row is picked when the pointer moves, not when the list does |
 | The palette's lists were not lists for a screen reader | `listbox` and `option`, with `aria-activedescendant` on the field |
 | The inventory's flow "a new space with its own Claude account" failed | The app was right (34.1: an account that never logged in has its mark and no usage); the flow was wrong and is corrected |
@@ -62,6 +62,9 @@ The connection block and the resume card take the same rows and foot
 | A disabled option looked like any other; a number past its bounds was not marked | Quiet text; `aria-invalid` and the field's mark |
 | Uninstall's warning and red missed AA on One Light (left by 34.2) | Both are ink now; axe checks the dialogs in the four themes |
 | The outline's kinds and hints were out of axe's check (left by 35.1) | `--text-2`, and `--text` on the selected row; the whole palette is checked |
+| A message in Settings covered the foot's Close; one beside a dialog was hardly read | It sits above the foot; the dimming gives way to it (§1) |
+| A session's title, an account or a script longer than its menu | One line, cut at its end, whole in its tooltip |
+| The menu of the terminal on the right, and its submenu, went under the side panel (main's too) | It is drawn over the window, as a table's is |
 | The bell's rows, in the same menu grammar | [before](dialogs/bell-away-open-before-dark.webp) → [after](dialogs/bell-away-open-after-dark.webp) |
 
 ## 3. Motion
@@ -90,8 +93,15 @@ R's form. Their files no longer set `colors.backdrop`, so the dimming is the fra
   (36.20).
 - Assertions moved to the new roles, words and colours (`option` for `button`, "Run dev" for "Run: dev", a
   menu's active item on `--selected`). 16.1's check of a disabled deleting button now reads an outline: its
-  exact colour, no fill, and at least 2.5:1 as seen on the foot (2:1 before), in four themes, not two.
-- Biome's `noDescendingSpecificity` **warnings on `src/styles.css` went from 63 to 90**. They are not
+  exact colour, no fill, and at least 2.5:1 as seen on the foot (2:1 before), in four themes, not two; a
+  button that deletes is checked to be the dialog's own, at 4.5:1. No button has the `danger` class but a
+  pull request's Close, the one the stylesheet still knows; the themes' `--danger-hover` stays, unused:
+  a theme of a user's may set it.
+- Computed styles were compared with main's, element by element, in the 351 states of the inventory: the
+  shared shape of the menus had taken the bell's list its 400 px and its height, and the agents' menu its
+  340 px, and the rows of the palette and of the branches had lost the pointer. All are back
+  (`e2e/surfaces.e2e.ts`).
+- Biome's `noDescendingSpecificity` **warnings on `src/styles.css` went from 63 to 89**. They are not
   errors and lint passes, but 35.2 had kept them level. The file's order would have to change to bring
   them down; that is not done here.
 
