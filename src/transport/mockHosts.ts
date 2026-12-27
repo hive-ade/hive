@@ -154,6 +154,8 @@ const TERMINAL = [
   "handOver",
   "takeBack",
   "askToDrive",
+  // Its folder and its worktree's files (36.19).
+  "findPaths",
 ] as const satisfies readonly (keyof Transport)[];
 
 /**

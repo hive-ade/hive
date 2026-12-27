@@ -736,3 +736,43 @@ async fn shell_marks_progress_and_notifications_reach_the_app() {
     drop(app);
     assert!(daemon.wait_exit().success());
 }
+
+/// A path a program printed is found from the folder its shell is in now, `cd` included, on
+/// this machine's own process table (36.19).
+#[tokio::test]
+async fn a_path_is_found_from_the_folder_the_shell_moved_to() {
+    let repo = crate::worktree::Repo::new();
+    std::fs::create_dir_all(repo.root.join("lib/deep")).unwrap();
+    std::fs::write(repo.root.join("lib/deep/a.rs"), "a").unwrap();
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    let root = repo.root.display().to_string();
+    let path = root.clone();
+    app.send(0, Control::AddProject { path }).await;
+    while !matches!(app.control().await, (0, Control::ProjectAdded { .. })) {}
+    app.open_terminal(4, &repo.root).await;
+    app.input(4, "cd lib/deep; echo moved=$PWD\r").await;
+    app.output_until(4, &format!("moved={root}/lib/deep")).await;
+    let texts = vec!["a.rs:2:1".into(), "/etc/passwd".into(), "nope.rs".into()];
+    app.send(4, Control::FindPaths { query: 9, texts }).await;
+    let found = Some(hive_protocol::TerminalPath {
+        path: "lib/deep/a.rs".into(),
+        line: Some(2),
+    });
+    let answer = Control::TerminalPaths {
+        query: 9,
+        worktree: Some(root),
+        paths: vec![found, None, None],
+    };
+    loop {
+        match app.control().await {
+            (0, _) => {}
+            got => {
+                assert_eq!(got, (4, answer));
+                break;
+            }
+        }
+    }
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
