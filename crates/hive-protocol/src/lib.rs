@@ -422,6 +422,10 @@ pub enum Control {
         /// ended in the last 10 s; omitted when there are none.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         background: Vec<BackgroundCommand>,
+        /// This app's person asked to be reminded of it (36.9, `MarkAgent`) at this wall clock
+        /// (ms since the Unix epoch): not `pending` for them until then. Omitted without one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        remind_at: Option<u64>,
     },
     /// Service → app (28.8): one of the agent's background commands (`agent`, its session
     /// id; `id`, the task id) ended, once per command: an inbox item. `alert` is the service's
@@ -1183,6 +1187,14 @@ pub enum Control {
     /// the person it follows. Sent after every `welcome` and when the setting changes; any role.
     AlertFor {
         every: bool,
+    },
+    /// App → service (36.9): what this app's person asks of the agent `id`, which waits (or is
+    /// idle, a resumed session): kept pending, reminded of later, or neither again. Theirs
+    /// alone on a shared service; any role, for an agent they are sent. Answered by the agent's
+    /// `agent_state` to each of their apps, or by an `error` when it cannot be done.
+    MarkAgent {
+        id: String,
+        mark: AgentMark,
     },
     /// The review comments of the worktree `path` (27.3), oldest first, each where its code is
     /// now. Sent when asked, after a change to them, and after every refresh of the watched
@@ -4045,6 +4057,20 @@ pub enum ProgressState {
     Paused,
 }
 
+/// What a person asks of an agent that waits for them (36.9, `mark_agent`), in place of what
+/// they asked before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AgentMark {
+    /// Pending again, looked at or not, until its state changes.
+    Keep,
+    /// Not pending until `at_ms` (wall clock, ms since the Unix epoch), then it alerts as a new
+    /// pending agent does.
+    Remind { at_ms: u64 },
+    /// Neither: pending as its state and what the person saw say.
+    Clear,
+}
+
 /// Why an agent's new state alerts (a tone, an inbox item and, out of view, an OS
 /// notification): it `Finished` (working or with subagents, then waiting for you), entered a
 /// state that asks the user for an `Action` (waiting for permission, a plan or an answer, or
@@ -4699,10 +4725,11 @@ mod tests {
             activity: None,
             since_ms: 5,
             background: vec![running, ended],
+            remind_at: Some(6),
         };
         assert_eq!(
             std::str::from_utf8(&Frame::control(1, &msg).payload).unwrap(),
-            r#"{"type":"agent_state","id":"s","state":"waiting_you","urgency":4,"pending":true,"interrupted":false,"alert":null,"notify":false,"subagents":[],"activity":null,"since_ms":5,"background":[{"id":"b1","kind":"shell","command":"sleep 20","description":"Wait","by":null,"since_ms":3},{"id":"m1","kind":"monitor","command":"","description":null,"by":"a","since_ms":4,"ended":{"status":"unknown","exit":null,"ms":9,"alert":"quiet"}}]}"#
+            r#"{"type":"agent_state","id":"s","state":"waiting_you","urgency":4,"pending":true,"interrupted":false,"alert":null,"notify":false,"subagents":[],"activity":null,"since_ms":5,"background":[{"id":"b1","kind":"shell","command":"sleep 20","description":"Wait","by":null,"since_ms":3},{"id":"m1","kind":"monitor","command":"","description":null,"by":"a","since_ms":4,"ended":{"status":"unknown","exit":null,"ms":9,"alert":"quiet"}}],"remind_at":6}"#
         );
         assert_eq!(Frame::control(1, &msg).to_control().unwrap(), msg);
         let finished = Control::BackgroundFinished {
@@ -4781,6 +4808,7 @@ mod tests {
             activity: None,
             since_ms: 5,
             background: vec![],
+            remind_at: None,
         };
         assert_eq!(
             &Frame::control(1, &msg).payload[..],
@@ -5326,6 +5354,20 @@ mod tests {
             br#"{"type":"alert_for","every":true}"#
         );
         assert_eq!(Frame::control(0, &every).to_control().unwrap(), every);
+        for (mark, json) in [
+            (AgentMark::Keep, r#"{"kind":"keep"}"#),
+            (
+                AgentMark::Remind { at_ms: 5 },
+                r#"{"kind":"remind","at_ms":5}"#,
+            ),
+            (AgentMark::Clear, r#"{"kind":"clear"}"#),
+        ] {
+            let id = "s".to_owned();
+            let asked = Control::MarkAgent { id, mark };
+            let want = format!(r#"{{"type":"mark_agent","id":"s","mark":{json}}}"#);
+            assert_eq!(&Frame::control(0, &asked).payload[..], want.as_bytes());
+            assert_eq!(Frame::control(0, &asked).to_control().unwrap(), asked);
+        }
         let none = Control::Mentions { items: vec![] };
         assert_eq!(
             &Frame::control(0, &none).payload[..],
