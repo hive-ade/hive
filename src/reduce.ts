@@ -25,6 +25,7 @@ import {
   type OpenFile,
   onHost,
   owner,
+  type PaneId,
   type Question,
   ROLE_NAME,
   runsKey,
@@ -42,10 +43,12 @@ import {
 } from "./store";
 import {
   asksPending,
+  closedAnswered,
   dropFile,
   editFor,
   fileKey,
   fileTabState,
+  itemLabel,
   kept,
   opened,
   patchEdits,
@@ -53,7 +56,16 @@ import {
   splitOf,
   tabsPlace,
 } from "./tabs";
-import { failed, fromDisk, isDirty, isFor, saved, startEdit, toText } from "./viewer/buffer";
+import {
+  type EditBuffer,
+  failed,
+  fromDisk,
+  isDirty,
+  isFor,
+  saved,
+  startEdit,
+  toText,
+} from "./viewer/buffer";
 
 /** The start of the keymap's problems toast (28.7): a new list replaces it, none removes it. */
 const KEYMAP_NOTICE = "The keymap has";
@@ -688,9 +700,9 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "table_edited":
       return tableEdited(s, m);
     case "file_saved":
-      return patchEdits(s, m, (b) => saved(b, m.version));
+      return answered(s, m, (b) => saved(b, m.version));
     case "save_failed":
-      return patchEdits(s, m, (b) => failed(b, m.error, m.message));
+      return answered(s, m, (b) => failed(b, m.error, m.message));
     case "file_created":
       // The new file opens in its own tab as editable text.
       return {
@@ -714,16 +726,28 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         const path = prefix === undefined ? null : to(key.slice(prefix.length));
         return path === null ? key : `${prefix}${path}`;
       };
+      const rekeyed = <T>(id: T) => (typeof id === "string" ? rekey(id) : id);
+      const tab = (f: FileTab) => ({ ...(moved(f) as FileTab), edit: moved(f.edit) });
+      const pair = <P extends { left: PaneId; right: PaneId }>(p: P) => ({
+        ...p,
+        left: rekeyed(p.left),
+        right: rekeyed(p.right),
+      });
+      // The closed ones Undo brings back (36.20): the file, and its place among the others.
+      const closed = (c: HiveState["closed"][number]) => {
+        const at = { ...c, bar: c.bar.map(rekeyed), split: c.split && pair(c.split) };
+        if (!("file" in c.was)) return at;
+        const file = tab(c.was.file);
+        return { ...at, was: { file }, label: itemLabel(s, file) };
+      };
       const shown = s.newFolders[m.worktree];
       return {
         openFile: moved(s.openFile),
-        openFiles: s.openFiles.map((f) => ({ ...(moved(f) as FileTab), edit: moved(f.edit) })),
+        openFiles: s.openFiles.map(tab),
+        closed: s.closed.map((c) => (c.host === s.host ? closed(c) : c)),
         tabOrder: s.tabOrder.map(rekey),
         pinnedTabs: s.pinnedTabs.map(rekey),
-        splits: s.splits.map(({ left, right }) => ({
-          left: typeof left === "string" ? rekey(left) : left,
-          right: typeof right === "string" ? rekey(right) : right,
-        })),
+        splits: s.splits.map(pair),
         file: moved(s.file),
         edit: moved(s.edit),
         collapsed: Object.fromEntries(Object.entries(s.collapsed).map(([k, v]) => [rekey(k), v])),
@@ -1087,6 +1111,12 @@ function dropAll(s: HiveState, files: OpenFile[]): HiveState {
   return next;
 }
 
+/** The `answer` to a save of file `f`: to its tab, and to its closed one that waits (36.20). */
+const answered = (s: HiveState, f: OpenFile, answer: (b: EditBuffer) => EditBuffer) => ({
+  ...patchEdits(s, f, answer),
+  closed: closedAnswered(s, f, answer),
+});
+
 /** Closes the file dialog when the answer is for its worktree. */
 function fileDialogDone(s: HiveState, worktree: string): Partial<HiveState> {
   return s.fileDialog?.worktree === worktree ? { fileDialog: null, modal: null } : {};
@@ -1103,6 +1133,8 @@ function fileDialogDone(s: HiveState, worktree: string): Partial<HiveState> {
 const SHARED_FIELDS = [
   "terminals",
   "notices",
+  // The closed tabs Undo brings back (36.20), each with its host.
+  "closed",
   "pendingSeen",
   // The calls (33.23): one sequence for every host, so a cell compares any host's calls.
   "callSeq",

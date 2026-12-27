@@ -13,13 +13,16 @@ import {
   useHive,
 } from "./store";
 import {
+  asksPending,
   type BarItem,
   barItems,
   barKey,
   fileKey,
+  fileTabState,
   isPinned,
   itemLabel,
   itemWorktree,
+  kept,
   leftFile,
   opened,
   paneIdOf,
@@ -30,6 +33,7 @@ import {
   worktreeAt,
 } from "./tabs";
 import { transport } from "./transport";
+import { isDirty, isFor } from "./viewer/buffer";
 
 // The tabs closed a moment ago (36.20), last one last: Undo brings the last back to its place. A
 // terminal's stays as long as the service holds it (`terminal_held`); `src/terminals.ts` keeps its
@@ -39,6 +43,8 @@ import { transport } from "./transport";
 export const CLOSED_MS = 8000;
 
 export type ClosedTab = {
+  /** Its own, whatever changes in it meanwhile (a save's answer, a rename). */
+  id: number;
   /** A terminal, with the script it was opened to run; or a file's tab, its edits included. */
   was: { tab: Tab; run?: HiveState["scriptRuns"][number] } | { file: FileTab };
   /** What its tab was called. */
@@ -55,9 +61,13 @@ export type ClosedTab = {
 const terminalOf = (closed: ClosedTab): number | null =>
   "tab" in closed.was ? closed.was.tab.id : null;
 
-/** Remembers a tab about to close. */
-function remember(s: HiveState, item: BarItem, was: ClosedTab["was"]): ClosedTab {
+let lastId = 0;
+
+/** Remembers a tab about to close; its id. */
+function remember(s: HiveState, item: BarItem, was: ClosedTab["was"]): number {
+  const id = ++lastId;
   const closed = {
+    id,
     was,
     label: itemLabel(s, item),
     host: "path" in item ? s.host : (item.host ?? null),
@@ -67,7 +77,7 @@ function remember(s: HiveState, item: BarItem, was: ClosedTab["was"]): ClosedTab
     offered: "file" in was,
   };
   useHive.setState({ closed: [...s.closed, closed] });
-  return closed;
+  return id;
 }
 
 /** Terminal `id`'s tab is about to close, held by the service. False when it has no tab. */
@@ -85,9 +95,9 @@ export function rememberFile(f: { worktree: string; path: string }): void {
   const s = useHive.getState();
   const tab = s.openFiles.find((t) => fileKey(t) === fileKey(f));
   if (!tab) return;
-  const closed = remember(s, tab, { file: leftFile(s, tab) });
+  const id = remember(s, tab, { file: leftFile(s, tab) });
   setTimeout(() => {
-    useHive.setState((s) => ({ closed: s.closed.filter((c) => c !== closed) }));
+    useHive.setState((s) => ({ closed: s.closed.filter((c) => c.id !== id) }));
   }, CLOSED_MS);
 }
 
@@ -106,12 +116,21 @@ export function forgetTerminals(are: (tab: Tab) => boolean): number[] {
   return closed.filter(over).flatMap((c) => terminalOf(c) ?? []);
 }
 
-/** The closed tabs Undo brings back, the last one last: never a file whose worktree is gone. */
+/** The closed tabs Undo brings back, the last one last. */
 export const undoable = (s: HiveState): ClosedTab[] =>
   s.closed.filter(
-    ({ offered, was, host }) =>
-      offered && ("tab" in was || !!worktreeAt(hostView(s, host), was.file.worktree)),
+    ({ offered, was, host }) => offered && ("tab" in was || returns(hostView(s, host), was.file)),
   );
+
+/**
+ * Whether closed file tab `f` can come back: its worktree is still there, and the file was not
+ * opened again and edited, whose edits its own would replace.
+ */
+function returns(s: HiveState, f: FileTab): boolean {
+  const { edit } = fileTabState(s, f);
+  const edited = asksPending(s, f) || (!!edit && isDirty(edit));
+  return !edited && !!worktreeAt(s, f.worktree);
+}
 
 /** `s` with `closed` back in its bar, pinned as it was, and shown. */
 function reopened(state: HiveState, closed: ClosedTab): HiveState {
@@ -132,11 +151,13 @@ function reopened(state: HiveState, closed: ClosedTab): HiveState {
     const scriptRuns = run ? { ...s.scriptRuns, [tab.id]: run } : s.scriptRuns;
     next = { ...there, ...shown, scriptRuns, tabs: [...s.tabs, tab] };
   } else {
-    // Opened again meanwhile: that tab is it.
-    const open = s.openFiles.some((f) => fileKey(f) === fileKey(was.file));
+    // Opened again meanwhile (`returns`: without edits): that tab is it, with the edits.
+    const open = s.openFiles.some((f) => isFor(f, was.file));
+    const { editing, edit } = was.file;
     const file = { ...was.file, preview: false };
-    const back = { ...there, openFiles: open ? s.openFiles : [...s.openFiles, file] };
-    next = { ...back, ...opened(back, file, file.editing) };
+    const back = { ...there, openFiles: open ? kept(s.openFiles, file) : [...s.openFiles, file] };
+    next = { ...back, ...opened(back, file, editing) };
+    if (edit && isDirty(edit)) next = { ...next, editing, edit };
   }
   next = { ...next, tabOrder: placed(next, paneIdOf(item), closed.bar) };
   return closed.pinned && !isPinned(next, item) ? { ...next, ...withPin(next, item) } : next;
