@@ -9,7 +9,8 @@
 //!   unknown one is dropped.
 //! - **Lists:** at most [`PROJECTS`] projects, [`SESSIONS`] sessions, [`COMMITS`] commits,
 //!   [`COMMENTS`] review comments, [`DIAGNOSTICS`] diagnostics of a file, [`SILENCES`] silenced
-//!   spaces, and [`LIST`] items in any other list of a message.
+//!   spaces, [`USED`] worktrees of a usage history and [`MODELS`] models of each, and [`LIST`]
+//!   items in any other list of a message.
 //! - **Terminal output:** at most [`UNACKED`] bytes of one terminal's output the UI has not
 //!   acknowledged (9.19), the service stopping at 512 KiB and a read, and [`LINK_UNACKED`] of
 //!   all of a link's terminals.
@@ -72,6 +73,10 @@ pub(crate) const MENTIONS: usize = hive_protocol::multiplayer::MENTIONS_MOST;
 /// The most spaces a remote's `silences` holds (36.15), a map the list caps do not count; the UI
 /// reads them at every change of its state.
 pub(crate) const SILENCES: usize = 1000;
+/// The most worktrees a remote's `usage_history` lists in all its projects, and models of each
+/// (37.10; its service sends no more), so drawing them never stalls the window.
+pub(crate) const USED: usize = hive_protocol::USAGE_WORKTREES;
+pub(crate) const MODELS: usize = hive_protocol::USAGE_MODELS;
 /// The most symbols in a remote's `symbols` (30.4c: its service sends at most 5,000).
 pub(crate) const SYMBOLS: usize = hive_protocol::CODE_SYMBOLS;
 /// The most diagnostics a remote's `code_diagnostics` lists (30.4b: its service sends at most
@@ -391,6 +396,31 @@ pub(crate) fn unacked(unacked: u64, all: u64) -> Option<String> {
     over.then(|| "sent more terminal output than the app could show".to_owned())
 }
 
+/// Checks a remote's `usage_history` (37.10): its days, projects, worktrees and models.
+fn usage(message: &Value) -> Result<(), String> {
+    let list = |of: &Value, name: &str| of[name].as_array().cloned().unwrap_or_default();
+    let projects = list(message, "projects");
+    let worktrees: Vec<Value> = projects.iter().flat_map(|p| list(p, "worktrees")).collect();
+    let rows = projects.iter().chain(&worktrees);
+    let models = rows.map(|row| list(row, "models").len()).max();
+    let lists = [
+        (
+            "days",
+            list(message, "days").len(),
+            hive_protocol::USAGE_DAYS,
+        ),
+        ("projects", projects.len(), PROJECTS),
+        ("worktrees", worktrees.len(), USED),
+        ("models", models.unwrap_or_default(), MODELS),
+    ];
+    match lists.iter().find(|(_, len, most)| len > most) {
+        Some((name, len, most)) => Err(format!(
+            "sent {len} {name} in a usage history, over the {most} the app takes"
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Checks a remote's control `message` against the list caps, then clips its text.
 pub(crate) fn check(message: &mut Value) -> Result<(), String> {
     let kind = message["type"].as_str().unwrap_or_default().to_owned();
@@ -429,6 +459,9 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
         return Err(format!(
             "sent {items} symbols, over the {SYMBOLS} the app takes"
         ));
+    }
+    if kind == "usage_history" {
+        usage(message)?;
     }
     // References (30.3): every file's matches counted together.
     let files = message["files"]
