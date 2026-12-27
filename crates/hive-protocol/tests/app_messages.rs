@@ -589,7 +589,8 @@ fn samples() -> Vec<Control> {
             mine: vec![],
             review: vec![],
             fetched_ms: 0,
-            error: None,
+            error: Some(m()),
+            no_remote: true,
         },
         Pull {
             project: s("/r"),
@@ -619,7 +620,8 @@ fn samples() -> Vec<Control> {
             branch: None,
             runs: vec![],
             fetched_ms: 0,
-            error: None,
+            error: Some(m()),
+            no_remote: true,
         },
         Run {
             project: s("/r"),

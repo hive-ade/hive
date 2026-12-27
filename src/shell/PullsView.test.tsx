@@ -129,16 +129,24 @@ test("each pull request shows its state, checks and review; the worktree's is ma
   fireEvent.click(within(view()).getByRole("button", { name: "user/shop" }));
   expect(notice()).toBe("Only the Hive app opens links: https://github.com/user/shop");
 
-  // Every error is an alert, shown as is: the service sends all of them without a repository
-  // or a list (`github.rs`, `failed`), so nothing here tells a lasting fact from a failure.
+  // A failure is an alert, shown as is. That no remote is on GitHub is a quiet note (36.5): the
+  // service's `no_remote` says it, never the words.
+  const failed = (error: string, no_remote?: boolean) =>
+    act(() =>
+      apply({ type: "pulls", ...pulls, repo: null, mine: [], review: [], error, no_remote }),
+    );
+  const none = "No remote of this repository is on github.com";
   for (const error of [
     "GitHub's rate limit: Hive asks again in 4 min. API rate limit exceeded",
-    "No remote of this repository is on github.com",
+    none,
   ]) {
-    act(() => apply({ type: "pulls", ...pulls, repo: null, mine: [], review: [], error }));
+    failed(error);
     const refused = within(view()).getByRole("alert");
     expect([refused.textContent, refused.className]).toEqual([error, "panel-error"]);
   }
+  failed(none, true);
+  expect(within(view()).getByText(none).className).toBe("hint");
+  expect(within(view()).queryByRole("alert")).toBeNull();
   expect(within(view()).queryByRole("region", { name: "Yours" })).toBeNull();
   expect(view().querySelector(".pulls-bar")?.textContent).toContain("shop");
   act(() => apply({ type: "pulls", ...pulls, mine: [], review: [], fetched_ms: 0 }));
