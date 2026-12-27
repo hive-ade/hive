@@ -262,6 +262,7 @@ fn empty(error: Option<&str>) -> Control {
         runs: vec![],
         fetched_ms: 1,
         error: error.map(Into::into),
+        no_remote: false,
     }
 }
 
@@ -424,6 +425,7 @@ fn the_list_is_asked_per_branch_once_per_interval() {
         Control::Runs {
             error: Some(error),
             runs,
+            no_remote: false,
             ..
         },
     ] = &setup.list(None, true)[..]
@@ -603,6 +605,7 @@ fn only_followed_projects_with_a_github_remote_are_asked_about() {
         runs: vec![],
         fetched_ms: 0,
         error: Some(refused.clone()),
+        no_remote: false,
     };
     assert_eq!(listed, [expected]);
     let open = setup.answer(Control::OpenRun {
@@ -644,7 +647,9 @@ fn only_followed_projects_with_a_github_remote_are_asked_about() {
     git(Path::new(&setup.id), &["remote", "remove", "origin"]);
     let [
         Control::Runs {
-            error: Some(error), ..
+            error: Some(error),
+            no_remote: true,
+            ..
         },
     ] = &setup.list(None, true)[..]
     else {
@@ -656,7 +661,7 @@ fn only_followed_projects_with_a_github_remote_are_asked_about() {
 
 #[cfg(unix)]
 #[test]
-fn a_cached_list_runs_no_git_and_a_fetch_still_finds_the_remote() {
+fn a_cached_list_runs_no_git_and_a_fetch_still_looks_for_the_remote() {
     let setup = setup();
     let [
         Control::Runs {
@@ -683,6 +688,7 @@ fn a_cached_list_runs_no_git_and_a_fetch_still_finds_the_remote() {
         Control::Runs {
             runs,
             error: Some(error),
+            no_remote: false,
             ..
         },
     ] = &setup.list(None, true)[..]
@@ -690,6 +696,6 @@ fn a_cached_list_runs_no_git_and_a_fetch_still_finds_the_remote() {
         panic!()
     };
     assert!(runs.is_empty());
-    assert_eq!(error, "No remote of this repository is on github.com");
+    assert!(error.contains("fatal: not a git repository"), "{error}");
     assert_eq!(setup.calls().len(), 1);
 }

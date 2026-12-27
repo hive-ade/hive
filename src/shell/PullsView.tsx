@@ -28,7 +28,7 @@ import { transport } from "../transport";
 import { Select } from "../ui/Select";
 import { ExternalIcon, RefreshIcon } from "./icons";
 import { Markdown, openLink } from "./Markdown";
-import { Meta, PanelHead } from "./panelParts";
+import { ListError, Meta, PanelHead } from "./panelParts";
 
 const STATE: Record<PullState, string> = {
   open: "Open",
@@ -163,11 +163,7 @@ function PullList({ project, worktree }: { project: Project; worktree: Worktree 
           <RefreshIcon />
         </button>
       </div>
-      {pulls?.error && (
-        <p className="panel-error" role="alert">
-          {pulls.error}
-        </p>
-      )}
+      <ListError list={pulls} />
       {pulls?.repo && worktree.branch && !own && acts && (
         <button
           type="button"
