@@ -17,7 +17,7 @@ function screen(page: Page, id: number): Promise<string> {
 const fonts = (page: Page) =>
   page.evaluate(() =>
     [...document.fonts]
-      .filter((face) => /Hive Mono|Symbols Nerd Font|Twemoji/.test(face.family))
+      .filter((face) => /^"?(Hive Mono|Symbols Nerd Font|Twemoji)"?$/.test(face.family))
       .map((face) => `${face.family.replaceAll('"', "")} ${face.weight} ${face.status}`)
       .sort(),
   );

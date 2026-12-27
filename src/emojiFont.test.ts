@@ -22,13 +22,27 @@ function covers(face: string | undefined, char: string): boolean {
   );
 }
 
+const [twemoji, ...others] = facesOf("Twemoji");
+const [text, ...otherTexts] = facesOf("Twemoji Text");
+
 test("Twemoji draws the emoji, and never a digit, a text-style sign, an icon or a flag's letter", () => {
-  const [twemoji, ...others] = facesOf("Twemoji");
-  expect(others).toEqual([]);
-  for (const char of "🦀🥟✅❌❎🟢🔴🚀🎉🔥⭐⌚⏰❓❗➕🫠🖥🗂🛠🏳🈯🀄🏽\u200d\ufe0f")
+  expect([...others, ...otherTexts]).toEqual([]);
+  for (const face of [twemoji, text]) {
+    // U+200D and U+FE0F join a sequence. Upright in italic text: the face covers its slant.
+    for (const char of "🦀🥟✅❌❎🟢🔴🚀🎉🔥⭐⌚⏰❓❗➕🫠🖥🗂🛠🈯🀄🏽\u200d\ufe0f")
+      expect(covers(face, char), char).toBe(true);
+    for (const char of "0123456789#*aW ©®™✓✔✗✘⚠❯❤☁★●▶⏺ℹ↩↔─█⚡🇧🇷\ue7a8\uf09b\u20e3")
+      expect(covers(face, char), char).toBe(false);
+    expect(face).toContain("font-style: oblique 0deg 20deg;");
+  }
+});
+
+test("in running text, an emoji that begins a sequence the font lacks is the system's", () => {
+  // 🤷‍♀ (no U+FE0F), 👩‍⚕, 🏃‍➡️, 🐦‍🔥, 🏳‍🌈: Twemoji would draw their parts side by side.
+  for (const char of "🤷🤦👩👨🧑🏃🚶🐦🍋🍄🏳🏴👁") {
     expect(covers(twemoji, char), char).toBe(true);
-  for (const char of "0123456789#*aW ©®™✓✔✗✘⚠❯❤☁★●▶⏺ℹ↩↔─█⚡🇧🇷\ue7a8\uf09b\u20e3")
-    expect(covers(twemoji, char), char).toBe(false);
+    expect(covers(text, char), char).toBe(false);
+  }
 });
 
 test("Hive Mono keeps every character but ❌, which Twemoji draws", () => {
@@ -42,9 +56,9 @@ test("Hive Mono keeps every character but ❌, which Twemoji draws", () => {
   }
 });
 
-test("the font is the release scripts/build-terminal-font.sh pins", () => {
+test("the font is the one scripts/build-terminal-font.sh makes", () => {
   const script = read("../scripts/build-terminal-font.sh").toString();
-  const pinned = /^TWEMOJI_SHA=([0-9a-f]{64})$/m.exec(script)?.[1];
+  const pinned = /^TWEMOJI_BUILT_SHA=([0-9a-f]{64}) /m.exec(script)?.[1];
   const font = createHash("sha256").update(read("assets/fonts/Twemoji.Mozilla.ttf")).digest("hex");
   expect(font).toBe(pinned as string);
 });

@@ -145,7 +145,7 @@
       "family": "\"IBM Plex Mono\", monospace"
     },
     "code": {
-      "family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji\", monospace",
+      "family": "\"Hive Mono\", \"Symbols Nerd Font\", \"Twemoji Text\", monospace",
       "size": 12,
       "line-height": 18
     },

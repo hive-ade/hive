@@ -14,12 +14,14 @@ Pictures (WebKit, WebGL, 13 px, 2x): [before](terminals/emoji-before.webp) →
 ## The font
 
 `Twemoji.Mozilla.ttf`, release v0.7.0 of [mozilla/twemoji-colr](https://github.com/mozilla/twemoji-colr)
-(Twemoji 14), pinned by sha256 in `scripts/build-terminal-font.sh`, unchanged.
-Twemoji itself releases only pictures, no font.
+(Twemoji 14), pinned by sha256 in `scripts/build-terminal-font.sh`. Twemoji itself releases only
+pictures, no font. The script makes one change: the variation selector U+FE0F gets no width. As
+released it is as wide as an emoji, and WebKit left a blank after 🛠️ or ⭐️. The pictures are Mozilla's,
+and the sha256 of the result is pinned too.
 
 | | Before | After |
 |---|---|---|
-| Frontend bundle (`dist/`, bytes) | 6,189,791 | 7,664,743 (+1,474,284 the font) |
+| Frontend bundle (`dist/`, bytes) | 6,189,791 | 7,693,316 (+1,501,720 the font) |
 
 It stays a TTF: FontForge, the script's converter, does not keep colour tables. `woff2_compress`, a
 tool the script does not use, makes it 493,000 bytes. Brotli alone takes the TTF to 608 KB.
@@ -36,7 +38,25 @@ tool the script does not use, makes it 493,000 bytes. Brotli alone takes the TTF
 | Flags | A country flag is two letters of one cell each to xterm, and a Twemoji letter is two cells wide: they covered each other ("🇺🇸" read "LS"). Left as they were (dashed letters). 🏴󠁧󠁢󠁥󠁮󠁧󠁿 is one character with tags and is Twemoji's |
 | Digits, `#`, `*`, ✓ ✔ ✗ ⚠ ❯ ❤ ☁ ★ ● ▶ ⏺ ℹ ™ © ® | Not a pixel differs from before, in the 24 combinations of engine, renderer, size and scale |
 | Nerd Font icons, ligatures | Unchanged. ⚡ is one of Nerd Font's icons (prompts use it) and stays |
-| Bold, italic, dim | Bold: the same picture. Italic: slanted. Dim: dimmed on Chromium, full colour on WebKit, as the system's |
+| Bold, italic, dim | Bold and italic: the same picture, upright (the face is declared for both, so the font is fetched once; the pictures here are from before that and show italic slanted). Dim: dimmed on Chromium, full colour on WebKit, as the system's |
+
+## The editor
+
+The editor is DOM text, where the system's font joins a sequence into one picture. A sequence that
+begins with a character of Twemoji's range and that the font lacks would show as its parts instead. All
+6,227 sequences of Unicode 16's `emoji-test.txt`, and each emoji followed by U+FE0F, were measured in a
+CodeMirror view, 32 px, with the family before Twemoji and after:
+
+| Wider than before (split, or with a blank) | WebKit | Chromium |
+|---|---|---|
+| The font as released, the terminal's range (DOM text) | 2,380 | 17 |
+| U+FE0F with no width, the terminal's range (DOM text) | 1,131 | 17 |
+| And the editor's own range (CodeMirror) | 0 | 0 |
+
+In the first two rows ❌ counts as one: Plex's thin sign became an emoji, on purpose. So running text
+(`--font-code`: the editor, Markdown's code) names a second family, **Twemoji Text**: the same file, less
+the characters that begin a sequence the font lacks (most people, 🐦 🍋 🍄 🏳 🏴 👁 😶). Those stay the
+system's, whole.
 
 ## What it decided
 
@@ -52,9 +72,17 @@ tool the script does not use, makes it 493,000 bytes. Brotli alone takes the TTF
 
 ## What stays the system's
 
-- **Signs with a variation selector: ⚠️ ❤️ ✔️ ℹ️ ▶️ and keycaps (1️⃣).** Both engines choose the font by the first
-  character, so ⚠️ and ⚠ go together: giving Twemoji ⚠️ would turn every plain ⚠ into a wide colour
-  picture, which the task rules out.
+- **Signs with a variation selector: ⚠️ ❤️ ✔️ ℹ️ ▶️ and keycaps (1️⃣).** On macOS both engines choose the font
+  by the first character, so ⚠️ and ⚠ go together: giving Twemoji ⚠️ would turn every plain ⚠ into a wide colour
+  picture, which the task rules out. WebKit's Linux port differs: it looks for the font of a sign with
+  U+FE0F with a 🐈 in the sign's place (`fontForCombiningCharacterSequence`), so Twemoji draws ⚠️ and ❤️
+  there whatever the range; a plain ⚠ or ❤ is unchanged. WebKit turns that rule
+  (`ENABLE_EMOJI_POLICY_FONT_MATCHING`) off on Apple's platforms, so WKWebView should not show it.
+- **Mixed sequences.** ❤️‍🔥 begins with ❤: in the editor it is the system's, whole. In a terminal each part
+  has its own cells (WebGL), so the two styles meet: the system's ❤️ beside Twemoji's 🔥, and Twemoji's 🤷
+  beside the system's ♀️ for 🤷‍♀️. Before, both parts were the system's.
+- **In the editor, the characters Twemoji Text leaves out**, with or without a sequence: 🤷 or 👩 alone is
+  the system's there and Twemoji's in a terminal.
 - **Emoji newer than Unicode 14** (🫨 🪿 🩷 and 24 more of Emoji 16): Mozilla's font does not have them.
 
 ## What only the real app can prove

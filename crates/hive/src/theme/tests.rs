@@ -490,7 +490,7 @@ fn a_built_in_is_written_out_through_the_fixed_table() {
     assert_eq!(var("--syn-keyword-style"), Some("normal"));
     assert_eq!(
         var("--font-code"),
-        Some(r#""Hive Mono", "Symbols Nerd Font", "Twemoji", monospace"#)
+        Some(r#""Hive Mono", "Symbols Nerd Font", "Twemoji Text", monospace"#)
     );
     assert_eq!(
         var("--font-sans"),
