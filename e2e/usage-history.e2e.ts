@@ -38,7 +38,7 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await project.focus();
     await project.press("Enter");
     await expect(usage.getByRole("rowheader", { name: /old-spike\s*removed/ })).toBeVisible();
-    expect(await overflows(page)).toEqual(FITS);
+    await expect.poll(() => overflows(page)).toEqual(FITS);
     await expectNoAxeViolations(page, [".dialog.usage"]);
     await page.screenshot({ path: `target/e2e/usage-history-${theme}.png` });
 
@@ -105,7 +105,7 @@ test("usage history: the smallest window, with long names and many projects (37.
     .getByRole("button", { name: /^a-very-long/ })
     .last()
     .click();
-  expect(await overflows(page)).toEqual(FITS);
+  await expect.poll(() => overflows(page)).toEqual(FITS);
   await page.screenshot({ path: "target/e2e/usage-history-small.png" });
   // The foot stays in view, and the last project is reached by scrolling.
   await expect(usage.getByRole("button", { name: "Close" })).toBeInViewport({ ratio: 1 });
