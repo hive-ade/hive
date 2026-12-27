@@ -72,6 +72,13 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
         ),
         (Control::UnwatchTerminal, Viewer),
         (
+            Control::FindPaths {
+                query: 1,
+                texts: vec!["a.rs:3".into()],
+            },
+            Viewer,
+        ),
+        (
             Control::Hook {
                 event: "x".into(),
                 terminal_id: None,
@@ -778,6 +785,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "TerminalReset",
     "Driving",
     "DriveAsked",
+    "TerminalPaths",
     "Terminals",
     "Badge",
     "UnhookedAgent",
