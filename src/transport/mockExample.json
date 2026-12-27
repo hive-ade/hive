@@ -492,7 +492,7 @@
         "--amber-edge": "#dec184",
         "--amber-hover": "#dec184",
         "--amber-ink": "#1f2329",
-        "--backdrop": "#1214188c",
+        "--backdrop": "#1f1c28",
         "--bar": "#1b1924",
         "--bar-h": "34px",
         "--bg": "#24212e",
