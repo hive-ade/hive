@@ -1095,6 +1095,12 @@ export type AgentStatus = {
   /** Show an OS notification for `alert`: the service's call (out of the focused window's view). */
   notify: boolean;
   subagents: Subagent[];
+  /**
+   * What the dialog it is on asks (36.10), one line of untrusted text the service cleaned and cut:
+   * only for the bell's list. A command may hold a secret, so it never goes to an OS notification,
+   * the tray or a log. Absent without one, or when this user is not alerted for the agent.
+   */
+  asks?: string;
   /** Its background commands (28.8), running ones oldest first; absent when there are none. */
   background?: BackgroundCommand[];
   /**
