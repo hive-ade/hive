@@ -112,18 +112,19 @@ test("states: collapsed nodes show the most urgent state inside; F8 walks the pe
   const refactor = tree.locator(".tree-row.worktree", { hasText: "refactor-auth" });
   await expect(refactor.locator(".state-icon")).toHaveAttribute("data-state", "working");
 
-  // F8 opens the collapsed project and selects each pending agent in tree order, wrapping.
+  // F8 opens the collapsed project and selects each pending agent, the most urgent first,
+  // wrapping (36.14).
   const selected = tree.locator(".tree-row.agent[data-selected=true] .state-label");
-  const expected = ["waiting for permission", "waiting for you", "error", "waiting for permission"];
+  const expected = ["waiting for permission", "error", "waiting for you", "waiting for permission"];
   for (const label of expected) {
     await page.keyboard.press("F8");
     await expect(selected).toHaveText(label);
   }
   await expect(icon).toHaveCount(0);
-  // The bell's inbox lists the pending agents in tree order; clicking one goes to it.
+  // The bell's inbox lists them in the same order; clicking one goes to it.
   await chip.click();
   await page.getByRole("menuitem").nth(1).click();
-  await expect(selected).toHaveText("waiting for you");
+  await expect(selected).toHaveText("error");
 });
 
 test("states: a subagent's own worktree has no row; its path is the line's tooltip", async ({
