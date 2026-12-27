@@ -854,3 +854,11 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 37.12 (5) | The offer follows the mark, which is per diff base: against another base there is none until the file is marked there. Picking another base or marking the file seen again turns it off; it is not kept between runs. | pending |
 | 37.12 (6) | A file renamed after it was seen counts as changed since seen (it was unseen before) and is compared with its text under the old name. | pending |
 | 37.12 (7) | While it is on, the header's added and removed counts (the whole diff's) are hidden, since the service counts no lines for this comparison. The palette's entry has no default key. | pending |
+| 37.15 | A change is staged alone only in the diff compared with `HEAD`. Against another base, or with "Since I saw it" on, there are no buttons: a line over the diff says so, with "Compare with HEAD" or "Show the whole diff". | pending |
+| 37.15 (2) | Refused by change, with "Stage the whole file" offered: conflicts, links, a `filter` or `working-tree-encoding` attribute (Git LFS too), text git stores in another form, over 1 MiB, binary or not UTF-8, a CR inside a line, a file git was told to skip. | pending |
+| 37.15 (3) | A new or a deleted file is one change, staged whole. A mode change is staged only with the whole file, and a line says so; its text's changes are still offered. | pending |
+| 37.15 (4) | Only the owner has the buttons; a teammate on a shared Hive stages by file, as before. On a remote host its owner has them. | pending |
+| 37.15 (5) | The buttons are always there, quiet, at the right end of each change's first line, over the text (a long line is hidden under them there). Both "Stage" and "Unstage" show at one line when it has a staged and an unstaged change. | pending |
+| 37.15 (6) | The palette has "Stage" and "Unstage" for the change at the cursor (else the next one down), with no default key. | pending |
+| 37.15 (7) | The hunks are the service's own line diff, so the coloured lines, drawn by the editor, may group two changes that are staged one by one. | pending |
+| 37.15 (8) | The index entry is changed with `git apply --cached` and a patch of blob ids only, refused by git itself when the entry moved, instead of `git update-index`, which would overwrite it. | pending |
