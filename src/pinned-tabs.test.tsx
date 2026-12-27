@@ -206,8 +206,13 @@ test("a tab closed another way, or a file renamed or its project removed, takes 
   togglePin(s().openFiles[0] as (typeof initialState.openFiles)[0]);
   useHive.setState({ pinnedTabs: [...s().pinnedTabs, "session:gone", "session:kept"] });
   apply({ type: "agent_detected", channel: 5, id: "gone", project: shop.id, worktree: W, cwd: W });
+  // What its trees and the Diff's groups (37.14) had open or folded goes too.
+  const kept = { "files:/other/src": false, "group:/other/code": true };
+  const own = { [`files:${W}/src`]: false, [`changes:${W}//code/src`]: false };
+  useHive.setState({ collapsed: { ...kept, ...own, [`group:${W}/code`]: true } });
   apply({ type: "project_removed", id: shop.id });
   expect(s().pinnedTabs).toEqual(["session:kept"]);
+  expect(s().collapsed).toEqual(kept);
 });
 
 test("pins of files and chats come back after a restart; a plain terminal's and a closed file's do not", () => {
