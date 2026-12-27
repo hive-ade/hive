@@ -1254,7 +1254,8 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both\0? free\0\
             ("edited2.rs", Code),
             // No lockfile's name: only an ending.
             ("gone.lock", Code),
-            ("gone.rs", Generated),
+            // No header is left in it to say so.
+            ("gone.rs", Code),
             ("logo2.png", Renamed),
             ("moved2.rs", Renamed),
             ("src/new.rs", Code),

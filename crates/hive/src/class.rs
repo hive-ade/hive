@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 use std::process::Command;
 use std::sync::Once;
@@ -201,8 +201,8 @@ pub fn of(path: &str, moved: Option<&str>, generated: Option<bool>) -> FileClass
 /// The class of each of `files`: its path in the worktree, and what it was on the side `base`.
 ///
 /// A mark (the attribute, a header) counts only when the base had it, on a file that was there:
-/// one a change adds folds nothing. The attribute must also still be there, and
-/// `-linguist-generated` counts on either side. What git cannot tell leaves the names alone.
+/// one a change adds folds nothing. It must also still be there, so what a person took over is
+/// read, and `-linguist-generated` counts on either side. What git cannot tell leaves the names alone.
 pub fn classes(base: &Base, files: &[(&[u8], Option<&Was>)]) -> Vec<FileClass> {
     let of = |(path, was): (&[u8], Option<&Was>), mark: Option<Mark>| {
         let moved = was.filter(|was| was.moved);
@@ -211,7 +211,7 @@ pub fn classes(base: &Base, files: &[(&[u8], Option<&Was>)]) -> Vec<FileClass> {
         of(&String::from_utf8_lossy(path), moved.as_deref(), generated)
     };
     let mut marks = marks(base, files).unwrap_or_else(|_| {
-        warn();
+        warn(&WARNED);
         vec![None; files.len()]
     });
     // What would be folded is asked of the worktree too; a mark that cannot be is not believed.
@@ -223,11 +223,15 @@ pub fn classes(base: &Base, files: &[(&[u8], Option<&Was>)]) -> Vec<FileClass> {
     let asked = files.iter().zip(&folded).filter(|(_, folded)| **folded);
     let now = git::background(base.dir)
         .and_then(|git| attributes(git, None, asked.map(|((path, _), _)| *path)))
-        .inspect_err(|_| warn());
+        .inspect_err(|_| warn(&WARNED));
+    let still = |path: &[u8]| {
+        let head = head(&base.dir.join(git::os_string(path)));
+        says_generated(&head, is_markup(&String::from_utf8_lossy(path)))
+    };
     for (((path, _), folded), mark) in files.iter().zip(folded).zip(&mut marks) {
         *mark = match (now.as_ref().map(|now| now.get(*path)), *mark) {
             (Ok(Some(false)), _) | (_, Some(Mark::Person)) => Some(Mark::Person),
-            (Ok(_), Some(Mark::Header)) if folded => Some(Mark::Header),
+            (Ok(_), Some(Mark::Header)) if folded && still(path) => Some(Mark::Header),
             (Ok(Some(true)), Some(Mark::Attribute)) => Some(Mark::Attribute),
             _ => None,
         };
@@ -236,12 +240,14 @@ pub fn classes(base: &Base, files: &[(&[u8], Option<&Was>)]) -> Vec<FileClass> {
     classed.collect()
 }
 
-/// Says once that marks cannot be read, without a path: an old git fails at every listing.
-fn warn() {
-    static WARNED: Once = Once::new();
-    WARNED.call_once(|| {
-        eprintln!(
-            "hive: warning: git cannot tell which changed files are generated: going by their names"
+/// Whether [`warn`] spoke: an old git fails at every listing.
+static WARNED: Once = Once::new();
+
+/// Says that marks cannot be read, without a path, unless it was `said`.
+fn warn(said: &Once) {
+    said.call_once(|| {
+        crate::json_store::warn(
+            "git cannot tell which changed files are generated: going by their names",
         );
     });
 }
@@ -389,6 +395,8 @@ fn says_generated(head: &[u8], markup: bool) -> bool {
     let text = String::from_utf8_lossy(whole).to_lowercase();
     let comments = if markup { MARKUP_COMMENTS } else { COMMENTS };
     let mut block = None;
+    // The line before says the file is generated: this one may ask to leave it alone.
+    let mut said = false;
     for line in text.trim_start_matches('\u{feff}').lines() {
         let line = line.trim();
         let opened = || {
@@ -400,9 +408,11 @@ fn says_generated(head: &[u8], markup: bool) -> bool {
             None if line.is_empty() || PROLOGUE.iter().any(|p| line.starts_with(p)) => continue,
             None => return false,
         };
-        if is_header(text) {
+        let line = bare(text);
+        if is_header(line) || (said && only_asks(line)) {
             return true;
         }
+        said = generated_file(line).is_some();
         block = (!end.is_empty() && !text.contains(end)).then_some(end);
     }
     false
@@ -412,7 +422,7 @@ fn says_generated(head: &[u8], markup: bool) -> bool {
 const HANDS_OFF: &[&str] = &["do not edit", "do not modify", "don't edit"];
 /// What may follow it there.
 const BY_HAND: &[&str] = &["", "by hand", "directly", "it", "manually", "this file"];
-/// How a header starts that also asks to be left alone, or names a tool and its version.
+/// How a header starts that also asks to be left alone.
 const SAYS: &[&str] = &[
     "auto generated",
     "auto-generated",
@@ -424,61 +434,76 @@ const SAYS: &[&str] = &[
     "generated file",
     "generated from",
 ];
-/// What may follow "This file is generated".
-const HOW: &[&str] = &[" by ", " from ", " using ", " with "];
+/// What a comment line, in lower case, says without its marks.
+fn bare(text: &str) -> &str {
+    text.trim_start_matches(|c: char| c.is_whitespace() || "/!*#-;%=".contains(c))
+        .trim_end_matches(|c: char| !c.is_alphanumeric() && c != '`')
+}
 
-/// Whether the comment line `text`, in lower case, has the shape of a tool's header, not of a
+/// Whether `text` ends asking to be left alone ("do not edit", "do not modify by hand").
+fn asks(text: &str) -> bool {
+    HANDS_OFF.iter().any(|phrase| {
+        let after = text.rfind(phrase).map(|at| &text[at + phrase.len()..]);
+        after.is_some_and(|after| BY_HAND.contains(&after.trim()))
+    })
+}
+
+/// Whether the comment line `text` starts with that.
+fn only_asks(text: &str) -> bool {
+    HANDS_OFF.iter().any(|phrase| text.starts_with(phrase)) && asks(text)
+}
+
+/// What the comment line `text` says after "This file is generated". Alone it is no header: a
+/// tool that starts a file for a person to go on with says it too (`gradle init`).
+fn generated_file(text: &str) -> Option<&str> {
+    let rest = text
+        .strip_prefix("this file is ")
+        .or_else(|| text.strip_prefix("this file was "))?;
+    let rest = ["automatically ", "auto-", "auto ", "auto"]
+        .iter()
+        .find_map(|auto| rest.strip_prefix(auto))
+        .unwrap_or(rest);
+    let rest = rest.strip_prefix('@').unwrap_or(rest);
+    rest.strip_prefix("generated")
+}
+
+/// Whether the comment line `text` ([`bare`]) has the shape of a tool's header, not of a
 /// sentence about one.
 fn is_header(text: &str) -> bool {
-    let text = text
-        .trim_start_matches(|c: char| c.is_whitespace() || "/!*#-;%=".contains(c))
-        .trim_end_matches(|c: char| !c.is_alphanumeric() && c != '`');
-    // C#'s, whose closing bracket was just cut.
-    if text == "<auto-generated" {
+    // C#'s, whose closing bracket was cut; and bindgen's, which asks nothing.
+    if text == "<auto-generated" || text.starts_with("automatically generated by rust-bindgen ") {
         return true;
     }
-    let ends_word = |rest: &str| !rest.starts_with(|c: char| c.is_alphanumeric());
-    let asks = |text: &str| {
-        HANDS_OFF.iter().any(|phrase| {
-            let after = text.rfind(phrase).map(|at| &text[at + phrase.len()..]);
-            after.is_some_and(|after| BY_HAND.contains(&after.trim()))
-        })
-    };
     if let Some(rest) = text.strip_prefix("@generated") {
-        let hands_off = rest.trim_start_matches(|c: char| !c.is_alphanumeric() && c != '`');
+        let next = rest.trim_start_matches(|c: char| !c.is_alphanumeric() && c != '`');
         return rest.is_empty()
             || [" by ", " from ", " signedsource<<"]
                 .iter()
                 .any(|how| rest.starts_with(how))
-            || (HANDS_OFF.iter().any(|p| hands_off.starts_with(p)) && asks(rest));
-    }
-    let file = text
-        .strip_prefix("this file is ")
-        .or_else(|| text.strip_prefix("this file was "));
-    if let Some(rest) = file {
-        let rest = ["automatically ", "auto-", "auto ", "auto"]
-            .iter()
-            .find_map(|auto| rest.strip_prefix(auto))
-            .unwrap_or(rest);
-        let rest = rest.strip_prefix('@').unwrap_or(rest);
-        return rest.strip_prefix("generated").is_some_and(|rest| {
-            rest.is_empty() || HOW.iter().any(|how| rest.starts_with(how)) || asks(rest)
-        });
+            || only_asks(next);
     }
     let said = SAYS.iter().find_map(|says| text.strip_prefix(says));
-    said.is_some_and(|rest| ends_word(rest) && (asks(rest) || names_a_version(text)))
+    said.or_else(|| generated_file(text)).is_some_and(|rest| {
+        // The whole word.
+        !rest.starts_with(|c: char| c.is_alphanumeric()) && asks(rest)
+    })
 }
 
-/// Whether the header `text` ends in "by", a tool and its version ("by rust-bindgen 0.69.4").
-fn names_a_version(text: &str) -> bool {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    matches!(words[..], [.., "by", _, version]
-        if version.trim_start_matches('v').starts_with(|c: char| c.is_ascii_digit()))
+/// The first bytes of the file at `path`; none when it is not a regular file that can be read.
+fn head(path: &Path) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    if path.symlink_metadata().is_ok_and(|meta| meta.is_file())
+        && let Ok(file) = crate::changes::open_nonblocking(path)
+    {
+        // What was read before an error is still its first bytes.
+        let _ = file.take(HEAD as u64).read_to_end(&mut bytes);
+    }
+    bytes
 }
 
 /// The first bytes of each of `blobs`, of the side `base`, with the number it is given with:
 /// from two runs of git's for all of them, the first for their sizes. One that is missing, or
-/// past [`HEADS`], is left out.
+/// past [`HEADS`], is left out; one gone between the two is an error.
 fn heads(base: &Base, blobs: &[(usize, &str)]) -> io::Result<Vec<(usize, Vec<u8>)>> {
     if blobs.is_empty() {
         return Ok(Vec::new());
@@ -511,10 +536,12 @@ fn heads(base: &Base, blobs: &[(usize, &str)]) -> io::Result<Vec<(usize, Vec<u8>
     let mut rest = &out[..];
     let read = sized.iter().map(|(size, i, _)| {
         // Its size on a line, its bytes, and a line's end.
-        let line = size.to_string().len() + 1;
-        let bytes = rest.get(line..line + size);
-        rest = rest.get(line + size + 1..).unwrap_or_default();
-        let bytes = bytes.ok_or_else(|| io::Error::other("git cat-file stopped short"))?;
+        let line = format!("{size}\n");
+        let body = rest.strip_prefix(line.as_bytes());
+        let (bytes, after) = body
+            .and_then(|body| body.split_at_checked(*size))
+            .ok_or_else(|| io::Error::other("git cat-file printed another object"))?;
+        rest = after.strip_prefix(b"\n").unwrap_or(after);
         Ok((*i, bytes[..bytes.len().min(HEAD)].to_vec()))
     });
     read.collect()
@@ -695,23 +722,22 @@ mod tests {
             "// @generated by prost-build\n",
             "// @generated from orders.proto\n",
             "// @generated: do not edit\n",
-            "# This file is automatically @generated by Cargo.\n",
-            "# THIS FILE IS AUTOMATICALLY GENERATED BY CARGO\n",
+            "# This file is automatically @generated by x. Do not edit.\n",
+            "# THIS FILE IS AUTOMATICALLY GENERATED BY X, DO NOT EDIT\n",
             "/**\n * @generated SignedSource<<0123>>\n */",
             "/* @generated */",
             "/** @generated */",
             "/*\nGenerated by the build. Do not edit.\n*/\n",
             "/* automatically generated by rust-bindgen 0.69.4 */",
-            "/* automatically generated by rust-bindgen v0.69.4 */",
-            "//! This file is generated by build.rs.",
+            "//! This file is generated by build.rs. Do not edit.",
             "# Generated by the protocol buffer compiler.  DO NOT EDIT!\n",
             "//------\n// <auto-generated>\n//     This code was generated by a tool.\n",
-            "#!/bin/sh\n# This file was generated by configure.\n",
+            "#!/bin/sh\n# This file was generated by configure.\n# Do not edit!\n",
             "/* eslint-disable */\n// This file is auto-generated.\n// Do not edit by hand\n",
             "-- Autogenerated file, do not modify\n",
-            "\"\"\"This file is generated from orders.proto.\"\"\"",
+            "\"\"\"This file is generated from orders.proto, do not modify it.\"\"\"",
             "// GENERATED CODE - DO NOT MODIFY BY HAND\r\n",
-            "\u{feff}// This file was autogenerated using a tool\n",
+            "\u{feff}// This file was autogenerated using a tool; don't edit\n",
             "// This file is generated, do not edit it.\n",
             // After the licence, and a build line.
             "/*\n * Copyright\n */\n\n//go:build !x\n\n// Code generated by k8s. DO NOT EDIT.\n",
@@ -721,7 +747,7 @@ mod tests {
             assert!(says_generated(head.as_bytes(), false), "{head}");
         }
         for head in [
-            "<!-- This file is generated by mdbook. -->",
+            "<!-- This file is generated by mdbook. Do not edit. -->",
             "<?xml version=\"1.0\"?>\n<!--\n  @generated\n-->\n",
             "<!DOCTYPE html>\n<!-- @generated -->\n",
         ] {
@@ -749,14 +775,22 @@ mod tests {
             "// Ids generated by the server: do not modify them here\n",
             "// Generated by the server: do not modify them here\n",
             "// Generated by the server.\n",
-            "// Generated by the server in 2 steps\n",
+            "// Automatically generated by create-app 1.2\n",
+            // Files a tool starts and a person goes on with.
+            "/*\n * This file was generated by the Gradle 'init' task.\n *\n * This is a build.\n */",
+            "# This file was generated by the `rspec --init` command. Conventionally, all\n",
+            "// This file was generated by create-app. Edit it as you like.\n",
+            "// This file was generated with x\n// Do not edit these ids\n",
+            "// This file was generated with x\n// Edit it.\n// Do not edit\n",
+            "// This file is generated by hand, do not edit the ids\n",
+            "// Do not edit\n",
             "// Generated files: do not edit\n",
             "// Automatically generated by the parser\n",
             "// Do not edit the order of these.\n",
             "// Finds what this file was generated from.\n",
             "// This file is not generated.\n",
             "// This file is generated when the tests run\n",
-            "// This file is generatedness\n",
+            "// This file is generatedness, do not edit\n",
             "// <auto-generated> marks a file as a tool's\n",
             // A generator's own template, below its first line of code.
             "// Writes the client.\nconst HEADER: &str = \"\n// Code generated by x. DO NOT EDIT.\n",
@@ -777,6 +811,16 @@ mod tests {
         assert_eq!(cut.len(), HEAD);
         assert!(!says_generated(&cut, false));
         assert!(says_generated(&cut[1..], false));
+    }
+
+    #[test]
+    fn it_warns_once_without_a_path() {
+        let said = Once::new();
+        crate::json_store::warnings();
+        warn(&said);
+        warn(&said);
+        let line = "git cannot tell which changed files are generated: going by their names";
+        assert_eq!(crate::json_store::warnings(), [line]);
     }
 
     #[test]
@@ -917,6 +961,37 @@ f\0linguist-generated\0false\0g\0linguist-generated\0maybe\0h\0linguist-generate
         assert_eq!(repo.classes(&later), [Docs, Generated, Generated]);
     }
 
+    /// A file a person took over from a tool is read, whichever mark told it was the tool's.
+    #[test]
+    fn a_mark_the_change_removes_folds_nothing() {
+        let repo = Repo::new(&[
+            (
+                ".gitattributes",
+                "a.rs linguist-generated\nboth.rs linguist-generated\n\
+                 mine.rs -linguist-generated\n",
+            ),
+            ("a.rs", "a\n"),
+            ("both.rs", MARKED),
+            ("mine.rs", MARKED),
+            ("b.rs", MARKED),
+            ("c.rs", MARKED),
+            ("d.md", "<!-- @generated -->\n"),
+            ("gone.rs", MARKED),
+        ]);
+        let marked = ["a.rs", "both.rs", "b.rs", "c.rs", "d.md"];
+        assert_eq!(repo.classes(&marked), [Generated; 5]);
+        assert_eq!(repo.classes(&["mine.rs"]), [Code]);
+        repo.write("b.rs", "fn mine() {}\n");
+        repo.write("c.rs", "// @generated\nfn a() {}\n");
+        repo.write("d.md", "# @generated\n");
+        std::fs::remove_file(repo.path().join("gone.rs")).unwrap();
+        // The rules go: a header the base said nothing of is no reason to believe it now.
+        repo.write(".gitattributes", "");
+        let now = [Code, Code, Code, Generated, Docs];
+        assert_eq!(repo.classes(&marked), now);
+        assert_eq!(repo.classes(&["mine.rs", "gone.rs"]), [Code, Code]);
+    }
+
     #[test]
     fn a_renamed_files_marks_are_those_of_its_old_path() {
         let repo = Repo::new(&[
@@ -939,6 +1014,7 @@ f\0linguist-generated\0false\0g\0linguist-generated\0maybe\0h\0linguist-generate
             from("src/b.rs", "gen/c.rs"),
             from("src/a.rs", "src/d.rs"),
         ];
+        repo.write("src/d.rs", "// @generated\nmore\n");
         let files: Vec<_> = files.iter().map(|(new, was)| (*new, Some(was))).collect();
         assert_eq!(classes(&base, &files), [Generated, Code, Code, Generated]);
     }
@@ -1075,6 +1151,67 @@ f\0linguist-generated\0false\0g\0linguist-generated\0maybe\0h\0linguist-generate
         // Whether a person took the file back cannot be asked: its header is not believed.
         assert_eq!(repo.classes(&["e/a.rs"]), [Code]);
         assert!(asked.elapsed() < ATTRIBUTES_LIMIT);
+    }
+
+    #[test]
+    fn only_the_first_bytes_of_a_regular_file_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a");
+        std::fs::write(&file, vec![b'x'; HEAD + 1]).unwrap();
+        assert_eq!(head(&file), vec![b'x'; HEAD]);
+        std::fs::write(&file, "short").unwrap();
+        assert_eq!(head(&file), b"short");
+        assert_eq!(head(&dir.path().join("missing")), b"");
+        assert_eq!(head(dir.path()), b"");
+        // A link is its target's name, not the target; a FIFO would never answer.
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            assert_eq!(head(&link), b"");
+            let fifo = dir.path().join("fifo");
+            nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).unwrap();
+            assert_eq!(head(&fifo), b"");
+        }
+    }
+
+    /// A header is read in the worktree alone: not where a folder of it was made a link to.
+    #[cfg(unix)]
+    #[test]
+    fn no_header_is_read_through_a_linked_folder() {
+        let repo = Repo::new(&[("d/a.rs", MARKED)]);
+        assert_eq!(repo.classes(&["d/a.rs"]), [Generated]);
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("a.rs"), MARKED).unwrap();
+        std::fs::remove_dir_all(repo.path().join("d")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), repo.path().join("d")).unwrap();
+        assert_eq!(repo.classes(&["d/a.rs"]), [Code]);
+    }
+
+    /// A blob gone between the two runs gives no other file's bytes: nothing is believed.
+    #[test]
+    fn a_blob_gone_meanwhile_is_an_error() {
+        let repo = Repo::new(&[("a.rs", "a\n"), ("b.rs", MARKED)]);
+        let id = |path: &str| repo.was(path).blob.unwrap();
+        let (a, b) = (id("a.rs"), id("b.rs"));
+        let runs = std::cell::Cell::new(0);
+        let git = || {
+            runs.set(runs.get() + 1);
+            if runs.get() == 2 {
+                let (folder, name) = a.split_at(2);
+                let object = repo.path().join(".git/objects").join(folder).join(name);
+                std::fs::remove_file(object).unwrap();
+            }
+            git::background(repo.path())
+        };
+        let base = Base {
+            dir: repo.path(),
+            tree: "HEAD",
+            git: &git,
+        };
+        let error = heads(&base, &[(0, &a), (1, &b)]).unwrap_err();
+        assert_eq!(error.to_string(), "git cat-file printed another object");
+        assert_eq!(runs.get(), 2);
     }
 
     #[test]
