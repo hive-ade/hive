@@ -37,10 +37,19 @@ export const silenceChoices = (now = new Date()): { value: SilenceFor; label: st
  */
 export function silenceUntil(until: number | null, now = new Date()): string {
   if (until === null) return "until turned on again";
-  const at = new Date(until);
-  const today = at.toDateString() === now.toDateString();
-  const day = today ? "" : `${at.toLocaleDateString("en", { weekday: "short" })} `;
-  return `until ${day}${clockTime(at)}`;
+  const day = weekday(until, now);
+  return `until ${day && `${day} `}${clockTime(new Date(until))}`;
+}
+
+/** The same in the switcher's narrow trigger: "15:40", "Sun" on another day, or nothing. */
+export const silenceShort = (until: number | null, now = new Date()): string =>
+  until === null ? "" : weekday(until, now) || clockTime(new Date(until));
+
+/** The weekday of `at`, empty when that is today. */
+function weekday(at: number, now: Date): string {
+  const day = new Date(at);
+  if (day.toDateString() === now.toDateString()) return "";
+  return day.toLocaleDateString("en", { weekday: "short" });
 }
 
 /** A space's key among every host's: "<host>\n<id>" (host "" for this Mac), as `spaceChoices`. */

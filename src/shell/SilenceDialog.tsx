@@ -18,7 +18,10 @@ export function SilenceDialog() {
   const [choices] = useState(() => silenceChoices());
   if (!space) return null;
   return (
-    <Dialog onSubmit={() => void transport.silenceSpace(space.id, silenceFor(how, except))}>
+    <Dialog
+      focus=".select-trigger"
+      onSubmit={() => void transport.silenceSpace(space.id, silenceFor(how, except))}
+    >
       <Dialog.Header>Silence {space.name}</Dialog.Header>
       <Dialog.Body>
         <div className="field">

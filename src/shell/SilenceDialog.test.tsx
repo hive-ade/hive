@@ -97,8 +97,8 @@ test("the list says which spaces are silenced and until when, another host's too
   expect(picker().querySelector(".space-silenced")).toBeNull();
   fireEvent.mouseDown(picker());
   expect(screen.getByRole("option", { name: "Home" })).toBeDefined();
-  const row = screen.getByRole("option", { name: "Home · gpu, silenced until 23:59" });
-  expect(row.querySelector(".space-silenced")?.textContent).toBe("Silenced until 23:59");
+  const row = screen.getByRole("option", { name: "Home · gpu silenced until 23:59" });
+  expect(row.querySelector(".space-silenced")?.textContent).toBe(" silenced until 23:59");
 });
 
 test("a joined Hive's spaces are its owner's to silence; without a space there is no dialog", () => {
