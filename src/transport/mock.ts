@@ -11,6 +11,7 @@ import type {
   CommitInfo,
   DiffBase,
   Dirs,
+  FileClass,
   FileMedia,
   FileStatus,
   FileText,
@@ -281,6 +282,8 @@ const change = (
   added: number | null,
   removed: number | null,
   old_path: string | null = null,
+  // The real rules live in Rust (`hive::class`, 37.14).
+  kind: FileClass = "code",
 ): ChangedFile => ({
   path,
   status,
@@ -289,6 +292,7 @@ const change = (
   removed,
   // What `git add` and `git mv` staged (27.6): new and renamed files.
   staged: status === "added" || status === "renamed" ? "yes" : "no",
+  ...(kind !== "code" && { class: kind }),
 });
 
 /** What differs from HEAD in the fake worktrees, by path (after the prototype's screen 1g). */
@@ -302,18 +306,30 @@ export const MOCK_CHANGES: Record<string, ChangedFile[]> = {
     change("src/checkout/shipping.ts", "untracked", 42, 0),
   ],
   "/home/user/projects/api": [
-    change("docs/api.md", "modified", 4, 2),
+    change("docs/api.md", "modified", 4, 2, null, "docs"),
     change("src/routes/orders.ts", "modified", 18, 5),
-    change("test/routes/orders.test.ts", "added", 22, 0),
+    change("test/routes/orders.test.ts", "added", 22, 0, null, "tests"),
   ],
   "/home/user/projects/api/.claude/worktrees/refactor-auth": [
     change("assets/logo.png", "modified", null, null),
-    change("package.json", "modified", 1, 1),
+    change("package.json", "modified", 1, 1, null, "docs"),
     change("src/auth/token.ts", "renamed", 2, 1, "src/auth/jwt-token.ts"),
     change("src/legacy/jwt.ts", "deleted", 0, 30),
     change("src/middleware/auth.ts", "modified", 21, 17),
   ],
 };
+
+/** feat-checkout's changes with `?mock=noise`: a file or more of each class (37.14). */
+export const MOCK_NOISE: ChangedFile[] = [
+  change("bun.lock", "modified", 412, 380, null, "generated"),
+  change("docs/checkout.md", "modified", 12, 3, null, "docs"),
+  change("package.json", "modified", 2, 1, null, "docs"),
+  change("src/api/client.ts", "modified", 96, 14, null, "generated"),
+  change("src/checkout/CheckoutSummary.tsx", "modified", 6, 2),
+  change("src/checkout/money.ts", "renamed", 0, 0, "src/money.ts", "renamed"),
+  change("src/checkout/shipping.test.ts", "added", 30, 0, null, "tests"),
+  change("src/checkout/shipping.ts", "untracked", 42, 0),
+];
 
 /**
  * Another person's counts of seen files (29.17), by worktree: a teammate saw one of
@@ -1531,6 +1547,10 @@ export function createMockTransport(
   const runs = createMockRuns(later);
   /** The fake worktrees' changes as staging and commits leave them (27.6), and each one's base. */
   const changed = structuredClone(MOCK_CHANGES);
+  if (scenario === "noise") {
+    changed["/home/user/projects/shop/.claude/worktrees/feat-checkout"] =
+      structuredClone(MOCK_NOISE);
+  }
   const bases = new Map<string, DiffBase>();
   const resend = (path: string) => later(markedChanges(path, bases.get(path) ?? "head"));
   const git = createMockGit(later, holder, changed, resend, runs);

@@ -38,6 +38,7 @@ import {
   MOCK_INPUT,
   MOCK_ISSUES,
   MOCK_NAME_RULE,
+  MOCK_NOISE,
   MOCK_OWN_WORKTREE,
   MOCK_REPO_SCRIPTS,
   MOCK_REPOS,
@@ -656,6 +657,24 @@ test("states: shop also lists the worktree a subagent owns", async () => {
   expect(messages.at(-2)).toEqual(owned as ServiceMessage);
   // Other scenarios keep the fake repositories as they are.
   expect(MOCK_REPOS[0].worktrees.map((w) => w.id)).not.toContain(MOCK_OWN_WORKTREE);
+});
+
+test("noise: feat-checkout changes files of every class, the other worktrees as ever (37.14)", async () => {
+  const listed = async (scenario: string) => {
+    const messages: ServiceMessage[] = [];
+    const transport = createMockTransport(scenario);
+    await transport.connect((m) => messages.push(m));
+    const [, fixLogin, checkout] = MOCK_REPOS[0].worktrees;
+    for (const w of [checkout, fixLogin]) await transport.listChanges(w?.path ?? "", "head");
+    await tick();
+    return messages.flatMap((m) => (m.type === "changes" ? [m.files.map((f) => f.class)] : []));
+  };
+  const [noisy, other] = await listed("noise");
+  expect(noisy).toEqual(MOCK_NOISE.map((f) => f.class));
+  expect(new Set(noisy)).toEqual(new Set(["generated", "docs", undefined, "renamed", "tests"]));
+  const [usual, same] = await listed("");
+  expect(usual).toEqual([undefined, undefined]);
+  expect(other).toEqual(same as NonNullable<typeof same>);
 });
 
 test("projects are added from the fake repositories only", async () => {

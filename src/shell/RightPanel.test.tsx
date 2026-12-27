@@ -867,6 +867,8 @@ test("the tree works from the keyboard", () => {
 });
 
 test("moving in the tree neither rebuilds nor walks it; opening a folder only walks it", () => {
+  // By path, the list of before the reading order (37.14).
+  useHive.setState({ fileOrder: "path" });
   panel();
   act(() => select(refactor.id));
   act(() => apply({ type: "changes", ...changes(refactor.path, MOCK_CHANGES[refactor.path]) }));

@@ -732,7 +732,7 @@ export interface Transport {
  * remote host `gpu-box` (26.18, `mockHosts.ts`), and `&hosts=<n>` adds fake hosts up to n in
  * every link state (27.8); `?mock=guest` also starts with alice's Hive on gpu-box joined, which
  * takes this user for a Viewer, or with `&role=collaborator` a Collaborator (29.13c, in
- * `?mock=remote` too once joined); `?mock=choose` first asks where the service runs (12.5.4); `?mock=update` offers an update whose restart reloads the page as the new version (33.17, `mockUpdate.ts`); `?mock=states` adds agents in every state;
+ * `?mock=remote` too once joined); `?mock=choose` first asks where the service runs (12.5.4); `?mock=update` offers an update whose restart reloads the page as the new version (33.17, `mockUpdate.ts`); `?mock=states` adds agents in every state; `?mock=noise` changes files of every class (37.14);
  * `?mock=load[&cast=<url>]` replays a recording into
  * every terminal (the load test, 1.11). `&layout=tidy` (with any of these but `remote` and
  * `guest`) has the plugin "Tidy bar" in use, which hides the notifications bell and moves the

@@ -832,3 +832,10 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 36.1 | The palette, the worktree and commit pickers and New worktree's branches are one listbox each, named from their field; every picker opens in a dialog's place and width, with one foot (navigate, its action, close). | pending |
 | 36.1 | A number outside a setting's bounds, or a fraction, is marked in its field and not saved, as before; nothing is written under it, since the bounds are in its help. | pending |
 | 36.1 | The styled tooltip (Q9 item 10, on probation) is not built: tooltips stay the system's (`title`). | pending |
+| 37.14 | The Diff lists the files in reading order until "Reading order" is turned off, for those who already use Hive too; the choice is kept per app (`hive.fileOrder`), one for every worktree, as "Unseen only". | pending |
+| 37.14 (2) | What a file is: tests win over docs and settings; JSON, TOML, YAML and dotfiles are "Docs and settings"; `Dockerfile`, `Makefile`, `CMakeLists.txt` and `*.config.ts` are code; a generator's header counts only in a comment in the first 2 KiB. When in doubt, code. | pending |
+| 37.14 (3) | `-linguist-generated` in `.gitattributes` takes a file out of Generated even if it is a lockfile or has a generator's header. Values other than set, unset, `true` and `false` are ignored. | pending |
+| 37.14 (4) | "Renamed only" is the same content and the same mode; a rename with one changed line, or a changed mode, is in its own group. | pending |
+| 37.14 (5) | By path nothing is folded and "k of N seen" counts every file, as before. "Mark all as seen" marks the folded files too, in both orders. | pending |
+| 37.14 (6) | "Next unseen file" (`next-unseen-file`) has no default key (Settings → Keyboard binds one): #35 leaves no natural free one. It goes around past the last file and never into a folded group. "Mark the group as seen: <group>" is a palette entry per group, with no key to bind. | pending |
+| 37.14 (7) | A group's eye unmarks the whole group once every file of it is seen, as a row's does. A folded group counts only the comments not resolved. | pending |
