@@ -124,6 +124,8 @@ async function quit(ending: string[]): Promise<void> {
     // Every goodbye at once: the app side waits once for all of them.
     await transport.byeHosts(hosts.map((host) => [host, ending.includes(host)])).catch(() => {});
   }
+  // What Settings had typed when the question took its place may wait for an answer still (37.21).
+  saveNow();
   closeWindow();
 }
 
@@ -138,6 +140,8 @@ export function requestQuit(): void {
 /** Installs the downloaded update now (4.19); the app restarts, or says why it could not. */
 export function installUpdate(): void {
   openModal(null);
+  // As `quit`: the restart hears no answer.
+  saveNow();
   const slot = (phase: "ready" | "restarting") =>
     useHive.setState((s) => ({ update: s.update && { phase, version: s.update.version } }));
   slot("restarting");
