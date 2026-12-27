@@ -156,12 +156,12 @@ async function focusByKey(page: Page, from: Locator, target: Locator) {
   throw new Error("the keyboard never reached the element");
 }
 
-/** Creates `name` at the root of the selected worktree (the Files tree's "New File…"). */
+/** Creates `name` at the root of the selected worktree (the Files tree's "New file…"). */
 async function newFile(page: Page, name: string) {
   await panelTab(page, "Files");
   const files = page.getByRole("region", { name: "Files" });
   await files.getByRole("treeitem", { name: "README.md" }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "New File…" }).click();
+  await page.getByRole("menuitem", { name: "New file…" }).click();
   await page.getByRole("dialog").getByLabel("Name").fill(name);
   await page.keyboard.press("Enter");
   const shown = view(page, name);
@@ -703,12 +703,10 @@ state(AREA, "go to definition: a file outside the worktree, read-only", "/", asy
 state(AREA, "the outline: the open file's symbols in the palette", "/", async (page, shot) => {
   const shown = await openServer(page);
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  const field = palette.getByRole("textbox", { name: /Search commands/ });
+  const field = palette.getByRole("combobox", { name: /Search commands/ });
   await page.keyboard.press(`${mod}+Shift+P`);
   await field.fill("@");
-  await expect(palette.locator(".branch-empty[role=status]")).toHaveText(
-    "No language server for this file",
-  );
+  await expect(palette.locator(".picker-note")).toHaveText("No language server for this file");
   await shot("outline-no-server", palette, 24);
   await page.keyboard.press("Escape");
   await allow(shown);
@@ -1012,7 +1010,7 @@ state(
     await grid.getByRole("cell", { name: "Customer 4", exact: true }).click({ button: "right" });
     const menu = page.getByRole("menu", { name: "Table" });
     await expect(menu).toBeVisible();
-    await menu.getByRole("menuitem", { name: "Delete Row" }).hover();
+    await menu.getByRole("menuitem", { name: "Delete row" }).hover();
     await shot("table-menu", menu, 40);
     await page.keyboard.press("Escape");
     // The end of the table: the short last row padded.
@@ -1094,8 +1092,7 @@ async function appearance(page: Page, label: string, option: string) {
   await page.keyboard.press(`${mod}+Comma`);
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByRole("button", { name: "Appearance" }).click();
-  await dialog.getByRole("combobox", { name: label }).click();
-  await page.getByRole("option", { name: option }).click();
+  await dialog.getByRole("group", { name: label }).getByRole("button", { name: option }).click();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
 }
@@ -1131,7 +1128,7 @@ state(
     const lines = () => part(page, shown, { top: 0, height: 300 });
     await shot("diff-selection", await lines(), 0);
     await added.nth(1).click();
-    await appearance(page, "Diff colors", "Color-blind (blue and orange)");
+    await appearance(page, "Diff colors", "Color-blind");
     await park(page);
     await shot("diff-color-blind", await lines(), 0);
   },
@@ -1217,7 +1214,7 @@ state(AREA, "the commit picker", "/", async (page, shot) => {
   await shot("commit-picker", picker, 24);
   await picker.locator(".commit-row").nth(2).hover();
   await shot("commit-picker-row-hover", picker, 24);
-  const filter = picker.getByRole("textbox", { name: "Filter commits" });
+  const filter = picker.getByRole("combobox", { name: "Filter commits" });
   await filter.fill("depend");
   await expect(picker.locator(".commit-short")).toHaveText(["c3d4e5f"]);
   await shot("commit-picker-filtered", picker, 24);

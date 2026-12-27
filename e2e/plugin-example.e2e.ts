@@ -75,7 +75,7 @@ test("the example plugin installed from a folder: its language, theme and layout
   // A `.prisma` file, coloured by the plugin's grammar in the plugin's theme.
   const panel = page.getByRole("region", { name: "Files" });
   await panel.getByRole("treeitem", { name: "README.md" }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "New File…" }).click();
+  await page.getByRole("menuitem", { name: "New file…" }).click();
   await page.getByRole("dialog").getByLabel("Name").fill("schema.prisma");
   await page.keyboard.press("Enter");
   const view = page.getByRole("region", { name: "schema.prisma" });

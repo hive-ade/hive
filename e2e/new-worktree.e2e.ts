@@ -15,8 +15,8 @@ test("create a worktree from a project's menu: name check, branch filter, tree u
   const dialog = page.getByRole("dialog", { name: "New worktree" });
   const name = dialog.getByLabel("Worktree name");
   await expect(name).toBeFocused();
-  await expect(dialog.getByRole("button", { name: "main default" })).toHaveAttribute(
-    "aria-pressed",
+  await expect(dialog.getByRole("option", { name: "main default" })).toHaveAttribute(
+    "aria-selected",
     "true",
   );
 
@@ -35,10 +35,10 @@ test("create a worktree from a project's menu: name check, branch filter, tree u
   await expect(dialog.locator(".branch-name")).toHaveText(["origin/release/2.4"]);
   await filter.fill("dependency-2");
   await filter.press("ArrowDown");
-  await expect(dialog.locator(".plan")).toContainText(
-    "Branch: worktree-fix-cart (from origin/renovate/dependency-20)",
+  await expect(dialog.locator(".fact")).toContainText(
+    "branch worktree-fix-cart (from origin/renovate/dependency-20)",
   );
-  await expect(dialog.locator(".plan")).toContainText("Folder: .claude/worktrees/fix-cart/");
+  await expect(dialog.locator(".fact")).toContainText("folder .claude/worktrees/fix-cart/");
   await page.screenshot({ path: "target/e2e/new-worktree.png" });
 
   await name.press("Enter");
@@ -71,7 +71,7 @@ test("the long remote branch list scrolls with the arrow keys", async ({ page })
   await page.getByRole("menuitem", { name: /^New worktree…/ }).click();
   const filter = page.getByLabel("Base branch");
   await filter.fill("renovate");
-  const pressed = page.locator(".branch-row[aria-pressed=true]");
+  const pressed = page.locator(".branch-row[aria-selected=true]");
   // The branches arrive from the service: an arrow before them moves nothing.
   await expect(pressed).toHaveText("origin/renovate/dependency-1");
   for (let i = 0; i < 40; i++) await filter.press("ArrowDown");

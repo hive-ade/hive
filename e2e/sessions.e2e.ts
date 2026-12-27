@@ -64,6 +64,6 @@ test("a session resumes, or forks, in a terminal the service opens with its comm
   await expect.poll(() => screenOf(page, 1)).toContain(line);
   // Its menu forks it: a new terminal, a new session.
   await panel.getByRole("button", { name: "Actions for Checkout totals" }).click();
-  await page.getByRole("menuitem", { name: "Continue in New Session" }).click();
+  await page.getByRole("menuitem", { name: "Continue in new session" }).click();
   await expect.poll(() => screenOf(page, 2)).toContain(`${line} --fork-session`);
 });

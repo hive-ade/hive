@@ -54,9 +54,9 @@ test("from a terminal and the editor: the switcher toggles, a place is put and g
   // The keys, then Enter: the previous agent, whose terminal takes the keyboard.
   const switcher = page.getByRole("dialog", { name: "Switch agent" });
   await page.keyboard.press(SWITCH);
-  await expect(switcher.getByRole("button")).toHaveCount(1);
-  await expect(switcher.getByRole("button")).toHaveAttribute("aria-pressed", "true");
-  await expect(switcher.getByRole("button")).toContainText("idle · fix-login");
+  await expect(switcher.getByRole("option")).toHaveCount(1);
+  await expect(switcher.getByRole("option")).toHaveAttribute("aria-selected", "true");
+  await expect(switcher.getByRole("option")).toContainText("idle · fix-login");
   await page.keyboard.press("Enter");
   await expect(switcher).toBeHidden();
   await expect(tab(page, "fix-login")).toHaveAttribute("aria-selected", "true");
@@ -114,7 +114,7 @@ test("a pointer resting where the switcher opens picks nothing; one that moves d
   const rows = switcher.locator(".picker-row");
   await page.keyboard.press(SWITCH);
   await rows.nth(1).hover();
-  await expect(rows.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Escape");
   // Unmounted, not only hidden: a shortcut pressed before that is lost.
   await expect(page.locator("dialog.palette")).toHaveCount(0);
@@ -123,14 +123,14 @@ test("a pointer resting where the switcher opens picks nothing; one that moves d
   await expect(rows.nth(1)).toBeVisible();
   // Long enough for a browser to tell the page what came under the pointer.
   await page.waitForTimeout(500);
-  await expect(rows.first()).toHaveAttribute("aria-pressed", "true");
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
   // The arrows scroll or move the pick with the pointer still there: it is theirs.
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
-  await expect(rows.nth(2)).toHaveAttribute("aria-pressed", "true");
+  await expect(rows.nth(2)).toHaveAttribute("aria-selected", "true");
   const box = await rows.nth(1).boundingBox();
   await page.mouse.move((box?.x ?? 0) + 5, (box?.y ?? 0) + 5);
-  await expect(rows.nth(1)).toHaveAttribute("aria-pressed", "true");
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
 });
 
 for (const theme of ["one-dark", "one-light"]) {

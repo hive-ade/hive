@@ -32,7 +32,7 @@ test("project scripts: a run script set in the settings runs from the worktree's
   await expect(dialog).toBeHidden();
 
   await tree.getByRole("button", { name: "fix-login", exact: true }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Run: greet" }).click();
+  await page.getByRole("menuitem", { name: "Run greet" }).click();
   await expect(page.getByRole("tab", { name: /fix-login$/ })).toBeVisible();
   // The mock terminal echoes what was typed, and repeats the line on Enter.
   await expect

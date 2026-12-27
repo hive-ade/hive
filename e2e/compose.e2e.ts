@@ -63,7 +63,7 @@ test("dead keys and ç: the terminal and the palette get the letters as typed", 
 
   await page.keyboard.press(`${mod}+Shift+P`);
   const palette = page.getByRole("dialog", { name: "Command palette" });
-  const field = palette.getByRole("textbox");
+  const field = palette.getByRole("combobox");
   await expect(field).toBeFocused();
   await compose(page, "´", "á");
   await compose(page, "~", "ã");

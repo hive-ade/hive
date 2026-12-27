@@ -46,8 +46,8 @@ for (const theme of ["one-dark", "one-light"]) {
     await expect(picker(page).locator(".space-silenced")).toContainText("15:40");
     // What waits for the user counts as before.
     await expect(count).toHaveText("3");
-    // Not checked: the focus back on the switcher once the service's answer closes the dialog,
-    // which the shared `Dialog` does not do yet (36.1).
+    // The service's answer closed the dialog: the focus is back on what opened it (36.1).
+    await expect(picker(page)).toBeFocused();
     await picker(page).click();
     await expect(option(page, "Default silenced until 15:40")).toBeVisible();
     await expect(option(page, "Change silence…")).toBeVisible();

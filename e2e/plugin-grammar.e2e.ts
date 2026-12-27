@@ -27,7 +27,7 @@ test("a plugin grammar colours its files in each theme (31.2b)", async ({ page }
     .click();
   const panel = page.getByRole("region", { name: "Files" });
   await panel.getByRole("treeitem", { name: "README.md" }).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "New File…" }).click();
+  await page.getByRole("menuitem", { name: "New file…" }).click();
   await page.getByRole("dialog").getByLabel("Name").fill("schema.dusk");
   await page.keyboard.press("Enter");
   const view = page.getByRole("region", { name: "schema.dusk" });
