@@ -37,7 +37,7 @@ The tokens live as CSS custom properties in `src/styles.css`, with Hive Dark's v
 | `--danger-hover` | `#DB8A8E` | Danger button hover, both themes |
 | `--warning-surface` / `--warning-border` | `rgba(222,193,132,0.10)` / `0.28` | The editor's conflict banner |
 | `--match` | `rgba(222,193,132,0.3)` | Search result highlights in lists |
-| `--backdrop` | `rgba(18,20,24,0.55)` | Behind a modal dialog |
+| `--backdrop` | the theme's `panel` | Behind a modal dialog: the frame's colour (36.1), drawn at 78 % |
 | `--shadow` / `--shadow-picker` / `--shadow-toast` | `rgba(0,0,0,0.45)` / `0.4` / `0.3` | Shadow colours (dialogs and popovers / the picker / the terminal's search bar); their geometry is the `--elevation-*` tokens' (below) |
 
 Since 30.5a no colour outside these tokens is written in `src/styles.css`; a web page's white under the Preview is the token `--page-bg` (33.1). Other values seen: canvas behind the prototype `#1B1E23` (not used in the app), dialog shadow `0 16px 40px`, picker shadow `0 12px 32px`, pending chip `rgba(222,193,132,0.10)` background (`0.18` hover) and `0.28` border, sidebar resize hover `rgba(71,103,158,0.6)`.
@@ -93,7 +93,7 @@ The UI's face is **Atkinson Hyperlegible Next** (33.20, the human's Q6 of `docs/
 | `--fs-kbd` | 10.5px mono | Keyboard hints (`<kbd>`-like chips) |
 | `--fs-badge` | 10px | A badge's count or initials (33.1) |
 | `--fs-h1` / `--fs-h2` / `--fs-h3` | 20 / 16 / 14px | A Markdown document's headings (33.1) |
-| `--fs-button-small` | 11.5px | Small buttons, segmented control, picker footer |
+| `--fs-button-small` | 11.5px | Small buttons, segmented control, the pickers' foot |
 | `--lh-body` | 18px | Body text's line height |
 | `--fs-code` / `--lh-code` | 12px / 18px | The editor's text (`--font-code`) |
 | — | 13px mono, line-height 19px | Terminal text |
@@ -104,26 +104,27 @@ The UI's face is **Atkinson Hyperlegible Next** (33.20, the human's Q6 of `docs/
 |---|---|---|
 | `--radius-sm` | 3px | Kbd chips, checkbox, branch list rows |
 | `--radius` | 4px | Buttons, text fields |
-| `--radius-md` | 6px | Cards, Claude Code boxes |
-| `--radius-lg` | 8px | Dialogs, worktree picker |
+| `--radius-md` | 6px | Cards, Claude Code boxes; dialogs, the palette, menus and toasts (36.1) |
+| `--radius-lg` | 10px | The panes (34.5), Settings' among them |
 | `--bar-h` | 34px | Title bar, sidebar header, tab bar, right panel header |
 | `--status-h` | 24px | Status bar |
 | `--row-project-h`, `--row-worktree-h`, `--row-subagent-h`, `--row-file-h`, `--row-picker-h`, `--row-branch-h` | 26, 24, 18, 22, 30, 24px | The row heights below |
 | `--button-h` / `--button-ghost-h` | 28px / 24px | Primary and secondary buttons / ghost buttons |
-| `--field-h` | 30px | Text fields and selects |
+| `--field-h` | 28px | Text fields and selects |
+| `--dialog-top` / `--dialog-label-w` | 88px / 136px | Where a dialog, the palette and the pickers all open, from the top / a dialog's column of names, left of their values (36.1) |
 | `--space-1` … `--space-8` | 2, 4, 6, 8, 10, 12, 16, 24px | The spacing scale: every padding, margin and gap is a step of it or a named measure (33.1: the tree's indents, `--list-indent`; the prototype's own 1, 3, 5, 7 and 14px went onto the scale in 33.19, changes #1: an icon and its label 6px apart, the dialogs' and the empty state's rhythm 16px, a two-line row's lines 2px apart); `src/tokens.test.ts` keeps every spacing, type, radius, border, shadow, duration and colour on tokens (a rule's own token too; widths and heights are not checked), [design-system.md](review/design/design-system.md) lists them all |
 | `--border-w` / `--focus-w` | 1px / 2px | Every border / the focus ring's thickness (2px since 33.19, changes #4) |
 | `--border-w-thick` / `--ring-gap` | 2px / 2px | A selection, drop or toast stripe, an attention outline / the gap before a button's outer focus ring (33.1) |
 | `--elevation-popover`, `--elevation-dialog`, `--elevation-picker`, `--elevation-bar` | `0 8px 24px`, `0 16px 40px`, `0 12px 32px`, `0 4px 12px` | Shadows with their colour token: menus, popovers and toasts / dialogs / the picker / the terminal's search bar (33.1) |
-| `--duration-arrive`, `--duration-quick`, `--duration-fade`, `--duration-busy`, `--duration-breath` | 140ms, 120ms, 300ms, 1.2s, 2.8s | What the app brings arriving (a call's cell in the tree, on a tab and the bell's count, 33.23), a dialog gliding into place, a toast fading, the indeterminate progress bar (33.1), the working cell's breath (33.20) |
+| `--duration-arrive`, `--duration-quick`, `--duration-busy`, `--duration-breath` | 140ms, 120ms, 1.2s, 2.8s | What the app brings arriving (a call's cell in the tree, on a tab and the bell's count, 33.23; a toast, 36.1), a dialog or the other toasts gliding into place and a toast fading, the indeterminate progress bar (33.1), the working cell's breath (33.20) |
 | `--ease-out` | `cubic-bezier(0.2, 0, 0, 1)` | Every finite motion's curve (33.23), a program's progress fill stepping too (over `--duration-quick`, 34.2) |
 | `--tab-h` / `--tab-min-w` | 30px / 96px | A tab's height on the strip (the open one is a pixel taller, joined to the pane) / the least width of a plain tab under load before the strip scrolls; a labelled or ended one keeps its chip and notes whole and is that much wider (34.2) |
 | `--sidebar-w` | 264px | Sidebar width (resizable 200–440 in the prototype) |
 | `--right-w` | 380px | Right panel width (resizable 280–640), a 36px rail of view icons included (25.3). With the view closed only the rail shows, 36px wide, no icon selected (26.12). Tab order: the rail, then the X, then the view; closed, the rail alone |
 
-Row heights: project 26px, worktree 24px, subagent line 18px, file row 22px, picker row 30px, branch row 24px. Indents: project 6px, worktree 20px, agent 40px, subagent 56px. Buttons: primary/secondary 28px high (empty-state primary 30px), ghost 24px, icon 26×24, window buttons 46px wide. Text fields 30px. Dialog 520px wide, 120px from the top; picker 560px wide, 44px from the top.
+Row heights: project 26px, worktree 24px, subagent line 18px, file row 22px, picker row 30px, branch row 24px. Indents: project 6px, worktree 20px, agent 40px, subagent 56px. Buttons: primary/secondary 28px high (empty-state primary 30px), ghost 24px, icon 26×24, window buttons 46px wide. Text fields 28px. Dialogs, the palette and the pickers 600px wide, 88px from the top (36.1). Settings is a view: its sections on the frame, 168–264px with the window, and its text at most 720px wide in the pane.
 
-Icons (7.7): Phosphor only (`@phosphor-icons/react`), regular weight at 14px (`ICON` in `src/shell/icons.tsx`), `currentColor`, `aria-hidden` when decorative, and an accessible name (`title` or `aria-label`) on icon-only buttons. Exceptions: chevrons and stepper carets 10px bold, inline plus/check beside text 12px, the dialogs' close cross 14px bold, the title bar's update and bell 16px bold, the window buttons light, empty-state icons 28px light (the prototype's). The scale is 10, 12, 14, 16 and 28 (33.1, `src/tokens.test.ts`). Agent states are Hive's own drawings, the state cells (above, 33.20). Files and folders in the file tree use `@react-symbols/icons`; the logo is not drawn inside the window (33.20). Leading icons go on context-menu items (muted `--text-2`, danger items in their color), settings sections and palette group headings; not on every button.
+Icons (7.7): Phosphor only (`@phosphor-icons/react`), regular weight at 14px (`ICON` in `src/shell/icons.tsx`), `currentColor`, `aria-hidden` when decorative, and an accessible name (`title` or `aria-label`) on icon-only buttons. Exceptions: chevrons and stepper carets 10px bold, inline plus/check beside text 12px, the title bar's update and bell 16px bold, the window buttons light, empty-state icons 28px light (the prototype's). The scale is 10, 12, 14, 16 and 28 (33.1, `src/tokens.test.ts`). Agent states are Hive's own drawings, the state cells (above, 33.20). Files and folders in the file tree use `@react-symbols/icons`; the logo is not drawn inside the window (33.20). No leading icons on context-menu items, Settings' sections or the palette's headings (36.1; an agent's state cell, and a kind's mark where a list mixes kinds, stay).
 
 ## Glossary (PT → EN)
 
@@ -209,7 +210,7 @@ Labels are lowercase in rows (as in the prototype), sentence case in headings an
 | Abrir terminal na worktree… | Open a terminal in worktree… |
 | Nenhuma worktree encontrada | No worktrees found |
 | navegar | navigate |
-| abrir terminal | open terminal |
+| abrir terminal | open (36.1: every picker's foot names its own action in a word: run, go, use, open) |
 | fechar | close |
 
 ### Empty state (screen 1e)
@@ -258,7 +259,7 @@ Refusals are the service's `message`, shown as is (e.g. "cannot open /x: No such
 | Portuguese | English |
 |---|---|
 | Nova worktree | New worktree |
-| Fechar (Esc) | Close (Esc) |
+| Fechar (Esc) | — (36.1: no cross in a dialog's corner; Cancel in its foot names Esc) |
 | Projeto | Project |
 | Nome da worktree | Worktree name |
 | ex.: fix-carrinho | e.g. fix-cart |
@@ -271,8 +272,8 @@ Refusals are the service's `message`, shown as is (e.g. "cannot open /x: No such
 | principal | default |
 | Nenhuma branch encontrada | No branches found |
 | Abrir terminal na nova worktree | Open a terminal in the new worktree |
-| Pasta: | Folder: |
-| Branch: | Branch: |
+| Pasta: | folder (in the dialog's foot, 36.1) |
+| Branch: | branch |
 | (a partir de main) | (from main) |
 | \<nome\> | \<name\> |
 | Cancelar · Esc | Cancel · Esc |
