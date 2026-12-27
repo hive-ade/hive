@@ -4,6 +4,7 @@ import type {
   AccountInstructions,
   AgentMark,
   AgentState,
+  ChangedFile,
   Dirs,
   Project,
   ReviewComment,
@@ -1682,6 +1683,31 @@ test("a file written since it was seen is offered its text of then (37.12)", asy
   await transport.openFile(refactor, "package.json", "branch");
   await tick();
   expect(last("file")).not.toHaveProperty("since_seen");
+});
+
+test("a file is marked only as it was shown (37.12)", async () => {
+  const { transport, messages } = await connected();
+  const refactor = MOCK_REPOS[1].worktrees[1].path;
+  const last = (type: string) => messages.filter((m) => m.type === type).at(-1);
+  const seen = () => {
+    const { files } = last("changes") as unknown as { files: ChangedFile[] };
+    return files.find((f) => f.path === "package.json")?.seen;
+  };
+  const mark = async (seen: boolean, shown: string) => {
+    await transport.markSeen(refactor, "branch", ["package.json"], seen, shown);
+    await tick();
+  };
+  await transport.openFile(refactor, "package.json", "branch");
+  await tick();
+  const { version } = last("file") as unknown as { version: string };
+  await mark(true, "older");
+  expect(last("changes")).toMatchObject({ not_marked: "package.json" });
+  expect(seen()).toBeUndefined();
+  await mark(true, version);
+  expect(last("changes")).not.toHaveProperty("not_marked");
+  expect(seen()).toBe("seen");
+  await mark(false, "older");
+  expect(seen()).toBeUndefined();
 });
 
 test("a teammate's count of seen files comes with a listing that has changes (29.17)", async () => {

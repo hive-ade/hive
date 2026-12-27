@@ -1233,7 +1233,8 @@ pub(super) async fn app_frame(
             base,
             files,
             seen,
-        }) => state.mark_seen(session, (path, base), (files, seen)),
+            shown,
+        }) => state.mark_seen(session, (path, base), (files, seen, shown)),
         Ok(Control::ListComments { path }) => {
             state.comments(session, path, comments::Request::List)
         }

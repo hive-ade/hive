@@ -382,6 +382,7 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
                 base: DiffBase::Head,
                 files: vec![p()],
                 seen: true,
+                shown: None,
             },
             Viewer,
         ),

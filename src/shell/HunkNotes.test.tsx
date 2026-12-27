@@ -218,6 +218,16 @@ test("against another base, or since it was seen, the diff says why and leads to
   expect([notes(), names()]).toEqual([[], [STAGE_FIRST, STAGE_LAST]]);
 });
 
+test("a diff whose seen text is gone is the whole one, with its buttons", () => {
+  hunks();
+  list({ seen: "changed", since_seen: true });
+  act(() => setSinceSeen(true));
+  answer({ since_seen: true });
+  expect([notes().length, names()]).toEqual([1, []]);
+  answer({ since_seen: false });
+  expect([notes(), names()]).toEqual([[], [STAGE_FIRST, STAGE_LAST]]);
+});
+
 test("what cannot be done by change says so, with the whole file's way", () => {
   const stage = spyOn(transport, "stageFiles").mockImplementation(async () => {});
   hunks({ hunks: [], note: "It has conflicts." });

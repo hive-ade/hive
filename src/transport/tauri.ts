@@ -128,7 +128,8 @@ export const tauriTransport: Transport = {
   },
   listChanges: (path, base) => hosted("list_changes", { path, base }),
   listCommits: (path) => hosted("list_commits", { path }),
-  markSeen: (path, base, files, seen) => hosted("mark_seen", { path, base, files, seen }),
+  markSeen: (path, base, files, seen, shown) =>
+    hosted("mark_seen", { path, base, files, seen, shown }),
   listComments: (path) => hosted("list_comments", { path }),
   addComment: (path, file, from, to, body) => hosted("add_comment", { path, file, from, to, body }),
   resolveComment: (path, id, resolved) => hosted("resolve_comment", { path, id, resolved }),

@@ -922,6 +922,11 @@ export type Changes = {
   turns?: TurnBase[];
   /** The other people's counts of seen files against this base, the most first (29.17). */
   seen_by?: SeenBy[];
+  /**
+   * In the answer to a `mark_seen` with `shown`: the file not marked, as it changed since it was
+   * shown (37.12). Not kept in the store.
+   */
+  not_marked?: string;
 };
 
 /**

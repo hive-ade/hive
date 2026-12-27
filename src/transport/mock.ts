@@ -2685,8 +2685,17 @@ export function createMockTransport(
       bases.set(path, base);
       later(markedChanges(path, base));
     },
-    async markSeen(path, base, paths, seen) {
+    async markSeen(path, base, paths, seen, shown) {
       const listed = changes(projects, path, base, changed);
+      // Changed since it was shown: not marked, and said (37.12).
+      const at = (f: ChangedFile) => fileAt(path, f.path).version ?? "";
+      const moved =
+        seen && shown !== undefined
+          ? listed.files.find((f) => paths.includes(f.path) && at(f) !== shown)
+          : undefined;
+      if (moved) {
+        return void later({ ...markedChanges(path, base), not_marked: moved.path });
+      }
       const key = `${path}\n${listed.base}`;
       const marks = seenMarks.get(key) ?? new Map<string, string>();
       for (const f of listed.files.filter((f) => paths.includes(f.path))) {

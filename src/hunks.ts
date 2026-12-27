@@ -1,4 +1,12 @@
-import { baseKey, type HiveState, mayOwn, renderedShown, tableShown, useHive } from "./store";
+import {
+  baseKey,
+  type HiveState,
+  mayOwn,
+  renderedShown,
+  sinceSeenOf,
+  tableShown,
+  useHive,
+} from "./store";
 import { fileKey } from "./tabs";
 import { transport } from "./transport";
 import { isFor } from "./viewer/buffer";
@@ -56,8 +64,8 @@ export function hunksOff(s: HiveState): "none" | "base" | "since" | null {
   const changes = s.changes[openFile.worktree];
   if (!changes?.files.find((f) => f.path === openFile.path)?.staged) return "none";
   if (baseKey(changes.base) !== "head") return "base";
-  const tab = s.openFiles.find((f) => isFor(f, openFile));
-  return tab?.sinceSeen ? "since" : null;
+  // The text says what it is compared with; one whose seen text is gone is the whole diff.
+  return (file.since_seen ?? sinceSeenOf(s, openFile)) ? "since" : null;
 }
 
 /** The open file's hunks as the service last told them, while its diff can have some. */

@@ -1231,6 +1231,11 @@ pub enum Control {
         base: DiffBase,
         files: Vec<String>,
         seen: bool,
+        /// The `version` `File` told when the file was shown, empty when it was gone (37.12): one
+        /// that changed since is not marked, and `Changes` names it (`not_marked`). `None`: the
+        /// files are marked as they are on disk. Left out when `None`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shown: Option<String>,
     },
     /// Every file that differs from the base (committed since it, staged, unstaged and
     /// untracked), sorted by path, with the line totals of all of them.
@@ -1259,6 +1264,10 @@ pub enum Control {
         /// out when empty.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         seen_by: Vec<multiplayer::SeenBy>,
+        /// The file a `MarkSeen` with `shown` asked for and did not mark: it changed since it was
+        /// shown (37.12). Left out otherwise.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        not_marked: Option<String>,
     },
     /// App → service: the commits of a worktree of a followed project to compare with (27.2),
     /// answered by `Commits`.
@@ -5892,6 +5901,7 @@ mod tests {
                 late: true,
             }],
             seen_by,
+            not_marked: None,
         };
         let changes = changes_by(Vec::new());
         assert_eq!(
@@ -5914,6 +5924,14 @@ mod tests {
             "{json}"
         );
         assert_eq!(serde_json::from_str::<Control>(&json).unwrap(), seen);
+        // So does the file not marked, as it changed since it was shown (37.12).
+        let mut refused = changes_by(Vec::new());
+        if let Control::Changes { not_marked, .. } = &mut refused {
+            *not_marked = Some("b".into());
+        }
+        let json = serde_json::to_string(&refused).unwrap();
+        assert!(json.ends_with(r#","not_marked":"b"}"#), "{json}");
+        assert_eq!(serde_json::from_str::<Control>(&json).unwrap(), refused);
         let list = Control::ListChanges {
             path: "/r".into(),
             base: DiffBase::Branch,
@@ -6023,12 +6041,24 @@ mod tests {
             base: DiffBase::Head,
             files: vec!["b".into()],
             seen: true,
+            shown: None,
         };
         assert_eq!(
             &Frame::control(0, &mark).payload[..],
             br#"{"type":"mark_seen","path":"/r","base":"head","files":["b"],"seen":true}"#
         );
         assert_eq!(Frame::control(0, &mark).to_control().unwrap(), mark);
+        // As it was shown (37.12).
+        let mark = Control::MarkSeen {
+            path: "/r".into(),
+            base: DiffBase::Head,
+            files: vec!["b".into()],
+            seen: true,
+            shown: Some("2-ab".into()),
+        };
+        let frame = Frame::control(0, &mark);
+        assert!(frame.payload.ends_with(br#","seen":true,"shown":"2-ab"}"#));
+        assert_eq!(frame.to_control().unwrap(), mark);
     }
 
     #[test]

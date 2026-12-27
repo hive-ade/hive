@@ -191,6 +191,7 @@ fn floods(shared_repo: &str) -> Vec<(&'static str, Vec<Frame>)> {
             .chain(["a.txt".into()])
             .collect(),
         seen: true,
+        shown: None,
     };
     let changes = Control::ListChanges {
         path: shared_repo.to_owned(),

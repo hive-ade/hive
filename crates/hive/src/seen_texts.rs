@@ -9,7 +9,8 @@
 //!
 //! Apart from the turns' snapshots ([`crate::snapshot`]), whose store drops what no turn names.
 //! It is bounded: at most [`BATCH_LIMIT`] kept by one marking and [`SIZE_CAP`] in all, the least
-//! recently marked out first; and what no mark names goes ([`Held::clean`]). Whoever adds or
+//! recently marked out first; none for longer than [`AGE`], as it may hold a secret; and what no
+//! mark names goes ([`Held::clean`]). Whoever adds or
 //! cleans holds it ([`SeenTexts::hold`]), so a clean-up never drops a text whose mark is about
 //! to be saved. Nothing of a text is ever logged.
 
@@ -18,7 +19,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::file::{self, PlainFiles, Side};
 use crate::{git, mode};
@@ -28,6 +29,8 @@ use crate::{git, mode};
 pub const BATCH_LIMIT: u64 = 67_108_864; // 64 MiB
 /// The most bytes kept in all.
 pub const SIZE_CAP: u64 = 268_435_456; // 256 MiB
+/// The longest a text is kept after it was last marked: as an agent's turn is.
+pub const AGE: Duration = Duration::from_millis(crate::snapshot::AGE_MS);
 /// The threads one marking copies its files on, and the fewest files worth another one: making
 /// thousands of files one by one would take seconds.
 const THREADS: usize = 8;
@@ -77,8 +80,7 @@ impl SeenTexts {
         let Side::Bytes(text) = file::limited(&mut kept).ok()? else {
             return None;
         };
-        let now = git::output_with(dir, &["hash-object", "--stdin"], &text).ok()?;
-        (now.trim_ascii() == id.as_bytes()).then_some(text)
+        (id_of(dir, &text)? == id).then_some(text)
     }
 
     /// Where the text of the blob `id` is kept; `None` when it is no blob id.
@@ -141,12 +143,22 @@ impl Held<'_> {
         Ok(ids)
     }
 
-    /// Drops every text not `named` (all are, when it is `None`: the marks cannot be told), then
-    /// the least recently marked past the cap.
+    /// Drops every text not `named` (all are, when it is `None`: the marks cannot be told) or
+    /// marked longer than [`AGE`] ago, then the least recently marked past the cap. Only files
+    /// named as this module names them ([`is_ours`]): the folder may hold another's.
     pub fn clean(&self, named: Option<&HashSet<String>>) {
+        self.clean_at(named, SystemTime::now());
+    }
+
+    fn clean_at(&self, named: Option<&HashSet<String>>, now: SystemTime) {
         let entries = std::fs::read_dir(&self.texts.dir).into_iter().flatten();
-        let (kept, gone): (Vec<_>, Vec<_>) = entries.filter_map(Result::ok).partition(|entry| {
-            named.is_none_or(|named| named.contains(&*entry.file_name().to_string_lossy()))
+        let ours = (entries.filter_map(Result::ok))
+            .filter(|entry| is_ours(&entry.file_name().to_string_lossy()));
+        let (kept, gone): (Vec<_>, Vec<_>) = ours.partition(|entry| {
+            let marked = entry.metadata().and_then(|meta| meta.modified());
+            let age = marked.ok().and_then(|at| now.duration_since(at).ok());
+            age.is_none_or(|age| age <= AGE)
+                && named.is_none_or(|named| named.contains(&*entry.file_name().to_string_lossy()))
         });
         for entry in gone {
             let _ = std::fs::remove_file(entry.path());
@@ -186,6 +198,19 @@ pub fn is_id(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// Whether `name` is one this module gives a file: a text's id, or a marking's copy.
+fn is_ours(name: &str) -> bool {
+    let copy = name.strip_prefix("copy-");
+    let copy = copy.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    copy || is_id(name)
+}
+
+/// The blob id of `text`, by the git of the worktree at `dir` (no filter).
+pub fn id_of(dir: &Path, text: &[u8]) -> Option<String> {
+    let id = git::output_with(dir, &["hash-object", "--stdin"], text).ok()?;
+    Some(String::from_utf8_lossy(id.trim_ascii()).into_owned())
+}
+
 /// The blob id of each of the files `paths` (relative to the worktree at `dir`, or absolute),
 /// in order, by their bytes on disk (no filter). Git fails as a whole on one it cannot read.
 pub fn hash(dir: &Path, paths: &[&str]) -> io::Result<Vec<String>> {
@@ -200,7 +225,6 @@ pub fn hash(dir: &Path, paths: &[&str]) -> io::Result<Vec<String>> {
 mod tests {
     use super::*;
     use crate::health::tests::run;
-    use std::time::Duration;
 
     struct Kept {
         tmp: tempfile::TempDir,
@@ -330,8 +354,11 @@ mod tests {
     #[test]
     fn what_is_not_named_goes_then_the_oldest_past_the_cap() {
         let kept = Kept::new(BATCH_LIMIT, 6);
+        // What is marked from here on is, to this clock, not old.
+        let now = UNIX_EPOCH + Duration::from_secs(50);
+        let clean = |named: Option<&HashSet<String>>| kept.texts.hold().clean_at(named, now);
         // Nothing kept yet, not even the folder.
-        kept.texts.hold().clean(None);
+        clean(None);
         for (name, text) in [("a", "aaa"), ("b", "bb"), ("c", "c"), ("d", "dddd")] {
             kept.write(name, text);
         }
@@ -343,21 +370,64 @@ mod tests {
         let has = || -> Vec<bool> { ids.iter().map(|id| kept.texts.has(id)).collect() };
         let named = |n: &[usize]| Some(n.iter().map(|&n| ids[n].clone()).collect::<HashSet<_>>());
         // 10 bytes: `b`, then `a`, the least recently marked, leave 5.
-        kept.texts.hold().clean(named(&[0, 1, 2, 3]).as_ref());
+        clean(named(&[0, 1, 2, 3]).as_ref());
         assert_eq!(has(), [false, false, true, true]);
         assert_eq!(kept.files().len(), 2);
         // At the cap, all stay; marked again, `c` is the newest.
         kept.write("e", "e");
         let again = kept.keep(&["e", "c"]);
-        kept.texts.hold().clean(None);
+        clean(None);
         assert_eq!(kept.files().len(), 3);
         kept.write("f", "f");
         kept.keep(&["f"]);
-        kept.texts.hold().clean(None);
+        clean(None);
         assert_eq!(has(), [false, false, true, false]);
         assert!(kept.texts.has(&again[0]));
-        kept.texts.hold().clean(Some(&HashSet::new()));
+        clean(Some(&HashSet::new()));
         assert!(kept.files().is_empty());
+    }
+
+    #[test]
+    fn a_text_goes_once_it_was_marked_too_long_ago() {
+        let kept = Kept::new(BATCH_LIMIT, SIZE_CAP);
+        for name in ["now", "old", "older", "later"] {
+            kept.write(name, name);
+        }
+        let ids = kept.keep(&["now", "old", "older", "later"]);
+        let day = 24 * 60 * 60;
+        for (id, at) in ids.iter().zip([10 * day, 3 * day, 3 * day - 1, 11 * day]) {
+            kept.marked(id, at);
+        }
+        // Seven days is still kept; a clock set back drops nothing. Named or not known.
+        let named: HashSet<String> = ids.iter().cloned().collect();
+        let now = UNIX_EPOCH + Duration::from_secs(10 * day);
+        kept.texts.hold().clean_at(Some(&named), now);
+        let has: Vec<bool> = ids.iter().map(|id| kept.texts.has(id)).collect();
+        assert_eq!(has, [true, true, false, true]);
+        kept.texts
+            .hold()
+            .clean_at(None, now + Duration::from_secs(1));
+        let has: Vec<bool> = ids.iter().map(|id| kept.texts.has(id)).collect();
+        assert_eq!(has, [true, false, false, true]);
+    }
+
+    #[test]
+    fn files_hive_did_not_make_are_left_alone() {
+        // A cap of nothing: every text of Hive's goes.
+        let kept = Kept::new(BATCH_LIMIT, 0);
+        kept.write("a", "text");
+        kept.keep(&["a"]);
+        let others = ["Copy-1", "copy-", "copy-1x", "copy1", "notes.txt"];
+        for name in others.iter().chain(&["copy-12"]) {
+            let at = kept.texts.dir.join(name);
+            std::fs::write(&at, "theirs").unwrap();
+            let old = std::fs::File::options().write(true).open(at).unwrap();
+            old.set_modified(UNIX_EPOCH).unwrap();
+        }
+        kept.texts.hold().clean(Some(&HashSet::new()));
+        assert_eq!(kept.files(), others);
+        kept.texts.hold().clean(None);
+        assert_eq!(kept.files(), others);
     }
 
     #[test]

@@ -2393,6 +2393,18 @@ textarea.comment-text {
   flex-direction: column;
 }
 
+/* What the header's buttons say of the file under them (37.12); empty, it takes no room. */
+.file-said:not(:empty) {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-6);
+  font-size: var(--fs-small);
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+
 /* CodeMirror scrolls inside it (src/viewer/editor.ts). */
 .code-view {
   flex: 1;

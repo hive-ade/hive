@@ -662,7 +662,7 @@ async fn the_review_is_shared_each_marking_and_writing_as_themselves(
     let link = team_hive.on(Some(bob)).unwrap();
     let head = hive_protocol::DiffBase::Head;
     // bob marks a.txt seen: his mark, no one else's counted.
-    link.mark_seen(repo.clone(), head.clone(), vec!["a.txt".into()], true)
+    link.mark_seen(repo.clone(), head.clone(), vec!["a.txt".into()], true, None)
         .unwrap();
     let his = next_from(team_rx, bob, "changes").await;
     let a = &his["files"][0];

@@ -15,7 +15,7 @@ use hive_protocol::{
 use crate::class::{self, Was};
 use crate::git::{self, read_limited};
 use crate::projects;
-use crate::seen::Asker;
+use crate::seen::{Asked, Asker};
 use crate::snapshot::{self, Since, Snapshots, Turn};
 
 /// Untracked files larger than this are not counted (their lines show as unknown).
@@ -197,26 +197,27 @@ pub fn answer<'s>(
 }
 
 /// The `mark_seen` answer (27.1): the `files` of the worktree `path` marked seen or not
-/// (`marks`) against `asked`, then its `changes`; `error` when the marks cannot be saved.
+/// (`marks`) against `asked`, then its `changes`, with the one not marked, as it changed since
+/// it was shown; `error` when the marks cannot be saved.
 pub fn mark<'s>(
     projects: &[Project],
     turned: (&Snapshots, &HashMap<String, String>),
     path: String,
     asked: &DiffBase,
     seen: impl Into<Asker<'s>>,
-    files: (&[String], bool),
+    marks: Asked<'_>,
 ) -> Control {
-    marked(projects, turned, path, asked, &seen.into(), Some(files)).0
+    marked(projects, turned, path, asked, &seen.into(), Some(marks)).0
 }
 
-/// [`answer`], first marking `files` seen or not when given.
+/// [`answer`], first marking files seen or not when `marks` are given.
 fn marked(
     projects: &[Project],
     (snapshots, titles): (&Snapshots, &HashMap<String, String>),
     path: String,
     asked: &DiffBase,
     asker: &Asker<'_>,
-    files: Option<(&[String], bool)>,
+    marks: Option<Asked<'_>>,
 ) -> (Control, Option<Totals>) {
     let followed = projects::followed(projects, &path).map(|(dir, branch)| {
         // Read once: the base and the turns listed agree, though a snapshot is taken meanwhile.
@@ -227,14 +228,17 @@ fn marked(
         Ok((mut against, mut kept)) => {
             let mut listed = listing(&mut against, &mut kept);
             let mut seen_by = Vec::new();
+            let mut moved = None;
             if let Ok(changes) = &mut listed {
                 let (seen, person) = (asker.seen, (asker.person, asker.listed));
-                let marking = files.map(|(paths, marks)| {
-                    seen.mark_listed(person, &path, &against, &changes.files, paths, marks)
-                });
-                if let Some(Err(err)) = marking {
-                    let message = format!("Cannot mark the files as seen: {err}");
-                    return (Control::Error { message }, None);
+                let marking = marks
+                    .map(|marks| seen.mark_listed(person, &path, &against, &changes.files, marks));
+                match marking.unwrap_or(Ok(None)) {
+                    Ok(file) => moved = file,
+                    Err(err) => {
+                        let message = format!("Cannot mark the files as seen: {err}");
+                        return (Control::Error { message }, None);
+                    }
                 }
                 seen_by = seen.apply_with(asker, &path, &against, &mut changes.files);
             }
@@ -245,7 +249,10 @@ fn marked(
             });
             let totals = totals.filter(|_| against.base == DiffBase::Head);
             let turns = turns(kept, titles);
-            let message = message(path, Some(against), listed, (turns, seen_by));
+            let mut message = message(path, Some(against), listed, (turns, seen_by));
+            if let Control::Changes { not_marked, .. } = &mut message {
+                *not_marked = moved;
+            }
             (message, totals)
         }
         Err(err) => (
@@ -570,6 +577,7 @@ pub fn message(
         error,
         turns,
         seen_by,
+        not_marked: None,
     }
 }
 
@@ -1254,7 +1262,8 @@ u UU N... 100644 100644 100644 100644 a1 a2 a3 both\0? free\0\
             ("edited2.rs", Code),
             // No lockfile's name: only an ending.
             ("gone.lock", Code),
-            ("gone.rs", Generated),
+            // No header is left in it to say so.
+            ("gone.rs", Code),
             ("logo2.png", Renamed),
             ("moved2.rs", Renamed),
             ("src/new.rs", Code),
@@ -1378,6 +1387,7 @@ garbage\0\
             error: None,
             turns: vec![],
             seen_by: vec![],
+            not_marked: None,
         }
     }
 
@@ -1543,7 +1553,7 @@ garbage\0\
                 path.clone(),
                 &DiffBase::Head,
                 &seen,
-                (&a, true)
+                (&a[..], true).into()
             ),
             changes(&path, DiffBase::Head, None, vec![seen_a, untracked.clone()])
         );
@@ -1568,7 +1578,7 @@ garbage\0\
                 path.clone(),
                 &DiffBase::Head,
                 &capped,
-                (&a, true)
+                (&a[..], true).into()
             ),
             Control::Error {
                 message: "Cannot mark the files as seen: capped.json would be over 2 bytes".into()
@@ -1580,7 +1590,7 @@ garbage\0\
             path.clone(),
             &DiffBase::Head,
             &seen,
-            (&a, false),
+            (&a[..], false).into(),
         );
         assert_eq!(
             answer(
@@ -1661,6 +1671,7 @@ garbage\0\
                 error: Some(why),
                 turns: vec![],
                 seen_by: vec![],
+                not_marked: None,
             }
         );
 
@@ -1686,6 +1697,7 @@ garbage\0\
                     error: Some("/nope is not a worktree of a followed project".into()),
                     turns: vec![],
                     seen_by: vec![],
+                    not_marked: None,
                 },
                 None
             )
@@ -1720,7 +1732,7 @@ garbage\0\
             path.clone(),
             &head,
             &seen,
-            (&f, true),
+            (&f[..], true).into(),
         );
         let commit = DiffBase::Commit { id: first };
         let turn = DiffBase::Turn {
@@ -1878,12 +1890,14 @@ garbage\0\
             error: None,
             turns,
             seen_by: vec![],
+            not_marked: None,
         };
         assert_eq!((listed, totals), (expected, None));
         // Marked seen against the turn (27.1): kept under that base, changed by a new edit.
         let a = ["a".to_owned()];
         let turned = (&snapshots, &titles);
-        let marked = mark(&projects, turned, path.clone(), &base, &seen, (&a, true));
+        let marks = (&a[..], true).into();
+        let marked = mark(&projects, turned, path.clone(), &base, &seen, marks);
         // Each file's mark, as the app reads it (`null`: none).
         let marks = |reply: &Control| {
             let reply = serde_json::to_value(reply).unwrap();
@@ -2147,6 +2161,7 @@ garbage\0\
                 error: None,
                 turns,
                 seen_by: vec![],
+                not_marked: None,
             }
         );
         let cut = Changes {
@@ -2171,6 +2186,7 @@ garbage\0\
                 error: Some("too many changes: 7 files not shown".into()),
                 turns: vec![],
                 seen_by: vec![],
+                not_marked: None,
             }
         );
         assert_eq!(
@@ -2191,6 +2207,7 @@ garbage\0\
                 error: Some("nope".into()),
                 turns: vec![],
                 seen_by: vec![],
+                not_marked: None,
             }
         );
     }
