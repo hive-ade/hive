@@ -23,11 +23,13 @@ const over = (text: string, under: string) => {
   return `rgb(${[r, g, b].map((v, i) => Math.round(v * unit * a + (base[i] ?? 0) * (1 - a))).join(", ")})`;
 };
 
-// 16.1: a disabled `primary danger` button looks like a disabled `.primary`, in every built-in
-// theme. Since 36.1 it is an outline on the dialog's foot, its words a quarter fainter than
-// `--text-3`, never red.
+// A dialog's action in every built-in theme (16.1; its form is 36.1's). Off, it is an outline on
+// the dialog's foot, its words a quarter fainter than `--text-3`. One that deletes is drawn as
+// any other, never red: its words and the focus on Cancel say what it does.
 for (const theme of ["one-dark", "one-light", "hive-dark", "hive-light"]) {
-  test(`a disabled danger button is readable in ${theme} (16.1)`, async ({ page }) => {
+  test(`a dialog's action that cannot run is readable, and does not light up, in ${theme}`, async ({
+    page,
+  }) => {
     await page.goto("/");
     await pickTheme(page, theme);
     const tree = page.getByRole("navigation", { name: "Projects" });
@@ -66,5 +68,40 @@ for (const theme of ["one-dark", "one-light", "hive-dark", "hive-light"]) {
     // Hovering changes nothing.
     await remove.hover();
     expect(await colours()).toEqual(still);
+  });
+
+  test(`an action that deletes is the dialog's own button, readable, in ${theme}`, async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await pickTheme(page, theme);
+    const tree = page.getByRole("navigation", { name: "Projects" });
+    const look = (name: string, button: RegExp) =>
+      page
+        .getByRole("dialog", { name })
+        .getByRole("button", { name: button })
+        .evaluate((el) => {
+          const { backgroundColor, color, borderColor } = getComputedStyle(el);
+          return { backgroundColor, color, borderColor };
+        });
+    const foot = () =>
+      page
+        .getByRole("dialog")
+        .locator("footer")
+        .evaluate((el) => getComputedStyle(el).backgroundColor);
+    await tree.getByRole("button", { name: "fix-login", exact: true }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Delete…" }).click();
+    await page.mouse.move(0, 0);
+    const deleting = await look("Delete worktree", /^Delete/);
+    // Its fill, over the foot it is on.
+    const under = over(deleting.backgroundColor, await foot());
+    expect(contrast(under, deleting.color)).toBeGreaterThanOrEqual(4.5);
+    await page.keyboard.press("Escape");
+    await tree.getByRole("button", { name: "fix-login", exact: true }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Rename…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Rename worktree" });
+    await dialog.getByRole("textbox").fill("fix-login-2");
+    await expect(dialog.getByRole("button", { name: /^Rename/ })).toBeEnabled();
+    expect(await look("Rename worktree", /^Rename/)).toEqual(deleting);
   });
 }

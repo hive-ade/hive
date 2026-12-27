@@ -70,11 +70,8 @@ test("the action may ask again", () => {
   expect(second).toHaveBeenCalledTimes(1);
 });
 
-test("Cancel, the header button and Esc do nothing", () => {
+test("Cancel and Esc run nothing", () => {
   const run = asking();
-  fireEvent.click(button("Cancel"));
-  expect(dialog("Discard changes?")).toBeNull();
-  act(() => askDiscard("TODO.md", run));
   fireEvent.click(button("Cancel"));
   expect(dialog("Discard changes?")).toBeNull();
   act(() => askDiscard("TODO.md", run));

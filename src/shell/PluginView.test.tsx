@@ -105,7 +105,7 @@ test("every node is drawn with the app's own elements", () => {
   expect(pull.className).toBe("primary plugin-button");
   expect(screen.getByRole("button", { name: "Refresh" }).className).toBe("secondary plugin-button");
   const prune = screen.getByRole("button", { name: "Prune" });
-  expect(prune.className).toBe("primary danger plugin-button");
+  expect(prune.className).toBe("primary plugin-button");
   // A danger button asks first.
   fireEvent.click(prune);
   expect(act_).toHaveBeenCalledTimes(1);

@@ -53,7 +53,7 @@ function Row({ row, place }: { row: ViewRow; place: ShownView }) {
 const BUTTON_CLASS = {
   normal: "secondary plugin-button",
   primary: "primary plugin-button",
-  danger: "primary danger plugin-button",
+  danger: "primary plugin-button",
 } as const;
 
 /**
