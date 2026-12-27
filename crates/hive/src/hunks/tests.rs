@@ -823,6 +823,13 @@ fn a_discard_that_may_not_be_changes_nothing() {
     let why = repo.apply("a.txt", HunkAction::Discard, 1).unwrap_err();
     assert_eq!((why.as_str(), repo.index()), (MOVED, index));
     assert_eq!(kept.disk("a.txt"), "one\n2\nthree\n");
+    // In the middle of a merge.
+    let ask = repo.ask("a.txt", HunkAction::Discard, 1);
+    let head = fs::read(repo.dir.join(".git/refs/heads/main")).unwrap();
+    fs::write(repo.dir.join(".git/MERGE_HEAD"), head).unwrap();
+    let why = kept.send("a.txt", &ask, &ready).1.unwrap();
+    assert!(why.contains("merge"), "{why}");
+    assert_eq!(kept.disk("a.txt"), "one\n2\nthree\n");
     // Nothing was kept for what was not done.
     let id = kept.id();
     let at = Place {
