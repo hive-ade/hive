@@ -9,7 +9,7 @@
 //! `notify` false and `alert` null: no tone, no notification, no bell count, #5), and no
 //! `background_finished` at all (it is only an alert; the state lists the command).
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, MutexGuard, PoisonError};
 
 use hive_protocol::{AgentState, BackgroundAlert, Control, ListedAgent, Stop};
@@ -153,7 +153,8 @@ impl State {
             let sent = self.sent_to(agent, &self.apps.all());
             let alerted = self.alerted(agent, alarm(message), &sent, true, None);
             let people = sent.iter().map(|s| s.person()).chain([None]);
-            let people: HashSet<Who> = (people.zip(alerted))
+            // In order, the owner first, so the ids of one stop's groups do not vary.
+            let people: BTreeSet<Who> = (people.zip(alerted))
                 .filter_map(|(who, alerted)| alerted.joins.then_some(who))
                 .collect();
             let mut bursts = self.bursts();
