@@ -69,6 +69,7 @@ import type {
   ProgressState,
   Project,
   ProjectScripts,
+  PromptCache,
   ReferenceFile,
   ReviewComment,
   SearchResults,
@@ -780,6 +781,8 @@ export type HiveState = {
   silences: Record<string, Silence>;
   /** Why the last space request was refused. */
   spaceError: string | null;
+  /** What the silence dialog asked for (36.15): it closes on the `silences` that says so. */
+  silencing: { id: string; silence: Silence } | null;
   /**
    * The last `gh_accounts` answer (9.30) of each gh config folder (24.13), by folder ("": `gh`'s
    * own config), for the space dialog and the settings; a folder is missing until asked.
@@ -817,6 +820,8 @@ export type HiveState = {
   agentTitles: Record<string, string>;
   /** A running agent's tokens from its transcript, by session id. */
   agentUsage: Record<string, AgentUsage>;
+  /** An agent's prompt cache, while its Claude Code reports one (36.17), by session id. */
+  agentCaches: Record<string, PromptCache>;
   /**
    * The worktrees a live subagent works in as its own and no agent runs in (the service's):
    * they show under their subagent only, not in their project's list.
@@ -1029,6 +1034,7 @@ export const initialState: HiveState = {
   currentSpace: null,
   silences: {},
   spaceError: null,
+  silencing: null,
   ghAccounts: {},
   ghIdentity: null,
   claudeLogins: null,
@@ -1053,6 +1059,7 @@ export const initialState: HiveState = {
   agentStates: {},
   agentTitles: {},
   agentUsage: {},
+  agentCaches: {},
   subagentWorktrees: [],
   worktreeFiles: null,
   changes: {},
@@ -1126,6 +1133,7 @@ export const HOST_FIELDS = [
   "agentStates",
   "agentTitles",
   "agentUsage",
+  "agentCaches",
   "subagentWorktrees",
   "sharedTerminals",
   "sessions",
@@ -1768,6 +1776,7 @@ export const openModal = (
     projectCreated: null,
     newDir: null,
     spaceError: null,
+    silencing: null,
     worktreeDialog: initialState.worktreeDialog,
   });
 export const openMenu = (menu: WorktreeMenu | null) => useHive.setState({ menu });

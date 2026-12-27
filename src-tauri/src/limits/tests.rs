@@ -248,6 +248,21 @@ fn projects_sessions_commits_and_any_list_are_capped() {
     assert_eq!(check(&mut many), Err(over));
     assert_eq!(check(&mut list("files", "people", PEOPLE + 1)), Ok(()));
     assert_eq!(PEOPLE, 128);
+    // The silenced spaces (36.15), a map by id.
+    let silences = |kind: &str, len: usize| {
+        let silence = json!({"until_ms": null, "except_actions": true});
+        let spaces = (0..len).map(|i| (i.to_string(), silence.clone()));
+        json!({"type": kind, "spaces": spaces.collect::<serde_json::Map<_, _>>()})
+    };
+    assert_eq!(check(&mut silences("silences", SILENCES)), Ok(()));
+    let over = format!(
+        "sent {} silenced spaces, over the {SILENCES} the app takes",
+        SILENCES + 1
+    );
+    let mut many = silences("silences", SILENCES + 1);
+    assert_eq!(check(&mut many), Err(over));
+    assert_eq!(check(&mut silences("files", SILENCES + 1)), Ok(()));
+    assert_eq!(SILENCES, 1000);
     // A person's mentions (29.17), in their `items`.
     assert_eq!(check(&mut list("mentions", "items", MENTIONS)), Ok(()));
     let over = format!(

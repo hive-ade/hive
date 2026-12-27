@@ -266,10 +266,17 @@ async fn a_silence_ends_at_its_time_without_a_word_of_what_it_held_back() {
     state.end_silences(until_ms).await;
     let got = owner.got();
     assert_eq!(got[0], silenced(None));
-    let Control::AgentState { pending, alert, .. } = &got[1] else {
-        panic!("{got:?}")
+    let pending = |m: &Control| {
+        matches!(
+            m,
+            Control::AgentState {
+                pending: true,
+                alert: None,
+                ..
+            }
+        )
     };
-    assert_eq!((got.len(), *pending, *alert), (2, true, None));
+    assert!(got.len() == 2 && pending(&got[1]), "{got:?}");
     assert_eq!(bob.got(), []);
     assert!(!state.ticking().await);
     // One whose time has passed holds nothing back, before any tick.
@@ -308,10 +315,8 @@ async fn a_silence_no_space_may_have_is_refused() {
     ] {
         ask(&state, &owner, request).await;
         let got = owner.got();
-        let [Control::SpaceFailed { message }] = &got[..] else {
-            panic!("{got:?}")
-        };
-        assert!(message.contains(why), "{message}");
+        let refused = |m: &[Control]| matches!(m, [Control::SpaceFailed { message }] if message.contains(why));
+        assert!(refused(&got), "{got:?}");
     }
     assert!(state.silences.all(now).is_empty());
     drop(bob);
@@ -332,7 +337,7 @@ async fn a_new_app_of_the_owners_is_told_and_a_teammates_never() {
     assert!(matches!(got[0], Control::Spaces { .. }), "{got:?}");
     assert_eq!(got[1], silenced(ON));
     ask(&state, &bob, Control::ListProjects).await;
-    state.welcome_silences(&bob.session);
+    state.welcome_silences(&bob.session).await;
     let got = bob.got();
     assert!(matches!(got[0], Control::Spaces { .. }), "{got:?}");
     assert!(!got.iter().any(is), "{got:?}");
@@ -389,7 +394,7 @@ async fn a_failed_background_command_in_a_silenced_space_is_an_inbox_item_alone(
     silence(&state, &owner, ON).await;
     owner.got();
     bob.got();
-    let failed = Control::BackgroundFinished {
+    let failed = |notify, quiet| Control::BackgroundFinished {
         agent: "s".into(),
         id: "b".into(),
         kind: hive_protocol::BackgroundKind::Shell,
@@ -400,17 +405,12 @@ async fn a_failed_background_command_in_a_silenced_space_is_an_inbox_item_alone(
         exit: Some(2),
         secs: 1,
         alert: BackgroundAlert::Failed,
-        notify: true,
-        quiet: false,
+        notify,
+        quiet,
     };
-    state.agent_out(&state.agents.lock().await["s"], &failed, None);
-    let how = |m: Control| match m {
-        Control::BackgroundFinished { notify, quiet, .. } => (notify, quiet),
-        other => panic!("{other:?}"),
-    };
-    let hers: Vec<_> = owner.got().into_iter().map(how).collect();
-    let his: Vec<_> = bob.got().into_iter().map(how).collect();
-    assert_eq!((hers, his), (vec![(false, true)], vec![(true, false)]));
+    state.agent_out(&state.agents.lock().await["s"], &failed(true, false), None);
+    assert_eq!(owner.got(), [failed(false, true)]);
+    assert_eq!(bob.got(), [failed(true, false)]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -482,4 +482,54 @@ async fn a_mention_in_a_silenced_space_is_quiet_for_the_owner() {
     silence(&state, &owner, ON).await;
     assert_eq!(quiet(&owner), [true, false, false]);
     assert_eq!(quiet(&bob), [false; 3]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_owners_new_mention_in_a_silenced_space_is_sent_quiet() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, mut owner, mut bob, shared) = service(tmp.path()).await;
+    silence(&state, &owner, ON).await;
+    owner.got();
+    let comment = crate::mentions::Commented {
+        worktree: &shared,
+        id: 1,
+        file: "a",
+        line: 1,
+        by: "carol",
+        ms: 1,
+    };
+    let people = ["alice".to_owned(), "bob".to_owned()];
+    let told = state.mentions.set(&comment, &people).unwrap();
+    state.send_mentions(&told);
+    let sent = |login: &str, quiet| {
+        let mut items = state.mentions.list(login);
+        items[0].quiet = quiet;
+        [Control::Mentions { items }]
+    };
+    assert_eq!(owner.got(), sent("alice", true));
+    assert_eq!(bob.got(), sent("bob", false));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_told_of_the_silences_waits_for_the_change_being_told() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, mut owner, _bob, _) = service(tmp.path()).await;
+    silence(&state, &owner, ON).await;
+    owner.got();
+    let sending = state.silences_sent.lock().await;
+    waits(state.silence_space(&owner.session, DEFAULT_ID, Some(ALL), 0)).await;
+    waits(state.silence_space(&owner.session, DEFAULT_ID, None, 0)).await;
+    waits(state.end_silences(u64::MAX)).await;
+    waits(state.forget_silences()).await;
+    waits(state.welcome_silences(&owner.session)).await;
+    assert_eq!(owner.got(), []);
+    drop(sending);
+    state.welcome_silences(&owner.session).await;
+    assert_eq!(owner.got(), [silenced(ON)]);
+}
+
+/// `told` does not come to its end while the test holds the turn.
+async fn waits(told: impl std::future::Future) {
+    let shortly = std::time::Duration::from_millis(50);
+    assert!(tokio::time::timeout(shortly, told).await.is_err());
 }
