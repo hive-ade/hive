@@ -105,6 +105,21 @@ test("a remote terminal drops with its link, takes Reconnect and is redrawn", as
   await transport.restartRemote(MOCK_HOST);
 });
 
+test("the files a remote terminal's line names are its own host's, whichever shows (36.19)", async () => {
+  const { transport, got } = await linked();
+  const id = await transport.openTerminal(MOCK_REMOTE_REPO, 80, 24, () => {}, undefined, MOCK_HOST);
+  await transport.findPaths(id, 9, ["src/auth/login.ts:42:7", "src/nope.ts:1"]);
+  await settle();
+  expect(got.at(-1)).toEqual({
+    type: "terminal_paths",
+    channel: id,
+    query: 9,
+    worktree: MOCK_REMOTE_REPO,
+    paths: [{ path: "src/auth/login.ts", line: 42 }, null],
+    host: MOCK_HOST,
+  });
+});
+
 test("a kept terminal is reattached after a reconnect", async () => {
   const { transport, got } = await linked();
   useHive.setState({ host: MOCK_HOST });

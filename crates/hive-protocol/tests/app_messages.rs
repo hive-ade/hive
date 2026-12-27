@@ -40,6 +40,7 @@ sort! {
         | HandOver
         | TakeBack
         | AskToDrive
+        | FindPaths
         | Hook
         | StatuslineUsage
         | ListProjects
@@ -176,6 +177,7 @@ sort! {
         | TerminalReset
         | Driving
         | DriveAsked
+        | TerminalPaths
         | Terminals
         | Badge
         | UnhookedAgent
@@ -399,6 +401,17 @@ fn samples() -> Vec<Control> {
             by: s("bob"),
             by_name: s("Bob"),
             app: Some(s("bobs-mac")),
+        },
+        TerminalPaths {
+            query: 4,
+            worktree: Some(s("/r")),
+            paths: vec![
+                Some(TerminalPath {
+                    path: s("src/a.ts"),
+                    line: Some(42),
+                }),
+                None,
+            ],
         },
         Terminals {
             terminals: vec![multiplayer::SharedTerminal {

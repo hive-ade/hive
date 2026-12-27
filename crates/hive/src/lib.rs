@@ -71,6 +71,7 @@ pub mod statusline;
 pub mod table;
 pub mod table_edit;
 pub mod terminal;
+pub mod terminal_paths;
 pub mod theme;
 pub mod transcript;
 pub mod uninstall;
