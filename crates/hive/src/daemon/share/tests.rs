@@ -5657,3 +5657,53 @@ async fn a_teammate_with_no_app_id_back_after_a_drop_drives_nothing_again() {
     assert!(!state.drives(&back, 5));
     state.end_sharing();
 }
+
+#[test]
+fn a_path_longer_than_any_is_refused_before_its_folders_are_walked() {
+    let path = |len: usize| "a/".repeat(len / 2);
+    assert!(relative(&path(4096)));
+    assert!(!relative(&path(4098)));
+    assert!(relative("./src/a.rs"));
+    for out in ["../a", "/a", "a/../../b", ".git/config"] {
+        assert!(!relative(out), "{out}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_teammates_find_paths_is_answered_on_the_terminal_they_watch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    std::fs::write(Path::new(&shared_repo).join("a.rs"), "a").unwrap();
+    let (alice, _alice_rx, _alice_out) = super::super::test_app(&state, None);
+    let _terminal = fake_terminal(&state, &alice, (5, 1), &shared_repo);
+    state.rescope(true);
+    let (mut bob, _) = hello(&state, app()).await;
+    nothing_but_the_shared_space(&mut bob).await;
+    assert!(matches!(next(&mut bob).await, Control::Terminals { .. }));
+    let watch = Control::WatchTerminal {
+        terminal: 5,
+        from: 0,
+    };
+    bob.1.send(Frame::control(3, &watch)).await.unwrap();
+    // Told it is open and who drives it.
+    for _ in 0..2 {
+        assert_eq!(next_watched(&mut bob).await.channel, 3);
+    }
+    let find = Control::FindPaths {
+        query: 4,
+        texts: vec!["a.rs:2".into(), "/etc/passwd".into()],
+    };
+    bob.1.send(Frame::control(3, &find)).await.unwrap();
+    let found = next_watched(&mut bob).await;
+    let file = hive_protocol::TerminalPath {
+        path: "a.rs".into(),
+        line: Some(2),
+    };
+    let expected = Control::TerminalPaths {
+        query: 4,
+        worktree: Some(shared_repo),
+        paths: vec![Some(file), None],
+    };
+    assert_eq!((found.channel, found.to_control().unwrap()), (3, expected));
+    state.end_sharing();
+}

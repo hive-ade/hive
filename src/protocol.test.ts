@@ -275,6 +275,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
   completion_doc: { id: true, markdown: true, edits: true },
   references: { id: true, symbol: true, files: true, source: true, truncated: true, error: true },
   definition: { id: true, locations: true },
+  terminal_paths: { channel: true, query: true, worktree: true, paths: true },
   symbols: { id: true, items: true, truncated: true, error: true },
   editor_target: { worktree: true, path: true, reveal: true, windows_path: true, error: true },
   disconnected: { reason: true, bundled: true },

@@ -2195,6 +2195,27 @@ async fn a_reloaded_ui_gets_welcome_again_and_its_old_terminals_close() {
 }
 
 #[tokio::test]
+async fn a_terminals_own_requests_go_on_its_channel() {
+    let (hive, mut service, _ui) = welcomed().await;
+    for id in [1, 2] {
+        let (channel, _bytes) = output();
+        assert_eq!(
+            hive.open_terminal("/w".into(), 80, 24, None, channel),
+            Ok(id)
+        );
+        service.control().await;
+    }
+    let find = Control::FindPaths {
+        query: 8,
+        texts: vec!["a.rs:4".into()],
+    };
+    for (id, request) in [(2, find), (1, Control::TakeBack)] {
+        hive.terminal_request(id, &request).unwrap();
+        assert_eq!(service.control().await, (id, request));
+    }
+}
+
+#[tokio::test]
 async fn a_ui_reloaded_after_a_web_content_crash_keeps_its_terminals() {
     let (hive, mut service, mut old) = welcomed().await;
     for cwd in ["/w", "/v"] {
@@ -3061,6 +3082,7 @@ fn commands_reach_the_managed_hive() {
             hand_over,
             take_back,
             ask_to_drive,
+            find_paths,
             ack_terminal,
             list_projects,
             add_project,
@@ -3234,6 +3256,8 @@ fn commands_reach_the_managed_hive() {
     let one = json!({"id": 1});
     assert_eq!(invoke(&webview, "take_back", one.clone()), not_connected);
     assert_eq!(invoke(&webview, "ask_to_drive", one), not_connected);
+    let texts = json!({"id": 1, "query": 8, "texts": ["a.rs:4"]});
+    assert_eq!(invoke(&webview, "find_paths", texts.clone()), not_connected);
     let attach = json!({"id": 1, "onData": "__CHANNEL__:2"});
     assert_eq!(
         invoke(&webview, "attach_terminal", attach),
@@ -3518,6 +3542,7 @@ fn commands_reach_the_managed_hive() {
         invoke(&webview, "ask_to_drive", json!({"id": 1})),
         Ok(Value::Null)
     );
+    assert_eq!(invoke(&webview, "find_paths", texts), Ok(Value::Null));
     assert_eq!(
         invoke(&webview, "list_projects", json!({})),
         Ok(Value::Null)

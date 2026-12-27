@@ -2915,6 +2915,23 @@ export function createMockTransport(
       const asked = { terminal: watching.get(id)?.id ?? id, by: "bob", by_name: "Bob" };
       setTimeout(() => later({ type: "drive_asked", channel: id, ...asked, app: "bobs-mac" }), 50);
     },
+    // The files of its worktree, as the service resolves them (36.19); its folder never moves.
+    async findPaths(id, query, texts) {
+      const worktree = worktreeAt(terminals.get(id)?.cwd ?? "");
+      const listed = worktree ? (files.get(worktree.path) ?? mockFiles(worktree)) : [];
+      const paths = texts.map((text) => {
+        const [named, line] = text.split(":");
+        const path = named.replace(`${worktree?.path}/`, "").replace(/^\.\//, "");
+        return listed.includes(path) ? { path, line: Number(line) || null } : null;
+      });
+      later({
+        type: "terminal_paths",
+        channel: id,
+        query,
+        worktree: worktree?.path ?? null,
+        paths,
+      });
+    },
     async writeTerminal(id, data) {
       const terminal = terminals.get(id);
       if (!terminal) return;
