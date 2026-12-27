@@ -338,9 +338,9 @@ async fn a_typescript_server_that_asks_is_told_to_fetch_no_types() {
 async fn typescript_language_server_is_told_at_its_start_to_fetch_no_types() {
     let off = json!({"disableAutomaticTypingAcquisition": true});
     for (name, options) in [
-        ("typescript-language-server", off),
-        ("vtsls", Value::Null),
-        ("gopls", Value::Null),
+        ("typescript-language-server", Some(off)),
+        ("vtsls", None),
+        ("gopls", None),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join(name);
@@ -349,7 +349,8 @@ async fn typescript_language_server_is_told_at_its_start_to_fetch_no_types() {
         assert_eq!(running.start("/w", SECOND).await, Some(true));
         let first = log_lines(&dir.path().join("log")).remove(0);
         assert_eq!(first["method"], "initialize");
-        assert_eq!(first["params"]["initializationOptions"], options, "{name}");
+        let sent = first["params"].get("initializationOptions");
+        assert_eq!(sent, options.as_ref(), "{name}");
         running.stop(SECOND).await;
     }
 }

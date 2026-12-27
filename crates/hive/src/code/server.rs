@@ -91,7 +91,7 @@ pub struct Running {
     /// What it answered `initialize` it can do (30.2b–30.4c ask before they use a feature).
     capabilities: Mutex<Value>,
     /// What it is told in `initialize` alone ([`options`]).
-    options: Value,
+    options: Option<Value>,
 }
 
 /// What is written to a server: each message's text, `None` to close its input; at most
@@ -494,7 +494,7 @@ impl Running {
     /// ended with why. Whether it takes incremental changes; `None` when it did not start.
     pub async fn start(&self, root: &str, time: Duration) -> Option<bool> {
         let answer = self
-            .request("initialize", initialize(root, &self.options), time)
+            .request("initialize", initialize(root, self.options.as_ref()), time)
             .await;
         match answer {
             Ok(result) => {
@@ -568,24 +568,25 @@ fn setting(item: &Value) -> Value {
 /// `program`'s `initializationOptions`: none, but for `typescript-language-server`, which asks
 /// for no setting and takes the same switch here (37.21). By name, so for one the user's
 /// settings name too; never to another server (gopls complains of an option it does not know).
-fn options(program: &std::path::Path) -> Value {
+fn options(program: &std::path::Path) -> Option<Value> {
     match program.file_stem().and_then(|name| name.to_str()) {
-        Some("typescript-language-server") => json!({"disableAutomaticTypingAcquisition": true}),
-        _ => Value::Null,
+        Some("typescript-language-server") => {
+            Some(json!({"disableAutomaticTypingAcquisition": true}))
+        }
+        _ => None,
     }
 }
 
 /// `initialize`'s parameters: the worktree as the root, and what Hive can take (positions in
 /// UTF-16, progress, the queries of 30.2b–30.4c).
-fn initialize(root: &str, options: &Value) -> Value {
+fn initialize(root: &str, options: Option<&Value>) -> Value {
     let uri = super::lsp::uri(root);
-    json!({
+    let mut params = json!({
         "processId": std::process::id(),
         "clientInfo": {"name": "Hive", "version": crate::VERSION},
         "rootUri": uri,
         "rootPath": root,
         "workspaceFolders": [{"uri": uri, "name": "root"}],
-        "initializationOptions": options,
         "capabilities": {
             "general": {"positionEncodings": ["utf-16"]},
             "window": {"workDoneProgress": true},
@@ -616,7 +617,11 @@ fn initialize(root: &str, options: &Value) -> Value {
                 "diagnostic": {}
             }
         }
-    })
+    });
+    if let Some(options) = options {
+        params["initializationOptions"] = options.clone();
+    }
+    params
 }
 
 #[cfg(test)]
