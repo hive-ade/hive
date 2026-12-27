@@ -11,6 +11,7 @@ import type {
   WorktreeFiles,
 } from "./protocol";
 import { authorAnswered } from "./provenance";
+import { READING_GROUPS, treeKey } from "./reading";
 import {
   codeKey,
   type FileTab,
@@ -22,6 +23,7 @@ import {
   hostPatch,
   hostView,
   inCurrentSpace,
+  leaveSinceSeen,
   leaveSpace,
   noteKey,
   type OpenFile,
@@ -32,6 +34,7 @@ import {
   ROLE_NAME,
   runsKey,
   selected,
+  sinceSeenOf,
   spacePlace,
   stopKey,
   switchedHost,
@@ -114,6 +117,12 @@ function keptChanges(old: Changes | undefined, changes: Changes): Changes {
   return same ? old : changes;
 }
 
+/** `files`, each told whether its last "Seen" did not mark it; `files` itself when none changes. */
+function notMarked(files: FileTab[], is: (f: FileTab) => boolean): FileTab[] {
+  if (files.every((f) => !!f.notMarked === is(f))) return files;
+  return files.map((f) => (!!f.notMarked === is(f) ? f : { ...f, notMarked: is(f) }));
+}
+
 /** Whether `a` and `b` hold the same items (`===`) in the same order. */
 const sameItems = <T>(a: readonly T[], b: readonly T[]): boolean =>
   a.length === b.length && a.every((x, i) => x === b[i]);
@@ -171,7 +180,9 @@ function removedProject(s: HiveState, id: string): Partial<HiveState> {
     places.some(
       (p) =>
         key === `worktree:${p}` ||
-        [`files:${p}/`, `changes:${p}/`, `file:${p}\n`].some((start) => key.startsWith(start)),
+        [`files:${p}/`, `changes:${p}/`, `group:${p}/`, `file:${p}\n`].some((start) =>
+          key.startsWith(start),
+        ),
     );
   const keep = <T>(record: Record<string, T>) =>
     Object.fromEntries(Object.entries(record).filter(([key]) => !inside(key)));
@@ -680,10 +691,21 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     }
     case "changes": {
       // An equal list keeps its object; `changesSeen` still tells the open file to re-ask.
-      const { type: _, ...changes } = m;
+      const { type: _, not_marked, ...changes } = m;
       const kept = keptChanges(s.changes[m.path], changes);
       const seen = { ...s.changesSeen, [m.path]: (s.changesSeen[m.path] ?? 0) + 1 };
-      return { changes: { ...s.changes, [m.path]: kept }, changesSeen: seen };
+      // "Since I saw it" ends once the file is seen as it is, or has no mark (37.12). While it is
+      // changed it stays, though its text may be gone: the file's answer says so. A list git could
+      // not make tells nothing.
+      const marks = new Map(kept.files.map((f) => [f.path, f.seen]));
+      const here = (f: OpenFile) => f.worktree === m.path && !m.error;
+      const left = leaveSinceSeen(s.openFiles, (f) => here(f) && marks.get(f.path) !== "changed");
+      const openFiles = notMarked(left, (f) => {
+        if (f.worktree === m.path && f.path === not_marked) return true;
+        const done = here(f) && (!marks.has(f.path) || marks.get(f.path) === "seen");
+        return !!f.notMarked && !done;
+      });
+      return { changes: { ...s.changes, [m.path]: kept }, changesSeen: seen, openFiles };
     }
     case "comments":
       return { comments: { ...s.comments, [m.path]: m.comments } };
@@ -731,6 +753,9 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "file": {
       // An equal answer keeps its object, so the view is not rebuilt (19.12).
       const { type: _, ...file } = m;
+      // An answer to what is no longer asked ("Since I saw it" turned on or off since, 37.12): the
+      // one to what is asked now is on its way.
+      if ((file.since_seen !== undefined) !== sinceSeenOf(s, file)) return {};
       // A pair's file that is not the open one (25.1): its tab keeps it, as its pane shows it.
       if (aside(s, file)) {
         return { openFiles: s.openFiles.map((t) => (isFor(t, file) ? withText(s, t, file) : t)) };
@@ -770,7 +795,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       };
       // Keys that end in a path of the worktree: bar keys and the trees' folders.
       const prefixes = [fileKey({ worktree: m.worktree, path: "" })].concat(
-        ["files", "changes"].map((tree) => `${tree}:${m.worktree}/`),
+        READING_GROUPS.map((group) => `${treeKey(m.worktree, "changes", group.id)}/`),
+        (["files", "changes"] as const).map((tree) => `${treeKey(m.worktree, tree)}/`),
       );
       const rekey = (key: string) => {
         const prefix = prefixes.find((p) => key.startsWith(p));

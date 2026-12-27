@@ -820,7 +820,9 @@
         "added": 1,
         "removed": 0,
         "staged": "partly",
-        "seen": "seen"
+        "seen": "seen",
+        "since_seen": true,
+        "class": "tests"
       }
     ],
     "added": 1,
@@ -837,9 +839,11 @@
     "seen_by": [
       {
         "name": "bob",
-        "count": 1
+        "count": 1,
+        "noise": 1
       }
-    ]
+    ],
+    "not_marked": "a"
   },
   {
     "type": "commits",
@@ -1068,7 +1072,8 @@
       "token": "t",
       "version": "4-1"
     },
-    "external": false
+    "external": false,
+    "since_seen": true
   },
   {
     "type": "file_range",

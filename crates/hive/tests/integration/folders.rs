@@ -45,6 +45,7 @@ async fn a_folder_project_holds_its_agents_and_git_init_makes_it_a_project() {
         worktree: f.clone(),
         path: "todo.md".into(),
         base: DiffBase::Head,
+        since_seen: false,
     };
     app.send(0, open).await;
     let (

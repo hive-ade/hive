@@ -101,7 +101,7 @@ export function EditView({ edit }: { edit: EditBuffer }) {
     };
     // "View diff" compares with the disk's text, not the base: its removed lines are not asked
     // about (27.5).
-    const menu = lineMenu(file, false);
+    const menu = lineMenu(file, () => false);
     // Hover (30.4a): asked of the host the file is on, about the buffer as it is now.
     const hover = hoverInfo({ worktree, path, on, seq: code.seq });
     // The symbol under the cursor (30.2b), asked of the file's host about the buffer as it is:
@@ -226,7 +226,7 @@ export function BufferNotes({
   const { conflict } = edit;
   const choose = (keepMine: boolean) => {
     onCompare?.(false);
-    setEdit(resolve(edit, keepMine));
+    setEdit(resolve(edit, keepMine, comparing));
   };
   return (
     <>

@@ -14,6 +14,7 @@ import {
   panelWorktree,
   setSaveAfterAsks,
   setTableSentFrom,
+  sinceSeenShown,
   type TableAsk,
   tableShown,
   terminalShown,
@@ -124,25 +125,26 @@ export function followAlertFor(transport: Transport): () => void {
 /**
  * Keeps the open file's text current: asks the service for it when it opens, whenever a new
  * list of its worktree's changes arrives (the file may have changed with it) or its base
- * changes, after a new `welcome`, and when a save found a newer version on disk. Returns the
+ * changes, when "Since I saw it" is turned on or off (37.12), after a new `welcome`, and when a save found a newer version on disk. Returns the
  * unsubscribe.
  */
 export function followOpenFile(transport: Transport): () => void {
-  const reasons = (s: HiveState, open: OpenFile | null, recheck: number) => {
+  const reasons = (s: HiveState, open: OpenFile | null, recheck: number, since: boolean) => {
     const base = open && baseKey(diffBase(s, open.worktree));
     // A folder project's folder has no changes (23.1): each new listing of it stands in.
     const folder = open && s.projects?.[open.worktree]?.folder;
     const changes = open && (folder ? s.worktreeFiles : s.changesSeen[open.worktree]);
-    return [open && fileKey(open), changes, base, s.connection, recheck];
+    return [open && fileKey(open), changes, base, s.connection, recheck, since];
   };
   const ask = (open: OpenFile | null, seen: unknown[], before: unknown[]) => {
     if (seen.every((reason, i) => reason === before[i])) return before;
-    if (open)
-      void transport.openFile(
-        open.worktree,
-        open.path,
-        diffBase(useHive.getState(), open.worktree),
-      );
+    if (!open) return seen;
+    const { worktree, path } = open;
+    const s = useHive.getState();
+    // Its text when it was marked seen (37.12): under the base the list was made against.
+    const marked = seen.at(-1) ? s.changes[worktree]?.base : undefined;
+    if (marked) void transport.openFile(worktree, path, marked, true);
+    else void transport.openFile(worktree, path, diffBase(s, worktree));
     return seen;
   };
   let asked: unknown[] = [];
@@ -151,9 +153,10 @@ export function followOpenFile(transport: Transport): () => void {
   const sync = (s: HiveState) => {
     const connected = s.connection.status === "connected";
     const open = connected ? s.openFile : null;
-    asked = ask(open, reasons(s, open, s.edit?.recheck ?? 0), asked);
+    asked = ask(open, reasons(s, open, s.edit?.recheck ?? 0, sinceSeenShown(s)), asked);
     const aside = connected ? asideFile(s) : null;
-    askedAside = ask(aside, reasons(s, aside, aside?.edit?.recheck ?? 0), askedAside);
+    const since = !!aside && sinceSeenShown(paneState(s, aside));
+    askedAside = ask(aside, reasons(s, aside, aside?.edit?.recheck ?? 0, since), askedAside);
   };
   sync(useHive.getState());
   return useHive.subscribe(sync);

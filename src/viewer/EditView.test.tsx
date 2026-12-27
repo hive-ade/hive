@@ -1,6 +1,6 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { BlockType, EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { asMac } from "../../test/mac";
 import { onMessage } from "../connect";
@@ -49,6 +49,21 @@ function editing(content = "one\n") {
   act(() => answer(content));
   return saves;
 }
+
+test("the line menu asks about the buffer's lines, never a removed one (27.5)", () => {
+  editing();
+  const shown = view() as EditorView;
+  const gutter = shown.dom.querySelector(".cm-gutters") as Element;
+  const at = spyOn(shown, "lineBlockAtHeight");
+  const block = (type: BlockType) =>
+    ({ from: 0, to: 0, top: 0, bottom: 14, height: 14, type }) as ReturnType<typeof at>;
+  at.mockReturnValue(block(BlockType.WidgetBefore));
+  fireEvent.contextMenu(gutter);
+  expect(useHive.getState().lineMenu).toBeNull();
+  at.mockReturnValue(block(BlockType.Text));
+  fireEvent.contextMenu(gutter);
+  expect(useHive.getState().lineMenu).toMatchObject({ path: "a.ts", line: 1, side: "worktree" });
+});
 
 test("an unchanged file is edited and saved with the version it was read at", () => {
   const saves = editing();
@@ -129,6 +144,19 @@ test("a clean buffer follows the disk; a dirty one shows the conflict banner", (
   expect(banner()).toBeNull();
   expect(view()?.state.doc.toString()).toBe("mine again\n");
   expect(dirty()).not.toBeNull();
+});
+
+test("only a text on disk looked at with View diff counts as shown after Keep mine (37.12)", () => {
+  editing();
+  const shown = () => useHive.getState().edit?.shown;
+  type("mine\n");
+  act(() => answer("agent\n"));
+  fireEvent.click(button("Keep mine"));
+  expect(shown()).toBe("v:one\n");
+  act(() => answer("agent 2\n"));
+  fireEvent.click(button("View diff"));
+  fireEvent.click(button("Keep mine"));
+  expect(shown()).toBeUndefined();
 });
 
 test("a changed file switches between its diff and editable text", () => {

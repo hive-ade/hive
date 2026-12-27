@@ -16,6 +16,11 @@ export type EditBuffer = {
   /** The text on disk at `version`, as far as the buffer knows; null when there is no file. */
   saved: Text | null;
   version: string | null;
+  /**
+   * The version last shown (37.12), after "Keep mine" of a text on disk the user did not look at.
+   * Absent: `version` is.
+   */
+  shown?: string | null;
   /** A newer text on disk that arrived while `doc` had unsaved edits (the conflict banner). */
   conflict: Disk | null;
   /** The text sent in `save_file`, until the service answers. */
@@ -52,7 +57,7 @@ export function startEdit(file: FileText): EditBuffer | null {
 export function fromDisk(b: EditBuffer, file: FileText, pending = false): EditBuffer {
   if (file.binary || file.too_large) return b;
   const disk = file.content === null ? null : toText(file.content);
-  const at = { saved: disk, version: file.version, conflict: null };
+  const at = { saved: disk, version: file.version, conflict: null, shown: undefined };
   if (disk?.eq(b.doc)) return { ...b, ...at };
   if (disk && b.saved ? disk.eq(b.saved) : disk === b.saved) {
     return { ...b, version: file.version, conflict: null };
@@ -70,7 +75,7 @@ export function startSave(b: EditBuffer): EditBuffer | null {
 /** The service wrote what was sent: that text is on disk at `version`. */
 export function saved(b: EditBuffer, version: string): EditBuffer {
   if (!b.saving) return b;
-  return { ...b, saved: b.saving, version, saving: null };
+  return { ...b, saved: b.saving, version, saving: null, shown: undefined };
 }
 
 /** Nothing was written; a conflict asks for the file again, which shows the banner. */
@@ -81,14 +86,18 @@ export function failed(b: EditBuffer, error: string, message: string): EditBuffe
 
 /**
  * The conflict banner's choice: "Reload" takes the text on disk, "Keep mine" keeps the edits
- * against it, so the next save overwrites it.
+ * against it, so the next save overwrites it. The banner alone does not show that text: kept
+ * without having `compared` with it ("View diff"), its version was not shown (37.12).
  */
-export function resolve(b: EditBuffer, keepMine: boolean): EditBuffer {
+export function resolve(b: EditBuffer, keepMine: boolean, compared = false): EditBuffer {
   if (!b.conflict) return b;
   const { content, version } = b.conflict;
   const disk = content === null ? null : toText(content);
   const doc = keepMine ? b.doc : (disk ?? Text.empty);
-  return { ...b, doc, saved: disk, version, conflict: null, error: null };
+  // One gone from disk has no text to look at: the banner says it all.
+  const unread = keepMine && !compared && content !== null;
+  const shown = unread ? (b.shown === undefined ? b.version : b.shown) : undefined;
+  return { ...b, doc, saved: disk, version, shown, conflict: null, error: null };
 }
 
 /** Both name the same file. */

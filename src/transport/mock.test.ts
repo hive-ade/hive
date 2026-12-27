@@ -4,6 +4,7 @@ import type {
   AccountInstructions,
   AgentMark,
   AgentState,
+  ChangedFile,
   Dirs,
   Project,
   ReviewComment,
@@ -38,6 +39,7 @@ import {
   MOCK_INPUT,
   MOCK_ISSUES,
   MOCK_NAME_RULE,
+  MOCK_NOISE,
   MOCK_OWN_WORKTREE,
   MOCK_REPO_SCRIPTS,
   MOCK_REPOS,
@@ -656,6 +658,24 @@ test("states: shop also lists the worktree a subagent owns", async () => {
   expect(messages.at(-2)).toEqual(owned as ServiceMessage);
   // Other scenarios keep the fake repositories as they are.
   expect(MOCK_REPOS[0].worktrees.map((w) => w.id)).not.toContain(MOCK_OWN_WORKTREE);
+});
+
+test("noise: feat-checkout changes files of every class, the other worktrees as ever (37.14)", async () => {
+  const listed = async (scenario: string) => {
+    const messages: ServiceMessage[] = [];
+    const transport = createMockTransport(scenario);
+    await transport.connect((m) => messages.push(m));
+    const [, fixLogin, checkout] = MOCK_REPOS[0].worktrees;
+    for (const w of [checkout, fixLogin]) await transport.listChanges(w?.path ?? "", "head");
+    await tick();
+    return messages.flatMap((m) => (m.type === "changes" ? [m.files.map((f) => f.class)] : []));
+  };
+  const [noisy, other] = await listed("noise");
+  expect(noisy).toEqual(MOCK_NOISE.map((f) => f.class));
+  expect(new Set(noisy)).toEqual(new Set(["generated", "docs", undefined, "renamed", "tests"]));
+  const [usual, same] = await listed("");
+  expect(usual).toEqual([undefined, undefined]);
+  expect(other).toEqual(same as NonNullable<typeof same>);
 });
 
 test("projects are added from the fake repositories only", async () => {
@@ -1637,6 +1657,57 @@ test("files marked seen stay seen until written again, per base (27.1)", async (
   await transport.markSeen(refactor, "branch", ["assets/logo.png"], false);
   await tick();
   expect(seen().filter(([, mark]) => mark)).toEqual([["package.json", "changed"]]);
+});
+
+test("a file written since it was seen is offered its text of then (37.12)", async () => {
+  const { transport, messages } = await connected();
+  const refactor = (MOCK_REPOS[1] as Project).worktrees[1]?.path as string;
+  const last = <T extends string>(type: T) => messages.filter((m) => m.type === type).at(-1);
+  await transport.openFile(refactor, "package.json", "branch", true);
+  await transport.markSeen(refactor, "branch", ["package.json"], true);
+  await tick();
+  // Never seen: its base, said not to be what was asked.
+  expect(last("file")).toMatchObject({ since_seen: false });
+  const before = last("file") as { content: string };
+  const id = await transport.openTerminal(refactor, 80, 24, () => {});
+  await transport.writeTerminal(id, "write package.json edited\r");
+  await transport.listChanges(refactor, "branch");
+  await transport.openFile(refactor, "package.json", "branch", true);
+  await tick();
+  const { files } = last("changes") as { files: { path: string }[] };
+  expect(files.find((f) => f.path === "package.json")).toMatchObject({
+    seen: "changed",
+    since_seen: true,
+  });
+  expect(last("file")).toMatchObject({ base: before.content, since_seen: true });
+  await transport.openFile(refactor, "package.json", "branch");
+  await tick();
+  expect(last("file")).not.toHaveProperty("since_seen");
+});
+
+test("a file is marked only as it was shown (37.12)", async () => {
+  const { transport, messages } = await connected();
+  const refactor = MOCK_REPOS[1].worktrees[1].path;
+  const last = (type: string) => messages.filter((m) => m.type === type).at(-1);
+  const seen = () => {
+    const { files } = last("changes") as unknown as { files: ChangedFile[] };
+    return files.find((f) => f.path === "package.json")?.seen;
+  };
+  const mark = async (seen: boolean, shown: string) => {
+    await transport.markSeen(refactor, "branch", ["package.json"], seen, shown);
+    await tick();
+  };
+  await transport.openFile(refactor, "package.json", "branch");
+  await tick();
+  const { version } = last("file") as unknown as { version: string };
+  await mark(true, "older");
+  expect(last("changes")).toMatchObject({ not_marked: "package.json" });
+  expect(seen()).toBeUndefined();
+  await mark(true, version);
+  expect(last("changes")).not.toHaveProperty("not_marked");
+  expect(seen()).toBe("seen");
+  await mark(false, "older");
+  expect(seen()).toBeUndefined();
 });
 
 test("a teammate's count of seen files comes with a listing that has changes (29.17)", async () => {
