@@ -305,6 +305,8 @@ fn main() {
             commands::delete_session,
             commands::who_wrote,
             commands::list_session_files,
+            commands::get_resume_card,
+            commands::set_note,
             commands::move_session,
             commands::save_file,
             commands::create_file,

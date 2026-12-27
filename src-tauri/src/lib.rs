@@ -22,9 +22,9 @@ use hive_protocol::plugin::view::ShownView;
 use hive_protocol::plugin::{PluginFrom, PluginPermission};
 use hive_protocol::{
     AccountDir, AgentState, CodeChange, Control, DiffBase, Frame, FrameCodec, FrameError,
-    FrameType, GhAccount, LineSide, PullAction, PullForm, PushAt, Resume, Role, RunAction,
-    SessionTarget, Settings, SpaceEnv, TableEdit, WorkflowValue, MAX_PAYLOAD, PROTOCOL_VERSION,
-    READ_LIMIT,
+    FrameType, GhAccount, LineSide, NoteTarget, PullAction, PullForm, PushAt, Resume, Role,
+    RunAction, SessionTarget, Settings, SpaceEnv, TableEdit, WorkflowValue, MAX_PAYLOAD,
+    PROTOCOL_VERSION, READ_LIMIT,
 };
 use serde_json::{json, Value};
 use tauri::http::Response;
@@ -2550,6 +2550,17 @@ impl Host {
         self.link().send(0, &Control::ListSessionFiles { id })
     }
 
+    /// A session's last turn (36.12). The answer arrives as `resume_card`.
+    pub fn get_resume_card(&self, id: String) -> Result<(), String> {
+        self.link().send(0, &Control::GetResumeCard { id })
+    }
+
+    /// The user's note on a session or a worktree (36.12). The answer arrives as `notes` or
+    /// `note_failed`.
+    pub fn set_note(&self, target: NoteTarget, text: String) -> Result<(), String> {
+        self.link().send(0, &Control::SetNote { target, text })
+    }
+
     /// The answer arrives as `session_moved` or `move_session_failed`.
     pub fn move_session(&self, id: String, config_dir: Option<String>) -> Result<(), String> {
         self.link()
@@ -3646,6 +3657,10 @@ const REMOTE_TO_UI: &[&str] = &[
     "delete_session_failed",
     "line_author",
     "session_files",
+    // The host's own resume cards and notes (36.12), which a teammate is never sent.
+    "resume_card",
+    "notes",
+    "note_failed",
     "files",
     "changes",
     "comments",
@@ -4227,6 +4242,25 @@ pub mod commands {
         id: String,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.list_session_files(id)
+    }
+
+    #[tauri::command]
+    pub fn get_resume_card(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.get_resume_card(id)
+    }
+
+    #[tauri::command]
+    pub fn set_note(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        target: NoteTarget,
+        text: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.set_note(target, text)
     }
 
     #[tauri::command]

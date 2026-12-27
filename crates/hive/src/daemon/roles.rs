@@ -232,6 +232,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         // A resume opens its terminal on an account the service picks, which an `open_terminal`
         // with an account already is (above).
         | Control::ResumeSession { .. }
+        // The owner's prompts and notes (36.12).
+        | Control::GetResumeCard { .. }
+        | Control::SetNote { .. }
         | Control::ListDirs { .. }
         | Control::OpenInEditor { .. }
         | Control::GetSettings
@@ -383,6 +386,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::ResumeSessionFailed { .. }
         | Control::LineAuthor { .. }
         | Control::SessionFiles { .. }
+        | Control::ResumeCard { .. }
+        | Control::Notes { .. }
+        | Control::NoteFailed { .. }
         | Control::SearchResults { .. }
         | Control::Dirs { .. }
         | Control::File { .. }
@@ -532,6 +538,8 @@ tables! {
             | ListSessions
             | LocateSession | DeleteSession | MoveSession | ResumeSession | WhoWrote
             | ListSessionFiles
+            // The owner's prompts and notes (36.12).
+            | GetResumeCard | ResumeCard | SetNote | Notes | NoteFailed
             | SearchFiles | ListDirs | OpenFile | ReadFile | OpenTable | EditTable | SaveFile
             | CreateFile | RenameFile | MoveFile | CreateFolder | DeleteFile | OpenInEditor
             | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing
