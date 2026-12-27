@@ -41,6 +41,7 @@ sort! {
         | HandOver
         | TakeBack
         | AskToDrive
+        | FindPaths
         | Hook
         | StatuslineUsage
         | ListProjects
@@ -176,6 +177,7 @@ sort! {
         | TerminalReset
         | Driving
         | DriveAsked
+        | TerminalPaths
         | Terminals
         | Badge
         | UnhookedAgent
@@ -398,6 +400,17 @@ fn samples() -> Vec<Control> {
             by_name: s("Bob"),
             app: Some(s("bobs-mac")),
         },
+        TerminalPaths {
+            query: 4,
+            worktree: Some(s("/r")),
+            paths: vec![
+                Some(TerminalPath {
+                    path: s("src/a.ts"),
+                    line: Some(42),
+                }),
+                None,
+            ],
+        },
         Terminals {
             terminals: vec![multiplayer::SharedTerminal {
                 id: 7,
@@ -449,6 +462,8 @@ fn samples() -> Vec<Control> {
                 worktree: None,
                 activity: None,
                 since_ms: 1,
+                model: Some(s("claude-haiku-4-5")),
+                effort: Some(Effort::Low),
             }],
             activity: Some(s("Reading a.rs")),
             since_ms: 1,
@@ -501,6 +516,8 @@ fn samples() -> Vec<Control> {
             context_tokens: 1,
             context_limit: 200_000,
             output_tokens: 2,
+            model: Some(s("claude-opus-5-5")),
+            effort: Some(Effort::High),
         },
         AgentCache {
             id: s("s"),

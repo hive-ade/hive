@@ -15,6 +15,7 @@ mod claim;
 mod code;
 mod drive;
 mod hold;
+mod paths;
 mod plugins;
 mod presence;
 mod roles;

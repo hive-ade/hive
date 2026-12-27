@@ -117,6 +117,7 @@ export const REMOTE_TYPES = [
   "terminals",
   "driving",
   "drive_asked",
+  "terminal_paths",
   // Who else is on its shared service, and where (29.15).
   "presence",
 ] as const satisfies readonly ServiceMessage["type"][];

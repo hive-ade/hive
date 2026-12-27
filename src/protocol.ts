@@ -409,6 +409,9 @@ export type ServiceMessage =
   | ({ type: "references" } & References)
   // `find_definition`'s answer (30.3), handled by `definitionAnswered`, not stored.
   | { type: "definition"; id: number; locations: DefinitionLocation[] }
+  // `find_paths`' answer (36.19), on the terminal's channel: a file, or null, for each text
+  // asked. Handled by `pathsAnswered` (src/terminalPaths.ts), not stored.
+  | ({ type: "terminal_paths" } & TerminalPaths)
   // An open file's outline (30.4c), the answer to `outline` with its `id`.
   | ({ type: "symbols" } & Symbols)
   // Handled by `openTarget` (src/viewer/external.ts), not stored.
@@ -1072,7 +1075,14 @@ export type Subagent = {
   teammate_name: string | null;
   state: AgentState;
   worktree: string | null;
-} & Doing;
+} & Running &
+  Doing;
+
+/** A Claude Code effort level (36.18). */
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+
+/** The model (its id) and the effort an agent or subagent runs with (36.18); absent when not known. */
+export type Running = { model?: string; effort?: Effort };
 
 /** What an agent or subagent is doing (its current tool call) and since when (ms since the epoch) its state lasts. */
 export type Doing = { activity: string | null; since_ms: number };
@@ -1133,7 +1143,11 @@ export type SessionWindow = { used_percentage: number; resets_at: number };
 /** Which window a `usage_alert` is about: the 5-hour one or the 7-day one. */
 export type UsageWindow = "session" | "week";
 
-export type AgentUsage = { context_tokens: number; context_limit: number; output_tokens: number };
+export type AgentUsage = {
+  context_tokens: number;
+  context_limit: number;
+  output_tokens: number;
+} & Running;
 
 /**
  * An agent's prompt cache (36.17): when it goes cold (Unix s; null: cold already), and the tokens
@@ -1392,6 +1406,17 @@ export type DefinitionLocation = {
   line: number;
   character: number;
   external: boolean;
+};
+
+/** Mirrors `hive_protocol::TerminalPath` (36.19): relative to the worktree, `line` 1-based. */
+export type TerminalPath = { path: string; line: number | null };
+
+/** The files the texts of `find_paths` `query` name in terminal `channel`'s worktree (36.19). */
+export type TerminalPaths = {
+  channel: number;
+  query: number;
+  worktree: string | null;
+  paths: (TerminalPath | null)[];
 };
 
 /** Mirrors `hive_protocol::keymap::Keymap`: what the file holds, checked by the service. */

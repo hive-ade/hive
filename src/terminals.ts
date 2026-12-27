@@ -33,6 +33,7 @@ import {
   splitOf,
   tabWorktree,
 } from "./tabs";
+import { PathLinks } from "./terminalPaths";
 import { shownTheme } from "./theme";
 import { type SessionResume, transport } from "./transport";
 import { watchLabel, watchScale, watchSize } from "./watched";
@@ -471,6 +472,7 @@ async function startTerminal(
   term.loadAddon(fit);
   const search = new SearchAddon();
   term.loadAddon(search);
+  term.loadAddon(new PathLinks(id));
   const accent = new AccentKey(term);
   const held = new HeldKey(term);
   term.onData((typed) => {

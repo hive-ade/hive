@@ -90,11 +90,14 @@ test("a shared terminal is watched on a channel of its own, and unwatched (29.14
   await tauriTransport.handOver(3, "bob", "bobs-mac");
   await tauriTransport.takeBack(3);
   await tauriTransport.askToDrive(3);
+  // The files its output names (36.19).
+  await tauriTransport.findPaths(3, 8, ["a.ts:4"]);
   expect(calls.slice(3)).toEqual([
     ["hand_over", { id: 3, to: "bob", app: null }],
     ["hand_over", { id: 3, to: "bob", app: "bobs-mac" }],
     ["take_back", { id: 3 }],
     ["ask_to_drive", { id: 3 }],
+    ["find_paths", { id: 3, query: 8, texts: ["a.ts:4"] }],
   ]);
 });
 

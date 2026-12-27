@@ -254,6 +254,7 @@ fn main() {
             commands::hand_over,
             commands::take_back,
             commands::ask_to_drive,
+            commands::find_paths,
             commands::ack_terminal,
             commands::list_projects,
             commands::add_project,
