@@ -28,7 +28,7 @@ import type { CodeDiagnostic } from "../protocol";
 import { type Lines, useHive } from "../store";
 import { shownAppearance } from "../theme";
 import { diagnostics, setDiagnostics } from "./diagnostics";
-import { changeMarkers } from "./gutterMarkers";
+import { changeMarkers, TEXT_DIFF } from "./gutterMarkers";
 import { type BarPlace, drawBars, focusBar, focusedBar, openHidden } from "./hunkBar";
 import { codeHighlighter, languageFor } from "./languages";
 import { createSearchPanel } from "./searchPanel";
@@ -392,6 +392,7 @@ export function createViewer(
           : unifiedMergeView({
               original,
               mergeControls: false,
+              diffConfig: TEXT_DIFF,
               collapseUnchanged: { margin: 3, minSize: 6 },
               // A new or deleted file is one change: its lines' colour says it, and the words'
               // on top of it would mark nothing (35.1).
@@ -592,7 +593,10 @@ export function createEditor(
       const diff =
         original === null
           ? []
-          : [EditorState.readOnly.of(true), unifiedMergeView({ original, mergeControls: false })];
+          : [
+              EditorState.readOnly.of(true),
+              unifiedMergeView({ original, mergeControls: false, diffConfig: TEXT_DIFF }),
+            ];
       compared = original !== null;
       view.dispatch({ effects: [comparing.reconfigure(diff), markers.reconfigure(marked())] });
     },

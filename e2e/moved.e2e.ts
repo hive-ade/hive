@@ -46,15 +46,17 @@ for (const theme of ["hive-dark", "hive-light"]) {
     const { panel, file, files } = await openCart(page);
     await pickTheme(page, theme);
     const labels = file.locator(".cm-movedLabel");
+    // Each counts the lines marked under it: the diff pairs the `}` of `total`'s loop with the one
+    // of `count`, now as far in, so it is a line of neither block.
     await expect(labels).toHaveText([
       "Moved to line 8 · 3 lines, spacing changed",
-      `Moved to ${TOTALS}:3 · 7 lines`,
-      `Moved to ${FAR}:3 · 4 lines`,
-      "Moved from line 5 · 3 lines, spacing changed",
+      `Moved to ${TOTALS}:3 · 6 lines`,
+      "Moved from line 5 · 2 lines, spacing changed",
+      `Moved to ${FAR}:3 · 5 lines`,
     ]);
     // The lines that moved have a tint of their own; the rest of the diff keeps its colours.
     await expect(file.locator(".cm-deletedLine.cm-movedLine")).toHaveCount(14);
-    await expect(file.locator(".cm-changedLine.cm-movedLine")).toHaveCount(3);
+    await expect(file.locator(".cm-changedLine.cm-movedLine")).toHaveCount(2);
     const moved = await tint(page, ".cm-changedLine.cm-movedLine");
     expect(moved).not.toBe(await tint(page, ".cm-changedLine:not(.cm-movedLine)"));
     // The removed ones too, over their chunk's red: the pane's own colour under the grey.
@@ -93,7 +95,7 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await page.screenshot({ path: `target/e2e/moved-${theme}.png` });
 
     // By the mouse: the other file's diff, at the block, its row the active one.
-    await label(page, `Moved to ${TOTALS}:3 · 7 lines`).click();
+    await label(page, `Moved to ${TOTALS}:3 · 6 lines`).click();
     const totals = page.getByRole("region", { name: TOTALS });
     const selected = () => page.evaluate(() => getSelection()?.toString());
     await expect.poll(selected).toBe("export function total(items: Item[]): number {");

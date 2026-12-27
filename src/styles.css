@@ -4818,7 +4818,6 @@ input[type="checkbox"]:focus-visible {
 
 :is(.settings-group, .settings-body) > .secondary {
   align-self: flex-start;
-  width: auto;
 }
 
 .terminal-permission {

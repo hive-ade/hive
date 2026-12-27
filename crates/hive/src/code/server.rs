@@ -90,6 +90,8 @@ pub struct Running {
     exited: watch::Receiver<bool>,
     /// What it answered `initialize` it can do (30.2b–30.4c ask before they use a feature).
     capabilities: Mutex<Value>,
+    /// What it is told in `initialize` alone ([`options`]).
+    options: Option<Value>,
 }
 
 /// What is written to a server: each message's text, `None` to close its input; at most
@@ -219,6 +221,7 @@ pub fn spawn(
         next: AtomicU64::new(1),
         exited,
         capabilities: Mutex::new(Value::Null),
+        options: options(&spec.program),
     });
     tokio::spawn(write(stdin, to_write, out.queued.clone()));
     tokio::spawn(keep_log(stderr, log));
@@ -373,8 +376,8 @@ impl Reading {
     fn asked(&self, method: &str, id: Value, params: &Value) {
         let result = match method {
             "workspace/configuration" => {
-                let items = params["items"].as_array().map_or(0, Vec::len);
-                Some(Value::Array(vec![Value::Null; items.min(CONFIG_ITEMS)]))
+                let items = params["items"].as_array().into_iter().flatten();
+                Some(items.take(CONFIG_ITEMS).map(setting).collect())
             }
             "workspace/workspaceFolders" => {
                 let uri = super::lsp::uri(&self.root);
@@ -490,7 +493,9 @@ impl Running {
     /// `initialize`, then `initialized`; on no answer (or an error) within `time`, the server is
     /// ended with why. Whether it takes incremental changes; `None` when it did not start.
     pub async fn start(&self, root: &str, time: Duration) -> Option<bool> {
-        let answer = self.request("initialize", initialize(root), time).await;
+        let answer = self
+            .request("initialize", initialize(root, self.options.as_ref()), time)
+            .await;
         match answer {
             Ok(result) => {
                 self.notify("initialized", json!({}));
@@ -545,11 +550,38 @@ impl Running {
     }
 }
 
+/// The setting a `workspace/configuration` item asks for: none is set (`null`), but the
+/// TypeScript servers are told not to fetch type packages by themselves (37.21; Hive never
+/// installs anything), by the name TypeScript 7 gives it and by the one before it. `vtsls`
+/// asks for every setting at once, the section "".
+fn setting(item: &Value) -> Value {
+    let unified = json!({"tsserver": {"automaticTypeAcquisition": {"enabled": false}}});
+    let classic = json!({"disableAutomaticTypeAcquisition": true});
+    match item["section"].as_str() {
+        Some("js/ts") => unified,
+        Some("typescript") => classic,
+        Some("") => json!({"js/ts": unified, "typescript": classic}),
+        _ => Value::Null,
+    }
+}
+
+/// `program`'s `initializationOptions`: none, but for `typescript-language-server`, which asks
+/// for no setting and takes the same switch here (37.21). By name, so for one the user's
+/// settings name too; never to another server (gopls complains of an option it does not know).
+fn options(program: &std::path::Path) -> Option<Value> {
+    match program.file_stem().and_then(|name| name.to_str()) {
+        Some("typescript-language-server") => {
+            Some(json!({"disableAutomaticTypingAcquisition": true}))
+        }
+        _ => None,
+    }
+}
+
 /// `initialize`'s parameters: the worktree as the root, and what Hive can take (positions in
 /// UTF-16, progress, the queries of 30.2b–30.4c).
-fn initialize(root: &str) -> Value {
+fn initialize(root: &str, options: Option<&Value>) -> Value {
     let uri = super::lsp::uri(root);
-    json!({
+    let mut params = json!({
         "processId": std::process::id(),
         "clientInfo": {"name": "Hive", "version": crate::VERSION},
         "rootUri": uri,
@@ -585,7 +617,11 @@ fn initialize(root: &str) -> Value {
                 "diagnostic": {}
             }
         }
-    })
+    });
+    if let Some(options) = options {
+        params["initializationOptions"] = options.clone();
+    }
+    params
 }
 
 #[cfg(test)]

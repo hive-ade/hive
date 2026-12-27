@@ -1753,9 +1753,8 @@ impl State {
         work.spawn(async move {
             let latest = || session.moves.latest(turn);
             let read = Box::new(|| request(&state.projects, &state.snapshots));
-            if let Some(reply) = in_turn(&state.moved_busy, &latest, read).await {
-                state.reply(&session, 0, &reply);
-            }
+            let reply = in_turn(&state.moved_busy, &latest, read).await;
+            state.reply_newest(&session, reply);
         });
     }
 
@@ -1769,10 +1768,16 @@ impl State {
             let reply = tokio::task::block_in_place(|| {
                 crate::file::answer::search(&state.projects, worktree, query, &stop)
             });
-            if !stop() {
-                state.reply(&session, 0, &reply);
-            }
+            state.reply_newest(&session, (!stop()).then_some(reply));
         });
+    }
+
+    /// Answers a request of which a session's newest alone is answered: with nothing when a newer
+    /// one replaced it. (Apart from its callers, where only the timing tells which it is.)
+    fn reply_newest(&self, session: &Session, reply: Option<Control>) {
+        if let Some(reply) = reply {
+            self.reply(session, 0, &reply);
+        }
     }
 
     /// Answers `read_file` (24.2) off the frame loop: its `file_range`, then the bytes in a data
@@ -3176,6 +3181,24 @@ mod tests {
         assert_eq!(worked.load(Ordering::SeqCst), 2);
         drop(held);
         assert_eq!(in_turn(&busy, &newest, work(true)).await, done);
+    }
+
+    #[tokio::test]
+    async fn a_replaced_request_is_not_answered_the_newest_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path());
+        let (control, mut queued) = mpsc::unbounded_channel();
+        let (terminal, _) = mpsc::unbounded_channel();
+        let session = Session::new(1, None, (None, None), None, control, terminal);
+        state.reply_newest(&session, None);
+        assert!(queued.try_recv().is_err());
+        let answer = Control::Silences {
+            spaces: Default::default(),
+        };
+        state.reply_newest(&session, Some(answer.clone()));
+        let frame = queued.try_recv().unwrap();
+        assert_eq!((frame.channel, frame.to_control().unwrap()), (0, answer));
+        assert!(queued.try_recv().is_err());
     }
 
     /// The plugins' first read (31.2c): waited for at most [`PLUGINS_WAIT`] and only once (a
