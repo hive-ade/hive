@@ -1502,11 +1502,9 @@ pub(super) async fn app_frame(
             path,
             base,
         }) => {
-            let reading = state.clone();
-            state.projects(session, move |projects| {
-                let (snapshots, busy) = (&reading.snapshots, &reading.moved_busy);
-                moved::read::answer(projects, snapshots, busy, (worktree, path), &base)
-            })
+            state.moved(session, move |projects, snapshots| {
+                moved::read::answer(projects, snapshots, (worktree, path), &base)
+            });
         }
         Ok(Control::ReadFile {
             id,

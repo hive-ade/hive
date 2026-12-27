@@ -295,7 +295,7 @@ fn asked(repo: &Repo, snapshots: &Snapshots, path: &str, base: &DiffBase) -> Con
     let worktree = repo.root.display().to_string();
     projects.add(&worktree).unwrap();
     let asked = (worktree, path.to_owned());
-    answer(&projects, snapshots, &Mutex::new(()), asked, base)
+    answer(&projects, snapshots, asked, base)
 }
 
 #[test]
@@ -360,19 +360,12 @@ fn a_turn_whose_snapshot_is_gone_is_read_against_head() {
 }
 
 #[test]
-fn a_worktree_not_followed_is_an_error_and_a_poisoned_turn_no_end() {
+fn a_worktree_not_followed_is_an_error() {
     let repo = Repo::new(&[("a.rs", TOTAL)]);
     let snapshots = Snapshots::new(repo.top.join("snapshots"));
     let projects = Projects::load(repo.top.join("projects.json"), &repo.top.join("none"));
-    let busy = Mutex::new(());
-    let poison = || {
-        let _held = busy.lock();
-        panic!("while held");
-    };
-    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(poison));
-    assert!(poisoned.is_err());
     let asked = ("/nowhere".to_owned(), "a.rs".to_owned());
-    let told = answer(&projects, &snapshots, &busy, asked, &DiffBase::Head);
+    let told = answer(&projects, &snapshots, asked, &DiffBase::Head);
     let Control::Moved { error, blocks, .. } = told else {
         panic!("{told:?}")
     };

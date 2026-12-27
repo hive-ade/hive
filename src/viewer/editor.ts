@@ -74,6 +74,47 @@ const theme = Prec.highest(
     ".cm-deletedChunk .cm-deletedText": { background: "var(--diff-removed-text)" },
     "&.cm-merge-b .cm-changedLineGutter": { background: "var(--diff-added)" },
     ".cm-deletedLineGutter": { background: "var(--diff-removed)" },
+    // The lines that moved (37.16): the grey of `diff.moved` in place of both colours, the label
+    // over each block a row as high as a line.
+    "&.cm-merge-b .cm-changedLine.cm-movedLine, .cm-movedLabel": {
+      backgroundColor: "var(--diff-moved-line)",
+    },
+    ".cm-deletedChunk .cm-movedLine, .cm-deletedChunk .cm-movedLabel": {
+      background: "linear-gradient(var(--diff-moved-line), var(--diff-moved-line)), var(--pane)",
+    },
+    "&.cm-merge-b .cm-movedLine .cm-changedText, .cm-deletedChunk .cm-movedLine .cm-deletedText": {
+      background: "none",
+    },
+    ".cm-movedLabel": { height: "1lh", padding: "0 6px 0 2px", overflow: "clip" },
+    "&.cm-merge-b .cm-movedLink": {
+      display: "flex",
+      alignItems: "baseline",
+      // Within the pane, past the gutter, however long the lines: what is over is cut inside.
+      maxWidth: "min(calc(100cqw - 78px), 100ch)",
+      height: "1lh",
+      padding: "0 var(--space-2)",
+      border: "none",
+      borderRadius: "var(--radius)",
+      background: "transparent",
+      color: "var(--diff-moved)",
+      fontFamily: "var(--font-sans)",
+      fontSize: "var(--fs-meta)",
+      whiteSpace: "pre",
+      cursor: "pointer",
+      "&:hover": { textDecoration: "underline" },
+      "&:focus-visible": { outline: "2px solid var(--focus)", outlineOffset: "-2px" },
+    },
+    "&.cm-merge-b .cm-scroller": { containerType: "inline-size" },
+    ".cm-movedPath": { display: "flex", minWidth: "0", flex: "0 1 auto" },
+    ".cm-movedAt": { flex: "none" },
+    // The folders give way first, then the count, the file's name last.
+    ".cm-movedFolder, .cm-movedName, .cm-movedRest": {
+      minWidth: "0",
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+    },
+    ".cm-movedFolder": { flex: "0 1000 auto" },
+    ".cm-movedRest": { flex: "0 4 auto" },
     // Lines with a review comment (6.7): a bar on the left, over any diff color.
     ".cm-commented": { boxShadow: "inset 3px 0 0 var(--accent)" },
     // A stretch left out of the diff: a row that opens it, so it reacts to the pointer (35.1).
@@ -294,6 +335,8 @@ export type Viewer = {
   view: EditorView;
   show(doc: Doc): void;
   mark(lines: Lines[]): void;
+  /** Draws `extension` over every text it shows, in place of the last one (37.16). */
+  draw(extension: Extension): void;
   destroy(): void;
 };
 
@@ -315,6 +358,8 @@ export function createViewer(
   const language = highlighting(view, path);
   const marks = new Compartment();
   let marked: Lines[] = [];
+  const over = new Compartment();
+  let drawn: Extension = [];
   return {
     view,
     show({ content, original }) {
@@ -341,6 +386,7 @@ export function createViewer(
             language.extension(),
             diff,
             marks.of(commentMarks(marked)),
+            over.of(drawn),
             extra,
             EditorView.updateListener.of((u) => u.selectionSet && onSelect(selectedLines(u.state))),
           ],
@@ -351,6 +397,10 @@ export function createViewer(
     mark(lines) {
       marked = lines;
       view.dispatch({ effects: marks.reconfigure(commentMarks(lines)) });
+    },
+    draw(extension) {
+      drawn = extension;
+      view.dispatch({ effects: over.reconfigure(extension) });
     },
     destroy: language.destroy,
   };

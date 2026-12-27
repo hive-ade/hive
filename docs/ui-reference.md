@@ -72,6 +72,8 @@ Diff colors (28.6, the `appearance.diff_colors` setting, "Diff colors" in Settin
 | `--diff-renamed` | `#8FBDED` | `#264BD7` | `#B4BAC6` | `#55575C` |
 | `--diff-added-line` / `--diff-added-text` | `#A1C181` at `0x1F` / `0x40` alpha | same | `--diff-added` at `0x1F` / `0x40` alpha | same |
 | `--diff-removed-line` / `--diff-removed-text` | `#D07277` at `0x1F` / `0x40` alpha | same | `--diff-removed` at `0x1F` / `0x40` alpha | same |
+| `--diff-moved` | `#B4BAC6` | `#5C5F69` | same | same |
+| `--diff-moved-line` | `--diff-moved` at `0x24` alpha | at `0x1C` alpha | same | same |
 
 Standard (28.24): the git status colors' hues, lightened in One Dark and darkened in One Light until they pass AA; the line tints stay the git colors'. Color-blind: added blue, removed orange, modified a yellow, renamed grey (blue is added's). In both palettes each color passes WCAG AA (4.5:1) as text on `--bg`, `--panel`, `--hover` and `--selected`, and `--text` passes on each line tint over `--bg`, in both themes: `src/contrast.test.ts`, with the reusable `passesAA` / `contrast` of `src/contrast.ts`.
 

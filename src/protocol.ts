@@ -381,6 +381,8 @@ export type ServiceMessage =
       side: LineSide;
       origin: LineOrigin;
     }
+  // The lines of a file's diff that moved (37.16), kept while it shows (`moved` in the store).
+  | ({ type: "moved" } & MovedText)
   // The files a session changed (27.5), kept by session (`sessionFiles` in the store).
   | { type: "session_files"; id: string; files: SessionFile[]; truncated: boolean }
   // A session's last turn (36.12), for its resume card; and the user's notes, all of them.
@@ -969,6 +971,32 @@ export type SessionTarget = "log" | "folder";
 /** Which side of a file a line number counts on (27.5): the worktree's file, or the diff's base. */
 export type LineSide = "worktree" | "base";
 
+/**
+ * Lines of a file's diff that moved (37.16): `lines` of them from `line` of its `side`; the other
+ * end is `line` of `path` as it is there, on the other side (`old_path`: the file's name at the
+ * base, where the lines were, when it had another). `changed`: their spaces did on the way.
+ */
+export type MovedBlock = {
+  side: LineSide;
+  line: number;
+  lines: number;
+  other: { path: string; old_path?: string; line: number };
+  changed: boolean;
+};
+
+/**
+ * What moved in a file's diff (37.16), of the texts `version` and `base_version` name (as
+ * {@link FileText}'s, null for none); `error` says why nothing was looked for.
+ */
+export type MovedText = {
+  worktree: string;
+  path: string;
+  version: string | null;
+  base_version: string | null;
+  blocks: MovedBlock[];
+  error: string | null;
+};
+
 /** A commit, as `git blame` names it (`ms`: its author time). */
 export type LineCommit = { id: string; author: string; ms: number; summary: string };
 
@@ -1096,6 +1124,8 @@ export type FileText = {
    * absolute, shown read-only (no edit buffer, no save). Absent from an older service.
    */
   external?: boolean;
+  /** As `version`, of `base` (37.16): what a {@link MovedText} is about. Absent for none. */
+  base_version?: string;
   /**
    * Asked "Since I saw it" (37.12): whether `base` is the text it was marked seen with, or
    * (false) that text is gone and `base` is the diff's. Absent when not asked.

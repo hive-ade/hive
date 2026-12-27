@@ -1,7 +1,8 @@
 use std::os::unix::ffi::OsStrExt;
 
 use hive_protocol::{
-    ChangedFile, Control, DiffBase, FileClass, FileStatus, Role, SeenMark, Staged,
+    ChangedFile, Control, DiffBase, FileClass, FileStatus, LineSide, MovedBlock, MovedEnd, Role,
+    SeenMark, Staged,
 };
 
 use crate::common::{Conn, stop};
@@ -44,6 +45,69 @@ fn file(path: &str, status: FileStatus, added: Option<u64>, removed: Option<u64>
         },
         since_seen: false,
     }
+}
+
+/// The blocks that moved in a file's diff (37.16), of the very texts `open_file` answers with.
+#[tokio::test]
+async fn a_moved_block_is_told_at_both_ends_of_the_texts_shown() {
+    let total = "fn total(items: &[Item]) -> u32 {\n    items.iter().map(price).sum()\n}\n";
+    let repo = Repo::new();
+    repo.commit("a.rs", &format!("mod b;\n\n{total}"));
+    repo.write("a.rs", "mod b;\n");
+    repo.write("b.rs", total);
+    let daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    let worktree = repo.root.display().to_string();
+    follow(&mut app, &worktree).await;
+    let block = |side, line, path: &str, there| MovedBlock {
+        side,
+        line,
+        lines: 3,
+        other: MovedEnd {
+            path: path.into(),
+            old_path: None,
+            line: there,
+        },
+        changed: false,
+    };
+    for (path, want) in [
+        ("a.rs", block(LineSide::Base, 3, "b.rs", 1)),
+        ("b.rs", block(LineSide::Worktree, 1, "a.rs", 3)),
+    ] {
+        let (worktree, path, base) = (worktree.clone(), path.to_owned(), DiffBase::Head);
+        let open = Control::OpenFile {
+            worktree: worktree.clone(),
+            path: path.clone(),
+            base: base.clone(),
+            since_seen: false,
+        };
+        app.send(0, open).await;
+        let (_, shown) = app.control().await;
+        let Control::File {
+            version,
+            base_version,
+            ..
+        } = shown
+        else {
+            panic!("{shown:?}")
+        };
+        let ask = Control::GetMoved {
+            worktree: worktree.clone(),
+            path: path.clone(),
+            base,
+        };
+        app.send(0, ask).await;
+        let told = Control::Moved {
+            worktree,
+            path,
+            version,
+            base_version,
+            blocks: vec![want],
+            error: None,
+        };
+        assert_eq!(app.control().await, (0, told));
+    }
+    stop(daemon);
 }
 
 #[tokio::test]

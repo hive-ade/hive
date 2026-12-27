@@ -124,6 +124,7 @@ const OWNERS = [
   // Its terminal opens as an account the service picks (32.8q), an owner's choice (§3).
   "resumeSession",
   // Their prompts and notes (36.12).
+  "getMoved",
   "getResumeCard",
   "setNote",
 ] as const satisfies readonly (keyof Transport)[];

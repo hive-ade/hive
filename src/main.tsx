@@ -6,6 +6,7 @@ import { connect } from "./connect";
 import { followDock } from "./dock";
 import {
   followAlertFor,
+  followMoved,
   followOpenFile,
   followOpenTable,
   followPanel,
@@ -26,6 +27,7 @@ import { isMac, watchColorScheme, watchFocus, watchVisible } from "./window";
 // The update check answers on the channel `connect` gives, so it goes second.
 void connect().then(() => void transport.checkUpdate());
 followOpenFile(transport);
+followMoved(transport);
 followOpenTable(transport);
 followTableEdits(transport);
 followPanel(transport);

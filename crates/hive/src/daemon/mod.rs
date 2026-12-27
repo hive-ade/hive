@@ -736,7 +736,7 @@ struct State {
     /// The worktrees' snapshots at each agent turn (27.2).
     snapshots: Arc<crate::snapshot::Snapshots>,
     /// Held while a `get_moved` is worked out (37.16): one at a time.
-    moved_busy: std::sync::Mutex<()>,
+    moved_busy: Mutex<()>,
     /// Sharing with teammates (29.12): its settings, the shared socket and who is connected.
     #[cfg(unix)]
     share: share::Share,
@@ -889,7 +889,7 @@ impl State {
             uninstalling: Default::default(),
             ending: Default::default(),
             snapshots: Arc::new(crate::snapshot::Snapshots::new(bin_dir_snapshots)),
-            moved_busy: Default::default(),
+            moved_busy: Mutex::new(()),
             // Never shared but by `run` (a remote Linux service); in tests, Hive's folder is
             // the test's.
             #[cfg(unix)]
@@ -1737,6 +1737,22 @@ impl State {
     ) {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move { state.answer(&session, request).await });
+    }
+
+    /// Answers `get_moved` off the frame loop (37.16), one at a time whoever asks: what each holds
+    /// in memory never adds up, and those that wait hold no thread.
+    fn moved(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        request: impl FnOnce(&Projects, &crate::snapshot::Snapshots) -> Control + Send + 'static,
+    ) {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let _one = state.moved_busy.lock().await;
+            let reading = state.clone();
+            let request = move |projects: &Projects| request(projects, &reading.snapshots);
+            state.answer(&session, request).await;
+        });
     }
 
     /// Answers `search_files` off the frame loop. One search a session (R32.2.7): a newer one

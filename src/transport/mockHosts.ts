@@ -126,6 +126,7 @@ const HOSTED = [
   "locateSession",
   "deleteSession",
   "whoWrote",
+  "getMoved",
   "listSessionFiles",
   "moveSession",
   "searchFiles",

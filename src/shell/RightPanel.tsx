@@ -33,6 +33,7 @@ import { rememberFile } from "../closed";
 import { stageFiles } from "../git";
 import { useKeymap, withKeys } from "../keymap";
 import { inSlot } from "../layout";
+import { movedError } from "../moved";
 import { LIMITS } from "../persist";
 import { inUse, isPluginView, viewId } from "../pluginViews";
 import type {
@@ -42,6 +43,7 @@ import type {
   FileClass,
   FileStatus,
   FileText,
+  MovedBlock,
   PluginInfo,
   Project,
   ReviewComment,
@@ -351,6 +353,41 @@ export function unseenAhead(s: HiveState): boolean {
   return !!changes && leftToRead(changes, s.fileOrder);
 }
 
+/** Shows `path`'s row in the Diff of `worktree`: its group's (`id`) and folders open. */
+function showRow(worktree: string, path: string, id?: FileClass): void {
+  const folders = path.split("/").slice(0, -1);
+  const above = folders.map((_, i) => folders.slice(0, i + 1).join("/"));
+  const keys = above.map((folder) => `${treeKey(worktree, "changes", id)}/${folder}`);
+  if (id) keys.push(groupKey(worktree, id));
+  useHive.setState((now) => ({
+    collapsed: withCollapsed(now.collapsed, Object.fromEntries(keys.map((key) => [key, false]))),
+    movedRow: { worktree, path, diff: true },
+  }));
+}
+
+/**
+ * Goes to the other end of `block`, lines of a diff of `worktree` that moved (37.16): the diff of
+ * its file, at the line where they are, or were, there.
+ */
+export function goToMoved(worktree: string, block: MovedBlock): void {
+  const { path, line } = block.other;
+  const s = useHive.getState();
+  const file = s.changes[worktree]?.files.find((f) => f.path === path);
+  // A row "Unseen only" hides is not shown later, once it is turned off.
+  if (file && !(s.unseenOnly && file.seen === "seen")) {
+    const group = s.fileOrder === "path" ? undefined : grouped([file])[0]?.id;
+    showRow(worktree, path, group);
+  }
+  leaveFile({ worktree, path });
+  const side = block.side === "base" ? "worktree" : "base";
+  if (side === "base") setSinceSeen(false);
+  setRendered(false);
+  setTableShown(false);
+  // Unsaved edits keep it a text being edited, which has no line of the base.
+  const text = useHive.getState().editing && side === "base";
+  useHive.setState({ gotoLine: text ? null : { worktree, path, line, moved: side } });
+}
+
 /**
  * "Next unseen file" (37.14): opens the diff of the next file to read not seen yet, in the order
  * the Diff lists them, after the file shown (from the start again past the last one), and shows
@@ -368,14 +405,7 @@ export function goToUnseen(): void {
   const next = [...inOrder.slice(at), ...inOrder.slice(0, at)].find((f) => f.file.seen !== "seen");
   if (!next) return;
   const { path } = next.file;
-  const folders = path.split("/").slice(0, -1);
-  const above = folders.map((_, i) => folders.slice(0, i + 1).join("/"));
-  const keys = above.map((folder) => `${treeKey(worktree, "changes", next.id)}/${folder}`);
-  if (next.id) keys.push(groupKey(worktree, next.id));
-  useHive.setState((now) => ({
-    collapsed: withCollapsed(now.collapsed, Object.fromEntries(keys.map((key) => [key, false]))),
-    movedRow: { worktree, path, diff: true },
-  }));
+  showRow(worktree, path, next.id);
   leaveFile({ worktree, path });
 }
 
@@ -1767,6 +1797,7 @@ export function FileView(props: {
     own,
     (s) => !!s.openFiles.find((t) => s.openFile && isFor(t, s.openFile))?.notMarked,
   );
+  const notMoved = usePane(own, (s) => s.openFile && movedError(s, s.openFile));
   const live = useHive((s) => !own || (!!s.openFile && isFor(own, s.openFile)));
   // The focus in a pair (25.1): a tab clicked in the bar brings it here, from the other pane.
   const focused = useHive((s) => !!pane && live && s.fileShown);
@@ -2015,7 +2046,15 @@ export function FileView(props: {
             ) : (
               !file && <div className="hint">No changes in this file.</div>
             )}
-            <CodeView key={`${worktree}\n${openFile.path}`} text={text} diff={!!file} />
+            {file && notMoved && (
+              <div className="hint">Moved lines are not marked: {notMoved}.</div>
+            )}
+            <CodeView
+              key={`${worktree}\n${openFile.path}`}
+              text={text}
+              diff={!!file}
+              onMoved={goToMoved}
+            />
           </>
         ) : (
           LOADING

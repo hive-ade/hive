@@ -5,7 +5,6 @@
 use std::collections::HashSet;
 use std::io;
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
 
 use hive_protocol::{Control, DiffBase, FileClass, FileStatus, LineSide, MovedBlock, MovedEnd};
@@ -26,16 +25,13 @@ const ANSWER: usize = 1 << 20;
 const TOO_MUCH_TEXT: &str = "too much text in the changed files";
 const TOO_MANY_BLOCKS: &str = "too many blocks moved";
 
-/// The `get_moved` answer for `path` of `worktree` against `base`. One is worked out at a time
-/// (`busy`), whoever asks, so what they hold in memory never adds up.
+/// The `get_moved` answer for `path` of `worktree` against `base`.
 pub fn answer(
     projects: &Projects,
     snapshots: &Snapshots,
-    busy: &Mutex<()>,
     (worktree, path): (String, String),
     base: &DiffBase,
 ) -> Control {
-    let _one = busy.lock().unwrap_or_else(PoisonError::into_inner);
     let read = changes::against(&projects.list(), snapshots, &worktree, base)
         .and_then(|against| moved(&against, &path, BYTES, || {}));
     let (ends, error) = match read {

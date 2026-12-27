@@ -1,4 +1,5 @@
 import { agentHost } from "./hosts";
+import { withMoved } from "./moved";
 import { actionFailed, viewRendered } from "./pluginViews";
 import type {
   ChangedFile,
@@ -725,6 +726,10 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return withNotice(s, "error", `Cannot delete the session: ${m.message}`, m.message);
     case "line_author":
       return authorAnswered(s, m);
+    case "moved": {
+      const { type: _, ...moved } = m;
+      return { moved: withMoved(s, moved) };
+    }
     case "session_files":
       return {
         sessionFiles: { ...s.sessionFiles, [m.id]: { files: m.files, truncated: m.truncated } },
