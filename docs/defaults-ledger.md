@@ -832,3 +832,10 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 36.1 | The palette, the worktree and commit pickers and New worktree's branches are one listbox each, named from their field; every picker opens in a dialog's place and width, with one foot (navigate, its action, close). | pending |
 | 36.1 | A number outside a setting's bounds, or a fraction, is marked in its field and not saved, as before; nothing is written under it, since the bounds are in its help. | pending |
 | 36.1 | The styled tooltip (Q9 item 10, on probation) is not built: tooltips stay the system's (`title`). | pending |
+| 37.7 | A process is "left behind" only with proof: it is the user's, of no open or held terminal, and carries the key (`HIVE_TERMINAL_KEY`, new in each terminal's environment) of a closed terminal of this Hive, or its parent does and its own environment cannot be read. macOS hides the environment of Apple's own programs, so one of those left alone (`sleep`) is not listed; nor are apps opened with `open`, nor another Hive. | pending |
+| 37.7 | What the user started on purpose and that outlives its terminal (`tmux`, a database) is listed as left behind too; nothing ends by itself. | pending |
+| 37.7 | End asks with SIGTERM, then SIGKILL after 2 s, that one process only; the confirmation opens on Cancel. | pending |
+| 37.7 | Only the program's name is shown, with the script an interpreter runs ("node vite"); never other arguments. The pid is beside it. | pending |
+| 37.7 | Memory is the physical footprint on macOS and the resident memory on Linux, whose sums count shared pages in each process; the dialog says which. 100% CPU is one core. | pending |
+| 37.7 | Sampled at once, after 0.5 s, then every 2 s, only while the dialog is open; a row passes another only when it uses over 5% of a core more. | pending |
+| 37.7 | Opened by the palette's "CPU and memory" (no key) and by an agent's menu, which unfolds its terminal; at most 100 processes a terminal and 200 left behind are listed, the rest counted. | pending |
