@@ -297,9 +297,10 @@ test("a file opened again takes the edits back, unless it was edited again", () 
 test("a table's edit still to be answered counts as one", () => {
   closeEdited(buffer("mine"));
   setOpenFile(a);
-  useHive.setState({ tableAsks: [{ ...a, edit: null }] });
-  expect(labels()).toEqual([]);
-  useHive.setState({ tableAsks: [], closed: [] });
+  expect(labels()).toEqual(["a.ts"]);
+  // Given as a state: the app's own follower would answer the store's.
+  expect(undoable({ ...s(), tableAsks: [{ ...a, edit: null }] })).toEqual([]);
+  useHive.setState({ closed: [] });
 });
 
 test("a save answered once its tab closed is done when the tab comes back", () => {
