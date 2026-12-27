@@ -383,8 +383,8 @@ export function goToUnseen(): void {
 
 /**
  * What the tree's menu acts on for `row`: new files go in the folder, or the file's folder, or
- * the root (no row: the tree's background, or a group's); a folder or a file still on disk can be renamed
- * (a folder is its own `folder`).
+ * the root (no row: the tree's background, or a group's); a folder or a file still on disk can
+ * be renamed (a folder is its own `folder`).
  */
 export function fileTarget(worktree: string, row: FileRow | undefined): FileTarget {
   if (!row || row.kind === "group") return { worktree, folder: "", path: null };
