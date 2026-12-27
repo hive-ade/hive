@@ -14,7 +14,7 @@ import { transport } from "../transport";
 import { Dialog, Fact } from "../ui/Dialog";
 import { openInEditor } from "../viewer/external";
 import { isMac } from "../window";
-import { ContextMenu } from "./WorktreeMenu";
+import { ContextMenu, fileSubject } from "./WorktreeMenu";
 
 const closeMenu = () => openFileMenu(null);
 const close = () => useHive.setState({ modal: null, fileDialog: null });
@@ -61,7 +61,7 @@ export function FileMenu() {
       at={menu}
       label={path ?? "Files"}
       onClose={closeMenu}
-      subject={path === null ? null : { name: path, literal: true }}
+      subject={path === null ? null : fileSubject(path)}
     >
       {item("New file…", "file")}
       {item("New folder…", "folder")}
@@ -72,7 +72,6 @@ export function FileMenu() {
         <button
           type="button"
           role="menuitem"
-          className="danger"
           onClick={() => {
             closeMenu();
             askDelete(target);

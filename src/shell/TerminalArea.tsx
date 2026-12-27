@@ -94,7 +94,7 @@ import { closeFile, FileView } from "./RightPanel";
 import { ResizeHandle } from "./resize";
 import { StateCell, StateLegend, useArrival } from "./StateCell";
 import { TerminalSearch } from "./TerminalSearch";
-import { ContextMenu } from "./WorktreeMenu";
+import { ContextMenu, fileSubject, MenuLabel, menuSize } from "./WorktreeMenu";
 
 /** Screen 1e: shown once the service said there are no projects. */
 function EmptyState() {
@@ -473,10 +473,11 @@ export function Submenu({ label, children }: { label: string; children: ReactNod
   useLayoutEffect(() => {
     const el = ref.current as HTMLDivElement;
     const item = (el.parentElement as HTMLElement).getBoundingClientRect();
+    const { width, height } = menuSize(el);
     const left = item.right + SUBMENU_GAP;
-    const fits = left + el.offsetWidth + SUBMENU_GAP <= window.innerWidth;
-    el.style.left = `${fits ? left : Math.max(SUBMENU_GAP, item.left - SUBMENU_GAP - el.offsetWidth)}px`;
-    const lowest = window.innerHeight - el.offsetHeight - 2 * SUBMENU_GAP;
+    const fits = left + width + SUBMENU_GAP <= window.innerWidth;
+    el.style.left = `${fits ? left : Math.max(SUBMENU_GAP, item.left - SUBMENU_GAP - width)}px`;
+    const lowest = window.innerHeight - height - 2 * SUBMENU_GAP;
     el.style.top = `${Math.max(SUBMENU_GAP, Math.min(item.top - SUBMENU_GAP, lowest))}px`;
     el.querySelector<HTMLElement>("[role=menuitem]")?.focus();
   }, []);
@@ -545,7 +546,7 @@ function PairItems({ tab, onClose }: { tab: PaneId; onClose: () => void }) {
               i % 2 ? null : (
                 <MenuItem key={x} onClose={onClose} action={() => replacePane(tab, x)}>
                   {typeof x === "number" ? <TerminalIcon /> : <FileIcon />}
-                  {others[i + 1]}
+                  <MenuLabel>{others[i + 1] as string}</MenuLabel>
                 </MenuItem>
               ),
             )}
@@ -629,12 +630,7 @@ function FileTabMenu({ at, onClose }: { at: TabMenu; onClose: () => void }) {
   const file = useHive((s) => paneFile(s, at.tab));
   if (!file) return null;
   return (
-    <ContextMenu
-      at={at}
-      label="File"
-      onClose={onClose}
-      subject={{ name: file.path, literal: true }}
-    >
+    <ContextMenu at={at} label="File" onClose={onClose} subject={fileSubject(file.path)}>
       <SplitItem tab={at.tab} onClose={onClose} />
       <PairItems tab={at.tab} onClose={onClose} />
       <PinAndClose item={file} label="Close file" close={() => closeFile(file)} onClose={onClose} />

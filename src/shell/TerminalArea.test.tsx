@@ -783,7 +783,12 @@ test("the submenu opens on the menu's left when the window has no room on its ri
   const rect = spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
     item as DOMRect,
   );
-  const width = spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(200);
+  // 200 wide, and narrower wherever the window's right edge squeezes it.
+  const width = spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return Number.parseFloat(this.style.left) === 0 ? 200 : 60;
+  });
   fireEvent.contextMenu(bar().getAllByRole("tab")[0] as HTMLElement);
   fireEvent.click(screen.getByRole("menuitem", { name: "Replace with" }));
   const place = () => {

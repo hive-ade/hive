@@ -452,13 +452,13 @@ function ContinueIn({ session, disabled }: { session: Session; disabled: boolean
               type="button"
               role="menuitem"
               key={a.config_dir ?? ""}
-              title={MOVE_NOTE}
+              title={`${a.name}. ${MOVE_NOTE}`}
               onClick={() => {
                 closeMenu();
                 void resume(session, false, a.config_dir);
               }}
             >
-              {a.name}
+              <span className="menu-label">{a.name}</span>
             </button>
           ))}
         </Submenu>
@@ -526,7 +526,6 @@ export function SessionMenu() {
       {own && <hr />}
       {own &&
         item("Delete…", () => remove(x), {
-          className: "danger",
           disabled: live || outside,
           title: live ? "End the session before deleting it" : undefined,
         })}

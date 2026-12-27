@@ -10,6 +10,7 @@ import { DEFAULT_SETTINGS, initialState, NO_SCRIPTS, openModal, select, useHive 
 import { transport } from "../transport";
 import { MOCK_FOLDER, MOCK_GROUP, MOCK_REPOS, MOCK_SESSIONS } from "../transport/mock";
 import { type EditBuffer, toText } from "../viewer/buffer";
+import { ContextMenu } from "./WorktreeMenu";
 
 afterEach(() => {
   cleanup();
@@ -697,4 +698,21 @@ test("a menu that grows once open (a worktree's scripts arrive) stays clear of t
   act(() => apply({ type: "scripts", path: login.path, scripts, problems: [], port: 20_000 }));
   expect(el.style.top).toBe(`${top - 100}px`);
   height.mockRestore();
+});
+
+test("a menu by the window's right edge is placed by its own width, not a squeezed one (36.1)", () => {
+  const width = spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return Number.parseFloat(this.style.left) === 0 ? 320 : 100;
+  });
+  render(
+    <ContextMenu at={{ x: window.innerWidth - 10, y: 0 }} label="Edge" onClose={() => {}}>
+      {null}
+    </ContextMenu>,
+  );
+  expect(screen.getByRole("menu", { name: "Edge" }).style.left).toBe(
+    `${window.innerWidth - 320 - 8}px`,
+  );
+  width.mockRestore();
 });
