@@ -148,7 +148,9 @@ const COLORS: [Key; 40] = [
     color("colors.match", "--match"),
     color("colors.active-line", "--active-line"),
     color("colors.editor-selection", "--editor-selection"),
-    color("colors.backdrop", "--backdrop"),
+    // What is behind a dialog is the frame (36.1): the app draws this colour at 78%. Unset, as the
+    // frame is, it is the panel (a link is one step).
+    follows("colors.backdrop", "--backdrop", "colors.panel"),
     color("colors.shadow", "--shadow"),
     color("colors.shadow-picker", "--shadow-picker"),
     color("colors.shadow-toast", "--shadow-toast"),
