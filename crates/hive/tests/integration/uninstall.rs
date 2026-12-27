@@ -272,6 +272,7 @@ async fn the_app_uninstalls_hive_after_its_terminals_ended() {
         claude_dir: home.path(".claude").display().to_string(),
         usage: Some(window),
         week: None,
+        session: None,
     };
     hook.send(0, report).await;
     // Its connection ends without a word, and nothing came back.
