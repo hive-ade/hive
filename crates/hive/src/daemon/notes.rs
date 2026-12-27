@@ -9,6 +9,7 @@ use hive_protocol::{Control, NoteTarget};
 
 use super::{Session, State};
 use crate::resume_card;
+use crate::sessions::valid_id;
 
 /// A live agent's transcript, Claude account and worktree.
 type Placed = (Option<PathBuf>, Option<String>, Option<String>);
@@ -91,6 +92,9 @@ impl State {
                     let found = sessions.find(&self.projects.list(), id);
                     found.map(|session| session.worktree)
                 };
+                // A live agent's id is what a hook said: one Claude never writes is refused, as
+                // the list does.
+                let live = live.filter(|_| valid_id(id));
                 let known = live.or_else(|| self.notes.worktree_of(id));
                 let worktree = known.map_or_else(listed, Ok)?;
                 self.notes.set_session(&worktree, id, text)
@@ -109,13 +113,20 @@ impl State {
         }
     }
 
-    /// A new app of the owner's gets the notes after its `welcome`, when there are some.
+    /// A new app of the owner's gets the notes after its `welcome`, when there are some; for a
+    /// teammate's their file is not even read.
     pub(super) fn welcome_notes(&self, session: &Session) {
-        let _sending = (self.notes_sent.lock()).unwrap_or_else(PoisonError::into_inner);
-        let items = self.notes.list();
-        if session.owner() && !items.is_empty() {
-            self.reply(session, 0, &Control::Notes { items });
+        if !session.owner() {
+            return;
         }
+        // The file is read and parsed: off the frame loops of the other apps.
+        tokio::task::block_in_place(|| {
+            let _sending = (self.notes_sent.lock()).unwrap_or_else(PoisonError::into_inner);
+            let items = self.notes.list();
+            if !items.is_empty() {
+                self.reply(session, 0, &Control::Notes { items });
+            }
+        });
     }
 
     /// Drops the notes of `worktrees`, removed, and of the sessions run in them.

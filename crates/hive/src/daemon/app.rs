@@ -428,6 +428,7 @@ where
     shared_terminals(state, &session);
     // The owner's: from memory, nothing to list (a teammate's are sent from `share`).
     state.welcome_mentions(&session);
+    // And the notes (36.12), read from their file.
     state.welcome_notes(&session);
     resync(state).await;
     // Only the first app after a restart resumes the sessions the last one left.
@@ -647,9 +648,9 @@ pub(super) async fn app_frame(
         }
         Ok(Control::Resync) => {
             resync(state).await;
-            // A reloaded UI cleared its list with the welcome replayed (29.17); the owner's are
-            // from memory (a teammate's `resync` is answered in `share`); and who drives each
-            // shared terminal it has (29.14b).
+            // A reloaded UI cleared its lists with the welcome replayed: the mentions (29.17; the
+            // owner's are from memory, a teammate's `resync` is answered in `share`), the notes
+            // (36.12, from their file); and who drives each shared terminal it has (29.14b).
             state.resynced(session);
         }
         Ok(Control::SetSettings { settings }) => {
@@ -2392,7 +2393,7 @@ mod tests {
         drop(client);
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_connecting_app_gets_the_state_of_every_live_agent() {
         // Agents outlive an app connection only in principle (the service exits with the
         // app), so the snapshot is checked here rather than through a real daemon.
