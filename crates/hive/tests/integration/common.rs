@@ -215,6 +215,7 @@ impl Env {
         std::fs::create_dir(&dir).unwrap();
         let log = self.path("git-calls.log");
         let gate = self.path("git-gate");
+        let held = self.path("git-held.log");
         let refuse = match atom {
             "" => String::new(),
             atom => format!(
@@ -223,14 +224,24 @@ impl Env {
             ),
         };
         let script = format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nwhile [ -e '{}' ]; do sleep 0.01; done\n{refuse}exec '{}' \"$@\"\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ -e '{}' ]; then\n\
+             case \" $* \" in *\" $(cat '{}') \"*)\nprintf '%s\\n' \"$*\" >> '{}'\n\
+             while [ -e '{}' ]; do sleep 0.01; done;;\nesac\nfi\n{refuse}exec '{}' \"$@\"\n",
             log.display(),
+            gate.display(),
+            gate.display(),
+            held.display(),
             gate.display(),
             real.display()
         );
         let git = dir.join("git");
         crate::program::write_program(&git, script);
-        CountingGit { dir, log, gate }
+        CountingGit {
+            dir,
+            log,
+            gate,
+            held,
+        }
     }
 
     pub fn socket(&self) -> PathBuf {
@@ -551,8 +562,10 @@ impl Conn {
 pub struct CountingGit {
     pub dir: PathBuf,
     pub log: PathBuf,
-    /// While it exists, every call waits once counted ([`CountingGit::hold`]).
+    /// While it exists, every call with the argument it holds waits ([`CountingGit::hold`]).
     gate: PathBuf,
+    /// The calls that waited, as `log`.
+    held: PathBuf,
 }
 
 impl CountingGit {
@@ -563,9 +576,17 @@ impl CountingGit {
         std::env::join_paths(dirs).unwrap()
     }
 
-    /// Holds every call started from now on, once counted, until [`CountingGit::release`].
-    pub fn hold(&self) {
-        std::fs::write(&self.gate, "").unwrap();
+    /// Holds every call with the argument `arg` (e.g. `"status"`) from now on, until
+    /// [`CountingGit::release`]; the others run. Which calls wait, only [`CountingGit::held`]
+    /// tells: one counted just before the hold may be held by it.
+    pub fn hold(&self, arg: &str) {
+        std::fs::write(&self.gate, arg).unwrap();
+    }
+
+    /// How many calls [`CountingGit::hold`] made wait so far.
+    pub fn held(&self) -> usize {
+        let held = std::fs::read_to_string(&self.held).unwrap_or_default();
+        held.lines().count()
     }
 
     pub fn release(&self) {
