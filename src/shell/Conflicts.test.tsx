@@ -50,7 +50,7 @@ test("the mark says what a worktree conflicts with, and how much was not compare
   expect(text(four)).toBe("Conflicts with main: 1 file, one: 1 file, two: 1 file, 1 more");
   // More than the service names, one git names no file of, and a name that would hide itself.
   expect(text([other("one", ["a"], 7), other("two\u202e\n", [])], [not("size", 1)])).toBe(
-    "Conflicts with one: 8 files, two. Not compared with 1 other worktree: the changed files are too large",
+    "Conflicts with one: 8 files, two. Not compared with 1 other worktree: the changes are too large",
   );
   // One found before the last change of a side is said to be.
   expect(text([{ ...other("one", ["a"]), old: true }])).toBe(
@@ -64,14 +64,63 @@ test("the mark says what a worktree conflicts with, and how much was not compare
   ]);
   expect(why(not("git", 2))).toBe("Not compared with 2 other worktrees: git is older than 2.38");
   expect(why(not("many", 1), not("history", 3), not("failed", 1), not("waiting", 1))).toBe(
-    "Not compared with 1 other worktree: too many files, commits or worktrees; 3 more: each has merged the other; 1 more: git failed or took too long; 1 more: still to be compared",
+    "Not compared with 1 other worktree: too many files, commits or worktrees; 3 more: their histories cross; 1 more: git failed or took too long; 1 more: still to be compared",
   );
+});
+
+test("files both changed that are too large to compare are told apart from conflicts", () => {
+  const large = [other("one", ["big.lock"]), other("two", ["x", "y"])];
+  const said = "Changed by both, too large to compare, with one: 1 file, two: 2 files";
+  const found = { path: login.path, with: [], large, unchecked: [not("waiting", 1)] };
+  expect(uncheckedText(found)).toBe(
+    `${said}. Not compared with 1 other worktree: still to be compared`,
+  );
+  expect(uncheckedText({ path: login.path, with: [], large: [] })).toBe("");
+  fireEvent.click(show());
+  const headings = () =>
+    [...dialog().querySelectorAll(".picker-heading")].map((h) => h.textContent);
+  expect(headings()[2]).toBe("Changed by both, too large to compare, with feat-checkout: 1 file");
+  expect(rows()[3]).toBe("package-lock.json");
+  // None of them is a sure conflict: no mark, and the list says that none was found.
+  tell([found]);
+  expect(marks()).toEqual([]);
+  const row = screen.getByText("fix-login").closest(".worktree") as HTMLElement;
+  expect(row.title).toBe(`${login.path}\n${uncheckedText(found)}`);
+  expect(rows()).toEqual(["big.lock", "x", "y"]);
+  expect(note()).toBe(
+    "No conflicts found. Not compared with 1 other worktree: still to be compared",
+  );
+  const field = within(dialog()).getByRole("combobox", { name: "Filter files" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(useHive.getState().openFile).toEqual({ worktree: login.path, path: "big.lock" });
+});
+
+test("Enter on a file the worktree does not have shows the worktree, and its hint says so", () => {
+  fireEvent.click(show());
+  const with_ = [
+    { ...other("main", ["d/new.txt", "old"]), absent: ["d/new.txt"] },
+    other("two", []),
+  ];
+  tell([{ path: login.path, with: with_ }]);
+  expect(rows()).toEqual(["new.txtnot in this worktree · d", "old", "A renamed folder"]);
+  const hint = () => dialog().querySelectorAll(".picker-hints span")[1]?.textContent;
+  const field = within(dialog()).getByRole("combobox", { name: "Filter files" });
+  expect(hint()).toMatch(/show the worktree$/);
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  expect(hint()).toMatch(/open the file$/);
+  fireEvent.keyDown(field, { key: "ArrowDown" });
+  expect(hint()).toMatch(/show the worktree$/);
+  fireEvent.keyDown(field, { key: "ArrowUp" });
+  fireEvent.keyDown(field, { key: "ArrowUp" });
+  fireEvent.keyDown(field, { key: "Enter" });
+  const s = useHive.getState();
+  expect([s.selection, s.openFile]).toEqual([login.id, null]);
 });
 
 test("a worktree that would conflict has a mark, which goes with the conflict or the service", () => {
   const mark = show();
   expect(mark.title).toBe(
-    "Conflicts with main: 1 file (before the last change), feat-checkout: 2 files",
+    "Conflicts with main: 1 file (before the last change), feat-checkout: 2 files. Changed by both, too large to compare, with feat-checkout: 1 file",
   );
   expect(marks()).toHaveLength(2);
   // Another project's list leaves this one's.
@@ -79,7 +128,9 @@ test("a worktree that would conflict has a mark, which goes with the conflict or
   expect(marks()).toHaveLength(3);
   // One not compared with some is not marked: it is not known to conflict. Its row says why.
   const row = screen.getByText("fix-login").closest(".worktree") as HTMLElement;
-  expect(row.title).toBe(login.path);
+  expect(row.title).toBe(
+    `${login.path}\nChanged by both, too large to compare, with feat-checkout: 1 file`,
+  );
   tell([{ path: login.path, with: [], unchecked: [not("git", 2)] }]);
   expect(marks().map((m) => m.title)).toEqual(["Conflicts with x: 1 file"]);
   expect(row.title).toBe(
@@ -103,13 +154,19 @@ test("the mark opens the list by worktree; a file opens in the worktree", () => 
   expect(headings).toEqual([
     "With main: 1 file (before the last change)",
     "With feat-checkout: 2 files",
+    "Changed by both, too large to compare, with feat-checkout: 1 file",
   ]);
-  expect(rows()).toEqual(["constants.tssrc/auth", "constants.tssrc/auth", "session.tssrc/auth"]);
+  expect(rows()).toEqual([
+    "constants.tssrc/auth",
+    "constants.tssrc/auth",
+    "session.tssrc/auth",
+    "package-lock.json",
+  ]);
   expect(note()).toBeUndefined();
   const field = within(dialog()).getByRole("combobox", { name: "Filter files" });
   // The filter takes a worktree's name too.
   fireEvent.change(field, { target: { value: "CHECKOUT" } });
-  expect(rows()).toEqual(["constants.tssrc/auth", "session.tssrc/auth"]);
+  expect(rows()).toEqual(["constants.tssrc/auth", "session.tssrc/auth", "package-lock.json"]);
   fireEvent.keyDown(field, { key: "ArrowDown" });
   fireEvent.keyDown(field, { key: "Enter" });
   expect(screen.queryByRole("dialog", { name: "Conflicts of fix-login" })).toBeNull();
@@ -180,7 +237,7 @@ test("the palette shows the conflicts of the worktree shown, only when there is 
   act(() => found()?.run());
   const list = screen.getByRole("dialog", { name: "Conflicts of feat-checkout" });
   expect(within(list).getByRole("status").textContent).toBe(
-    "Not compared with 1 other worktree: the changed files are too large",
+    "Not compared with 1 other worktree: the changes are too large",
   );
   fireEvent(list, new Event("close"));
   expect(screen.queryByRole("dialog", { name: "Conflicts of feat-checkout" })).toBeNull();

@@ -836,7 +836,16 @@ fn samples() -> Vec<Control> {
                     name: s("x"),
                     files: vec![s("a.rs")],
                     more: 1,
+                    absent: vec![s("a.rs")],
                     old: true,
+                }],
+                large: vec![ConflictWith {
+                    worktree: None,
+                    name: s("main"),
+                    files: vec![s("b.lock")],
+                    more: 0,
+                    absent: vec![],
+                    old: false,
                 }],
                 unchecked: vec![Unchecked {
                     why: NotCompared::Size,

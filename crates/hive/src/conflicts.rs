@@ -14,7 +14,9 @@
 //! It runs unasked in the service that owns every terminal, on repositories others wrote, so
 //! everything is bounded ([`Limits`]) before it is done: a merge by the sizes of the files it
 //! would read, a worktree by the sizes of what it holds uncommitted, what is kept by the bytes of
-//! the names. Past a bound, a pair is **not compared** ([`NotCompared`]), never clean.
+//! the names. As a repository can always hold what makes git need more, its memory is looked at
+//! while it runs, and it is stopped past a limit. Past a bound, a pair is **not compared**
+//! ([`NotCompared`]), never clean.
 //!
 //! The store is a cache. It goes when the service starts, when its repository leaves the current
 //! space, and past [`Limits::store`].
@@ -35,7 +37,7 @@ use hive_protocol::{
 };
 use tokio::sync::Notify;
 
-use self::diff::Diff;
+use self::diff::{Diff, hashed, sorted};
 use self::run::{Run, marks, merged_objects, new_merged_objects, shallow, version};
 use crate::git;
 use crate::snapshot::{Repo, Store};
@@ -47,8 +49,14 @@ const REST: Duration = Duration::from_secs(5);
 /// A run is followed by a rest of this many times what it took: at most a tenth of the time is
 /// spent on one repository, however large.
 const REST_TIMES: u32 = 9;
+/// The runs in a row that found nothing changed, only pairs left to merge, before their rest
+/// doubles, and how often it does: down to some 1.4 % of the time.
+const IDLE: u32 = 5;
+const DOUBLED: u32 = 3;
 /// What the names kept cost beside their own bytes: the sizes, the hashes and the vectors.
 const NAME: usize = 100;
+/// The bytes of a hash kept.
+const HASH: usize = size_of::<u64>();
 
 /// The bounds of the radar.
 #[derive(Debug, Clone, Copy)]
@@ -65,11 +73,15 @@ struct Limits {
     pairs: usize,
     /// Bytes of a git call's output: a listing past it is too much to compare.
     output: u64,
-    /// The largest file a merge reads. Git's merge of a text file takes about 100 bytes of memory
-    /// per byte of it in short lines, 250 at worst (measured).
+    /// The largest file whose contents are merged. Git's merge of a text file takes about 100
+    /// bytes of memory per byte of it in short lines, 250 at worst (measured).
     file: u64,
     /// All the files a merge reads, those compared to find renames included.
     merge: u64,
+    /// All the `.gitattributes` a merge reads: some 20 bytes of memory per byte (measured).
+    attributes: u64,
+    /// The memory of a git call: one past it is stopped, whatever its files weigh.
+    memory: u64,
     /// What a worktree holds uncommitted, written to the store, and what all of a repository's do.
     uncommitted: u64,
     all_uncommitted: u64,
@@ -94,6 +106,8 @@ const LIMITS: Limits = Limits {
     output: 16 << 20,
     file: 1 << 20,
     merge: 32 << 20,
+    attributes: 256 << 10,
+    memory: 512 << 20,
     uncommitted: 32 << 20,
     all_uncommitted: 128 << 20,
     changed: 5000,
@@ -103,9 +117,11 @@ const LIMITS: Limits = Limits {
     store: 256 << 20,
 };
 
-/// How long to rest after a run that took `took`.
-fn rest(took: Duration) -> Duration {
-    REST.max(took.saturating_mul(REST_TIMES))
+/// How long to rest after a run that took `took`, the last of `idle` in a row that found nothing
+/// changed.
+fn rest(took: Duration, idle: u32) -> Duration {
+    let doubled = idle.saturating_sub(IDLE).min(DOUBLED);
+    REST.max(took.saturating_mul(REST_TIMES << doubled))
 }
 
 /// The radar: what changed since the last run, and what each repository's last run read.
@@ -170,6 +186,10 @@ struct Kept {
     look: bool,
     /// Until when it is left alone.
     rests: Option<Instant>,
+    /// Until when its pairs are, when nothing else is to be done.
+    pairs_rest: Option<Instant>,
+    /// Its last runs in a row that found nothing changed.
+    idle: u32,
     /// The number of its last run ([`Repos::runs`]).
     ran: u64,
     /// Counts reads and merges: each starts with what was done longest ago.
@@ -241,11 +261,13 @@ struct Since {
     diff: Arc<Diff>,
     /// Its own commits, not the main branch's ([`hashed`], sorted).
     own: Vec<u64>,
-    /// The main branch deleted or renamed, since then, something the side changed: a side that
-    /// left later has it under a name this one does not.
+    /// The files it changed that the main branch deleted or renamed since then ([`hashed`],
+    /// sorted): a side that left later has them under a name this one does not.
+    gone: Vec<u64>,
+    /// There are some, or the main branch may have renamed a folder it added a file in.
     strayed: bool,
-    /// The [`Diff::weight`] of merging it with the main branch; `None` when that cannot conflict.
-    main: Option<(u64, u64)>,
+    /// What [`Run::weighed`] says of merging it with the main branch.
+    main: Result<Option<Vec<Vec<u8>>>, NotCompared>,
 }
 
 /// The commits two histories share last.
@@ -264,9 +286,6 @@ struct Answer {
     /// where each left the main branch.
     of: [String; 4],
     merge: Merge,
-    /// The two left the main branch at different commits, and no rename hides whose change a file
-    /// is: one that only one of them changed conflicts with what the main branch brought the other.
-    apart: bool,
     /// The turn it was given ([`Kept::turn`]).
     at: u64,
 }
@@ -274,10 +293,72 @@ struct Answer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Merge {
     Clean,
-    /// The first files in conflict, sorted, and how many there are; none when it is about
-    /// something else (two renames of a folder).
-    Conflict(Vec<Vec<u8>>, usize),
+    /// The files in conflict, and those both changed that are too large for git to say so of. None
+    /// at all when the conflict is about something else (two renames of a folder).
+    Found(Files, Files),
     Not(NotCompared),
+}
+
+impl Merge {
+    fn held(&self) -> usize {
+        match self {
+            Self::Found(sure, large) => sure.held() + large.held(),
+            _ => 0,
+        }
+    }
+}
+
+/// The files a merge named.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Files {
+    /// The first ones, those of [`Files::by`] last.
+    names: Vec<Vec<u8>>,
+    all: usize,
+    /// Those only the first, or only the second, of the pair edited ([`hashed`], sorted): they are
+    /// told of the main branch when that one conflicts with it there. Of the main branch's pairs,
+    /// every file, in the first.
+    by: [Vec<u64>; 2],
+}
+
+impl Files {
+    /// `files`, at most `most` of them by name; `by`: which of the pair alone edited one.
+    fn of(files: Vec<&[u8]>, by: impl Fn(&[u8]) -> Option<usize>, most: usize) -> Self {
+        let all = files.len();
+        let of = files.into_iter().map(|file| (by(file), file));
+        let mut of: Vec<_> = of.map(|(by, file)| (by.is_some(), file, by)).collect();
+        of.sort_unstable();
+        let only = |side: usize| {
+            let only = of.iter().filter(|(_, _, by)| *by == Some(side));
+            sorted(only.map(|(_, file, _)| hashed(file)).collect())
+        };
+        let by = [only(0), only(1)];
+        let names = of.iter().take(most).map(|(_, file, _)| file.to_vec());
+        Self {
+            names: names.collect(),
+            all,
+            by,
+        }
+    }
+
+    fn held(&self) -> usize {
+        held(&self.names) + (self.by[0].len() + self.by[1].len()) * HASH
+    }
+
+    /// What to tell of them but for those of `hidden`; nothing for none. `lacks`: whether the
+    /// worktree told of does not have a file.
+    fn told(&self, hidden: &HashSet<u64>, lacks: impl Fn(&[u8]) -> bool) -> Option<Named> {
+        let mut shown: Vec<&[u8]> = self.names.iter().map(|name| &name[..]).collect();
+        shown.retain(|name| !hidden.contains(&hashed(name)));
+        shown.sort_unstable();
+        let hidden = self.by.iter().flatten().filter(|by| hidden.contains(by));
+        let left = self.all.saturating_sub(hidden.count());
+        let text = |name: &&[u8]| String::from_utf8_lossy(name).into_owned();
+        (left > 0).then(|| Named {
+            files: shown.iter().map(text).collect(),
+            more: left.saturating_sub(shown.len()) as u64,
+            absent: shown.iter().filter(|name| lacks(name)).map(text).collect(),
+        })
+    }
 }
 
 /// The main branch: the main worktree, or, when that one is detached in a jj repository, its
@@ -357,7 +438,7 @@ impl Side {
     fn fork_held(&self) -> usize {
         let since = self.fork.as_ref().and_then(|fork| fork.since.as_ref());
         let changed = since.and_then(|since| since.as_ref().ok());
-        changed.map_or(0, |since| since.diff.held())
+        changed.map_or(0, Since::held)
     }
 }
 
@@ -448,16 +529,26 @@ impl Kept {
 
     /// Whether a run has something to do, or to look for.
     fn wants(&self) -> bool {
-        self.look || !self.due.is_empty() || !self.pending.is_empty()
+        self.changed() || !self.pending.is_empty()
+    }
+
+    fn changed(&self) -> bool {
+        self.look || !self.due.is_empty()
+    }
+
+    /// When its next run may start, `now` or later.
+    fn starts(&self, now: Instant) -> Instant {
+        let pairs = self.pairs_rest.filter(|_| !self.changed());
+        [self.rests, pairs]
+            .into_iter()
+            .flatten()
+            .fold(now, Instant::max)
     }
 
     /// The bytes of the names kept.
     fn held(&self) -> usize {
         let sides: usize = self.sides.values().map(Side::held).sum();
-        let answers = self.answers.values().map(|answer| match &answer.merge {
-            Merge::Conflict(files, _) => held(files),
-            _ => 0,
-        });
+        let answers = self.answers.values().map(|answer| answer.merge.held());
         sides + answers.sum::<usize>()
     }
 
@@ -551,6 +642,7 @@ impl Radar {
     pub fn run(&self, projects: &[Project], now: Instant) -> Ran {
         let start = Instant::now();
         let mut repos = lock(&self.repos);
+        let repos = &mut *repos;
         if !repos.cleared {
             let _ = std::fs::remove_dir_all(&self.root);
             repos.cleared = true;
@@ -569,24 +661,26 @@ impl Radar {
             stays
         });
         // Told once each, after the run.
-        let mut other = self.take_in(&followed, &mut repos);
+        let mut other = self.take_in(&followed, repos);
         let ready = followed.iter().filter(|project| {
             let kept = &repos.kept[&project.id];
-            kept.wants() && kept.rests.is_none_or(|until| until <= now)
+            kept.wants() && kept.starts(now) <= now
         });
-        if let Some(project) = ready.min_by_key(|project| repos.kept[&project.id].ran) {
+        let next = ready.min_by_key(|project| repos.kept[&project.id].ran);
+        let next = next.and_then(|&project| {
+            let used = repos.kept.values().map(Kept::held).sum();
+            Some((project, used, repos.kept.get_mut(&project.id)?))
+        });
+        if let Some((project, used, kept)) = next {
             repos.runs += 1;
-            let ran = repos.runs;
-            let mut room = Room {
-                used: repos.kept.values().map(Kept::held).sum(),
-                most: self.limits.names,
-            };
-            if let Some(kept) = repos.kept.get_mut(&project.id) {
-                kept.ran = ran;
-                self.compare(kept, project, &mut room);
-                let took = start.elapsed();
-                kept.rests = Some(now + took + rest(took));
+            kept.ran = repos.runs;
+            let most = self.limits.names;
+            let merged = self.compare(kept, project, &mut Room { used, most }, now);
+            let took = start.elapsed();
+            if merged {
+                kept.pairs_rest = Some(now + took + rest(took, kept.idle));
             }
+            kept.rests = Some(now + took + rest(took, 0));
             other.insert(&project.id);
         }
         for project in followed {
@@ -600,12 +694,13 @@ impl Radar {
             }
         }
         let wanting = repos.kept.values().filter(|kept| kept.wants());
-        let next = wanting.map(|kept| kept.rests.unwrap_or(now)).min();
+        let next = wanting.map(|kept| kept.starts(now)).min();
         Ran { news, next }
     }
 
-    /// What changed since the last run, and what each project lists now; those that list something
-    /// else than before: a worktree that is gone is told of no more, whatever its repository's rest.
+    /// What changed since the last run, and what each project lists now; those with news, whatever
+    /// their repository's rest: a worktree that is gone is told of no more, and what was found of
+    /// one that changed is from now on an old answer.
     fn take_in<'a>(&self, followed: &[&'a Project], repos: &mut Repos) -> HashSet<&'a str> {
         let (mut stale, look) = {
             let mut changed = lock(&self.changed);
@@ -617,21 +712,22 @@ impl Radar {
             let look = std::mem::take(&mut changed.look);
             (std::mem::take(&mut changed.stale), look)
         };
-        let mut listed = HashSet::new();
+        let mut news = HashSet::new();
         for project in followed {
             let kept = repos.kept.entry(project.id.clone()).or_default();
             kept.look |= look;
             let sides = self.sides(project);
             if kept.list(project, &sides) {
-                listed.insert(project.id.as_str());
+                news.insert(project.id.as_str());
             }
             for w in sides {
                 if let Some(dirty) = stale.remove(&w.path) {
                     *kept.due.entry(w.path.clone()).or_default() |= dirty;
+                    news.insert(project.id.as_str());
                 }
             }
         }
-        listed
+        news
     }
 
     /// The worktrees of `project` to compare, the main one first: every other is read against it.
@@ -643,14 +739,15 @@ impl Radar {
     }
 
     /// Reads what changed in `project`, then merges the pairs that may conflict, within the run's
-    /// time; `kept` says what is left.
-    fn compare(&self, kept: &mut Kept, project: &Project, room: &mut Room) {
+    /// time; `kept` says what is left. Whether it did: not when nothing changed and, at `now`, the
+    /// pairs left still rest.
+    fn compare(&self, kept: &mut Kept, project: &Project, room: &mut Room, now: Instant) -> bool {
         let main = Main::of(project);
         let others = |main: Main<'_>| project.worktrees.iter().any(|w| !main.is(w));
         // No worktree but the main one: nothing to compare, and no git to run.
         let Some(main) = main.filter(|&main| others(main)) else {
             kept.forget();
-            return;
+            return false;
         };
         let sides = self.sides(project);
         for &w in &sides {
@@ -659,16 +756,21 @@ impl Radar {
             }
         }
         kept.look = false;
-        if kept.due.is_empty() && kept.pending.is_empty() {
-            return;
+        if !kept.wants() || kept.starts(now) > now {
+            return false;
         }
+        kept.idle = if kept.changed() {
+            0
+        } else {
+            kept.idle.saturating_add(1)
+        };
         let store = match self.store(project) {
             Ok(store) => store,
             Err(why) => {
                 // Asked again at the next change.
                 kept.forget();
                 kept.none = Some(why);
-                return;
+                return false;
             }
         };
         kept.none = None;
@@ -705,6 +807,7 @@ impl Radar {
             kept.empty();
             kept.look = true;
         }
+        true
     }
 
     /// `project`'s store, ready for a run.
@@ -745,7 +848,7 @@ impl Radar {
         let mut room = self.limits.report;
         let mut found = Vec::new();
         for &w in &others {
-            let mut with = Vec::new();
+            let (mut with, mut large) = (Vec::new(), Vec::new());
             // By reason, in their order.
             let mut unchecked: BTreeMap<NotCompared, u64> = BTreeMap::new();
             let mut not = |why| *unchecked.entry(why).or_default() += 1;
@@ -759,46 +862,57 @@ impl Radar {
                     not(NotCompared::Many);
                     continue;
                 }
-                let (files, more, old) = match kept.told(main_key, &w.path, key) {
+                let (sure, maybe, old) = match kept.told(main_key, &w.path, key) {
                     Told::Nothing => continue,
                     Told::Not(why) => {
                         not(why);
                         continue;
                     }
-                    Told::Conflict(files, more, old) => (files, more, old),
+                    Told::Found(sure, maybe, old) => (sure, maybe, old),
                 };
-                let mut entry = ConflictWith {
-                    worktree: other
-                        .map_or(main.path(), |w| Some(&w.path))
-                        .map(str::to_owned),
-                    name: other.map_or(main.name(), |w| &w.name).to_owned(),
-                    more: more as u64,
-                    files,
-                    old,
-                };
-                let size = |entry: &ConflictWith| serde_json::to_vec(entry).map_or(0, |e| e.len());
-                // Past what a message holds, its files are only counted, then it is not told: not
-                // as if it were clean.
-                if size(&entry) > room {
-                    entry.more += entry.files.len() as u64;
-                    entry.files.clear();
-                }
-                match room.checked_sub(size(&entry)) {
-                    Some(left) => {
-                        room = left;
-                        with.push(entry);
+                let mut past = false;
+                for (found, to) in [(sure, &mut with), (maybe, &mut large)] {
+                    let Some(found) = found else { continue };
+                    let mut entry = ConflictWith {
+                        worktree: other
+                            .map_or(main.path(), |w| Some(&w.path))
+                            .map(str::to_owned),
+                        name: other.map_or(main.name(), |w| &w.name).to_owned(),
+                        files: found.files,
+                        more: found.more,
+                        absent: found.absent,
+                        old,
+                    };
+                    let size =
+                        |entry: &ConflictWith| serde_json::to_vec(entry).map_or(0, |e| e.len());
+                    // Past what a message holds, its files are only counted, then it is not told:
+                    // not as if it were clean.
+                    if size(&entry) > room {
+                        entry.more += entry.files.len() as u64;
+                        entry.files.clear();
+                        entry.absent.clear();
                     }
-                    None => not(NotCompared::Many),
+                    match room.checked_sub(size(&entry)) {
+                        Some(left) => {
+                            room = left;
+                            to.push(entry);
+                        }
+                        None => past = true,
+                    }
+                }
+                if past {
+                    not(NotCompared::Many);
                 }
             }
             let unchecked: Vec<Unchecked> = unchecked
                 .into_iter()
                 .map(|(why, others)| Unchecked { why, others })
                 .collect();
-            if !with.is_empty() || !unchecked.is_empty() {
+            if !with.is_empty() || !large.is_empty() || !unchecked.is_empty() {
                 found.push(WorktreeConflicts {
                     path: w.path.clone(),
                     with,
+                    large,
                     unchecked,
                 });
             }
@@ -811,8 +925,17 @@ impl Radar {
 enum Told {
     Nothing,
     Not(NotCompared),
-    /// Its files, how many more, and whether that was before the last change of one of them.
-    Conflict(Vec<String>, usize, bool),
+    /// The files in conflict and those too large to say so of, each with how many more, and
+    /// whether that was before the last change of one of the two.
+    Found(Option<Named>, Option<Named>, bool),
+}
+
+/// Files as a [`ConflictWith`] tells them.
+#[derive(Debug, Default)]
+struct Named {
+    files: Vec<String>,
+    more: u64,
+    absent: Vec<String>,
 }
 
 impl Kept {
@@ -840,45 +963,44 @@ impl Kept {
         let Some(answer) = self.answers.get(&key) else {
             return Told::Not(NotCompared::Waiting);
         };
-        let (files, all) = match &answer.merge {
-            Merge::Conflict(files, all) => (files, *all),
+        let (sure, large) = match &answer.merge {
+            Merge::Found(sure, large) => (sure, large),
             // An old answer that says nothing of a conflict is no word on what is there now.
             _ if old => return Told::Not(NotCompared::Waiting),
             Merge::Not(why) => return Told::Not(*why),
             Merge::Clean => return Told::Nothing,
         };
-        // A file only one of the two changed since it left the main branch conflicts with what the
-        // main branch brought the other: that is told of the main branch. In doubt, of both.
-        let brought = |file: &[u8]| match both_ready(stands) {
-            Some(((_, Some(one)), (_, two))) if answer.apart => {
-                let changed = |since: &Since| since.diff.change(file).is_some();
-                match (changed(one), changed(two)) {
-                    (true, false) => self.on_main(path, file),
-                    (false, true) => self.on_main(other, file),
-                    _ => false,
-                }
-            }
-            _ => false,
+        // Those the main branch brought one of the two are told of the main branch.
+        let brought = |(only, key): (usize, &str)| {
+            let only = [&sure.by[only], &large.by[only]].into_iter().flatten();
+            let only = only.filter(|file| self.on_main(key, **file));
+            only.copied().collect::<Vec<u64>>()
         };
-        let shown = files.iter().filter(|file| !brought(file));
-        let shown: Vec<String> = shown
-            .map(|file| String::from_utf8_lossy(file).into_owned())
-            .collect();
-        let more = all - files.len();
-        if shown.is_empty() && more == 0 && all > 0 {
-            return match old {
-                true => Told::Not(NotCompared::Waiting),
-                false => Told::Nothing,
-            };
+        let hidden = [(0, &key.0[..]), (1, &key.1)];
+        let hidden: HashSet<u64> = hidden.into_iter().flat_map(brought).collect();
+        let lacks = |file: &[u8]| {
+            let file = Path::new(path).join(git::os_string(file));
+            std::fs::symlink_metadata(file).is_err()
+        };
+        let named = |files: &Files| files.told(&hidden, lacks);
+        // It names no file at all.
+        let other_kind = sure.all + large.all == 0;
+        match (named(sure), named(large)) {
+            _ if other_kind => Told::Found(Some(Named::default()), None, old),
+            (None, None) if old => Told::Not(NotCompared::Waiting),
+            (None, None) => Told::Nothing,
+            (sure, large) => Told::Found(sure, large, old),
         }
-        Told::Conflict(shown, more, old)
     }
 
-    /// Whether the side at `path` conflicts with the main branch on `file`.
-    fn on_main(&self, path: &str, file: &[u8]) -> bool {
+    /// Whether the side at `path` conflicts with the main branch on `file` ([`hashed`]), or may.
+    fn on_main(&self, path: &str, file: u64) -> bool {
         let answer = self.answers.get(&pair(MAIN, path));
         answer.is_some_and(|answer| match &answer.merge {
-            Merge::Conflict(files, _) => files.binary_search_by(|f| f[..].cmp(file)).is_ok(),
+            Merge::Found(sure, large) => {
+                let on = |files: &Files| files.by[0].binary_search(&file).is_ok();
+                on(sure) || on(large)
+            }
             _ => false,
         })
     }
@@ -986,8 +1108,7 @@ impl Pass<'_> {
             let side = kept.sides.get(&path);
             let tip = side.and_then(Side::tip);
             let since = tip.map_or(Ok(None), |tip| {
-                let before = side.and_then(|side| side.fork.as_ref());
-                run.since(&mut kept.bases, &main, (tip, before), &mut moved)
+                run.since(&mut kept.bases, &main, tip, &mut moved)
             });
             let old = side.map_or(0, Side::fork_held);
             let commit = tip.map_or_else(String::new, |tip| tip.commit.clone());
@@ -996,7 +1117,7 @@ impl Pass<'_> {
                 since => since.transpose(),
             };
             let new = match &since {
-                Some(Ok(since)) => since.diff.held(),
+                Some(Ok(since)) => since.held(),
                 _ => 0,
             };
             if !self.room.take(old, new) {
@@ -1043,7 +1164,7 @@ impl Pass<'_> {
                     continue;
                 }
                 let may = match one.1 {
-                    None => other.1.main.is_some(),
+                    None => other.1.main != Ok(None),
                     // Working that out takes time too.
                     Some(ours) => self.run.over() || ours.suspects(other.1),
                 };
@@ -1051,17 +1172,8 @@ impl Pass<'_> {
                     self.kept.pending.insert(key.clone(), at);
                     ready.push((at, key));
                 } else {
-                    let (merge, apart) = (Merge::Clean, false);
-                    let at = self.kept.turn;
-                    self.answered(
-                        key,
-                        Some(Answer {
-                            of,
-                            merge,
-                            apart,
-                            at,
-                        }),
-                    );
+                    let (merge, at) = (Merge::Clean, self.kept.turn);
+                    self.answered(key, Some(Answer { of, merge, at }));
                 }
             }
         }
@@ -1072,17 +1184,16 @@ impl Pass<'_> {
 
     /// Keeps `answer` for the pair `key`.
     fn answered(&mut self, key: Pair, answer: Option<Answer>) {
-        let cost = |answer: &Answer| match &answer.merge {
-            Merge::Conflict(files, _) => held(files),
-            _ => 0,
-        };
+        let cost = |answer: &Answer| answer.merge.held();
         let old = self.kept.answers.remove(&key).as_ref().map_or(0, cost);
         let new = answer.as_ref().map_or(0, cost);
         let fits = self.room.take(old, new);
         if let Some(mut answer) = answer {
             // Its files are only counted then.
-            if let (false, Merge::Conflict(files, _)) = (fits, &mut answer.merge) {
-                files.clear();
+            if let (false, Merge::Found(sure, large)) = (fits, &mut answer.merge) {
+                for files in [sure, large] {
+                    (files.names, files.by) = Default::default();
+                }
             }
             self.kept.answers.insert(key, answer);
         }
@@ -1102,10 +1213,7 @@ impl Pass<'_> {
     fn merge_pair(&mut self, key: Pair, first: bool) {
         let sides = [&key.0, &key.1].map(|key| stand(&self.kept.sides, self.main, key));
         let ready = both_ready(sides);
-        let about = ready.map(|(one, other)| {
-            let apart = one.1.is_some_and(|ours| ours.apart(other.1));
-            (names(one, other), apart)
-        });
+        let of = ready.map(|(one, other)| names(one, other));
         let bases = &mut self.kept.bases;
         let merge = ready.map_or(Err(NotCompared::Waiting), |(one, other)| {
             self.run.pair(bases, one, other)
@@ -1118,15 +1226,10 @@ impl Pass<'_> {
             }
             return;
         }
-        let (of, apart) = about.unwrap_or_default();
+        let of = of.unwrap_or_default();
         let merge = merge.unwrap_or_else(Merge::Not);
         self.kept.pending.remove(&key);
-        let answer = Answer {
-            of,
-            merge,
-            apart,
-            at,
-        };
+        let answer = Answer { of, merge, at };
         self.answered(key, Some(answer));
     }
 }

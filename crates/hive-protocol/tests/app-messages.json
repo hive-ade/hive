@@ -808,7 +808,19 @@
               "a.rs"
             ],
             "more": 1,
+            "absent": [
+              "a.rs"
+            ],
             "old": true
+          }
+        ],
+        "large": [
+          {
+            "worktree": null,
+            "name": "main",
+            "files": [
+              "b.lock"
+            ]
           }
         ],
         "unchecked": [

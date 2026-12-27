@@ -58,9 +58,11 @@ async fn the_apps_are_told_of_conflicts_once_the_health_check_saw_the_worktrees(
     // A new app is told the same.
     state.tell_conflicts().await;
     assert_eq!(next(&mut sent, SOON).await, Some((id.clone(), 2)));
-    // They no longer conflict: told after a rest, then a new app of nothing.
+    // They no longer conflict: an old answer at once, the new one after a rest, then a new app is
+    // told of nothing.
     run(&Path::new(&id).join("../one"), &["checkout", "-q", "a"]);
     noted(&state);
+    assert_eq!(next(&mut sent, SOON).await, Some((id.clone(), 2)));
     assert_eq!(next(&mut sent, NEVER).await, None);
     assert_eq!(next(&mut sent, SOON).await, Some((id, 0)));
     state.tell_conflicts().await;

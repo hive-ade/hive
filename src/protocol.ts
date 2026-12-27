@@ -660,9 +660,15 @@ export type WorktreeStatus = {
 
 /**
  * Mirrors `hive_protocol::WorktreeConflicts` (37.11): what the worktree at `path` would conflict
- * with if both were merged, and the others it was not compared with, by reason (absent: none).
+ * with if both were merged; the files both changed that are too large to compare, which may
+ * conflict (absent: none); and the others it was not compared with, by reason (absent: none).
  */
-export type WorktreeConflicts = { path: string; with: ConflictWith[]; unchecked?: Unchecked[] };
+export type WorktreeConflicts = {
+  path: string;
+  with: ConflictWith[];
+  large?: ConflictWith[];
+  unchecked?: Unchecked[];
+};
 
 /** Mirrors `hive_protocol::Unchecked`. */
 export type Unchecked = { why: NotCompared; others: number };
@@ -675,14 +681,15 @@ export type NotCompared = "git" | "size" | "many" | "history" | "failed" | "wait
 
 /**
  * Mirrors `hive_protocol::ConflictWith`: a worktree, or a branch without one (null), its name, the
- * files both changed, how many more there are (absent: none), and whether one of the two changed
- * since (absent: no).
+ * files both changed, how many more there are (absent: none), those the marked worktree does not
+ * have (absent: none), and whether one of the two changed since (absent: no).
  */
 export type ConflictWith = {
   worktree: string | null;
   name: string;
   files: string[];
   more?: number;
+  absent?: string[];
   old?: boolean;
 };
 

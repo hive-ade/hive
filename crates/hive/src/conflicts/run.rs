@@ -13,12 +13,18 @@ use std::time::{Duration, Instant, SystemTime};
 use hive_protocol::{NotCompared, Worktree};
 
 use super::diff::{Change, Diff, hashed, meet, sorted};
-use super::{Base, Fork, Limits, Merge, Pair, Read, Since, Tip, pair};
-use crate::git::{self, Stdout};
+use super::{Base, Files, Limits, Merge, Pair, Read, Since, Tip, pair};
+use crate::git::{self, Stdout, Watch};
+use crate::procs::{self, Source};
 use crate::snapshot::{Repo, Store, object_id};
 
 /// The longest a git call in the store may take, a merge included.
 pub(super) const CALL: Duration = Duration::from_secs(10);
+/// How often the memory of a git call is looked at ([`Limits::memory`]).
+pub(super) const MEMORY_EVERY: Duration = Duration::from_millis(25);
+/// The longest rule written for git ([`rule`]): it leaves out a line of attributes past 2048
+/// bytes.
+pub(super) const RULE: usize = 2000;
 /// Uncommitted files looked at for a change their worktree's status does not tell (the same
 /// counts, other content), and the most kept to be looked at.
 pub(super) const LOOKED: usize = 2000;
@@ -55,8 +61,8 @@ impl Run<'_> {
         }
     }
 
-    /// What `command` with `args` said, exiting with one of `ok`, within [`CALL`] and the run's
-    /// time.
+    /// What `command` with `args` said, exiting with one of `ok`, within [`CALL`], the run's time
+    /// and [`Limits::memory`]: git may need more than what it was weighed to read.
     pub(super) fn said(
         &self,
         command: io::Result<Command>,
@@ -72,8 +78,20 @@ impl Run<'_> {
         let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
         let time = CALL.min(self.until.saturating_duration_since(Instant::now()));
         let keep = Stdout::Cut(self.limits.output);
-        let ran = git::ran(command, "git", &args, input, keep, time).map_err(|_| self.why())?;
+        let most = self.limits.memory;
+        let mut large = false;
+        let watch = Watch {
+            every: MEMORY_EVERY,
+            enough: &mut |pid, _| {
+                let used = procs::memory(Source::System, pid);
+                large = used.is_some_and(|used| most.checked_sub(used).is_none());
+                large
+            },
+        };
+        let ran = git::ran_watched(command, "git", &args, input, keep, time, watch);
+        let ran = ran.map_err(|_| self.why())?;
         match ran.code {
+            _ if large => Err(NotCompared::Size),
             _ if ran.cut => Err(NotCompared::Many),
             Some(code) if ok.contains(&code) => Ok(ran),
             _ => Err(self.why()),
@@ -124,12 +142,23 @@ impl Run<'_> {
         let sizes = self.out(&check, input.as_bytes(), &[0])?;
         let sizes = String::from_utf8_lossy(&sizes);
         let mut sizes = sizes.lines().map(|line| line.parse().unwrap_or(0));
-        let was: HashSet<&str> = listed.iter().filter_map(|file| file.was).collect();
-        let now: HashSet<&str> = listed.iter().filter_map(|file| file.now).collect();
+        // A file deleted and one added with the same content are a renamed one, one for one.
+        let (mut gone, mut added) = (HashMap::new(), HashMap::new());
+        for file in &listed {
+            match (file.was, file.now) {
+                (Some(id), None) => *gone.entry(id).or_insert(0) += 1,
+                (None, Some(id)) => *added.entry(id).or_insert(0) += 1,
+                _ => {}
+            }
+        }
+        let paired = |left: &mut HashMap<&str, usize>, id: &str| {
+            let left = left.get_mut(id).filter(|left| **left > 0);
+            left.map(|left| *left -= 1).is_some()
+        };
         let changes = listed.iter().map(|file| {
             let read = match (file.was, file.now) {
-                (Some(id), None) => !file.link && !now.contains(id),
-                (None, Some(id)) => !file.link && !was.contains(id),
+                (Some(id), None) => !paired(&mut added, id) && !file.link,
+                (None, Some(id)) => !paired(&mut gone, id) && !file.link,
                 _ => false,
             };
             let mut size = |id: Option<&str>| id.map(|_| sizes.next().unwrap_or(0));
@@ -140,7 +169,7 @@ impl Run<'_> {
                 read,
             }
         });
-        Ok(Diff::new(changes.collect()))
+        Ok(Diff::of(changes.collect()))
     }
 
     /// Where `one` and `other` left each other, asked once.
@@ -179,7 +208,7 @@ impl Run<'_> {
         &self,
         bases: &mut HashMap<Pair, Base>,
         main: &Tip,
-        (side, before): (&Tip, Option<&Fork>),
+        side: &Tip,
         moved: &mut Option<(String, Arc<Diff>)>,
     ) -> Result<Option<Since>, NotCompared> {
         let base = match self.base(bases, &main.head, &side.head)? {
@@ -187,15 +216,8 @@ impl Run<'_> {
             Base::Several => return Err(NotCompared::History),
             Base::One(base) => base,
         };
-        let before = before.and_then(|fork| {
-            let since = fork.since.as_ref()?.as_ref().ok()?;
-            (fork.of.1 == side.commit && since.base == base).then_some(since)
-        });
         let most = self.limits.changed;
-        let diff = match before {
-            Some(before) => before.diff.clone(),
-            None => Arc::new(self.diff(&base, &side.commit, most)?),
-        };
+        let diff = self.diff(&base, &side.commit, most)?;
         let not_main = format!("^{}", main.head);
         let count = format!("--max-count={}", most.saturating_add(1));
         let own = if base == side.head {
@@ -207,21 +229,113 @@ impl Run<'_> {
         if own.len() > most {
             return Err(NotCompared::Many);
         }
-        let main = match moved {
-            Some((from, diff)) if *from == base => diff.clone(),
-            _ => {
-                let diff = Arc::new(self.diff(&base, &main.commit, usize::MAX)?);
-                *moved = Some((base.clone(), diff.clone()));
-                diff
-            }
+        let known = moved.as_ref().filter(|(from, _)| *from == base);
+        let brought = match known {
+            Some((_, diff)) => diff.clone(),
+            None => Arc::new(self.diff(&base, &main.commit, usize::MAX)?),
         };
+        *moved = Some((base.clone(), brought.clone()));
+        let weighed = self.weighed((&brought, &main.commit), (&diff, &side.commit));
+        if weighed == Err(NotCompared::Waiting) {
+            return Err(NotCompared::Waiting);
+        }
+        let gone = diff.gone(&brought);
         Ok(Some(Since {
             own: sorted(own),
-            strayed: diff.strayed(&main),
-            main: diff.may_conflict(&main).then(|| diff.weight(&main)),
+            strayed: !gone.is_empty() || meet(&diff.added, &brought.emptied),
+            gone,
+            main: weighed,
             base,
-            diff,
+            diff: Arc::new(diff),
         }))
+    }
+
+    /// Whether merging two sides, by what each changed since one commit and its own commit, may
+    /// be tried: `None` when they cannot conflict, else the files too large to be merged
+    /// ([`Run::merge`]). What cannot be told by the sizes alone is left to [`Limits::memory`].
+    pub(super) fn weighed(
+        &self,
+        (ours, one): (&Diff, &str),
+        (theirs, other): (&Diff, &str),
+    ) -> Result<Option<Vec<Vec<u8>>>, NotCompared> {
+        if !ours.may_conflict(theirs) {
+            return Ok(None);
+        }
+        let weighed = ours.weighed(theirs, self.limits.file, self.limits.merge);
+        let weighed = weighed.ok_or(NotCompared::Size)?;
+        // The attributes git reads: of the first one's, in the folders of the files it looks at,
+        // those both changed and those added or deleted.
+        let mut folders = HashSet::from([&b""[..]]);
+        for change in ours.changes.iter().chain(&theirs.changes) {
+            let path = &change.path[..];
+            let sides = [ours, theirs].map(|side| side.change(path));
+            if let [
+                Some(Change {
+                    was: Some(_),
+                    now: Some(_),
+                    ..
+                }),
+                None,
+            ]
+            | [
+                None,
+                Some(Change {
+                    was: Some(_),
+                    now: Some(_),
+                    ..
+                }),
+            ] = sides
+            {
+                continue;
+            }
+            let ends = path.iter().enumerate().filter(|(_, b)| **b == b'/');
+            folders.extend(ends.map(|(end, _)| &path[..=end]));
+        }
+        let attributes = folders.iter().map(|folder| {
+            let folder = folder.to_vec();
+            [one.as_bytes(), b":", &folder, b".gitattributes"].concat()
+        });
+        let sizes = self.sizes(attributes.collect())?;
+        let attributes = sizes.into_iter().flatten().fold(0, u64::saturating_add);
+        if attributes > self.limits.attributes {
+            return Err(NotCompared::Size);
+        }
+        // A folder is renamed when nothing is left of it: what the other added there is merged
+        // under another name, which no rule can name.
+        if weighed.large_added || !weighed.large.is_empty() {
+            let of = |commit: &str, folders: HashSet<&[u8]>| {
+                let of = folders.into_iter();
+                let of = of.map(|folder| [commit.as_bytes(), b":", folder].concat());
+                of.collect::<Vec<_>>()
+            };
+            let mut asked = of(other, ours.added_in(theirs));
+            asked.extend(of(one, theirs.added_in(ours)));
+            if self.sizes(asked)?.contains(&None) {
+                return Err(NotCompared::Size);
+            }
+        }
+        let large: Vec<_> = weighed.large.into_iter().map(<[u8]>::to_vec).collect();
+        // A name no rule can have.
+        if large.iter().any(|path| rule(path).is_none()) {
+            return Err(NotCompared::Size);
+        }
+        Ok(Some(large))
+    }
+
+    /// The size of each of `objects`, in order; `None` for one that is not there.
+    pub(super) fn sizes(&self, objects: Vec<Vec<u8>>) -> Result<Vec<Option<u64>>, NotCompared> {
+        // One a line.
+        if objects.iter().any(|name| name.contains(&b'\n')) {
+            return Err(NotCompared::Size);
+        }
+        if objects.is_empty() {
+            return Ok(Vec::new());
+        }
+        let input = objects.join(&b'\n');
+        let check = ["cat-file", "--batch-check=%(objectsize)"];
+        let sizes = self.out(&check, &input, &[0])?;
+        let sizes = sizes.split(|&b| b == b'\n').take(objects.len());
+        Ok(sizes.map(|size| text(size).parse().ok()).collect())
     }
 
     /// What merging two sides gives, the main branch when it has no `Since`.
@@ -231,8 +345,8 @@ impl Run<'_> {
         (one, ours): (&Tip, Option<&Since>),
         (other, theirs): (&Tip, &Since),
     ) -> Result<Merge, NotCompared> {
-        let weight = match ours {
-            None => theirs.main,
+        let large = match ours {
+            None => theirs.main.clone()?,
             Some(ours) => {
                 // Commits of theirs they share, else the main branch's.
                 let base = if meet(&ours.own, &theirs.own) {
@@ -250,21 +364,54 @@ impl Run<'_> {
                     false => self.diff(&base, &tip.commit, usize::MAX).map(Arc::new),
                 };
                 let (ours, theirs) = (diff(one, ours)?, diff(other, theirs)?);
-                (ours.may_conflict(&theirs)).then(|| ours.weight(&theirs))
+                self.weighed((&ours, &one.commit), (&theirs, &other.commit))?
             }
         };
-        match weight {
-            None => Ok(Merge::Clean),
-            Some((largest, all)) if largest > self.limits.file || all > self.limits.merge => {
-                Err(NotCompared::Size)
-            }
-            Some(_) => self.merge(&one.commit, &other.commit),
-        }
+        let Some(large) = large else {
+            return Ok(Merge::Clean);
+        };
+        let Some(files) = self.merge(&one.commit, &other.commit, &large)? else {
+            return Ok(Merge::Clean);
+        };
+        // Whose change a file is: of the main branch's pair, every one; of two others', those
+        // only one of them edited ([`Since::alone`]).
+        let of = |file: &[u8]| match ours {
+            None => Some(0),
+            Some(ours) if !ours.apart(theirs) => None,
+            Some(ours) if ours.alone(theirs, file) => Some(0),
+            Some(ours) => theirs.alone(ours, file).then_some(1),
+        };
+        // Git says that every one of those is in conflict, as it was told not to merge them.
+        let large: HashSet<&[u8]> = large.iter().map(|path| &path[..]).collect();
+        let files = files.iter().map(|path| &path[..]);
+        let (large, sure) = files.partition(|path| large.contains(path));
+        let most = self.limits.files;
+        Ok(Merge::Found(
+            Files::of(sure, of, most),
+            Files::of(large, of, most),
+        ))
     }
 
-    /// What merging `other` into `one` gives, by `git merge-tree --write-tree`'s exit status and
-    /// output ([`merged`]). The objects it writes go to [`merged_objects`].
-    pub(super) fn merge(&self, one: &str, other: &str) -> Result<Merge, NotCompared> {
+    /// The files in conflict when `other` is merged into `one`, by `git merge-tree --write-tree`'s
+    /// exit status and output ([`merged`]); `None` for a clean merge. Git is told not to merge the
+    /// contents of the files `large` names: it says that they are in conflict. The objects it
+    /// writes go to [`merged_objects`].
+    pub(super) fn merge(
+        &self,
+        one: &str,
+        other: &str,
+        large: &[Vec<u8>],
+    ) -> Result<Option<Vec<Vec<u8>>>, NotCompared> {
+        // Over what the repository's own say. A conflict's markers are as long as an attribute
+        // says, and in memory: never.
+        let mut rules = b"* !conflict-marker-size\n".to_vec();
+        for rule in large.iter().filter_map(|path| rule(path)) {
+            rules.extend(rule);
+        }
+        let info = self.store.bare().join("info");
+        let ruled = std::fs::create_dir_all(&info);
+        let ruled = ruled.and_then(|()| std::fs::write(info.join("attributes"), rules));
+        ruled.map_err(|_| NotCompared::Failed)?;
         let merge = [
             "merge-tree",
             "--write-tree",
@@ -282,7 +429,7 @@ impl Run<'_> {
             command
         });
         let ran = self.said(command, &merge, &[], &[0, 1])?;
-        merged(ran.code, &ran.out, self.limits.files).ok_or(NotCompared::Failed)
+        merged(ran.code, &ran.out).ok_or(NotCompared::Failed)
     }
 
     /// The output of `git <args>` in the worktree at `dir`, with `options` before them.
@@ -354,7 +501,7 @@ impl Run<'_> {
         tip: &mut Tip,
         room: u64,
     ) -> Result<u64, NotCompared> {
-        let since = SystemTime::now() - SLACK;
+        let since = SystemTime::now();
         let failed = |_| self.why();
         let repo = Repo::of(dir).map_err(failed)?;
         // No index yet (nothing ever staged): it starts empty.
@@ -568,23 +715,38 @@ pub(super) fn new_merged_objects(store: &Store) -> io::Result<()> {
     crate::wrapper::write_atomic(&info.join("alternates"), line.as_encoded_bytes(), 0o600)
 }
 
-/// What `git merge-tree --write-tree --name-only --no-messages -z` said: 0 is a clean merge and
-/// 1 one with conflicts, both printing the merged tree first, then each file in conflict, every
-/// one ended by a NUL; the first `most` are kept. A 1 that printed no tree is a failure (`None`):
-/// git also ends so on a commit it cannot read.
-pub(super) fn merged(code: Option<i32>, out: &[u8], most: usize) -> Option<Merge> {
+/// What `git merge-tree --write-tree --name-only --no-messages -z` said: 0 is a clean merge
+/// (`Some(None)`) and 1 one with conflicts, both printing the merged tree first, then each file in
+/// conflict, every one ended by a NUL. A 1 that printed no tree is a failure (`None`): git also
+/// ends so on a commit it cannot read.
+pub(super) fn merged(code: Option<i32>, out: &[u8]) -> Option<Option<Vec<Vec<u8>>>> {
     let mut fields = out.split(|&b| b == 0).filter(|name| !name.is_empty());
     let tree = fields.next().unwrap_or_default();
     if !object_id(&String::from_utf8_lossy(tree)) {
         return None;
     }
     if code == Some(0) {
-        return Some(Merge::Clean);
+        return Some(None);
     }
-    let mut files: Vec<&[u8]> = fields.collect();
-    files.sort_unstable();
-    let kept = files.iter().take(most).map(|file| file.to_vec()).collect();
-    Some(Merge::Conflict(kept, files.len()))
+    Some(Some(fields.map(<[u8]>::to_vec).collect()))
+}
+
+/// The line of git's attributes that has the file at `path`, and no other, not merged: from the
+/// repository's root, in double quotes, with what a pattern gives a meaning escaped, then what the
+/// quotes do. `None` for a name with a line's end, or too long for git to follow it ([`RULE`]).
+pub(super) fn rule(path: &[u8]) -> Option<Vec<u8>> {
+    let mut rule = b"\"/".to_vec();
+    for &b in path {
+        match b {
+            b'\n' => return None,
+            b'\\' => rule.extend(br"\\\\"),
+            b'*' | b'?' | b'[' | b']' => rule.extend([b'\\', b'\\', b]),
+            b' '..=b'~' if b != b'"' => rule.push(b),
+            _ => rule.extend(format!("\\{b:03o}").as_bytes()),
+        }
+    }
+    rule.extend(b"\" -merge\n");
+    (rule.len() <= RULE).then_some(rule)
 }
 
 /// `out`'s text, trimmed.
@@ -603,14 +765,14 @@ pub(super) fn version(out: &[u8]) -> (u32, u32) {
 }
 
 /// What `files` of `dir` look like now (size and time of change): `None` when one changed since
-/// `since`, as it may have been read before that.
+/// `since`, or [`SLACK`] before it, as it may have been read before that.
 pub(super) fn marks(dir: &Path, files: &[Vec<u8>], since: Option<SystemTime>) -> Option<u64> {
     let now = SystemTime::now();
     let mut hasher = DefaultHasher::new();
     for file in files {
         let meta = std::fs::symlink_metadata(dir.join(git::os_string(file))).ok();
         let at = meta.as_ref().and_then(|meta| meta.modified().ok());
-        let during = |since: SystemTime| at.is_some_and(|at| (since..=now).contains(&at));
+        let during = |since: SystemTime| at.is_some_and(|at| (since - SLACK..=now).contains(&at));
         if since.is_some_and(during) {
             return None;
         }

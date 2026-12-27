@@ -3358,6 +3358,10 @@ pub struct WorktreeConflicts {
     pub path: String,
     /// The main branch first, then the other worktrees in their project's order.
     pub with: Vec<ConflictWith>,
+    /// The files it and another both changed that are too large to compare: they may conflict, and
+    /// are not to be told as if they did. Omitted when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub large: Vec<ConflictWith>,
     /// The others it was not compared with, by reason: never to be shown as free of conflicts.
     /// Omitted when none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -3377,11 +3381,11 @@ pub struct Unchecked {
 pub enum NotCompared {
     /// The host's git is older than 2.38, whose merges need a worktree.
     Git,
-    /// A file they changed, or all of them, are too large.
+    /// What they changed is too large, or needs too much memory of git's.
     Size,
     /// Too many files, commits or worktrees.
     Many,
-    /// Their histories cross: each has merged the other.
+    /// Their histories cross: there is no one commit they left each other at.
     History,
     /// Git failed, or took too long.
     Failed,
@@ -3402,6 +3406,10 @@ pub struct ConflictWith {
     /// How many more there are than `files` lists. Omitted when none.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub more: u64,
+    /// Those of `files` that this worktree does not have: git names a file as the merge would,
+    /// where the other renamed it. Omitted when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub absent: Vec<String>,
     /// One of the two changed since: they are to be compared again. Omitted when not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub old: bool,
@@ -6212,6 +6220,7 @@ mod tests {
             name: "main".into(),
             files: vec!["a".into()],
             more,
+            absent: if old { vec!["a".into()] } else { Vec::new() },
             old,
         };
         let message = |unchecked, more, old| Control::Conflicts {
@@ -6219,6 +6228,11 @@ mod tests {
             worktrees: vec![WorktreeConflicts {
                 path: "/r/w".into(),
                 with: vec![with(more, old)],
+                large: if old {
+                    vec![with(0, false)]
+                } else {
+                    Vec::new()
+                },
                 unchecked,
             }],
         };
@@ -6236,7 +6250,7 @@ mod tests {
                     1,
                     true,
                 ),
-                r#"{"type":"conflicts","project":"/r","worktrees":[{"path":"/r/w","with":[{"worktree":null,"name":"main","files":["a"],"more":1,"old":true}],"unchecked":[{"why":"git","others":2}]}]}"#,
+                r#"{"type":"conflicts","project":"/r","worktrees":[{"path":"/r/w","with":[{"worktree":null,"name":"main","files":["a"],"more":1,"absent":["a"],"old":true}],"large":[{"worktree":null,"name":"main","files":["a"]}],"unchecked":[{"why":"git","others":2}]}]}"#,
             ),
         ] {
             let frame = Frame::control(0, &msg);

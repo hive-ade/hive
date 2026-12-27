@@ -293,6 +293,25 @@ fn projects_sessions_commits_and_any_list_are_capped() {
         assert_eq!(sent, Err(over.clone()));
         assert_eq!(check(&mut conflicts("files", with, files)), Ok(()));
     }
+    // So are those too large to compare, and those the worktree does not have.
+    for (large, absent, sent) in [
+        (CONFLICTS, CONFLICTS, Ok(())),
+        (CONFLICTS + 1, 1, Err(over.clone())),
+        (1, CONFLICTS + 1, Err(over)),
+    ] {
+        let other = json!({"worktree": null, "name": "main", "absent": vec!["a"; absent]});
+        let found = json!({"path": "/r/w", "with": [], "large": vec![other; large]});
+        let mut message = json!({"type": "conflicts", "worktrees": [found]});
+        assert_eq!(check(&mut message), sent);
+    }
+    // Why it was not compared with others: each reason once.
+    let unchecked = |reasons: usize| {
+        let why = vec![json!({"why": "git", "others": 1}); reasons];
+        json!({"type": "conflicts", "worktrees": [{"path": "/r/w", "with": [], "unchecked": why}]})
+    };
+    assert_eq!(check(&mut unchecked(6)), Ok(()));
+    let over = "sent 7 reasons for not comparing a worktree, over the 6 the app takes";
+    assert_eq!(check(&mut unchecked(7)), Err(over.to_owned()));
     let mut worktrees = list("conflicts", "worktrees", CONFLICTS + 1);
     assert_eq!(check(&mut worktrees), Ok(()));
     assert_eq!(CONFLICTS, 200);

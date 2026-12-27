@@ -9,7 +9,8 @@
 //!   unknown one is dropped.
 //! - **Lists:** at most [`PROJECTS`] projects, [`SESSIONS`] sessions, [`COMMITS`] commits,
 //!   [`COMMENTS`] review comments, [`DIAGNOSTICS`] diagnostics of a file, [`SILENCES`] silenced
-//!   spaces, [`CONFLICTS`] others a worktree conflicts with, or files of one (37.11), and [`LIST`]
+//!   spaces, [`CONFLICTS`] others a worktree conflicts with, or files of one, [`UNCHECKED`]
+//!   reasons for not comparing it (37.11), and [`LIST`]
 //!   items in any other list of a message.
 //! - **Terminal output:** at most [`UNACKED`] bytes of one terminal's output the UI has not
 //!   acknowledged (9.19), the service stopping at 512 KiB and a read, and [`LINK_UNACKED`] of
@@ -49,6 +50,9 @@ pub(crate) const COMMENTS: usize = 1000;
 /// The most worktrees a remote's one conflicts with, and the most files of one (37.11; its
 /// service compares at most 60 of a project, and names at most 100 files).
 pub(crate) const CONFLICTS: usize = 200;
+/// The most reasons why a remote's worktree was not compared with others: one of each
+/// (`hive_protocol::NotCompared`). The row's tooltip says them all.
+pub(crate) const UNCHECKED: usize = 6;
 /// The most terminals in a shared service's `terminals` (29.14a).
 pub(crate) const TERMINALS: usize = 1000;
 /// The most characters of a person's name a remote's `terminals` shows (29.14a: the service's
@@ -488,7 +492,7 @@ fn walk(value: &mut Value, kind: &str, key: &str) -> Result<(), String> {
     match value {
         Value::Array(items)
             if kind == "conflicts"
-                && matches!(key, "with" | "files")
+                && matches!(key, "with" | "large" | "files" | "absent")
                 && items.len() > CONFLICTS =>
         {
             Err(format!(
@@ -496,6 +500,10 @@ fn walk(value: &mut Value, kind: &str, key: &str) -> Result<(), String> {
                 items.len()
             ))
         }
+        Value::Array(items) if key == "unchecked" && items.len() > UNCHECKED => Err(format!(
+            "sent {} reasons for not comparing a worktree, over the {UNCHECKED} the app takes",
+            items.len()
+        )),
         Value::Array(items) if items.len() > LIST => Err(format!(
             "sent a list of {} items, over the {LIST} the app takes",
             items.len()

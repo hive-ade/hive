@@ -5,6 +5,7 @@ use super::*;
 use crate::git::fake::{self, Act};
 use crate::health::tests::{commit, run, worktree};
 use std::cell::Cell;
+use std::time::SystemTime;
 
 /// A repository at `<top>/repo` on `main`, its linked worktrees beside it, and a radar whose
 /// folder is `<top>/hive/radar`.
@@ -91,7 +92,7 @@ impl World {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, content).unwrap();
         // Written well before any read: one written while it is read is read again.
-        let old = SystemTime::now() - Duration::from_secs(3600 - content.len() as u64);
+        let old = SystemTime::now() - Duration::from_secs(3600 - content.len() as u64 % 3600);
         let file = std::fs::File::options().write(true).open(&path).unwrap();
         file.set_modified(old).unwrap();
     }
@@ -154,8 +155,8 @@ impl World {
     }
 }
 
-/// A report in short: `one: two[a b+3] three~[c] ?2 size`, a conflict of before the last change
-/// with a `~`.
+/// A report in short: `one: two[a b!+3] three~[c] two{d} ?2 size`: a file it does not have with a
+/// `!`, a conflict of before the last change with a `~`, the files too large to compare in braces.
 fn told(report: &[WorktreeConflicts]) -> Vec<String> {
     let name = |path: &str| path.rsplit('/').next().unwrap().to_owned();
     let with = |with: &ConflictWith| {
@@ -164,11 +165,23 @@ fn told(report: &[WorktreeConflicts]) -> Vec<String> {
             more => format!("+{more}"),
         };
         let old = if with.old { "~" } else { "" };
-        format!(" {}{old}[{}{more}]", with.name, with.files.join(" "))
+        let files = with
+            .files
+            .iter()
+            .map(|file| match with.absent.contains(file) {
+                true => format!("{file}!"),
+                false => file.clone(),
+            });
+        let files: Vec<_> = files.collect();
+        (format!(" {}{old}", with.name), files.join(" ") + &more)
     };
     (report.iter())
         .map(|w| {
-            let others: String = w.with.iter().map(with).collect();
+            let sure = w.with.iter().map(with);
+            let sure = sure.map(|(name, files)| format!("{name}[{files}]"));
+            let large = w.large.iter().map(with);
+            let large = large.map(|(name, files)| format!("{name}{{{files}}}"));
+            let others: String = sure.chain(large).collect();
             let not = |not: &Unchecked| format!(" ?{} {:?}", not.others, not.why).to_lowercase();
             let unchecked: String = w.unchecked.iter().map(not).collect();
             format!("{}:{others}{unchecked}", name(&w.path))
@@ -604,8 +617,15 @@ fn a_run_reads_only_what_changed_and_merges_only_new_pairs() {
     assert_eq!(w.found().len(), 3);
     // Told twice while its repository rests, it is still read then, and looked at.
     w.write("one", "a", &edited(1, "one once more"));
+    // What was found of it is told as an old answer meanwhile, once.
     w.changed("one");
-    assert_eq!(w.at_once().news, []);
+    let news = w.at_once().news;
+    let old = [
+        "one: two~[a] three~[a] ?1 waiting",
+        "two: one~[a] three[a]",
+        "three: one~[a] two[a]",
+    ];
+    assert_eq!(told(&news[0].1), old);
     w.changed("one");
     lock(&w.radar.changed).look = true;
     assert_eq!(w.at_once().news, []);
@@ -614,20 +634,28 @@ fn a_run_reads_only_what_changed_and_merges_only_new_pairs() {
     w.write("two", "a", &edited(1, "two once more"));
     assert_eq!(w.at_once().news, []);
     assert_eq!(known(&w).0, before);
-    assert_eq!(w.run(), []);
+    assert_eq!(w.found().len(), 3);
     let after = known(&w).0;
     assert!(
         ["one", "two"]
             .iter()
             .all(|name| after[&path(name)] != before[&path(name)])
     );
+    // Nor are two looks forgotten when nothing else is told.
+    w.write("two", "a", &edited(1, "two at last"));
+    for _ in 0..2 {
+        lock(&w.radar.changed).look = true;
+        assert_eq!(w.at_once().news, []);
+    }
+    assert_eq!(w.run(), []);
+    assert_ne!(known(&w).0[&path("two")], after[&path("two")]);
     // Another branch there, then a worktree removed, though it was to be read.
     run(&w.at("one"), &["switch", "-q", "-c", "other"]);
     w.project.worktrees[1].branch = Some("other".into());
     assert_eq!(w.run(), []);
     assert_eq!(known(&w).0[&path("one")].branch.as_deref(), Some("other"));
     w.changed("one");
-    assert_eq!(w.at_once().news, []);
+    assert_eq!(w.at_once().news.len(), 1);
     w.project.worktrees.remove(1);
     assert_eq!(w.found(), ["two: three[a]", "three: two[a]"]);
     assert!(!w.unfinished() && !known(&w).0.contains_key(&path("one")));
@@ -661,8 +689,7 @@ fn a_file_written_while_it_is_read_is_read_again() {
     // As if it had been: the marks are none, whatever the files are.
     assert_eq!(w.run(), []);
     assert!(w.kept(marked).is_some());
-    // One written as it is read: when that is depends on how busy the machine is, so it is tried
-    // with a time ever later after the start.
+    // One written as it is read.
     let dir = w.kept(|kept| kept.store.clone().unwrap());
     let stopped = AtomicBool::new(false);
     let run = Run {
@@ -671,16 +698,14 @@ fn a_file_written_while_it_is_read_is_read_again() {
         until: Instant::now() + LIMITS.budget,
         stopped: &stopped,
     };
-    let during = (0..60).any(|i| {
-        let path = w.at("one").join("a");
-        std::fs::write(&path, format!("new {i}")).unwrap();
-        let file = std::fs::File::options().write(true).open(&path).unwrap();
-        let at = SystemTime::now() + Duration::from_millis(50 * i);
-        file.set_modified(at).unwrap();
-        let read = run.read(&w.project.worktrees[1], true, 100).unwrap();
-        matches!(read, (Read::Commit(tip), 5..) if tip.marks.is_none())
-    });
-    assert!(during);
+    let file = w.at("one").join("a");
+    let git = fake::before("write-tree", &format!("echo more >> '{}'", file.display()));
+    let read = run.read(&w.project.worktrees[1], true, 100).unwrap();
+    assert!(
+        matches!(&read, (Read::Commit(tip), 1..) if tip.marks.is_none()),
+        "{read:?}"
+    );
+    drop(git);
     // Once the service ends, no git is run.
     stopped.store(true, Ordering::SeqCst);
     let git = fake::on("-C", Act::Hang);
@@ -689,13 +714,6 @@ fn a_file_written_while_it_is_read_is_read_again() {
     assert!(git.pids("hung").is_empty());
     drop(git);
     let a = [b"a".to_vec()];
-    let since = |ago: u64| {
-        let since = SystemTime::now() - Duration::from_secs(ago);
-        marks(&w.at("one"), &a, Some(since))
-    };
-    assert_eq!(since(60), None);
-    w.write("one", "a", "old");
-    assert!(since(60).is_some());
     // The marks tell a size, a time and a file that is gone.
     let dir = w.at("one");
     let was = marks(&dir, &a, None);
@@ -726,7 +744,7 @@ fn an_edit_of_the_old_name_of_a_renamed_file_is_told() {
         let text = std::fs::read_to_string(w.at("two/a")).unwrap();
         w.write("two", "a", &text.replace("8\n", "two\n"));
         // Two never changed a file named `new`, and one conflicts with the main branch there.
-        assert_eq!(w.found(), ["one: main[new] two[new]", "two: one[new]"]);
+        assert_eq!(w.found(), ["one: main[new] two[new]", "two: one[new!]"]);
     }
 }
 
@@ -761,8 +779,35 @@ fn what_the_main_branch_renamed_is_followed() {
     w.commit("repo");
     w.add("two");
     w.write("two", "moved", &edited(1, "two"));
-    // They share no file they changed by name, and one merges with the main branch.
-    assert_eq!(w.found(), ["one: two[moved]", "two: one[moved]"]);
+    // They share no file they changed by name, and one merges with the main branch. Git names it
+    // as it is now: `one` has none of that name.
+    assert_eq!(w.found(), ["one: two[moved!]", "two: one[moved]"]);
+    // Only the one that left before that has another name for something: the others are not
+    // merged with each other for it.
+    let strayed = |name: &str| {
+        let path = w.path(name);
+        w.kept(|kept| {
+            let since = kept.sides[&path].fork.as_ref().unwrap().since.as_ref();
+            since.unwrap().as_ref().unwrap().strayed
+        })
+    };
+    assert!(strayed("one") && !strayed("two"));
+}
+
+#[test]
+fn a_file_added_in_a_folder_the_main_branch_renamed_is_followed() {
+    let mut w = World::new(&[]);
+    w.write("repo", "old/x", "x\nx\n");
+    w.commit("repo");
+    w.add("one");
+    w.write("one", "old/added", "one\n");
+    run(&w.at("repo"), &["mv", "old", "new"]);
+    w.commit("repo");
+    w.add("two");
+    w.write("two", "new/added", "two\n");
+    // Git would put it in the new folder, and asks: with the main branch too.
+    let one = "one: main[new/added!] two[new/added!]";
+    assert_eq!(w.found(), [one, "two: one[new/added]"]);
 }
 
 #[test]
@@ -823,37 +868,252 @@ fn histories_that_cross_or_never_met_are_not_merged() {
 }
 
 #[test]
-fn a_merge_of_large_files_is_not_begun() {
+fn a_merge_that_reads_too_much_is_not_begun() {
     let mut w = World::new(&["one", "two"]);
     let text = edited(1, "one");
     w.write("one", "a", &text);
     w.write("two", "a", &text.replace("one", "two"));
-    let (one, all) = (text.len() as u64, (TEXT.len() + 2 * text.len()) as u64);
-    w.radar.limits.file = one - 1;
+    let all = (TEXT.len() + 2 * text.len()) as u64;
+    w.radar.limits.merge = all - 1;
     let git = fake::on("merge-tree", Act::Hang);
     assert_eq!(w.found(), ["one: ?1 size", "two: ?1 size"]);
     // It is an answer: not asked again.
     assert!(!w.unfinished());
-    w.radar.limits.file = one;
-    w.radar.limits.merge = all - 1;
-    w.write("one", "a", &text.replace("one", "new"));
-    w.changed("one");
-    assert_eq!(w.run(), []);
     assert!(git.pids("hung").is_empty());
     drop(git);
     w.radar.limits.merge = all;
-    w.write("one", "a", &text);
     w.changed("one");
+    w.write("one", "a", &text.replace("one", "new"));
     assert_eq!(w.found(), ["one: two[a]", "two: one[a]"]);
     // The main branch's the same.
     w.write("repo", "a", &text.replace("one", "me!"));
     w.changed("repo");
-    assert_eq!(w.found().len(), 2);
-    w.radar.limits.file = one - 1;
+    assert_eq!(w.found(), ["one: main[a] two[a]", "two: main[a] one[a]"]);
+    w.radar.limits.merge = all - 1;
     w.write("repo", "a", &text.replace("one", "me?"));
     w.changed("repo");
     let found = ["one: two[a] ?1 size", "two: one[a] ?1 size"];
     assert_eq!(w.found(), found);
+}
+
+#[test]
+fn a_large_file_both_changed_is_told_apart_and_the_others_are_compared() {
+    let mut w = World::new(&["one", "two"]);
+    // Names git's attributes must be told of in quotes, or as no pattern.
+    let odd = ["lock ", "st*r", "q\"[x]\\", "!d/#\u{e9}\t"];
+    let text = |by: &str, line: usize| edited(line, &format!("{by}{}", "x".repeat(40)));
+    for file in odd {
+        w.write("one", file, &text("one", 1));
+        w.write("two", file, &text("two", 1));
+    }
+    w.write("one", "a", &edited(1, "one"));
+    w.write("two", "a", &edited(1, "two"));
+    // The pattern `st*r` would name it too.
+    w.write("one", "star", "one");
+    w.write("two", "star", "two");
+    // Changed by both far apart: git, not told to merge it, says that it conflicts.
+    w.write("one", "b", &text("one", 1));
+    w.write("two", "b", &text("two", 8));
+    w.radar.limits.file = 50;
+    let files = "!d/#\u{e9}\t b lock  q\"[x]\\ st*r";
+    let found = |files: &str| {
+        let sides = [("one", "two"), ("two", "one")];
+        sides.map(|(w, other)| format!("{w}: {other}[a star] {other}{{{files}}}"))
+    };
+    assert_eq!(w.found(), found(files));
+    // Only such files: no word of a conflict, nor of none.
+    for name in ["one", "two"] {
+        w.write(name, "a", TEXT);
+        std::fs::remove_file(w.at(name).join("star")).unwrap();
+        w.changed(name);
+    }
+    let only = [
+        format!("one: two{{{files}}}"),
+        format!("two: one{{{files}}}"),
+    ];
+    assert_eq!(w.found(), only);
+    // The very largest that is merged.
+    let largest = files_of(&w, "one").values().max().copied().unwrap();
+    w.radar.limits.file = largest;
+    ["one", "two"].iter().for_each(|name| w.changed(name));
+    w.write("one", "b", &text("one", 1).replace("one", "ONE"));
+    let merged = "!d/#\u{e9}\t lock  q\"[x]\\ st*r";
+    let merged = [format!("one: two[{merged}]"), format!("two: one[{merged}]")];
+    assert_eq!(w.found(), merged);
+}
+
+/// The sizes of the files of the worktree `name`, its `.git` left out.
+fn files_of(w: &World, name: &str) -> BTreeMap<PathBuf, u64> {
+    let mut files = files(&w.at(name));
+    files.retain(|path, _| !path.ends_with(".git"));
+    let size = |(path, (bytes, _)): (PathBuf, (Vec<u8>, _))| (path, bytes.len() as u64);
+    files.into_iter().map(size).collect()
+}
+
+#[test]
+fn a_large_file_renamed_is_not_merged_under_its_new_name() {
+    let mut w = World::new(&["one", "two"]);
+    w.radar.limits.file = 15;
+    std::fs::rename(w.at("one/a"), w.at("one/new")).unwrap();
+    w.write("one", "new", &edited(1, "one"));
+    w.write("two", "a", &edited(8, "two"));
+    // They would merge: git says so only when it is told not to, of the new name.
+    assert_eq!(w.found(), ["one: two{new}", "two: one{new!}"]);
+    // A name with a line's end, which no rule can have.
+    std::fs::rename(w.at("one/new"), w.at("one/new\n")).unwrap();
+    w.changed("one");
+    assert_eq!(w.found(), ["one: ?1 size", "two: ?1 size"]);
+    // It is merged when it is not too large.
+    w.radar.limits.file = LIMITS.file;
+    w.changed("one");
+    w.write("one", "new\n", &edited(1, "ONE"));
+    assert_eq!(w.found(), [""; 0]);
+}
+
+#[test]
+fn a_large_file_in_a_folder_the_other_renamed_is_not_compared() {
+    let mut w = World::new(&["one", "two"]);
+    for file in ["x", "y"] {
+        w.write("repo", &format!("old/{file}"), &file.repeat(9));
+    }
+    w.commit("repo");
+    for name in ["one", "two"] {
+        run(&w.at(name), &["reset", "-q", "--hard", "main"]);
+    }
+    std::fs::rename(w.at("one/old"), w.at("one/new")).unwrap();
+    w.write("two", "old/added", &"1".repeat(20));
+    w.radar.limits.file = 20;
+    let told = ["one: two[new/added!]", "two: one[new/added!]"];
+    assert_eq!(w.found(), told);
+    w.radar.limits.file = 19;
+    ["one", "two"].iter().for_each(|name| w.changed(name));
+    w.write("two", "old/added", &"2".repeat(20));
+    assert_eq!(w.found(), ["one: ?1 size", "two: ?1 size"]);
+    // Nor when it is another file that is large, as nobody can tell which it is then.
+    w.radar.limits.file = 15;
+    w.write("two", "old/added", "small");
+    w.write("one", "a", &edited(1, "one"));
+    w.write("two", "a", &edited(1, "two"));
+    ["one", "two"].iter().for_each(|name| w.changed(name));
+    assert_eq!(w.run(), []);
+    assert_eq!(w.report(), ["one: ?1 size", "two: ?1 size"]);
+    // Something is left of the folder: git moves nothing out of it.
+    w.write("one", "old/x", &"x".repeat(9));
+    w.changed("one");
+    assert_eq!(w.found(), ["one: two{a}", "two: one{a}"]);
+}
+
+#[test]
+fn the_attributes_git_would_read_have_a_bound_and_no_marker_is_long() {
+    let mut w = World::new(&["one", "two"]);
+    // A conflict's markers as long as that would take 100 MB at least.
+    let marker = "* conflict-marker-size=99999999\n";
+    w.write("repo", "d/.gitattributes", marker);
+    w.write("repo", ".gitattributes", "b merge=union\n");
+    w.write("repo", "d/a", TEXT);
+    // Not on the way of what git merges.
+    for folder in ["e", "f"] {
+        w.write(
+            "repo",
+            &format!("{folder}/.gitattributes"),
+            &"#".repeat(999),
+        );
+        w.write("repo", &format!("{folder}/x"), "x\n");
+    }
+    w.commit("repo");
+    for name in ["one", "two"] {
+        run(&w.at(name), &["reset", "-q", "--hard", "main"]);
+        w.write(name, "d/a", &edited(1, name));
+        w.write(name, "b", &edited(1, name));
+    }
+    w.write("one", "e/x", "one\n");
+    w.write("two", "f/x", "two\n");
+    w.radar.limits.memory = 64 << 20;
+    let all = (marker.len() + "b merge=union\n".len()) as u64;
+    w.radar.limits.attributes = all;
+    assert_eq!(w.found(), ["one: two[d/a]", "two: one[d/a]"]);
+    w.radar.limits.attributes = all - 1;
+    w.write("one", "d/a", &edited(1, "one again"));
+    w.changed("one");
+    assert_eq!(w.found(), ["one: ?1 size", "two: ?1 size"]);
+    // A folder no line can name.
+    w.radar.limits.attributes = LIMITS.attributes;
+    w.write("one", "d\nd/x", "x");
+    w.changed("one");
+    assert_eq!(w.run(), []);
+    std::fs::remove_dir_all(w.at("one/d\nd")).unwrap();
+    w.changed("one");
+    assert_eq!(w.found(), ["one: two[d/a]", "two: one[d/a]"]);
+}
+
+#[test]
+fn a_git_that_needs_too_much_memory_is_stopped_and_not_tried_again() {
+    let mut w = World::new(&["one", "two"]);
+    // Short lines, some 100 bytes of git's memory each: far past the limit, and for long enough
+    // to be seen on any machine.
+    let lines = |by: usize| -> String { (0..1_000_000).map(|i| format!("{}\n", i % by)).collect() };
+    w.write("repo", "large", &lines(97));
+    w.commit("repo");
+    for (name, by) in [("one", 89), ("two", 83)] {
+        run(&w.at(name), &["reset", "-q", "--hard", "main"]);
+        w.write(name, "large", &lines(by));
+        w.commit(name);
+        w.write(name, "a", &edited(1, name));
+        w.commit(name);
+    }
+    w.radar.limits.file = 1 << 30;
+    w.radar.limits.memory = 48 << 20;
+    assert_eq!(w.found(), ["one: ?1 size", "two: ?1 size"]);
+    // Not tried again until one of them changes.
+    assert!(!w.unfinished());
+    let git = fake::on("merge-tree", Act::Hang);
+    lock(&w.radar.changed).look = true;
+    assert_eq!(w.run(), []);
+    assert!(git.pids("hung").is_empty());
+    drop(git);
+    w.write("one", "a", &edited(1, "one again"));
+    w.changed("one");
+    // The limit of the file is enough to tell it apart.
+    w.radar.limits.file = LIMITS.file;
+    assert_eq!(
+        w.found(),
+        ["one: two[a] two{large}", "two: one[a] one{large}"]
+    );
+}
+
+#[test]
+fn what_the_main_branch_brought_is_told_of_it_whatever_else_was_added_or_deleted() {
+    let mut w = World::new(&["one"]);
+    w.write("repo", "docs/old", "old\n");
+    w.commit("repo");
+    run(&w.at("one"), &["reset", "-q", "--hard", "main"]);
+    w.write("one", "a", &edited(1, "one"));
+    w.write("one", "src/new", "one\n");
+    w.write("repo", "a", &edited(1, "main"));
+    std::fs::remove_file(w.at("repo/docs/old")).unwrap();
+    w.write("repo", "lib/new", "new\n");
+    w.commit("repo");
+    // Two never touched `a`: it has the main branch's.
+    w.add("two");
+    w.write("two", "lib/two", "two\n");
+    assert_eq!(w.found(), ["one: main[a]"]);
+    // Nor are they counted past the files that are named.
+    w.radar.limits.files = 1;
+    for file in ["x", "y", "z"] {
+        w.write("repo", file, "main\n");
+        w.write("one", file, "one\n");
+    }
+    w.write("one", "b", &edited(1, "one"));
+    w.write("repo", "b", &edited(1, "main"));
+    w.commit("repo");
+    run(&w.at("two"), &["merge", "-q", "main"]);
+    w.write("two", "c", "two\n");
+    w.write("one", "c", "one\n");
+    ["repo", "one", "two"]
+        .iter()
+        .for_each(|name| w.changed(name));
+    // Those one added itself are in doubt.
+    assert_eq!(w.found(), ["one: main[a+4] two[c+3]", "two: one[c+3]"]);
 }
 
 #[test]
@@ -862,10 +1122,18 @@ fn a_diff_tells_each_files_sizes_and_which_may_be_renamed() {
     for (file, size) in [("same", 100), ("edited", 200), ("gone", 300)] {
         w.write("repo", file, &file.repeat(size));
     }
+    // Two of one content, of which one is renamed; two that are new, of one deleted.
+    for (file, text) in [("twin1", "twin"), ("twin2", "twin"), ("pair", "a pair")] {
+        w.write("repo", file, text);
+    }
     w.commit("repo");
     let from = w.at("repo");
     std::fs::rename(from.join("same"), from.join("new name")).unwrap();
     std::fs::remove_file(from.join("gone")).unwrap();
+    std::fs::remove_file(from.join("twin1")).unwrap();
+    std::fs::rename(from.join("twin2"), from.join("twin3")).unwrap();
+    std::fs::rename(from.join("pair"), from.join("pair1")).unwrap();
+    w.write("repo", "pair2", "a pair");
     w.write("repo", "edited", "short");
     w.write("repo", "added", "1234567");
     let link = format!("160000,{},link", "1".repeat(40));
@@ -897,7 +1165,13 @@ fn a_diff_tells_each_files_sizes_and_which_may_be_renamed() {
         ("gone", Some(1200), None, true),
         ("link", None, Some(0), false),
         ("new name", None, Some(400), false),
+        ("pair", Some(6), None, false),
+        ("pair1", None, Some(6), false),
+        ("pair2", None, Some(6), true),
         ("same", Some(400), None, false),
+        ("twin1", Some(4), None, false),
+        ("twin2", Some(4), None, true),
+        ("twin3", None, Some(4), false),
     ];
     assert_eq!(
         found(&was, &now),
@@ -995,8 +1269,8 @@ fn the_names_kept_have_a_bound() {
         w.write(name, "a", &edited(1, name));
     }
     assert_eq!(w.found(), ["one: two[a]", "two: one[a]"]);
-    // Each side's uncommitted file and changed file, and the conflict's.
-    let all = 5 * (1 + NAME);
+    // Each side's uncommitted file and changed file, and the conflict's; the paths' hashes.
+    let all = 5 * (1 + NAME) + 2 * HASH;
     assert_eq!(w.kept(|kept| kept.held()), all);
     let again = |w: &World| {
         w.kept(Kept::forget);
@@ -1011,10 +1285,10 @@ fn the_names_kept_have_a_bound() {
     assert_eq!(again(&w), ["one: two[+1]", "two: one[+1]"]);
     assert_eq!(w.kept(|kept| kept.held()), all - 1 - NAME);
     // Then what a side changed, then what it holds uncommitted.
-    w.radar.limits.names = 3 * (1 + NAME);
+    w.radar.limits.names = 3 * (1 + NAME) + HASH;
     let found = again(&w);
     assert!(found.iter().any(|w| w.ends_with("?2 many")), "{found:?}");
-    assert!(w.kept(|kept| kept.held()) <= 3 * (1 + NAME));
+    assert!(w.kept(|kept| kept.held()) <= 3 * (1 + NAME) + HASH);
     w.radar.limits.names = 0;
     assert_eq!(again(&w), ["one: ?2 many", "two: ?2 many"]);
     assert_eq!(w.kept(|kept| kept.held()), 0);
@@ -1343,6 +1617,123 @@ fn a_fork_or_a_merge_the_runs_end_cut_is_tried_again() {
 }
 
 #[test]
+fn a_side_whose_weighing_the_runs_end_cut_is_worked_out_again() {
+    let mut w = World::new(&["one"]);
+    for name in ["repo", "one"] {
+        w.write(name, "a", &edited(1, name));
+    }
+    w.commit("repo");
+    w.radar.limits.budget = Duration::from_secs(5);
+    // The sizes of what each of the two changed, then the weighing's.
+    let calls = tempfile::NamedTempFile::new().unwrap();
+    let calls = calls.path().display();
+    let third = format!("echo >> '{calls}'; [ $(wc -l < '{calls}') -lt 3 ] || exec sleep 30");
+    let git = fake::before("cat-file", &third);
+    assert_eq!(w.found(), ["one: ?1 waiting"]);
+    assert!(w.unfinished());
+    let one = w.path("one");
+    assert!(w.kept(|kept| kept.sides[&one].fork.is_none()));
+    drop(git);
+    w.radar.limits.budget = LIMITS.budget;
+    assert_eq!(w.found(), ["one: main[a]"]);
+}
+
+#[test]
+fn a_conflict_of_two_that_share_commits_is_theirs_and_the_main_branchs() {
+    let mut w = World::new(&["one", "two"]);
+    w.write("one", "a", &edited(1, "shared"));
+    w.commit("one");
+    run(&w.at("two"), &["reset", "-q", "--hard", "one"]);
+    w.write("one", "a", &edited(1, "one"));
+    // As the main branch had it: seen from there, `two` changed nothing.
+    w.write("two", "a", TEXT);
+    w.write("repo", "a", &edited(1, "main"));
+    w.commit("repo");
+    let found = ["one: main[a] two[a]", "two: one[a]"];
+    assert_eq!(w.found(), found);
+    // A large file the main branch brought `three` is told of the main branch only.
+    w.add("three");
+    w.write("three", "c", "three\n");
+    w.write("one", "c", "one\n");
+    w.radar.limits.file = 15;
+    for name in ["repo", "one", "two"] {
+        w.write(name, "a", &edited(1, &format!("{name} again")));
+        w.changed(name);
+    }
+    w.commit("repo");
+    run(&w.at("three"), &["reset", "-q", "--hard", "main"]);
+    w.changed("three");
+    let found = [
+        "one: three[c] main{a} two{a}",
+        "two: main{a} one{a}",
+        "three: one[c]",
+    ];
+    assert_eq!(w.found(), found);
+}
+
+#[test]
+fn sides_that_left_the_main_branch_at_different_commits_are_each_read_from_their_own() {
+    let w = World::new(&["late", "early"]);
+    w.write("repo", "a", &edited(1, "main"));
+    w.commit("repo");
+    run(&w.at("late"), &["reset", "-q", "--hard", "main"]);
+    w.write("late", "b", "late\n");
+    w.write("early", "a", &edited(1, "early"));
+    // The main branch changed nothing since the one read first left it.
+    assert_eq!(w.found(), ["early: main[a]"]);
+}
+
+#[test]
+fn a_file_the_worktree_deleted_is_told_as_one_it_does_not_have() {
+    let w = World::new(&["one", "two"]);
+    std::fs::remove_file(w.at("one/a")).unwrap();
+    w.write("two", "a", &edited(1, "two"));
+    assert_eq!(w.found(), ["one: two[a!]", "two: one[a]"]);
+}
+
+#[test]
+fn pairs_left_are_merged_less_often_while_nothing_changes() {
+    let mut w = World::new(&["one", "two"]);
+    for name in ["one", "two"] {
+        w.write(name, "a", &edited(1, name));
+    }
+    w.radar.limits.pairs = 0;
+    let waiting = ["one: ?1 waiting", "two: ?1 waiting"];
+    assert_eq!(w.found(), waiting);
+    let idle = |w: &World| w.kept(|kept| kept.idle);
+    assert_eq!(idle(&w), 0);
+    for runs in 1..=7 {
+        assert_eq!(w.run(), []);
+        assert_eq!(idle(&w), runs);
+    }
+    let rests = w.kept(|kept| kept.pairs_rest);
+    assert!(rests.unwrap() >= w.now.get() + REST);
+    // Theirs is the longer one: the repository's is over, and it is looked at meanwhile.
+    w.radar.limits.pairs = LIMITS.pairs;
+    let soon = |w: &World| w.kept(|kept| kept.rests = Some(w.now.get()));
+    let later = Some(w.now.get() + Duration::from_secs(1000));
+    w.kept(|kept| kept.pairs_rest = later);
+    let nothing = Ran {
+        news: Vec::new(),
+        next: later,
+    };
+    soon(&w);
+    assert_eq!(w.at_once(), nothing);
+    lock(&w.radar.changed).look = true;
+    assert_eq!(w.at_once(), nothing);
+    assert_eq!(
+        (w.report(), idle(&w)),
+        (waiting.map(str::to_owned).into(), 7)
+    );
+    // A change is not kept waiting, and all is merged with it.
+    w.changed("one");
+    soon(&w);
+    assert_eq!(w.at_once().next, None);
+    let all = ["one: two[a]", "two: one[a]"];
+    assert_eq!((w.report(), idle(&w)), (all.map(str::to_owned).into(), 0));
+}
+
+#[test]
 fn a_pair_cut_is_the_next_one_unless_it_was_the_first() {
     let mut w = World::new(&["one", "two", "three"]);
     for name in ["one", "two", "three"] {
@@ -1403,9 +1794,14 @@ fn a_worktree_or_a_commit_git_cannot_read_is_not_compared_and_the_others_are() {
         "nowhere: ?3 failed",
     ];
     assert_eq!(w.found(), found);
-    // Not tried again until it changes.
+    // Not tried again until it changes, though all are looked at.
     assert!(!w.unfinished());
-    assert_eq!(w.run(), []);
+    {
+        lock(&w.radar.changed).look = true;
+        let git = fake::on("-C", Act::Hang);
+        assert_eq!(w.run(), []);
+        assert!(git.pids("hung").is_empty());
+    }
     // A commit git lost: where it left the main branch cannot be told.
     let path = w.path("one");
     w.kept(|kept| {
@@ -1586,7 +1982,8 @@ fn a_conflict_that_names_no_file_is_told() {
     assert_eq!(w.found().len(), 2);
     let key = pair(&w.path("one"), &w.path("two"));
     w.kept(|kept| {
-        kept.answers.get_mut(&key).unwrap().merge = Merge::Conflict(Vec::new(), 0);
+        let merge = Merge::Found(Files::default(), Files::default());
+        kept.answers.get_mut(&key).unwrap().merge = merge;
         kept.look = true;
     });
     assert_eq!(w.found(), ["one: two[]", "two: one[]"]);

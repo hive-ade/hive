@@ -4,7 +4,8 @@ import { pickTheme } from "./theme";
 
 // 37.11: the conflict radar's quiet mark on a worktree's row, and the list it opens, on the mock.
 
-const MARK = "Conflicts with main: 1 file (before the last change), feat-checkout: 2 files";
+const MARK =
+  "Conflicts with main: 1 file (before the last change), feat-checkout: 2 files. Changed by both, too large to compare, with feat-checkout: 1 file";
 const tree = (page: Page) => page.getByRole("navigation", { name: "Projects" });
 const list = (page: Page) => page.getByRole("dialog", { name: "Conflicts of fix-login" });
 
@@ -17,6 +18,7 @@ test("the mark opens the list by keyboard, and a file opens in the worktree", as
   await mark.focus();
   await page.keyboard.press("Enter");
   await expect(list(page).getByRole("group", { name: /^With main: 1 file/ })).toBeVisible();
+  await expect(list(page).getByRole("group", { name: /^Changed by both/ })).toBeVisible();
   const field = list(page).getByRole("combobox", { name: "Filter files" });
   await expect(field).toBeFocused();
   await page.keyboard.press("Escape");
@@ -55,7 +57,7 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await pickTheme(page, theme);
     await expectNoAxeViolations(page, [".conflict-mark"]);
     await tree(page).getByRole("button", { name: MARK }).click();
-    await expect(list(page).getByRole("option")).toHaveCount(3);
+    await expect(list(page).getByRole("option")).toHaveCount(4);
     await expectNoAxeViolations(page, ["dialog.picker"]);
   });
 }
@@ -75,7 +77,8 @@ test("long names give way at 640 × 500, and nothing scrolls sideways", async ({
       worktrees: [
         {
           path: "/home/user/projects/shop/.claude/worktrees/fix-login",
-          with: [{ worktree: null, name: long, files }],
+          with: [{ worktree: null, name: long, files, absent: files.slice(0, 30) }],
+          large: [{ worktree: null, name: long, files: files.slice(0, 2) }],
           unchecked: [{ why: "failed", others: 3 }],
         },
       ],
