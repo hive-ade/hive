@@ -52,6 +52,11 @@ pub(crate) const TERMINALS: usize = 1000;
 pub(crate) const PERSON: usize = 40;
 /// The most characters of a path a remote's `terminals` shows (29.14a).
 pub(crate) const PATH: usize = 4096;
+/// The most processes in a remote's `resources` (37.7), all its terminals' and those left behind
+/// together (its service sends at most 100 a terminal and 200 left).
+pub(crate) const PROCESSES: usize = 10_000;
+/// The most characters of a process's name there (its service keeps 64).
+pub(crate) const PROCESS: usize = 64;
 /// The columns and rows a shared terminal's size is kept within (29.14a): a watched tab is
 /// that size, and a huge one (or none) would bring the page down; 2 columns is xterm's least.
 pub(crate) const COLS: (u64, u64) = (2, 1000);
@@ -184,6 +189,9 @@ const PATHS: &[(&str, &str)] = &[
     // A reference's file and a definition's (30.3).
     ("references", "path"),
     ("definition", "path"),
+    // Where a terminal and a process left behind are (37.7).
+    ("resources", "cwd"),
+    ("resources", "worktree"),
 ];
 
 /// Why the link was dropped once its remote stopped reading what the app sends.
@@ -294,6 +302,18 @@ pub(crate) fn typed(message: Value) -> Result<Value, String> {
             if let Some(stop) = stop {
                 let account = stop.account.take();
                 stop.account = account.map(|name| crate::remote::shown_text(&name, TEXT));
+            }
+        }
+        // A process's name (37.7) says what End ends: cleaned again here, as its opener's.
+        Control::Resources {
+            terminals, left, ..
+        } => {
+            for terminal in &mut *terminals {
+                terminal.opener = terminal.opener.as_deref().map(shown);
+            }
+            let open = terminals.iter_mut().flat_map(|t| &mut t.processes);
+            for process in open.chain(left.iter_mut().map(|l| &mut l.process)) {
+                process.name = crate::remote::shown_text(&process.name, PROCESS);
             }
         }
         Control::Presence { people } => {
@@ -425,6 +445,20 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
     if kind == "symbols" && items > SYMBOLS {
         return Err(format!(
             "sent {items} symbols, over the {SYMBOLS} the app takes"
+        ));
+    }
+    // The resources (37.7): the terminals are few, their processes counted with those left.
+    let open = message["terminals"].as_array();
+    let open = open.map(Vec::as_slice).unwrap_or_default();
+    let processes: usize = (open.iter().map(|terminal| &terminal["processes"]))
+        .chain([&message["left"]])
+        .map(|of| of.as_array().map_or(0, Vec::len))
+        .sum();
+    if kind == "resources" && (open.len() > TERMINALS || processes > PROCESSES) {
+        return Err(format!(
+            "sent {processes} processes of {} terminals, over the {PROCESSES} of {TERMINALS} the \
+             app takes",
+            open.len()
         ));
     }
     // References (30.3): every file's matches counted together.

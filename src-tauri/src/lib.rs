@@ -2593,6 +2593,22 @@ impl Host {
         self.link().send(0, &Control::GetResumeCard { id })
     }
 
+    /// What the terminals take of the machine (37.7): `resources` arrives now and then, until
+    /// [`Hive::unwatch_resources`] or the connection's end.
+    pub fn watch_resources(&self) -> Result<(), String> {
+        self.link().send(0, &Control::WatchResources)
+    }
+
+    pub fn unwatch_resources(&self) -> Result<(), String> {
+        self.link().send(0, &Control::UnwatchResources)
+    }
+
+    /// Ends a process a closed terminal left behind (37.7), which the service checks again. The
+    /// answer arrives as `process_ended`.
+    pub fn end_process(&self, pid: u32, started: u64) -> Result<(), String> {
+        self.link().send(0, &Control::EndProcess { pid, started })
+    }
+
     /// The user's note on a session or a worktree (36.12). The answer arrives as `notes` or
     /// `note_failed`.
     pub fn set_note(&self, target: NoteTarget, text: String) -> Result<(), String> {
@@ -3709,6 +3725,9 @@ const REMOTE_TO_UI: &[&str] = &[
     "resume_card",
     "notes",
     "note_failed",
+    // What its terminals take of it (37.7), the owner's alone too.
+    "resources",
+    "process_ended",
     "files",
     "changes",
     "comments",
@@ -4324,6 +4343,26 @@ pub mod commands {
         id: String,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.get_resume_card(id)
+    }
+
+    #[tauri::command]
+    pub fn watch_resources(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
+        hive.on(host.as_deref())?.watch_resources()
+    }
+
+    #[tauri::command]
+    pub fn unwatch_resources(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
+        hive.on(host.as_deref())?.unwatch_resources()
+    }
+
+    #[tauri::command]
+    pub fn end_process(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        pid: u32,
+        started: u64,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.end_process(pid, started)
     }
 
     #[tauri::command]

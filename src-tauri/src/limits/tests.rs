@@ -765,6 +765,54 @@ fn a_shared_services_terminals_show_people_and_paths_cut_and_never_disguised() {
 }
 
 #[test]
+fn a_remotes_resources_are_capped_and_name_no_disguised_process() {
+    let many = |kind: &str, terminals: usize, processes: usize, left: usize| {
+        let mut open = vec![json!({"processes": []}); terminals];
+        open[0]["processes"] = json!(vec![0; processes]);
+        json!({"type": kind, "terminals": open, "left": vec![0; left]})
+    };
+    let mut most = many("resources", TERMINALS, PROCESSES - 5, 5);
+    assert_eq!(check(&mut most), Ok(()));
+    let over = |processes: usize, terminals: usize| {
+        Err(format!(
+            "sent {processes} processes of {terminals} terminals, over the 10000 of 1000 the app \
+             takes"
+        ))
+    };
+    let mut left = many("resources", 1, PROCESSES - 5, 6);
+    assert_eq!(check(&mut left), over(PROCESSES + 1, 1));
+    let mut open = many("resources", TERMINALS + 1, 0, 0);
+    assert_eq!(check(&mut open), over(0, TERMINALS + 1));
+    assert_eq!(check(&mut many("files", 1, PROCESSES + 1, 0)), Ok(()));
+
+    let name = format!("no\u{202E}de\n{}", "x".repeat(PROCESS));
+    let shown = format!("node {}", "x".repeat(PROCESS - 5));
+    let path = format!("/{}", "p".repeat(PATH));
+    let process = json!({"pid": 7, "started": 8, "name": name, "cpu": null, "memory": 9});
+    let mut left = process.clone();
+    (left["cwd"], left["worktree"]) = (json!(path), json!(path));
+    let mut message = json!({
+        "type": "resources", "available": true, "memory": "resident", "left_more": 0,
+        "terminals": [{"id": 1, "cwd": path, "worktree": path, "opener": "B\u{202E}ob",
+                       "agent": null, "cpu": null, "memory": 9, "processes": [process], "more": 0}],
+        "left": [left],
+    });
+    assert_eq!(check(&mut message), Ok(()));
+    let sent = typed(message).unwrap();
+    let terminal = &sent["terminals"][0];
+    assert_eq!(terminal["opener"], "Bob");
+    assert_eq!(terminal["processes"][0]["name"], *shown);
+    assert_eq!(sent["left"][0]["name"], *shown);
+    let cut = format!("/{}…", "p".repeat(PATH - 1));
+    for placed in [terminal, &sent["left"][0]] {
+        assert_eq!(
+            (&placed["cwd"], &placed["worktree"]),
+            (&json!(cut), &json!(cut))
+        );
+    }
+}
+
+#[test]
 fn a_mentions_list_counts_as_a_notification_only_with_an_unread_one_new_to_the_link() {
     let start = Instant::now();
     let list = |ids: &[(&str, bool)]| {
