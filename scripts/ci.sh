@@ -10,8 +10,8 @@
 #                               any branch: /release checks main's HEAD); exit 1 if one is missing
 #   scripts/ci.sh dispatch <workflow file> [<input>=<value>…]  a manual run of a workflow on this
 #                               branch's pushed tip (e.g. release.yml's dry run, which stops at
-#                               ci-green unless ci and macos are green there; or a quick slice of
-#                               the weekly mutants, mutants-full.yml slice=5/100)
+#                               ci-green unless ci and macos are green there; or the weekly
+#                               mutants of one file, mutants-full.yml files=crates/hive/src/registry.rs)
 #   scripts/ci.sh runs [<rev>]  every run of a commit (default HEAD, any branch)
 #   scripts/ci.sh logs <run-id> the failed steps' logs (empty for a reusable workflow's jobs,
 #                               "mutants / …": gh 2.46; use `jobs` then `log`)
@@ -136,7 +136,7 @@ case "${1:-}" in
   log) gh api --allow-escape-sequences "repos/{owner}/{repo}/actions/jobs/${2:?job id}/logs" ;;
   survivors)
     # The issue mutants-full.yml keeps open until every mutant was tested with none surviving: one
-    # comment per run, with its slice, whether it is complete, and its survivors.
+    # comment per run: how much it tested, whether it was complete, its survivors.
     n=$(gh issue list --state open --search 'in:title "Weekly mutation testing: surviving mutants"' \
       --json number -q '.[0].number // empty')
     # --json: gh 2.46's plain view asks for the retired Projects (classic) and fails.
