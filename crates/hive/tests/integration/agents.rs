@@ -83,6 +83,7 @@ fn state(id: &str, state: AgentState, subagents: Vec<SubagentState>) -> Control 
         remind_at: None,
         quiet: false,
         stop: None,
+        failed: false,
     }
 }
 
@@ -906,6 +907,7 @@ async fn an_agent_finishing_in_view_of_the_focused_window_is_not_pending() {
             remind_at: None,
             quiet: false,
             stop: None,
+            failed: false,
         };
         vec![(1, message)]
     };
@@ -976,6 +978,7 @@ async fn looking_at_an_agent_waiting_for_you_makes_it_not_pending_until_its_next
             remind_at: None,
             quiet: false,
             stop: None,
+            failed: false,
         };
         vec![(1, message)]
     };

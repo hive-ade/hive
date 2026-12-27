@@ -464,6 +464,11 @@ pub enum Control {
         /// any other state or failure, and when its alert was held back in a silenced space.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stop: Option<Stop>,
+        /// The agent's own last turn failed, whatever the cause, and nothing happened since: its
+        /// `state` is that error, or waiting for you once Claude Code told of it idle (36.13).
+        /// Omitted when it is not.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        failed: bool,
     },
     /// Service → app (28.8): one of the agent's background commands (`agent`, its session
     /// id; `id`, the task id) ended, once per command: an inbox item. `alert` is the service's
@@ -4889,6 +4894,7 @@ mod tests {
             remind_at: Some(6),
             quiet: false,
             stop: None,
+            failed: false,
         };
         assert_eq!(
             std::str::from_utf8(&Frame::control(1, &msg).payload).unwrap(),
@@ -4978,6 +4984,7 @@ mod tests {
             remind_at: None,
             quiet: false,
             stop: None,
+            failed: false,
         };
         assert_eq!(
             &Frame::control(1, &msg).payload[..],

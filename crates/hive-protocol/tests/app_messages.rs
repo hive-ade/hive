@@ -489,6 +489,7 @@ fn samples() -> Vec<Control> {
                 group: 4,
                 account: Some(s("Work")),
             }),
+            failed: true,
         },
         BackgroundFinished {
             agent: s("s"),

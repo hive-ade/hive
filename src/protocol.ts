@@ -1156,6 +1156,11 @@ export type AgentStatus = {
    * row of the bell. Absent with any other state or failure.
    */
   stop?: Stop;
+  /**
+   * Its last turn failed and it has done nothing since: it shows the error, or waits for the user
+   * once Claude Code told of it idle (36.13). Absent otherwise.
+   */
+  failed?: boolean;
 } & Doing;
 
 /** Mirrors `hive_protocol::StopReason` (36.11). */
