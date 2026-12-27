@@ -185,7 +185,6 @@ impl Paths {
         self.data.join("usage.json")
     }
 
-    /// The Claude sessions that ran in Hive's terminals when the app last closed.
     /// Where the conflict radar's stores are (37.11): a cache.
     pub fn radar(&self) -> PathBuf {
         self.data.join("radar")
@@ -196,6 +195,7 @@ impl Paths {
         self.data.join("snapshots")
     }
 
+    /// The Claude sessions that ran in Hive's terminals when the app last closed.
     pub fn open_sessions(&self) -> PathBuf {
         self.data.join("open-sessions.json")
     }
