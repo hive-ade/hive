@@ -25,6 +25,9 @@ const MAX_NAME: usize = 60;
 const MAX_TEXT: usize = 200;
 /// A rule alerts of one agent at most once in this long: what it meets sooner waits for the end.
 pub const AGAIN: Duration = Duration::from_secs(60);
+/// One that has not looked stuck for this long is stuck anew when it does again: a loop close to
+/// the limits of the sign comes and goes.
+const CALM: Duration = Duration::from_secs(60);
 /// The most alerts with a tone or an OS notification in [`AGAIN`], of every agent and rule: the
 /// others are rows of the bell alone.
 pub const LOUD: usize = 10;
@@ -231,6 +234,8 @@ pub struct Watch {
     looked: bool,
     /// The calls that failed one after the other.
     failures: HashMap<Who, u32>,
+    /// When those stuck last looked so, or were on a dialog since: of the last [`CALM`] only.
+    stuck: HashMap<Who, Instant>,
     /// The rules on, in the user's order.
     rules: Vec<Kept>,
 }
@@ -324,8 +329,8 @@ impl Watch {
     }
 
     /// The rules that alert at `now`, on the tick: for its context, `used` of `window` tokens (none
-    /// known yet: `None`), for those of it that look `stuck` (those on a dialog, in `dialogs`, may
-    /// still be), and for what came too soon after a rule's last alert.
+    /// known yet: `None`), for those of it that look `stuck` (one of those that goes on a dialog, in
+    /// `dialogs`, still is), and for what came too soon after a rule's last alert.
     pub fn look(
         &mut self,
         rules: &[Rule],
@@ -340,6 +345,14 @@ impl Watch {
         self.looked = true;
         // Nothing used yet, but of a session that has a past nobody told how much.
         let context = context.or_else(|| (!self.resumed).then_some((0, 1)));
+        self.stuck.retain(|who, at| {
+            if dialogs.contains(who) {
+                *at = now;
+            }
+            now.saturating_duration_since(*at) < CALM
+        });
+        self.stuck
+            .extend(stuck.keys().map(|who| (who.clone(), now)));
         let mut alerts = Vec::new();
         for kept in &mut self.rules {
             let (meets, still) = match kept.rule.when {
@@ -358,16 +371,19 @@ impl Watch {
                     };
                     (over(percent), over(percent - REARM))
                 }
-                When::Stuck => {
-                    let stuck: HashSet<Who> = stuck.keys().cloned().collect();
-                    let still = stuck.union(dialogs).cloned().collect();
-                    (stuck, still)
-                }
+                When::Stuck => (
+                    stuck.keys().cloned().collect(),
+                    self.stuck.keys().cloned().collect(),
+                ),
             };
             // What was so before the rule was is no news.
-            let first = !std::mem::replace(&mut kept.looked, true) && !fresh;
-            if first && matches!(kept.rule.when, When::Context(_) | When::Stuck) {
-                kept.told.clone_from(&meets);
+            if !std::mem::replace(&mut kept.looked, true) && !fresh {
+                match kept.rule.when {
+                    When::Context(_) => kept.told.clone_from(&meets),
+                    When::Stuck => kept.told.clone_from(&still),
+                    // Known from the start ([`Watch::follow`]).
+                    When::File(_) | When::Command(_) | When::Failures(_) => {}
+                }
             }
             if kept.alerts(&meets, &still, now) {
                 alerts.push(kept.rule.clone());
@@ -395,21 +411,31 @@ impl Watch {
         }
     }
 
-    /// Keeps to `rules`: what is known of each that is as it was, nothing of the others.
+    /// Keeps to `rules`: what is known of each that is as it was, nothing of the others. The runs
+    /// of failures that a new one meets already are no news, but for one whose count was lowered.
     fn follow(&mut self, rules: &[Rule]) {
         let mut known = std::mem::take(&mut self.rules);
         let kept = rules.iter().map(|rule| {
-            let same = |kept: &Kept| (&kept.rule.name, &kept.rule.when) == (&rule.name, &rule.when);
-            let known = known.iter().position(same).map(|at| known.swap_remove(at));
-            let (last, held, looked, told) = known
-                .map(|kept| (kept.last, kept.held, kept.looked, kept.told))
-                .unwrap_or_default();
-            // How it tells may have changed.
+            let named = |kept: &Kept| kept.rule.name == rule.name;
+            let known = known.iter().position(named).map(|at| known.swap_remove(at));
+            let was = known.as_ref().map(|kept| kept.rule.when.clone());
+            if let Some(known) = known.filter(|kept| kept.rule.when == rule.when) {
+                // How it tells may have changed.
+                let rule = rule.clone();
+                return Kept { rule, ..known };
+            }
+            let told = match (&rule.when, was) {
+                (When::Failures(count), Some(When::Failures(was))) if *count < was => {
+                    HashSet::new()
+                }
+                (When::Failures(count), _) => failing(&self.failures, *count),
+                _ => HashSet::new(),
+            };
             Kept {
                 rule: rule.clone(),
-                last,
-                held,
-                looked,
+                last: None,
+                held: false,
+                looked: false,
                 told,
             }
         });

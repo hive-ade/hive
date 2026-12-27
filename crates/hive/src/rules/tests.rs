@@ -380,7 +380,9 @@ fn a_condition_met_within_the_minute_alerts_at_its_end_if_it_still_holds() {
         assert!(!call(watch, &rules, at, "PostToolUse", None));
     };
     let look = |watch: &mut Watch, secs, on: bool| {
-        let stuck: &[Option<&str>] = if on { &[None] } else { &[] };
+        // Another one than the first, which is not stuck anew so soon.
+        let who = (secs >= 50).then_some("a");
+        let stuck: &[Option<&str>] = if on { &[who] } else { &[] };
         let used = Some(if on { 90 } else { 10 });
         tick(watch, &rules, later(start, secs), used, stuck, &[])
     };
@@ -427,6 +429,34 @@ fn one_stuck_is_told_once_whatever_dialogs_come_in_between() {
 }
 
 #[test]
+fn one_is_stuck_anew_only_after_a_minute_of_not_looking_so() {
+    let rules = on(json!([{"name": "Stuck", "when": "stuck"}]));
+    let start = Instant::now();
+    let mut watch = Watch::default();
+    let look = |watch: &mut Watch, rules: &[Rule], secs, stuck: bool| {
+        let stuck: &[Option<&str>] = if stuck { &[None] } else { &[] };
+        !tick(watch, rules, later(start, secs), None, stuck, &[]).is_empty()
+    };
+    assert!(look(&mut watch, &rules, 0, true));
+    // It comes and goes, for longer than a rule's own minute.
+    for secs in (40..400).step_by(40) {
+        assert!(!look(&mut watch, &rules, secs, false));
+        assert!(!look(&mut watch, &rules, secs + 19, false));
+        assert!(!look(&mut watch, &rules, secs + 20, true), "{secs}");
+    }
+    // A rule added between two of its signs does not take the next for a new one.
+    assert!(!look(&mut watch, &[], 400, false));
+    let other = on(json!([{"name": "Other", "when": "stuck"}]));
+    assert!(!look(&mut watch, &other, 401, false));
+    assert!(!look(&mut watch, &other, 402, true));
+    assert!(!look(&mut watch, &other, 461, false));
+    assert_eq!(watch.stuck.len(), 1);
+    assert!(!look(&mut watch, &other, 462, false));
+    assert!(watch.stuck.is_empty());
+    assert!(look(&mut watch, &other, 463, true));
+}
+
+#[test]
 fn a_rule_the_user_changes_starts_afresh() {
     let failing =
         |name: &str, count: u32| on(json!([{"name": name, "when": "failures", "count": count}]));
@@ -445,8 +475,26 @@ fn a_rule_the_user_changes_starts_afresh() {
     assert_eq!(look(&mut watch, &failing("Failing", 3), 3), NONE);
     // The minute was the old rule's.
     assert_eq!(look(&mut watch, &failing("Failing", 2), 4), ["Failing"]);
-    assert_eq!(look(&mut watch, &failing("Other", 2), 5), ["Other"]);
-    assert_eq!(watch.rules.len(), 1);
+    // Any other change, or a new rule, does not tell of what is old, nor of more of it.
+    let more = |watch: &mut Watch, rules: &[Rule], secs| {
+        call(watch, rules, later(start, secs), "PostToolUseFailure", None)
+    };
+    for (rules, secs) in [
+        (failing("Other", 2), 5),
+        (vec![], 6),
+        (failing("Other", 2), 7),
+        (failing("Other", 3), 8),
+    ] {
+        assert!(!more(&mut watch, &rules, secs));
+        assert_eq!(look(&mut watch, &rules, secs), NONE, "{secs}");
+        assert_eq!(watch.rules.len(), rules.len());
+    }
+    // Four more make eleven: a rule of that many is met by the last of them.
+    let raised = failing("Other", 11);
+    for _ in 0..3 {
+        assert!(!more(&mut watch, &raised, 9));
+    }
+    assert!(more(&mut watch, &raised, 9));
 }
 
 #[test]

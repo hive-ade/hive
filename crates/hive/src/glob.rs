@@ -23,7 +23,8 @@ pub struct Glob {
 /// What a pattern is compared with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Of {
-    /// The name of a file, or of a folder it is in, wherever that is: a pattern with no `/`.
+    /// The name of a file, or of a folder it is in, wherever that is: a pattern with no `/`
+    /// but at its end.
     Name,
     /// A path inside one of the agent's folders.
     Inside,
@@ -47,9 +48,10 @@ impl Glob {
     /// refused, saying why.
     pub fn read(pattern: &str, home: Option<&Path>) -> Result<Self, &'static str> {
         let at_home = pattern.strip_prefix("~/");
-        let of = match pattern {
+        // A `/` at the end says it is a folder, not where it is.
+        let of = match pattern.trim_end_matches('/') {
             _ if at_home.is_some() || pattern.starts_with('/') => Of::Whole,
-            _ if pattern.contains('/') => Of::Inside,
+            pattern if pattern.contains('/') => Of::Inside,
             _ => Of::Name,
         };
         let mut names: Vec<&str> = (at_home.unwrap_or(pattern).split('/'))
@@ -66,10 +68,14 @@ impl Glob {
             names.push("*");
         }
         let mut tokens = Vec::new();
-        if of == Of::Whole {
-            let home = at_home.and(home).and_then(Path::to_str).unwrap_or("");
-            tokens.extend(home.trim_end_matches('/').chars().map(Token::Char));
-            tokens.push(Token::Char('/'));
+        match of {
+            Of::Name => tokens.push(Token::Folders),
+            Of::Inside => {}
+            Of::Whole => {
+                let home = at_home.and(home).and_then(Path::to_str).unwrap_or("");
+                tokens.extend(home.trim_end_matches('/').chars().map(Token::Char));
+                tokens.push(Token::Char('/'));
+            }
         }
         let last = names.len() - 1;
         for (i, name) in names.into_iter().enumerate() {
@@ -95,7 +101,7 @@ impl Glob {
             .filter_map(|inside| inside.strip_prefix('/'));
         match self.of {
             Of::Whole => is(path),
-            Of::Name => inside.next().unwrap_or(path).split('/').any(is),
+            Of::Name => is(inside.next().unwrap_or(path)),
             Of::Inside => inside.any(is),
         }
     }
@@ -225,9 +231,15 @@ mod tests {
         assert!(!hits("a/**/z", "/repo/a/bz"));
         assert!(!hits("a/**/z", "/repo/az"));
         // A folder is all that is in it, however deep.
-        for pattern in ["secrets/", "secrets/**"] {
+        for pattern in ["secrets/", "secrets/**", "./secrets/"] {
             assert!(hits(pattern, "/repo/secrets/a/b"), "{pattern}");
             assert!(!hits(pattern, "/repo/secrets.txt"), "{pattern}");
+            assert!(!hits(pattern, "/repo/secrets"), "{pattern}");
+        }
+        // Its `/` at the end does not say where: in any folder, as with none.
+        assert!(hits("secrets/", "/repo/x/secrets/a"));
+        assert!(!hits("secrets/", "/repo/x/my-secrets/a"));
+        for pattern in ["secrets/**", "./secrets/"] {
             assert!(!hits(pattern, "/repo/x/secrets/a"), "{pattern}");
         }
         // Not a whole folder: two of the same star.
@@ -244,6 +256,7 @@ mod tests {
             ("infra", "/repo/x/infra/prod/a.tf"),
             ("infra/pr*", "/repo/infra/prod/x/a.tf"),
             (".ssh", "/Users/me/.ssh/id_rsa"),
+            (".ssh/", "/Users/me/.ssh/id_rsa"),
         ] {
             assert!(hits(pattern, path), "{pattern} {path}");
         }
