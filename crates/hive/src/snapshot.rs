@@ -124,6 +124,10 @@ pub struct Snapshots {
     /// One lock per store (by folder), holding when it was last pruned: a snapshot, a listing
     /// through its index and a prune never run at once.
     stores: Mutex<HashMap<PathBuf, Arc<Mutex<Instant>>>>,
+    /// One lock per worktree (by its [`Store::exact`]) whose files are being compared with a
+    /// turn's: that may read them all, so no store is held meanwhile. Taken before the store's.
+    #[cfg(unix)]
+    comparing: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
     /// The sessions whose snapshot is being taken, and whether they edited a file meanwhile.
     pending: Mutex<HashMap<String, bool>>,
     size_cap: u64,
@@ -176,6 +180,8 @@ impl Snapshots {
         Self {
             root,
             stores: Mutex::default(),
+            #[cfg(unix)]
+            comparing: Mutex::default(),
             pending: Mutex::default(),
             size_cap: SIZE_CAP,
             prune_every: PRUNE_EVERY,
@@ -241,33 +247,55 @@ impl Snapshots {
         valid(session)?;
         let repo = Repo::of(worktree)?;
         let (store, held) = self.store(&repo);
-        let mut pruned = lock(&held);
+        let turn = Turn {
+            session: session.to_owned(),
+            n: 0,
+            tree: String::new(),
+            worktree: id.to_owned(),
+            started_ms: now_ms,
+            late: false,
+            prompt,
+            files: None,
+            ended: false,
+            proof: None,
+        };
+        let turn = self.keep(worktree, &repo, (&store, &held), turn)?;
+        // Nothing is restored on native Windows.
+        #[cfg(unix)]
+        let turn = self.proven(worktree, (&store, &held), turn);
+        Ok(turn)
+    }
+
+    /// Takes the tree of `turn`, just started, and keeps it.
+    fn keep(
+        &self,
+        worktree: &Path,
+        repo: &Repo,
+        (store, held): (&Store, &Mutex<Instant>),
+        turn: Turn,
+    ) -> io::Result<Turn> {
+        let (id, session, now_ms) = (&turn.worktree, &turn.session, turn.started_ms);
+        let mut pruned = lock(held);
         // A record that cannot be read would leave refs no turn names, keeping their objects
         // forever: the store starts again.
         if store.read_whole().is_none() {
             store.reset()?;
         }
-        store.create(&repo)?;
+        store.create(repo)?;
         let index = store.index(id);
-        let tree = store.snapshot(worktree, &repo, &index)?;
+        let tree = store.snapshot(worktree, repo, &index)?;
         // An edit after this point is not in the tree.
         let late = self.finished(session);
-        // Nothing proven is no failure: the turn is a diff's base all the same.
-        #[cfg(unix)]
-        let proof = store.prove(worktree, id, &tree).ok();
-        // Nothing is restored there.
-        #[cfg(windows)]
-        let proof = None;
         // Here too, so that a service that runs for long keeps them no longer.
         #[cfg(unix)]
         saves::sweep(&store.dir.join("saves"), now_ms);
         let mut record = store.read();
         record.repo.clone_from(&repo.common);
-        for t in record.turns.iter_mut().filter(|t| t.session == session) {
+        for t in record.turns.iter_mut().filter(|t| t.session == *session) {
             t.ended = false;
         }
         // The worktree's turn before this one is over: what changed during it.
-        let before = record.turns.iter_mut().filter(|t| t.worktree == id);
+        let before = record.turns.iter_mut().filter(|t| t.worktree == *id);
         if let Some(before) = before.max_by_key(|t| (t.started_ms, t.n)) {
             let raw = store.diff(worktree, &index, (&before.tree, &tree), "--find-renames");
             before.files = raw.ok().map(|raw| turn_files(&raw));
@@ -275,22 +303,16 @@ impl Snapshots {
         let n = record
             .turns
             .iter()
-            .filter(|t| t.session == session)
+            .filter(|t| t.session == *session)
             .map(|t| t.n)
             .max()
             .unwrap_or(0)
             .saturating_add(1);
         let turn = Turn {
-            session: session.to_owned(),
             n,
             tree,
-            worktree: id.to_owned(),
-            started_ms: now_ms,
             late,
-            prompt,
-            files: None,
-            ended: false,
-            proof,
+            ..turn
         };
         store.set_ref(&turn)?;
         record.turns.push(turn.clone());
@@ -316,6 +338,38 @@ impl Snapshots {
             ));
         }
         Ok(turn)
+    }
+
+    /// `turn`, just kept, with what it proves of its files noted. Proving nothing is no failure:
+    /// it is a diff's base all the same.
+    #[cfg(unix)]
+    fn proven(
+        &self,
+        worktree: &Path,
+        (store, held): (&Store, &Mutex<Instant>),
+        turn: Turn,
+    ) -> Turn {
+        let comparing = self.comparing(store, &turn.worktree);
+        let _comparing = lock(&comparing);
+        let noted = store.prove(worktree, &turn).and_then(|noted| {
+            let _held = lock(held);
+            store.note(&turn, &noted)
+        });
+        match noted {
+            Ok(proof) => Turn { proof, ..turn },
+            Err(err) => {
+                eprintln!("hive: warning: this turn cannot be restored, only compared with: {err}");
+                turn
+            }
+        }
+    }
+
+    /// The lock of the worktree `id` whose files are being compared.
+    #[cfg(unix)]
+    fn comparing(&self, store: &Store, id: &str) -> Arc<Mutex<()>> {
+        let mut all = lock(&self.comparing);
+        all.retain(|_, one| Arc::strong_count(one) > 1);
+        all.entry(store.exact(id)).or_default().clone()
     }
 
     /// The store of `repo`, and its lock.
@@ -726,6 +780,9 @@ impl Store {
             .arg("-c")
             .arg(hooks)
             .args(["-c", "core.splitIndex=false"])
+            // A tree and a blob are what their id says, whatever the repository would put in
+            // their place (`git replace`).
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
             .env_remove("GIT_OBJECT_DIRECTORY")
             .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES");
         Ok(command)

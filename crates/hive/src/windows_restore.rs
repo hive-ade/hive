@@ -72,7 +72,7 @@ impl Snapshots {
         _: u64,
         _: u64,
         _: &dyn Fn() -> io::Result<()>,
-    ) -> Result<Done, Failed> {
+    ) -> Result<Option<Done>, Failed> {
         Err(io::Error::other(REFUSED).into())
     }
 

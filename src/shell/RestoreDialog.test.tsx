@@ -65,7 +65,7 @@ test("everything the restore changes, and what it leaves with why, is listed bef
   expect(list("Deleted")).toEqual(["new.ts"]);
   expect(list("Brought back")).toEqual(["old.ts"]);
   expect(list("Left as they are")).toEqual(["big.binit is too large"]);
-  expect(text()).toContain("Files git ignores, and repositories inside this one, are neither");
+  expect(text()).toContain("so do files git ignores and repositories inside this one");
   expect(said()).toBe("This changes 3 files, and 1 that differ or may differ stay:");
   expect(submit().textContent).toContain("Restore 3 files");
   fireEvent.click(submit());

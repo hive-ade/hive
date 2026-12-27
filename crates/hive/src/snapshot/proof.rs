@@ -21,6 +21,13 @@ use super::*;
 pub(super) const TREE_LIMIT: u64 = 64 << 20;
 /// Why a file may not be deleted by a restore: [`Proof::absent`].
 pub(super) const UNSEEN: &str = "Hive cannot tell that it was not there then";
+/// Why a file of a turn that noted nothing is neither written nor deleted.
+pub(super) const UNKNOWN: &str = "Hive could not compare this turn's files when it started";
+/// Why no turn can be restored with an older git.
+const OLD_GIT: &str = "Restoring needs git 2.41 or later";
+/// The most bytes read by one git call that compares files: one stopped by its time limit is
+/// all that is read again at the next turn.
+const BATCH: u64 = 1 << 30;
 /// Why a file may not be written by a restore: [`Proof::exact`].
 pub(super) const INEXACT: &str = "Hive did not keep its exact bytes (git converts it or does \
                                   not look at it, or it changed as the turn started)";
@@ -35,6 +42,14 @@ pub(super) struct Proof {
     /// The files and folders that were there and not in the tree, in lower case (a file system
     /// may take two cases as one); an empty name: anything may have been.
     unseen: HashSet<String>,
+    /// The same as the folder spelled them, to ask it whether another spelling is one of them.
+    names: Vec<String>,
+}
+
+/// `name`, a path, and every folder over it.
+pub(super) fn over(name: &str) -> impl Iterator<Item = &str> {
+    let ends = name.match_indices('/').map(|(at, _)| at);
+    ends.chain([name.len()]).map(|end| &name[..end])
 }
 
 impl Proof {
@@ -54,17 +69,27 @@ impl Proof {
         (self.inexact.get(name)).is_some_and(|then| *then != stamp(dir, name))
     }
 
+    /// Why the file `name`, which the turn has or not (`then`), is not proven.
+    pub fn why(&self, then: bool) -> &'static str {
+        match (self.known, then) {
+            (false, _) => UNKNOWN,
+            (_, true) => INEXACT,
+            _ => UNSEEN,
+        }
+    }
+
+    /// What was there and not in the tree, as the folder spelled it.
+    pub fn names(&self) -> &[String] {
+        &self.names
+    }
+
     /// Whether nothing was at `name`, which is not in the turn's tree, nor any of its folders
     /// other than as a folder of the tree's. `nested` are the repositories in the tree, whose
     /// files it does not tell, in lower case.
     pub fn absent(&self, name: &str, nested: &HashSet<String>) -> bool {
         let name = name.to_lowercase();
-        let ends = name.match_indices('/').map(|(at, _)| at);
-        let mut over = std::iter::once(0)
-            .chain(ends)
-            .chain([name.len()])
-            .map(|end| &name[..end]);
-        self.known && !over.any(|part| self.unseen.contains(part) || nested.contains(part))
+        let there = |part: &str| self.unseen.contains(part) || nested.contains(part);
+        self.known && !there("") && !over(&name).any(there)
     }
 
     /// As [`Store::prove`] writes it.
@@ -82,8 +107,10 @@ impl Proof {
                     (proof.inexact).insert(name.get(1..).unwrap_or_default().to_vec(), stamp);
                 }
                 Some((_, name)) => {
-                    let name = String::from_utf8_lossy(name).to_lowercase();
-                    proof.unseen.insert(name.trim_end_matches('/').to_owned());
+                    let name = String::from_utf8_lossy(name);
+                    let name = name.trim_end_matches('/');
+                    proof.unseen.insert(name.to_lowercase());
+                    proof.names.push(name.to_owned());
                 }
                 None => {}
             }
@@ -107,24 +134,43 @@ fn stamp(dir: &Path, name: &[u8]) -> String {
 }
 
 impl Store {
-    /// Notes what the turn whose tree is `tree`, just written from the worktree at `worktree` (id
-    /// `id`), proves: the id of a blob.
-    pub fn prove(&self, worktree: &Path, id: &str, tree: &str) -> io::Result<String> {
+    /// What `turn`, whose tree was just written from the worktree at `worktree`, proves, as
+    /// [`Store::note`] keeps it.
+    pub fn prove(&self, worktree: &Path, turn: &Turn) -> io::Result<Vec<u8>> {
+        let (id, tree) = (&turn.worktree, &turn.tree);
+        self.load(worktree, id, tree)?;
+        // While the index still has the whole tree: a folder of files that git converts is no
+        // folder the tree has nothing in.
+        let unseen = self.unseen(worktree, id, tree)?;
         let mut noted = Vec::new();
-        for name in self.inexact(worktree, id, tree)? {
+        for name in self.compared(worktree, id, tree, BATCH)? {
             // ponytail: one written between the two is taken as untouched since; it is still
             // never restored.
             noted.extend_from_slice(format!("w{} ", stamp(worktree, &name)).as_bytes());
             noted.extend_from_slice(&name);
             noted.push(0);
         }
-        for name in self.unseen(worktree, id, tree)? {
+        for name in unseen {
             noted.push(b'd');
             noted.extend_from_slice(&name);
             noted.push(0);
         }
-        let out = self.git(&args(&["hash-object", "-w", "--stdin"]), &noted)?;
-        Ok(String::from_utf8_lossy(out.trim_ascii()).into_owned())
+        Ok(noted)
+    }
+
+    /// Keeps what `turn` proves, `noted`, in a blob with the turn: its id; none when the turn was
+    /// dropped meanwhile.
+    pub fn note(&self, turn: &Turn, noted: &[u8]) -> io::Result<Option<String>> {
+        let mut record = self.read();
+        let Some(kept) = record.turns.iter_mut().find(|t| t.is(turn)) else {
+            return Ok(None);
+        };
+        let out = self.git(&args(&["hash-object", "-w", "--stdin"]), noted)?;
+        let proof = Some(String::from_utf8_lossy(out.trim_ascii()).into_owned());
+        kept.proof.clone_from(&proof);
+        self.set_ref(kept)?;
+        self.write(&record)?;
+        Ok(proof)
     }
 
     /// What the blob `noted` ([`Store::prove`]'s) proves; nothing without one.
@@ -139,24 +185,51 @@ impl Store {
     /// The files of `tree`, just written from the worktree at `worktree` (id `id`), whose blob is
     /// not what is in the folder, byte for byte.
     pub fn inexact(&self, worktree: &Path, id: &str, tree: &str) -> io::Result<Vec<Vec<u8>>> {
-        let found = self.compared(worktree, id, tree);
-        if found.is_err() {
-            // The next one starts afresh.
-            let index = self.exact(id);
-            let _ = std::fs::remove_file(index.with_extension("exact.lock"));
-            let _ = std::fs::remove_file(index);
-        }
-        found
+        self.load(worktree, id, tree)?;
+        self.compared(worktree, id, tree, BATCH)
     }
 
-    fn compared(&self, worktree: &Path, id: &str, tree: &str) -> io::Result<Vec<Vec<u8>>> {
+    /// Reads `tree` into [`Store::exact`]: what was compared before and has not changed since
+    /// stays known (`-m`), though the files are others than the index's (`-i`).
+    fn load(&self, worktree: &Path, id: &str, tree: &str) -> io::Result<()> {
+        let read = args(&["read-tree", "-i", "-m", tree]);
+        let loaded = self.run(self.as_hives(worktree, id, tree)?, &read, &[]);
+        loaded.map(drop).map_err(|err| {
+            // The next one starts afresh.
+            self.unlock(id);
+            let _ = std::fs::remove_file(self.exact(id));
+            plainly(err)
+        })
+    }
+
+    /// Removes the lock that a git stopped in the middle left on [`Store::exact`].
+    fn unlock(&self, id: &str) {
+        let _ = std::fs::remove_file(self.exact(id).with_extension("exact.lock"));
+    }
+
+    /// [`Store::inexact`] of the `tree` just loaded, reading about `most` bytes at a time.
+    fn compared(
+        &self,
+        worktree: &Path,
+        id: &str,
+        tree: &str,
+        most: u64,
+    ) -> io::Result<Vec<Vec<u8>>> {
+        // What was compared until then stays known.
+        (self.comparison(worktree, id, tree, most)).inspect_err(|_| self.unlock(id))
+    }
+
+    fn comparison(
+        &self,
+        worktree: &Path,
+        id: &str,
+        tree: &str,
+        most: u64,
+    ) -> io::Result<Vec<Vec<u8>>> {
         let run = |git: &[&str], input: &[u8]| {
             let command = self.as_hives(worktree, id, tree)?;
             self.run_as(command, &args(git), input, (&[0], TREE_LIMIT))
         };
-        // What was compared before and has not changed since stays known (`-m`), though the
-        // files are others than the index's (`-i`).
-        run(&["read-tree", "-i", "-m", tree], &[])?;
         let others = || {
             let raw = ["diff-files", "--raw", "-z", "--no-abbrev"];
             let raw = [&raw[..], &["--ignore-submodules=all"]].concat();
@@ -166,16 +239,30 @@ impl Store {
         let (dirty, _) = others()?;
         let oid = |entry: &restore::Entry| entry.then.as_ref().map(|(_, oid)| oid.clone());
         let sizes = self.sizes(dirty.iter().filter_map(oid))?;
-        // Another size tells without reading it: a Git LFS file is large, at every turn.
-        let resized = dirty.into_iter().filter(|entry| {
-            let size = oid(entry).and_then(|oid| sizes.get(&oid).copied());
-            let there = worktree.join(git::os_string(&entry.name));
-            there.symlink_metadata().ok().map(|meta| meta.len()) != size
-        });
-        let mut found: Vec<Vec<u8>> = resized.map(|entry| entry.name).collect();
-        let input = found.join(&0);
-        run(&["update-index", "--force-remove", "-z", "--stdin"], &input)?;
-        run(&["update-index", "-q", "--refresh"], &[])?;
+        // All of them out of the index: they come back as they are compared.
+        let names: Vec<&[u8]> = dirty.iter().map(|entry| entry.name.as_slice()).collect();
+        let out = ["update-index", "--force-remove", "-z", "--stdin"];
+        run(&out, &names.join(&0))?;
+        let mut found = Vec::new();
+        let mut unread = Vec::new();
+        for entry in dirty {
+            let there = worktree
+                .join(git::os_string(&entry.name))
+                .symlink_metadata();
+            let size = there.ok().map(|meta| meta.len());
+            match (entry.then, size) {
+                (Some((mode, oid)), Some(size)) if sizes.get(&oid) == Some(&size) => {
+                    let line = [format!("{mode} {oid}\t").as_bytes(), &entry.name, b"\0"].concat();
+                    unread.push((line, size));
+                }
+                // Another size tells without reading it: a Git LFS file is large, at every turn.
+                _ => found.push(entry.name),
+            }
+        }
+        for batch in batches(unread, most) {
+            run(&["update-index", "-z", "--index-info"], &batch)?;
+            run(&["update-index", "-q", "--refresh"], &[])?;
+        }
         let (others, warned) = others()?;
         found.extend(others.into_iter().map(|entry| entry.name));
         if warned {
@@ -198,13 +285,18 @@ impl Store {
         Ok((ran.out, !ran.err.is_empty()))
     }
 
-    /// What is in the worktree at `worktree` (id `id`) and not in `tree`, just given to
-    /// [`Store::inexact`]: a folder with nothing of the tree's as one; an empty name when git
+    /// What is in the worktree at `worktree` (id `id`) and not in `tree`, just loaded, spelled
+    /// as the repository's git spells names (`core.precomposeUnicode`, macOS): a folder with nothing of the tree's as one; an empty name when git
     /// could not look everywhere.
     fn unseen(&self, worktree: &Path, id: &str, tree: &str) -> io::Result<Vec<Vec<u8>>> {
+        let key = "core.precomposeUnicode";
+        let asked = ["config", "--type=bool", "--default=false", "--get", key];
+        let spelled = self.run(self.command(worktree)?, &args(&asked), &[])?;
+        let spelled = String::from_utf8_lossy(spelled.trim_ascii()).into_owned();
         let list = |options: &[&str]| {
             let others = ["ls-files", "--others", "-z", "--directory"];
-            let git = self.as_hives(worktree, id, tree)?;
+            let mut git = self.as_hives(worktree, id, tree)?;
+            git.arg("-c").arg(format!("{key}={spelled}"));
             self.warned(git, &[&others[..], options].concat())
         };
         let (mut found, warned) = list(&["--no-empty-directory"])?;
@@ -240,13 +332,14 @@ impl Store {
     }
 
     /// The index of the worktree `id` whose files are known byte for byte.
-    fn exact(&self, id: &str) -> PathBuf {
+    pub fn exact(&self, id: &str) -> PathBuf {
         self.index(id).with_extension("exact")
     }
 
     /// Git over the worktree at `worktree` (id `id`) as if it were the store's own, through
-    /// [`Store::exact`], for ids as long as `tree`: it reads no configuration of the repository's, and its attributes come
-    /// from the empty tree (`--attr-source`, git 2.41; an older git fails, and nothing is proven).
+    /// [`Store::exact`], for ids as long as `tree`: it reads no configuration of the
+    /// repository's, and its attributes come from the empty tree (`--attr-source`, git 2.41; an
+    /// older git fails, and nothing is proven).
     fn as_hives(&self, worktree: &Path, id: &str, tree: &str) -> io::Result<Command> {
         let mut command = self.command(worktree)?;
         // As git names it in this repository's kind of ids.
@@ -282,6 +375,31 @@ impl Store {
         }
         Ok(())
     }
+}
+
+/// `err` of git, in plain words when it is too old for [`Store::as_hives`].
+fn plainly(err: io::Error) -> io::Error {
+    if err.to_string().contains("--attr-source") {
+        return io::Error::other(OLD_GIT);
+    }
+    err
+}
+
+/// The lines of `files`, each with the bytes to read for it, together until they are `most`.
+fn batches(files: Vec<(Vec<u8>, u64)>, most: u64) -> Vec<Vec<u8>> {
+    let mut batches = Vec::new();
+    let mut left = 0;
+    for (line, size) in files {
+        if left == 0 {
+            batches.push(Vec::new());
+            left = most;
+        }
+        if let Some(batch) = batches.last_mut() {
+            batch.extend(line);
+        }
+        left = left.saturating_sub(size);
+    }
+    batches
 }
 
 #[cfg(test)]

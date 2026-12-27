@@ -179,7 +179,9 @@ impl Disk {
             let target = fcntl::readlinkat(self.there(path)?, split(path).0)?;
             std::fs::write(to, target.into_vec())?;
         } else {
-            crate::cow::copy_new(&crate::cow::System, self.file(path, seen)?, to)?;
+            let file = self.file(path, seen)?;
+            crate::cow::copy_new(&crate::cow::System, file.try_clone()?, to)?;
+            crate::cow::copy_attributes(&file, &File::open(to)?);
         }
         self.still(path, seen)
     }
@@ -327,11 +329,13 @@ const CREATE: OFlag = OFlag::O_WRONLY
     .union(OFlag::O_CLOEXEC);
 const OWNER_ONLY: Mode = Mode::S_IRUSR.union(Mode::S_IWUSR);
 
-/// Writes `saved`'s bytes into the new file `temp` of `folder`, with `kept`'s permissions once
-/// they are there.
+/// Writes `saved`'s bytes into the new file `temp` of `folder`, with its extended attributes, and
+/// `kept`'s permissions once they are there.
 fn written(folder: &OwnedFd, temp: &str, kept: &Kept, saved: &Path) -> io::Result<()> {
     let mut file = File::from(openat(folder, temp, CREATE, OWNER_ONLY)?);
-    io::copy(&mut File::open(saved)?, &mut file)?;
+    let mut saved = File::open(saved)?;
+    io::copy(&mut saved, &mut file)?;
+    crate::cow::copy_attributes(&saved, &file);
     crate::mode::set(&file, kept.perm)?;
     Ok(fsync(&file)?)
 }

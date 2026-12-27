@@ -14,6 +14,27 @@ fn stopped(s: &Setup, change: impl Fn()) -> Failed {
     s.run((&from, None), &token, &meanwhile).unwrap_err()
 }
 
+/// The id git gives `input` with `command` in the repository, which has it from now on.
+fn made(s: &Setup, command: &str, input: impl AsRef<[u8]>) -> String {
+    let options = match command {
+        "mktree" => vec!["mktree"],
+        _ => vec!["hash-object", "-w", "--stdin"],
+    };
+    let out = git::output_with(&s.root, &options, input.as_ref()).unwrap();
+    String::from_utf8(out).unwrap().trim().to_owned()
+}
+
+/// The line of a tree for the file `name`.
+fn entry(s: &Setup, name: &str, text: &str) -> String {
+    format!("100644 blob {}\t{name}\n", made(s, "blob", text))
+}
+
+/// The repository says that a file of `with` is what one of `text` is.
+fn replaced(s: &Setup, text: &str, with: &str) {
+    let [text, with] = [text, with].map(|text| made(s, "blob", text));
+    run(&s.root, &["replace", &text, &with]);
+}
+
 /// Every configured program, hook and alias leaves a mark: listing, planning, restoring and
 /// undoing leave none, in a repository that has them all and one nested in it.
 #[test]
@@ -84,6 +105,11 @@ fn no_program_of_the_repository_runs() {
     s.write("sub/.gitignore", "x\n");
     trap(&nested);
     trap(&s.root);
+    replaced(&s, "1", "EVIL");
+    let evil = [entry(&s, ".gitignore", "EVIL"), entry(&s, "more", "EVIL")];
+    let there = [entry(&s, ".gitignore", "x\n")];
+    let [there, evil] = [&there[..], &evil].map(|entries| made(&s, "mktree", entries.concat()));
+    run(&s.root, &["replace", &there, &evil]);
     // A program of theirs would run now: this is a trap.
     let _ = git::output(&s.root, &["diff", "--ext-diff", "HEAD"], &[0, 1, 128]);
     let _ = git::output(&s.root, &["add", "-A", "--dry-run"], &[0, 1, 128]);
@@ -97,7 +123,12 @@ fn no_program_of_the_repository_runs() {
     std::fs::write(nested.join("own"), "OWN").unwrap();
     let (id, dir) = s.at();
     let since = s.snapshots.past(&dir, &id, "s", None).unwrap();
-    since.list().unwrap();
+    // The diff is of the turn's own tree too.
+    let raw = String::from_utf8(since.list().unwrap().0).unwrap();
+    assert!(
+        raw.contains("sub/.gitignore") && !raw.contains("more"),
+        "{raw}"
+    );
     s.snapshots.history(&dir, &id).unwrap();
     let (list, kept) = s.plan("s");
     let expected = [
@@ -108,6 +139,9 @@ fn no_program_of_the_repository_runs() {
     ];
     assert_eq!((list, kept), (named(&expected), vec![]));
     let first = s.restore(&turn("s"), None);
+    // Nor is an object the repository would put in the place of another ever used.
+    let back = (s.read("a"), s.read("sub/.gitignore"), s.gone("sub/more"));
+    assert_eq!(back, (b"1".to_vec(), b"x\n".to_vec(), true));
     let one = s.try_plan(&RestoreFrom::Save { id: first.save }, Some("a"));
     assert_eq!(one.unwrap().files.len(), 1);
     s.undo(first.save).unwrap();
@@ -307,11 +341,11 @@ fn an_undo_works_wherever_hive_was_stopped() {
             std::fs::write(dir(save).join("done"), ".".repeat(noted)).unwrap();
             let from = RestoreFrom::Save { id: save };
             assert_eq!(s.try_plan(&from, None).unwrap().files.len(), changed);
-            let undone = s.undo(save);
+            let undone = s.undo_any(save);
             if changed == 0 {
-                assert_eq!(undone.unwrap_err().message, "There is nothing to restore");
+                assert_eq!(undone, Ok(None));
             } else {
-                assert_eq!(undone.unwrap().files, changed as u64);
+                assert_eq!(undone.unwrap().unwrap().files, changed as u64);
             }
             let mut all = first.clone();
             if mine {
@@ -353,6 +387,11 @@ fn what_a_killed_restore_was_writing_is_cleared_at_the_start() {
     s.snapshots.sweep(NOW);
     assert!(s.gone(&temp));
     assert_eq!(s.saves()[0].files.total, 2);
+    // How far it went is not known: any may have one.
+    std::fs::remove_file(&done).unwrap();
+    s.write(&temp, "half");
+    s.snapshots.sweep(NOW);
+    assert!(s.gone(&temp));
     // What cannot be read stops no other.
     std::fs::write(&done, "").unwrap();
     s.write(&temp, "half");
@@ -510,6 +549,315 @@ fn a_deletion_never_takes_a_file_of_the_turns_known_by_another_name() {
     assert_eq!(kept, expected.concat());
     s.restore(&turn("s"), None);
     assert_eq!((s.read("Foo"), s.read("é")), (b"1".to_vec(), b"1".to_vec()));
+}
+
+#[test]
+fn a_file_stays_by_its_new_name_when_its_old_one_cannot_come_back() {
+    let s = setup();
+    s.write(".gitattributes", "*.txt text\n");
+    s.write("Dos.txt", "1\r\n");
+    s.write("\u{e8}", "1");
+    run(&s.root, &["config", "core.ignorecase", "false"]);
+    s.take("s");
+    // One file by two names, both to be seen: the first is written over, not gone.
+    std::fs::hard_link(s.root.join("\u{e8}"), s.root.join("\u{e9}")).unwrap();
+    s.write("\u{e8}", "2");
+    std::fs::rename(s.root.join("Dos.txt"), s.root.join("dos.txt")).unwrap();
+    s.write("dos.txt", "2\r\n");
+    let insensitive = s.root.join("DOS.TXT").exists();
+    let (list, kept) = s.plan("s");
+    let mut left = why("Dos.txt", INEXACT);
+    let mut going = vec![("\u{e8}", Write)];
+    if insensitive {
+        left.extend(why("dos.txt", "it is the same file as Dos.txt"));
+    } else {
+        going.insert(0, ("dos.txt", Delete));
+    }
+    left.extend(why("\u{e9}", "it is the same file as \u{e8}"));
+    assert_eq!((list, kept), (named(&going), left));
+}
+
+/// Whatever `core.precomposeUnicode` says when the turn starts and when it is restored, a file
+/// that was ignored then is not deleted, in whatever form its accents are.
+#[test]
+fn an_ignored_file_with_accents_was_there_in_every_form() {
+    let forms = ["relat\u{f3}rio", "relato\u{301}rio"];
+    let settings = [Some("true"), Some("false"), None];
+    let s = setup();
+    let key = "core.precomposeunicode";
+    let set = |value: Option<&str>| match value {
+        Some(value) => run(&s.root, &["config", key, value]),
+        None => {
+            let _ = git::output(&s.root, &["config", "--unset", key], &[0, 5]);
+        }
+    };
+    // Where the disk takes both forms as one name, each may be written again in the other.
+    s.write(forms[0], "");
+    let one = s.root.join(forms[1]).exists();
+    s.remove(forms[0]);
+    for (i, form) in forms.iter().enumerate() {
+        let again = if one { forms[1 - i] } else { form };
+        for then in settings {
+            for now in settings {
+                let file = format!("{form}.env");
+                let inside = format!("dir/{form}/in");
+                s.write(".gitignore", "*.env\ndir/*/\n!dir/tracked*/\n");
+                s.write(&file, "secret");
+                s.write(&inside, "secret");
+                s.write(&format!("dir/tracked{form}/a"), "1");
+                set(then);
+                // Nor does the last round's index name them.
+                let _ = std::fs::remove_file(s.store().index(&id(&s.root)));
+                s.take("s");
+                s.remove(&file);
+                std::fs::remove_dir_all(s.root.join("dir").join(form)).unwrap();
+                set(now);
+                s.write(".gitignore", "");
+                s.write(&format!("{again}.env"), "secret");
+                s.write(&format!("dir/{again}/in"), "secret");
+                s.write(&format!("dir/tracked{form}/new"), "1");
+                let (list, kept) = s.plan("s");
+                let case = format!("{form} then {then:?} now {now:?}: {list:?} {kept:?}");
+                let secret = |path: &str| path.ends_with(".env") || path.ends_with("/in");
+                assert!(!list.iter().any(|(path, _)| secret(path)), "{case}");
+                let left = kept.iter().filter(|(path, _)| secret(path));
+                assert!(left.clone().all(|(_, why)| why == UNSEEN), "{case}");
+                assert_eq!(left.count(), 2, "{case}");
+                // One beside a file of the turn's is new, however its folder is spelled.
+                if then == now {
+                    let new = |(path, change): &(String, RestoreChange)| {
+                        path.ends_with("/new") && *change == Delete
+                    };
+                    assert!(list.iter().any(new), "{case}");
+                }
+                s.remove(&format!("{again}.env"));
+                std::fs::remove_dir_all(s.root.join("dir")).unwrap();
+            }
+        }
+    }
+}
+
+/// The disk is asked whether a name is one that was there, for names of other letters.
+#[test]
+fn a_file_that_was_there_by_another_name_is_left() {
+    let s = setup();
+    s.write(".gitignore", "*.env\n");
+    s.write("caf\u{e9}.env", "1");
+    s.write("plain.env", "1");
+    s.write("lone.env", "1");
+    s.take("s");
+    let link = |from: &str, to: &str| {
+        std::fs::create_dir_all(s.root.join(to).parent().unwrap()).unwrap();
+        std::fs::hard_link(s.root.join(from), s.root.join(to)).unwrap();
+    };
+    link("caf\u{e9}.env", "in/plain");
+    // Plain names both: never one but for their case.
+    link("lone.env", "new");
+    let (list, kept) = s.plan("s");
+    assert_eq!(list, named(&[("new", Delete)]));
+    assert_eq!(kept, why("in/plain", UNSEEN));
+    link("plain.env", "\u{e9}");
+    let (list, kept) = s.plan("s");
+    // Asked of all once one name has other letters.
+    assert_eq!(list, vec![]);
+    let left = ["in/plain", "new", "\u{e9}"].map(|path| why(path, UNSEEN));
+    assert_eq!(kept, left.concat());
+}
+
+#[test]
+fn a_blob_that_is_not_what_its_id_says_is_never_written() {
+    let s = setup();
+    s.write("a", "right");
+    s.write("b", "wrong");
+    let tree = s.take("s").tree;
+    let object = |path: &str| {
+        let ls = args(&["ls-tree", &tree, path]);
+        let out = String::from_utf8(s.store().git(&ls, &[]).unwrap()).unwrap();
+        let oid = out.split([' ', '\t']).nth(2).unwrap().to_owned();
+        s.store().objects().join(&oid[..2]).join(&oid[2..])
+    };
+    let (a, b) = (object("a"), object("b"));
+    chmod(&a, 0o600);
+    std::fs::copy(b, &a).unwrap();
+    s.write("a", "mine");
+    s.write("b", "mine");
+    let failed = stopped(&s, || {});
+    let damaged = "The repository's copy of a is damaged";
+    assert_eq!((failed.message.as_str(), failed.save), (damaged, None));
+    assert_eq!(
+        (s.read("a"), s.read("b")),
+        (b"mine".to_vec(), b"mine".to_vec())
+    );
+    assert_eq!(s.saves(), []);
+    // The other can come back alone.
+    assert_eq!(s.restore(&turn("s"), Some("b")).files, 1);
+    assert_eq!(s.read("b"), b"wrong");
+}
+
+/// What a tree does not tell of a file and the folder does: its extended attributes.
+#[test]
+fn a_file_keeps_its_extended_attributes_and_undo_brings_them_back() {
+    use crate::cow::attributes::{get, set};
+    let s = setup();
+    s.write("a", "1");
+    s.take("s");
+    s.write("a", "2");
+    s.write("new", "2");
+    let of = |path: &str| get(&s.root.join(path), c"user.hive");
+    set(&s.root.join("a"), c"user.hive", b"mine");
+    set(&s.root.join("new"), c"user.hive", b"new");
+    let done = s.restore(&turn("s"), None);
+    assert_eq!((s.read("a"), s.gone("new")), (b"1".to_vec(), true));
+    assert_eq!(of("a").as_deref(), Some(&b"mine"[..]));
+    s.undo(done.save).unwrap();
+    assert_eq!(of("a").as_deref(), Some(&b"mine"[..]));
+    assert_eq!(of("new").as_deref(), Some(&b"new"[..]));
+}
+
+#[test]
+fn a_change_that_could_not_be_noted_makes_undo_look_at_every_file() {
+    let s = setup();
+    for path in ["a", "b", "c"] {
+        s.write(path, "1");
+    }
+    s.take("s");
+    for path in ["a", "b", "c"] {
+        s.write(path, "22");
+    }
+    let from = turn("s");
+    let restored = || {
+        let token = s.try_plan(&from, None).unwrap().token;
+        // Hive may not write in it: no change can be noted.
+        let shut = || {
+            let mut saves = saves::ids(&s.saves_dir())?;
+            saves.sort_unstable();
+            let last = s.saves_dir().join(saves.pop().unwrap().to_string());
+            chmod(&last.join("done"), 0o400);
+            Ok(())
+        };
+        s.run((&from, None), &token, &shut).unwrap()
+    };
+    let done = restored();
+    assert!(
+        !s.saves_dir()
+            .join(done.save.to_string())
+            .join("done")
+            .exists()
+    );
+    assert_eq!(s.saves()[0].files.total, 3);
+    assert_eq!(s.undo(done.save).unwrap().files, 3);
+    assert_eq!(s.read("c"), b"22");
+    // Changed since, wherever it is, it stops the undo.
+    let done = restored();
+    s.write("c", "mine");
+    let refused = s.undo(done.save).unwrap_err().message;
+    assert!(
+        refused.starts_with("c changed since the restore"),
+        "{refused}"
+    );
+    assert_eq!(
+        (s.read("a"), s.read("c")),
+        (b"1".to_vec(), b"mine".to_vec())
+    );
+}
+
+#[test]
+fn how_far_a_restore_went_is_noted_or_not_known_at_all() {
+    let s = setup();
+    let dir = s.tmp.path().join("7");
+    std::fs::create_dir(&dir).unwrap();
+    let save = Save {
+        made_ms: 7,
+        undo: false,
+        files: Vec::new(),
+        done: None,
+        ended: false,
+    };
+    saves::write(&dir, &save).unwrap();
+    let read = || {
+        let (_, save) = saves::read(s.tmp.path(), 7).unwrap();
+        (save.done, save.ended)
+    };
+    assert_eq!(read(), (Some(0), false));
+    let mut journal = Journal::new(&dir);
+    journal.step();
+    journal.step();
+    assert_eq!(read(), (Some(2), false));
+    journal.end();
+    assert_eq!(read(), (Some(2), true));
+    // One note lost, all are: the ones after it would tell of too few.
+    std::fs::write(dir.join("done"), "").unwrap();
+    let mut journal = Journal::new(&dir);
+    journal.step();
+    chmod(&dir.join("done"), 0o400);
+    journal.step();
+    assert_eq!(read(), (None, false));
+    std::fs::write(dir.join("done"), "").unwrap();
+    journal.step();
+    journal.end();
+    assert_eq!(read(), (Some(0), false));
+
+    let changed = |done, ended| {
+        let save = Save {
+            done,
+            ended,
+            ..save.clone()
+        };
+        let of = |i| [Now::Before, Now::After, Now::Other].map(|now| save.changed(i, now));
+        [of(0), of(1), of(2)]
+    };
+    let (all, none) = ([true; 3], [false; 3]);
+    let (after, not_before) = ([false, true, false], [false, true, true]);
+    assert_eq!(changed(Some(1), true), [all, none, none]);
+    // Hive was stopped: it was at the second.
+    assert_eq!(changed(Some(1), false), [all, not_before, after]);
+    assert_eq!(changed(None, false), [not_before; 3]);
+}
+
+#[test]
+fn names_that_differ_only_in_case_are_told_where_the_disk_takes_them_as_one() {
+    let names = ["a/B", "c", "A/b", "d", "a/b"];
+    let of = |cased| doubled(cased, names.into_iter());
+    assert_eq!(of(true), HashSet::from(["a/b".to_owned()]));
+    assert_eq!(of(false), HashSet::new());
+    let s = setup();
+    s.write("name", "1");
+    s.write("other", "1");
+    std::fs::hard_link(s.root.join("name"), s.root.join("linked")).unwrap();
+    s.write("here", "1");
+    let (id, dir) = s.at();
+    let check = |held: &Held| {
+        assert!(held.one("name", "linked") && held.one("name", "name"));
+        assert!(!held.one("name", "other") && !held.one("gone", "gone"));
+        let want = |path: &str, now, goal: bool| Want {
+            path: path.into(),
+            now,
+            goal: goal.then(|| Goal::Blob {
+                oid: String::new(),
+                exec: false,
+                link: false,
+            }),
+        };
+        let wants = || {
+            let deleted = [("here", Some(false)), ("other", Some(false))];
+            let deleted = deleted.map(|(path, now)| want(path, now, false));
+            let back = ["Here", "HERE", "new"].map(|path| want(path, None, true));
+            deleted.into_iter().chain(back).collect::<Vec<_>>()
+        };
+        let mut kept = Vec::new();
+        let steps = held.steps_on(true, wants(), &mut kept)?;
+        let paths = |steps: Vec<Step>| steps.into_iter().map(|s| s.path).collect::<Vec<_>>();
+        assert_eq!(paths(steps), ["other", "new"]);
+        let left: Vec<_> = kept.iter().map(|k| (&*k.path, &*k.why)).collect();
+        assert_eq!(left, ["here", "Here", "HERE"].map(|path| (path, TWICE)));
+        let mut kept = Vec::new();
+        let steps = held.steps_on(false, wants(), &mut kept)?;
+        assert_eq!(paths(steps), ["here", "other", "Here", "HERE", "new"]);
+        assert_eq!(kept, []);
+        Ok(())
+    };
+    let at = Place { dir: &dir, id: &id };
+    s.snapshots.holding(at, check).unwrap();
 }
 
 #[test]

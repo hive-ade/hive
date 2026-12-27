@@ -107,9 +107,8 @@ export function RestoreDialog() {
           </section>
         )}
         <p className="field-help">
-          Commits, the branch and what is staged stay as they are. Files git ignores, and
-          repositories inside this one, are neither looked at nor touched. What it replaces is kept
-          first, so it can be undone.
+          Commits, the branch and what is staged stay as they are, and so do files git ignores and
+          repositories inside this one. What it replaces is kept first, so it can be undone.
         </p>
       </Dialog.Body>
       <Dialog.Footer>
