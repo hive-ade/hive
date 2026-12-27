@@ -27,6 +27,7 @@ import {
   unreadMentions,
   unseenPending,
   useHive,
+  waitingSince,
 } from "../store";
 import { transport } from "../transport";
 import { isMac, titleBarDoubleClick, watchFullscreen, windowAction } from "../window";
@@ -258,7 +259,7 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
                 <span className="inbox-meta">
                   {[spaces[i], STATE_LABEL[state]].filter(Boolean).join(" · ")}
                 </span>
-                {status && <Since at={status.asks_since_ms ?? status.since_ms} />}
+                {status && <Since at={waitingSince(status)} />}
               </span>
               {/* The tooltip is the line's, not the row's: a screen reader reads it once. */}
               {status?.asks && (

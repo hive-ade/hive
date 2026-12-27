@@ -699,9 +699,10 @@ async fn a_reloaded_ui_is_told_the_same_since() {
     app.open_terminal(1, &repo.root).await;
     let start = json!({"session_id": "s", "cwd": repo.root.display().to_string()});
     hook(&repo, &mut app, "1", "SessionStart", start).await;
-    let asks = json!({"session_id": "s", "tool_name": "Bash"});
-    let seen = hook(&repo, &mut app, "1", "PermissionRequest", asks).await;
-    assert_eq!(seen, [(1, state("s", WaitingPermission, vec![]))]);
+    let dialog = json!({"session_id": "s", "tool_name": "Bash"});
+    let seen = hook(&repo, &mut app, "1", "PermissionRequest", dialog).await;
+    let asking = asks(state("s", WaitingPermission, vec![]), "Bash");
+    assert_eq!(seen, [(1, asking)]);
 
     let mut told = Vec::new();
     for _ in 0..2 {
@@ -710,12 +711,18 @@ async fn a_reloaded_ui_is_told_the_same_since() {
         // The frame itself: `Conn::control` zeroes the times.
         told.push(loop {
             let frame = app.next().await.expect("connection closed");
-            if let Ok(Control::AgentState { since_ms, .. }) = frame.to_control() {
-                break since_ms;
+            if let Ok(Control::AgentState {
+                since_ms,
+                asks_since_ms,
+                ..
+            }) = frame.to_control()
+            {
+                break (since_ms, asks_since_ms);
             }
         });
     }
-    assert!(told[0] > 0 && told[0] == told[1], "{told:?}");
+    assert!(told[0].0 > 0 && told[0].1 > Some(0), "{told:?}");
+    assert_eq!(told[0], told[1]);
 }
 
 #[tokio::test]

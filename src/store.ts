@@ -2584,15 +2584,22 @@ export function treeAgents(s: HiveState): Agent[] {
 }
 
 /**
- * Agents that need the user, the most urgent first (`rankOf`), then the one waiting longest (the
- * service's `since_ms`), then in tree order (36.14): the bell's list, the menu bar's and F8's.
+ * Since when `status` has waited for the user (ms since the epoch): the dialog shown opened
+ * (36.10), else the state began. The bell's row counts from it and F8's order compares it.
+ */
+export const waitingSince = (status: AgentStatus): number =>
+  status.asks_since_ms ?? status.since_ms;
+
+/**
+ * Agents that need the user, the most urgent first (`rankOf`), then the one waiting longest
+ * (`waitingSince`), then in tree order (36.14): the bell's list, the menu bar's and F8's.
  */
 export function pendingAgents(s: HiveState): Agent[] {
   // Every host's (26.18): the bell, F8 and the menu bar icon go to any of them.
   const all = everyHost(s);
   const waiting = treeAgents(all).flatMap((agent) => {
     const status = all.agentStates[agent.id];
-    return status?.pending ? [{ agent, rank: rankOf(status), since: status.since_ms }] : [];
+    return status?.pending ? [{ agent, rank: rankOf(status), since: waitingSince(status) }] : [];
   });
   return waiting.sort((a, b) => b.rank - a.rank || a.since - b.since).map((w) => w.agent);
 }
