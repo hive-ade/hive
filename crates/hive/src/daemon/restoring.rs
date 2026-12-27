@@ -116,6 +116,18 @@ impl State {
     ) {
         let (state, session, on) = (self.clone(), session.clone(), session.clone());
         on.spawn(async move {
+            let sessions = state.followed_sessions().await;
+            // A comparison may read a whole worktree, and the other worktrees' changes need not
+            // wait for it. What fails here fails again below.
+            let _ = tokio::task::block_in_place(|| {
+                state.may_restore(&path, &sessions)?;
+                let dir = state.projects.worktree(&path)?;
+                let at = Place {
+                    dir: &dir,
+                    id: &path,
+                };
+                state.snapshots.compared(at)
+            });
             let _turn = state.changing.lock().await;
             let sessions = state.followed_sessions().await;
             let done = tokio::task::block_in_place(|| {
@@ -398,6 +410,30 @@ mod tests {
         };
         s.state.terminals.lock().await.insert(1, terminal);
         assert_eq!(s.plan(&from("s")).await.2, json!(null));
+    }
+
+    /// A comparison may take minutes: another worktree can be made or removed meanwhile.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_restore_that_waits_for_a_comparison_keeps_no_other_worktree_waiting() {
+        let mut s = Setup::new();
+        s.turn("s", None);
+        s.write("new.txt", "n");
+        let (_, token, _) = s.plan(&from("s")).await;
+        let (state, dir) = (s.state.clone(), Path::new(&s.path).to_owned());
+        tokio::task::block_in_place(|| {
+            state.snapshots.while_comparing(&dir, &s.path, |waited| {
+                let what = (from("s"), None);
+                state.restore(&s.session, s.path.clone(), what, token);
+                let started = Instant::now();
+                while !waited() && started.elapsed() < Duration::from_secs(10) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                assert!(waited() && state.changing.try_lock().is_ok());
+                assert!(dir.join("new.txt").exists());
+            });
+        });
+        assert_eq!(s.restored().await[0], json!(1));
+        assert!(!dir.join("new.txt").exists());
     }
 
     #[tokio::test(flavor = "multi_thread")]

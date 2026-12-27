@@ -373,3 +373,50 @@ fn a_comparison_keeps_no_other_worktree_waiting() {
     assert_eq!(lock(&s.snapshots.comparing).len(), 1);
     drop(last);
 }
+
+/// Listed with the tree, not once the files can be compared.
+#[test]
+fn a_file_that_goes_while_a_turn_waits_to_be_compared_was_there() {
+    let s = setup();
+    s.write(".gitignore", "*.env\n");
+    s.write("local.env", "mine");
+    let id = id(&s.root);
+    std::thread::scope(|threads| {
+        let mut slow = None;
+        s.snapshots.while_comparing(&s.root, &id, |waited| {
+            slow = Some(threads.spawn(|| s.proof().1));
+            let started = Instant::now();
+            while !waited() && started.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(waited());
+            std::fs::remove_file(s.root.join("local.env")).unwrap();
+        });
+        let proof = slow.unwrap().join().unwrap();
+        assert_eq!(unseen(&proof), ["local.env"]);
+        assert!(!proof.absent("local.env", &HashSet::new()));
+        assert!(proof.absent("other", &HashSet::new()));
+    });
+}
+
+/// What was there is listed through the snapshot's index, seeded from the user's: of any kind.
+#[test]
+fn a_split_or_a_sparse_index_proves_as_much() {
+    for how in [
+        &["update-index", "--split-index"][..],
+        &["sparse-checkout", "set", "--cone", "--sparse-index", "in"],
+    ] {
+        let s = setup();
+        s.write("in/a", "1");
+        s.write("out/a", "1");
+        s.write(".gitignore", "*.env\n");
+        run(&s.root, &["add", "-A"]);
+        commit(&s.root, "c");
+        run(&s.root, how);
+        s.write("in/x.env", "1");
+        let (_, proof) = s.proof();
+        assert!(proof.exact(b"in/a"), "{how:?}");
+        let there = unseen(&proof);
+        assert_eq!(there, ["in/x.env"], "{how:?}");
+    }
+}

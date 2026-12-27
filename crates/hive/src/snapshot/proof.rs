@@ -135,13 +135,10 @@ fn stamp(dir: &Path, name: &[u8]) -> String {
 
 impl Store {
     /// What `turn`, whose tree was just written from the worktree at `worktree`, proves, as
-    /// [`Store::note`] keeps it.
-    pub fn prove(&self, worktree: &Path, turn: &Turn) -> io::Result<Vec<u8>> {
+    /// [`Store::note`] keeps it; `unseen` was listed right after that tree ([`Store::unseen`]).
+    pub fn prove(&self, worktree: &Path, turn: &Turn, unseen: Vec<Vec<u8>>) -> io::Result<Vec<u8>> {
         let (id, tree) = (&turn.worktree, &turn.tree);
         self.load(worktree, id, tree)?;
-        // While the index still has the whole tree: a folder of files that git converts is no
-        // folder the tree has nothing in.
-        let unseen = self.unseen(worktree, id, tree)?;
         let mut noted = Vec::new();
         for name in self.compared(worktree, id, tree, BATCH)? {
             // ponytail: one written between the two is taken as untouched since; it is still
@@ -285,19 +282,24 @@ impl Store {
         Ok((ran.out, !ran.err.is_empty()))
     }
 
-    /// What is in the worktree at `worktree` (id `id`) and not in `tree`, just loaded, spelled
-    /// as the repository's git spells names (`core.precomposeUnicode`, macOS): a folder with nothing of the tree's as one; an empty name when git
-    /// could not look everywhere.
-    fn unseen(&self, worktree: &Path, id: &str, tree: &str) -> io::Result<Vec<Vec<u8>>> {
+    /// What is in the worktree at `worktree` and not in `tree`, just written through `index`,
+    /// spelled as the repository's git spells names (`core.precomposeUnicode`, macOS): a folder
+    /// with nothing of the tree's as one; an empty name when git could not look everywhere.
+    pub fn unseen(&self, worktree: &Path, index: &Path, tree: &str) -> io::Result<Vec<Vec<u8>>> {
         let key = "core.precomposeUnicode";
         let asked = ["config", "--type=bool", "--default=false", "--get", key];
         let spelled = self.run(self.command(worktree)?, &args(&asked), &[])?;
         let spelled = String::from_utf8_lossy(spelled.trim_ascii()).into_owned();
         let list = |options: &[&str]| {
             let others = ["ls-files", "--others", "-z", "--directory"];
-            let mut git = self.as_hives(worktree, id, tree)?;
+            // An id is needed only for the index it replaces.
+            let mut git = self.as_hives(worktree, "", tree)?;
+            git.env("GIT_INDEX_FILE", index);
             git.arg("-c").arg(format!("{key}={spelled}"));
-            self.warned(git, &[&others[..], options].concat())
+            // Any word of git's is taken as a warning, and this says nothing of the folder.
+            git.args(["-c", "advice.sparseIndexExpanded=false"]);
+            let listed = self.warned(git, &[&others[..], options].concat());
+            listed.map_err(plainly)
         };
         let (mut found, warned) = list(&["--no-empty-directory"])?;
         if warned {

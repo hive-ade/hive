@@ -124,20 +124,27 @@ pub fn copy_attributes(from: &File, to: &File) {
     // SAFETY (all three): both descriptors are open until this returns, a name is
     // NUL-terminated, and each buffer lives until the call returns and is as long as it says.
     let names = filled(|at, len| unsafe { libc::flistxattr(from, at.cast(), len) });
-    for name in names.split_inclusive(|&b| b == 0) {
+    for name in names.unwrap_or_default().split_inclusive(|&b| b == 0) {
         let name = name.as_ptr().cast();
         let value = filled(|at, len| unsafe { libc::fgetxattr(from, name, at.cast(), len) });
-        let _ = unsafe { libc::fsetxattr(to, name, value.as_ptr().cast(), value.len(), 0) };
+        // One that cannot be read is left out: an empty one would say something else.
+        if let Some(value) = value {
+            let _ = unsafe { libc::fsetxattr(to, name, value.as_ptr().cast(), value.len(), 0) };
+        }
     }
 }
 
-/// What `read` writes into a buffer of the size it first asks for; empty when it fails.
-#[cfg(target_os = "linux")]
-fn filled(read: impl Fn(*mut u8, usize) -> isize) -> Vec<u8> {
-    let mut bytes = vec![0; usize::try_from(read(std::ptr::null_mut(), 0)).unwrap_or(0)];
-    let len = usize::try_from(read(bytes.as_mut_ptr(), bytes.len())).unwrap_or(0);
+/// What `read` writes into a buffer of the size it first asks for; `None` when it fails, or when
+/// there is more by then.
+#[cfg(any(target_os = "linux", test))]
+fn filled(read: impl Fn(*mut u8, usize) -> isize) -> Option<Vec<u8>> {
+    let mut bytes = vec![0; usize::try_from(read(std::ptr::null_mut(), 0)).ok()?];
+    let len = usize::try_from(read(bytes.as_mut_ptr(), bytes.len())).ok()?;
+    if len > bytes.len() {
+        return None;
+    }
     bytes.truncate(len);
-    bytes
+    Some(bytes)
 }
 
 /// `fcopyfile`, in `hive::macos` with the rest of the macOS-only code.
@@ -184,6 +191,31 @@ pub(crate) mod attributes {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_attribute_that_cannot_be_read_whole_is_none_at_all() {
+        // What each of the two calls says: the size, then what was read.
+        let read = |size: isize, read: isize| {
+            filled(|at, len| {
+                if at.is_null() {
+                    return size;
+                }
+                for i in 0..len {
+                    // SAFETY: the buffer is as long as said.
+                    unsafe { at.add(i).write(b'a') };
+                }
+                read
+            })
+        };
+        assert_eq!(read(2, 2), Some(b"aa".to_vec()));
+        assert_eq!(read(2, 1), Some(b"a".to_vec()));
+        assert_eq!(read(2, 0), Some(Vec::new()));
+        assert_eq!(read(0, 0), Some(Vec::new()));
+        assert_eq!(read(-1, 0), None);
+        assert_eq!(read(2, -1), None);
+        assert_eq!(read(2, 3), None);
+        assert_eq!(read(0, 3), None);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_files_extended_attributes_are_copied_to_another() {

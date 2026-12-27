@@ -395,10 +395,12 @@ fn what_a_killed_restore_was_writing_is_cleared_at_the_start() {
         s.write(&temp, text);
         s.snapshots.sweep(NOW);
         assert_eq!(s.read(&temp), text.as_bytes());
+        // The next start's log tells of it.
+        assert_eq!(saves::tidied(s.saves_dir().parent().unwrap()), [(save, 1)]);
         s.remove(&temp);
     }
     symlink("half", s.root.join(&temp)).unwrap();
-    s.snapshots.sweep(NOW);
+    assert_eq!(saves::tidied(s.saves_dir().parent().unwrap()), []);
     assert!(s.gone(&temp));
     std::fs::create_dir(s.root.join(&temp)).unwrap();
     s.snapshots.sweep(NOW);
@@ -421,6 +423,82 @@ fn what_a_killed_restore_was_writing_is_cleared_at_the_start() {
     s.snapshots.sweep(NOW);
     assert!(s.gone(&temp));
     assert_eq!(std::fs::read_dir(&all).unwrap().count(), 1);
+}
+
+/// What a restore set aside and could not put back is no file of the worktree's: no turn takes
+/// it, and no restore deletes it.
+#[test]
+fn what_a_restore_left_beside_a_file_is_in_no_turn() {
+    let s = setup();
+    s.write("a", "1");
+    s.take("s");
+    let left = [".hive-restore-7.tmp", "d/e/.hive-restore-7.tmp"];
+    left.iter().for_each(|path| s.write(path, "mine"));
+    s.write("d/.hive-restore.tmp", "another");
+    s.write("a", "2");
+    // Staged, it is in the index the snapshot's starts from.
+    let _ = std::fs::remove_file(s.store().index(&id(&s.root)));
+    run(&s.root, &["add", "-A"]);
+    let turn_now = s.take("t");
+    let tree = ["ls-tree", "-r", "--name-only", &turn_now.tree];
+    let tree = String::from_utf8(s.store().plain(&tree, &[]).unwrap()).unwrap();
+    assert_eq!(tree, ".gitignore\na\nd/.hive-restore.tmp\n");
+    let (files, kept) = s.plan("s");
+    let changed = [("d/.hive-restore.tmp", Delete), ("a", Write)];
+    assert_eq!(
+        files,
+        changed.map(|(path, change)| (path.to_owned(), change))
+    );
+    assert_eq!(kept, []);
+    s.restore(&turn("s"), None);
+    assert!(left.iter().all(|path| s.read(path) == b"mine"));
+}
+
+/// A file taken out of its place that could not go back did change, the first one too.
+#[test]
+fn a_file_that_could_not_go_back_counts_and_its_save_stays() {
+    use super::super::super::disk::left;
+    let s = setup();
+    s.write("a", "1");
+    s.write("b", "1");
+    s.take("s");
+    s.write("a", "2");
+    s.write("b", "2");
+    let restored = s.restore(&turn("s"), None).save;
+    let dir = s.saves_dir().join(restored.to_string());
+    let changed = || io::Error::other("it changed meanwhile");
+    let end = |done: usize, err: io::Error| {
+        std::fs::write(dir.join("done"), ".".repeat(done)).unwrap();
+        let journal = Journal::new(&dir);
+        let failed = super::super::stopped((restored, &dir), journal, (done, 2), ("a", &err));
+        let kept = saves::read(&s.saves_dir(), restored).map(|(_, save)| (save.done, save.ended));
+        (failed.message, failed.files, failed.save, kept.ok())
+    };
+    let why = "it changed meanwhile, and is now beside it as x.tmp";
+    let after = |n: usize, why: &str| format!("Stopped at a, after {n} of 2 files: {why}");
+    let stays = |n| Some((Some(n), true));
+    assert_eq!(
+        end(1, left("x.tmp")),
+        (after(2, why), 2, Some(restored), stays(2))
+    );
+    let one = (
+        after(1, "it changed meanwhile"),
+        1,
+        Some(restored),
+        stays(1),
+    );
+    assert_eq!(end(1, changed()), one);
+    assert_eq!(
+        end(0, left("x.tmp")),
+        (after(1, why), 1, Some(restored), stays(1))
+    );
+    // It is undone as any other: the first file only.
+    assert_eq!(s.undo(restored).unwrap().files, 1);
+    assert_eq!((s.read("a"), s.read("b")), (b"2".to_vec(), b"1".to_vec()));
+    // Nothing was changed: nothing is kept.
+    let none = (after(0, "it changed meanwhile"), 0, None, None);
+    assert_eq!(end(0, changed()), none);
+    assert!(!dir.exists());
 }
 
 #[test]

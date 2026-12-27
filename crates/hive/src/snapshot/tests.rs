@@ -851,3 +851,32 @@ fn the_store_names_the_repositorys_objects_and_puts_the_name_back() {
     take(&snapshots, &root, "s1", 2);
     assert_eq!(std::fs::read_to_string(file).unwrap(), named);
 }
+
+/// Git tells a file changed in the very tick it was staged, its size the same, by its being as
+/// recent as the index: the copy a snapshot starts from is as old as the user's.
+#[test]
+fn a_file_changed_in_the_tick_it_was_staged_is_in_the_snapshot_as_it_is() {
+    let (_tmp, root, snapshots) = repo();
+    // Only the time a test can set tells here.
+    run(&root, &["config", "core.trustctime", "false"]);
+    let tick = std::time::SystemTime::now() - Duration::from_secs(100);
+    let at = |path: &str| {
+        let file = std::fs::File::options().append(true).open(root.join(path));
+        file.unwrap().set_modified(tick).unwrap();
+    };
+    std::fs::write(root.join("a"), "1").unwrap();
+    at("a");
+    run(&root, &["add", "a"]);
+    std::fs::write(root.join("a"), "2").unwrap();
+    at("a");
+    at(".git/index");
+    let differ = git::output(&root, &["diff-files", "--name-only"], &[0]).unwrap();
+    assert_eq!(differ, b"a\n");
+    let turn = take(&snapshots, &root, "s", 1);
+    let since = snapshots
+        .past(&root, &id(&root), "s", Some(turn.n))
+        .unwrap();
+    let entry = String::from_utf8(since.ls_tree("a").unwrap()).unwrap();
+    let blob = entry.split_whitespace().nth(2).unwrap();
+    assert_eq!(since.blob(blob).unwrap(), b"2");
+}

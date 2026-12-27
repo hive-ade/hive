@@ -1222,7 +1222,7 @@ fn a_new_file_takes_its_name_only_where_nothing_is_with_hard_links_or_without() 
 /// is still there after.
 #[test]
 fn what_is_written_in_between_is_neither_replaced_nor_deleted() {
-    use super::super::disk::{SWAP, left, renamed, swapped, take_out};
+    use super::super::disk::{SWAP, cleaned, is_left, left, renamed, swapped, take_out};
     use nix::errno::Errno;
     let s = setup();
     let disk = Disk::open(&s.root).unwrap();
@@ -1323,6 +1323,28 @@ fn what_is_written_in_between_is_neither_replaced_nor_deleted() {
         left("temp").to_string(),
         "it changed meanwhile, and is now beside it as temp"
     );
+    // Written into while it was in place, what Hive made is no longer only its own.
+    let place_back = |write: &str, placed: io::Result<()>| {
+        start();
+        let made = look("temp");
+        if !write.is_empty() {
+            s.write("temp", write);
+        }
+        cleaned(&folder, "temp", &made, placed)
+    };
+    let failed = || Err(io::Error::other(changed));
+    assert_eq!(message(place_back("", failed())), changed);
+    assert!(s.gone("temp"));
+    place_back("", Ok(())).unwrap();
+    assert!(s.gone("temp"));
+    let beside = "it changed meanwhile; another change to it is beside it as temp";
+    assert_eq!(message(place_back("theirs", failed())), beside);
+    assert_eq!(s.read("temp"), b"theirs");
+    let told = place_back("theirs", Err(left("temp"))).unwrap_err();
+    assert!(is_left(&told) && !is_left(&io::Error::other(changed)));
+    assert_eq!(s.read("temp"), b"theirs");
+    let seen = start();
+    place(&seen, swap(), &swap).unwrap();
     // What the disk refuses is said as it is, and nothing is left beside the file.
     let long = "n".repeat(300);
     let refused = take_out(&folder, &long, "gone", &seen).unwrap_err();

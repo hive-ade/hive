@@ -245,10 +245,7 @@ impl Disk {
             Some(seen) => replace(&folder, &temp, name, seen),
             None => put_new(&folder, &temp, name),
         };
-        // Its own file only: by that name there may be what it replaced.
-        if there(&folder, &temp, |now| now.id == made.id) {
-            let _ = unlinkat(&folder, temp.as_str(), UnlinkatFlags::NoRemoveDir);
-        }
+        let placed = cleaned(&folder, &temp, &made, placed);
         #[cfg(target_os = "macos")]
         if let (Some(old), Ok(())) = (old, &placed)
             && let Ok(new) = openat(&folder, name, READ, Mode::empty())
@@ -279,6 +276,13 @@ impl Disk {
             unlinkat(&folder, temp.as_str(), UnlinkatFlags::NoRemoveDir)?;
         }
         Ok(())
+    }
+
+    /// Whether something named as [`Disk::put`] and [`Disk::remove`] name what they set aside for
+    /// the restore `id` is beside `path`.
+    pub fn beside(&self, path: &str, id: u64) -> bool {
+        let folder = self.there(path);
+        folder.is_ok_and(|folder| there(&folder, &temp(id), |_| true))
     }
 
     /// Deletes the file or link `seen` at `path`, unless it changed since, then the folders over
@@ -315,9 +319,47 @@ fn changed() -> io::Error {
     io::Error::other(CHANGED)
 }
 
-/// Why a file is not where it was: taken out in the very moment it changed, it could not go back.
+/// Why a file is not where it was: taken out in the very moment it changed, it could not go back
+/// from this name.
+#[derive(Debug)]
+struct Left(String);
+
+impl std::fmt::Display for Left {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{CHANGED}, and is now beside it as {}", self.0)
+    }
+}
+
+impl std::error::Error for Left {}
+
 pub(super) fn left(temp: &str) -> io::Error {
-    io::Error::other(format!("{CHANGED}, and is now beside it as {temp}"))
+    io::Error::other(Left(temp.to_owned()))
+}
+
+/// Whether `err`, of [`Disk::put`] or [`Disk::remove`], tells of a file changed all the same: it is
+/// no longer in its place.
+pub(super) fn is_left(err: &io::Error) -> bool {
+    err.get_ref().is_some_and(|inner| inner.is::<Left>())
+}
+
+/// Removes `temp` of `folder` while it is still what Hive `made`, once that was `placed`, or not:
+/// by that name there may be what it replaced, or what another program wrote into it while it was
+/// in place, which `placed` then tells of.
+pub(super) fn cleaned(
+    folder: &OwnedFd,
+    temp: &str,
+    made: &Seen,
+    placed: io::Result<()>,
+) -> io::Result<()> {
+    if there(folder, temp, |now| now.moved(made)) {
+        let _ = unlinkat(folder, temp, UnlinkatFlags::NoRemoveDir);
+    }
+    match placed {
+        Err(err) if !is_left(&err) && there(folder, temp, |_| true) => Err(io::Error::other(
+            format!("{err}; another change to it is beside it as {temp}"),
+        )),
+        placed => placed,
+    }
 }
 
 /// Puts `temp`, new in `folder`, in the place of `name`, unless that is not what was `seen`. The
