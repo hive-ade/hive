@@ -230,11 +230,11 @@ panel("the rail of a folder project", "/", async (page, shot) => {
 panel("the resize handle", "/", async (page, shot, hover) => {
   await show(page, "fix-login", "Files");
   const handle = side(page).getByRole("separator", { name: "Resize the side panel" });
-  const bar = side(page).locator(":scope > .bar");
+  // The edge's whole height: its line starts below the panel's bar (36.7).
   await handle.hover();
-  await hover("resize-handle-hover", bar, 12);
+  await hover("resize-handle-hover", handle, 24);
   await focusByKey(page, handle);
-  await shot("resize-handle-focus", bar, 12);
+  await shot("resize-handle-focus", handle, 24);
 });
 
 // --- Files ---------------------------------------------------------------------------------
