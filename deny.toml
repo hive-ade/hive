@@ -17,6 +17,8 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant: unmaintained, merged into zbus 6; via zbus 5 (notify-rust, tauri-plugin-opener)" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names: unmaintained, merged into zbus 6; via zbus 5 (notify-rust, tauri-plugin-opener)" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: unmaintained, merged into zbus 6; via zbus 5 (notify-rust, tauri-plugin-opener)" },
+    # Approved by the human on 2026-12-27. Remove once Tauri moves to zbus 6.
+    { id = "RUSTSEC-2026-0724", reason = "zbus 5: a message with an unknown header field can cut the app off D-Bus; Linux only, via tauri-plugin-notification, -opener and -single-instance; fixed only in zbus 6.9" },
 ]
 
 [licenses]
