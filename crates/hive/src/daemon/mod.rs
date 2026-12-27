@@ -1888,8 +1888,9 @@ impl State {
                 let sessions = state.accounts_sessions(None);
                 let projects = state.projects.list();
                 let files = &sessions::System;
-                state.finish_usage(&found.log);
-                sessions.move_to(&projects, &found.id, to.as_deref(), &running, files)
+                state.counted_first(&found.log, || {
+                    sessions.move_to(&projects, &found.id, to.as_deref(), &running, files)
+                })
             });
             moved_within(&self.moving, (id, MOVE_WAIT), job).await?;
         }

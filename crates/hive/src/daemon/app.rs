@@ -1332,13 +1332,7 @@ pub(super) async fn app_frame(
                     // Its tokens stay (37.10): counted first, or said to be missing.
                     let found = sessions.find(projects, &id);
                     found.and_then(|session| {
-                        let counted = noted.finish_usage(&session.log);
-                        let deleted = sessions.delete(projects, &id);
-                        // The log goes first, even when its folder cannot.
-                        if !counted && !Path::new(&session.log).exists() {
-                            noted.usage_history.lose(crate::hook::now_ms());
-                        }
-                        deleted
+                        noted.counted_first(&session.log, || sessions.delete(projects, &id))
                     })
                 };
                 match deleted {
@@ -1368,10 +1362,10 @@ pub(super) async fn app_frame(
                         running.extend(procs::claude_sessions(procs.procs(), &records));
                         let dir = config_dir.as_deref();
                         // What it used so far is the account's it leaves (37.10).
-                        if let Ok(session) = sessions.resumable(projects, &id) {
-                            procs.finish_usage(&session.log);
-                        }
-                        sessions.move_to(projects, &id, dir, &running, &crate::sessions::System)
+                        let files = &crate::sessions::System;
+                        let to = || sessions.move_to(projects, &id, dir, &running, files);
+                        let found = sessions.resumable(projects, &id);
+                        found.and_then(|session| procs.counted_first(&session.log, to))
                     }
                 };
                 match moved {

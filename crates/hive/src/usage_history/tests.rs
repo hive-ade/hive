@@ -1253,6 +1253,21 @@ fn past_the_most_places_messages_are_in_none_and_that_is_said() {
     assert_eq!(by_place(&report), [("shop", rows)]);
     assert_eq!(report.missing_ms, Some(NOW));
     assert_eq!(places(&usage), [&four[..], &[(false, none())]].concat());
+    // One refused is remembered, and what is used in it later is missing too.
+    let mut counted = Counted::default();
+    let limits = Limits {
+        places: 0,
+        ..lab.limits
+    };
+    let projects = [lab.shop()];
+    let mut reading = Reading::new(&mut counted, &projects, limits, NOW);
+    let mut folder = |slot| {
+        let place = reading.folder(&lab.root(), "/away/4", slot);
+        let known: Vec<Option<u32>> = reading.folders.values().copied().collect();
+        (place, known, reading.counted.missing)
+    };
+    assert_eq!(folder(5), (0, vec![None], 5));
+    assert_eq!(folder(7), (0, vec![None], 7));
     // As many folders as are looked for in one pass.
     fs::remove_dir_all(lab.path("hive")).unwrap();
     lab.limits.folders = 3;
@@ -1341,6 +1356,27 @@ fn only_so_many_files_are_looked_at_in_all_and_more_are_said() {
     let few = lab.usage();
     lab.pass(&few);
     assert_eq!(logs(&few), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn past_the_most_files_the_project_folders_changed_last_are_looked_at() {
+    let mut lab = Lab::new();
+    let names = ["shop", "shop/a", "shop/b", "shop/c", "shop/d"];
+    for (at, name) in names.iter().enumerate() {
+        let log = lab.log(name, &format!("{at}.jsonl"));
+        write(&log, "\n");
+        // Neither the first nor the last by name.
+        let folder = File::open(log.parent().unwrap()).unwrap();
+        let ago = Duration::from_secs([40, 20, 10, 30, 50][at]);
+        folder.set_modified(SystemTime::now() - ago).unwrap();
+    }
+    // The five folders, then a log in each of two.
+    lab.limits.entries = 7;
+    let mut found: Vec<PathBuf> = lab.listed().logs.into_iter().map(|log| log.path).collect();
+    found.sort();
+    let names = found.iter().map(|path| path.file_name().unwrap());
+    assert_eq!(names.collect::<Vec<_>>(), ["1.jsonl", "2.jsonl"]);
 }
 
 #[test]

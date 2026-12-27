@@ -25,7 +25,7 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet, btree_map};
-use std::fs::File;
+use std::fs::{DirEntry, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -772,12 +772,11 @@ impl Counted {
             add(sum, &m.3.map(u64::from));
             false
         });
-        for (slot, mut closing) in closing {
-            let sums = self.sums.entry(slot).or_default();
-            for (place, model, tokens) in sums.drain(..) {
-                add(closing.entry((place, model)).or_default(), &tokens);
-            }
-            sums.extend((closing.into_iter()).map(|((place, model), sum)| (place, model, sum)));
+        // A quarter of an hour closes whole: it has no sums yet.
+        for (slot, closing) in closing {
+            let sums = closing.into_iter();
+            let sums = sums.map(|((place, model), sum)| (place, model, sum));
+            self.sums.entry(slot).or_default().extend(sums);
         }
     }
 
@@ -962,8 +961,9 @@ struct Reading<'a> {
     homes: Homes,
     limits: Limits,
     now: u32,
-    /// The place of each folder met, by the projects folder of its log.
-    folders: HashMap<(String, String), u32>,
+    /// The place of each folder met, by the projects folder of its log; none for one there was
+    /// no room for.
+    folders: HashMap<(String, String), Option<u32>>,
 }
 
 impl<'a> Reading<'a> {
@@ -1130,20 +1130,20 @@ impl<'a> Reading<'a> {
             return self.nowhere(nowhere);
         }
         let folder = (nowhere.root.clone(), cwd.to_owned());
-        if let Some(&place) = self.folders.get(&folder) {
-            return place;
-        }
-        if self.folders.len() < self.limits.folders {
+        let mut place = self.folders.get(&folder).copied();
+        if place.is_none() && self.folders.len() < self.limits.folders {
             let at = self.homes.place(self.projects, cwd);
-            let place = Place {
+            let new = Place {
                 cwd: if at.is_some() { "" } else { cwd }.to_owned(),
                 at,
                 ..nowhere.clone()
             };
-            if let Some(place) = self.counted.place(place, self.limits.places) {
-                self.folders.insert(folder, place);
-                return place;
-            }
+            let new = self.counted.place(new, self.limits.places);
+            self.folders.insert(folder, new);
+            place = Some(new);
+        }
+        if let Some(place) = place.flatten() {
+            return place;
         }
         self.counted.miss(slot);
         self.nowhere(nowhere)
@@ -1270,11 +1270,17 @@ impl Listing {
         }
     }
 
-    /// The entries of the folder `dir`, as many as there is room for.
-    fn entries(&mut self, dir: &Path) -> Vec<std::fs::DirEntry> {
-        let entries = std::fs::read_dir(dir);
+    /// The entries of the folder `dir`, as many as there is room for: their paths, and whether
+    /// each is a real folder.
+    fn entries(&mut self, dir: &Path) -> Vec<(PathBuf, bool)> {
+        // An entry itself holds a kilobyte.
+        let kind = |entry: io::Result<DirEntry>| {
+            entry.map(|e| (e.path(), e.file_type().is_ok_and(|t| t.is_dir())))
+        };
         // One more tells that they are too many.
-        let read = entries.and_then(|all| all.take(self.room + 1).collect::<io::Result<Vec<_>>>());
+        let read = std::fs::read_dir(dir)
+            .and_then(|all| all.take(self.room + 1).map(kind).collect::<io::Result<_>>());
+        let read: io::Result<Vec<_>> = read;
         let mut found = self.there(dir, read).unwrap_or_default();
         if found.len() > self.room {
             found.truncate(self.room);
@@ -1312,11 +1318,11 @@ impl Listing {
             if !meta.is_some_and(|meta| meta.is_dir()) {
                 continue;
             }
-            for entry in self.entries(&dir) {
-                match entry.file_type().is_ok_and(|t| t.is_dir()) {
-                    true if depth > 0 => dirs.push((entry.path(), depth - 1)),
+            for (path, is_dir) in self.entries(&dir) {
+                match is_dir {
+                    true if depth > 0 => dirs.push((path, depth - 1)),
                     true => {}
-                    false => self.log(&entry.path()),
+                    false => self.log(&path),
                 }
             }
         }
@@ -1325,10 +1331,10 @@ impl Listing {
     /// Adds the logs of the project folder `dir`: each session's, and in the folder of the same
     /// name its subagents'.
     fn sessions(&mut self, dir: &Path) {
-        for entry in self.entries(dir) {
-            match entry.file_type().is_ok_and(|t| t.is_dir()) {
-                true => self.tree(entry.path().join("subagents")),
-                false => self.log(&entry.path()),
+        for (path, is_dir) in self.entries(dir) {
+            match is_dir {
+                true => self.tree(path.join("subagents")),
+                false => self.log(&path),
             }
         }
     }
@@ -1341,22 +1347,31 @@ fn since_epoch(time: SystemTime) -> u64 {
 }
 
 /// The logs of the project folders named after `folders` (as [`Counted::folders`] gives them) in
-/// the projects folders `roots`, the last written first.
+/// the projects folders `roots`, the last written first. When there are too many files, those of
+/// the project folders changed last are looked at.
 fn listed(roots: &[PathBuf], folders: &[String], limits: &Limits) -> Listing {
     let mut listing = Listing::new(Path::new(""), limits);
+    let mut dirs = Vec::new();
     for root in roots {
         listing.enter(root);
-        for dir in listing.entries(root) {
+        for (dir, is_dir) in listing.entries(root) {
             // Claude names it after the folder it ran in, one inside a worktree's too.
-            let name = normalized(&dir.file_name().to_string_lossy());
+            let name = normalized(&dir.file_name().unwrap_or_default().to_string_lossy());
             // The only one it can begin with: none begins with another.
             let before = folders.partition_point(|folder| *folder <= name);
             let folder = folders[..before].last();
-            let real = dir.file_type().is_ok_and(|t| t.is_dir());
-            if real && folder.is_some_and(|folder| name.starts_with(folder)) {
-                listing.sessions(&dir.path());
+            if is_dir && folder.is_some_and(|folder| name.starts_with(folder)) {
+                let modified = dir.metadata().and_then(|meta| meta.modified());
+                let modified = since_epoch(modified.unwrap_or(UNIX_EPOCH));
+                dirs.push((modified, root, listing.real.clone(), dir));
             }
         }
+    }
+    dirs.sort_by_key(|dir| std::cmp::Reverse(dir.0));
+    for (_, root, real, dir) in dirs {
+        root.clone_into(&mut listing.root);
+        listing.real = real;
+        listing.sessions(&dir);
     }
     listing
         .logs

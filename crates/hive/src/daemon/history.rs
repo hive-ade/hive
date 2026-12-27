@@ -173,12 +173,19 @@ impl State {
         }
     }
 
-    /// Counts what the log of a session still holds before it is deleted or moves to another
-    /// account (its folder says whose it is), for [`FINISH`] at most; whether it could.
-    pub(super) fn finish_usage(&self, log: &str) -> bool {
+    /// Counts what the log of a session still holds before `go` deletes it or moves it to
+    /// another account (its folder says whose it is), for [`FINISH`] at most: whatever comes of
+    /// it `go` goes on, and what could not be counted is said to be missing.
+    pub(super) fn counted_first<T>(&self, log: &str, go: impl FnOnce() -> T) -> T {
         let (roots, projects) = (self.accounts_sessions(None).roots(), self.projects.list());
         let (now, deadline) = (crate::hook::now_ms(), std::time::Instant::now() + FINISH);
-        (self.usage_history).finish(Path::new(log), &roots, &projects, now, deadline)
+        let log = Path::new(log);
+        let counted = (self.usage_history).finish(log, &roots, &projects, now, deadline);
+        let went = go();
+        if !counted && !log.exists() {
+            self.usage_history.lose(now);
+        }
+        went
     }
 
     /// Counts what the logs of the worktree `path` hold before it is removed, for [`FINISH`] at
@@ -195,8 +202,8 @@ impl State {
 mod tests {
     use std::path::Path;
 
-    use hive_protocol::{Account, Frame, Settings, UsageDay};
-    use serde_json::json;
+    use hive_protocol::{Account, Frame, Settings};
+    use serde_json::{Value, json};
     use tokio::sync::mpsc::UnboundedReceiver;
 
     use super::super::{test_app, test_state};
@@ -205,6 +212,8 @@ mod tests {
 
     /// Long enough that a test never sees the background count.
     const NEVER: Duration = Duration::from_secs(1000);
+
+    const NULL: Value = Value::Null;
 
     /// How long each log is.
     const SIZE: u64 = 300;
@@ -266,30 +275,29 @@ mod tests {
     /// The input tokens an answer says, whether it is of every account, the space's account,
     /// how many there are, and whether the count goes on.
     fn said(answer: Control) -> (u64, bool, String, u32, bool) {
-        let Control::UsageHistory {
-            days,
-            all_accounts,
-            account,
-            accounts,
-            projects,
-            since_ms,
-            missing_ms,
-            counting,
-            error,
-        } = answer
-        else {
-            panic!("{answer:?}")
+        let answer = serde_json::to_value(answer).unwrap();
+        assert_eq!(answer["type"], "usage_history");
+        assert_eq!((&answer["error"], &answer["missing_ms"]), (&NULL, &NULL));
+        assert!(answer["since_ms"].as_u64() > Some(0));
+        let input = |rows: &Value| -> u64 {
+            let rows = rows.as_array().unwrap().iter();
+            rows.map(|row| row["tokens"]["input"].as_u64().unwrap())
+                .sum()
         };
-        assert_eq!((error, missing_ms), (None, None));
-        assert!(since_ms > 0);
-        let input: u64 = projects.iter().map(|p| p.tokens.input).sum();
-        let each = |days: &[UsageDay]| days.iter().map(|d| d.tokens.input).sum::<u64>();
-        assert_eq!(each(&days), input);
-        if let Some(counting) = &counting {
-            assert!(counting.done > 0 && counting.done < counting.total);
-            assert_eq!(counting.total, 3 * SIZE);
+        assert_eq!(input(&answer["days"]), input(&answer["projects"]));
+        let counting = &answer["counting"];
+        if !counting.is_null() {
+            let done = counting["done"].as_u64().unwrap();
+            assert!(done > 0 && done < 3 * SIZE);
+            assert_eq!(counting["total"], 3 * SIZE);
         }
-        (input, all_accounts, account, accounts, counting.is_some())
+        (
+            input(&answer["days"]),
+            answer["all_accounts"] == true,
+            answer["account"].as_str().unwrap().to_owned(),
+            answer["accounts"].as_u64().unwrap() as u32,
+            !counting.is_null(),
+        )
     }
 
     /// A state that reads one log a pass, its project, and its account `Work`.
@@ -374,7 +382,8 @@ mod tests {
         let (two, mut two_rx, _) = test_app(&state, None);
         state.ask_usage(&one, days(), false);
         state.ask_usage(&two, days(), true);
-        state.count_usage().await;
+        let counted = tokio::time::timeout(Duration::from_secs(10), state.count_usage()).await;
+        assert_eq!(counted, Ok(()));
         assert!(!said(next(&mut one_rx).await).1);
         assert!(said(next(&mut two_rx).await).1);
         assert!(one_rx.try_recv().is_err() && two_rx.try_recv().is_err());
@@ -389,6 +398,35 @@ mod tests {
             waiting.iter().map(|ask| ask.days.clone()).collect()
         };
         assert_eq!(waiting, [[1, 2]]);
+    }
+
+    #[test]
+    fn a_log_that_goes_before_it_could_be_counted_is_said_to_be_missing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (state, shop) = state(tmp.path());
+        let root = tmp.path().join("hive/claude-projects");
+        let dir = root.join(crate::sessions::normalized(&shop));
+        let missing = || {
+            let report = (state.usage_history).report(&state.projects.list(), &days(), None);
+            report.missing_ms.is_some()
+        };
+        let path = |id: &str| dir.join(format!("{id}.jsonl"));
+        let go = |id: &str, to: &str| {
+            let log = path(id);
+            state.counted_first(&log.display().to_string(), || {
+                std::fs::rename(&log, path(to)).unwrap();
+            });
+        };
+        logged(&root, &shop, "a", 1);
+        go("a", "b");
+        assert!(!missing());
+        // A file where its subagents' logs would be in: they cannot be looked for.
+        std::fs::write(dir.join("b"), "").unwrap();
+        // It did not go after all.
+        go("b", "b");
+        assert!(!missing());
+        go("b", "c");
+        assert!(missing());
     }
 
     #[tokio::test]
