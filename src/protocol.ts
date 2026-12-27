@@ -164,10 +164,24 @@ export type ServiceMessage =
   | { type: "terminal_progress"; channel: number; state: ProgressState; value: number }
   // 17.25: a shell command longer than `notifications.command_secs` ended in a terminal with
   // no agent, out of view of the focused window (the service decided).
-  | { type: "command_finished"; channel: number; exit: number | null; secs: number }
+  // `quiet` here and below (36.15): held back in a silenced space, an inbox item alone.
+  | {
+      type: "command_finished";
+      channel: number;
+      exit: number | null;
+      secs: number;
+      quiet?: boolean;
+    }
   // 17.25: a program's OSC 9 / 777 notification, cleaned by the service; `notify`: also an
   // OS notification (out of view).
-  | { type: "terminal_notification"; channel: number; title: string; body: string; notify: boolean }
+  | {
+      type: "terminal_notification";
+      channel: number;
+      title: string;
+      body: string;
+      notify: boolean;
+      quiet?: boolean;
+    }
   | ({ type: "agent_detected"; channel: number } & Omit<Agent, "terminal">)
   | { type: "agent_removed"; channel: number; id: string }
   | { type: "agent_title"; channel: number; id: string; title: string }
@@ -183,6 +197,7 @@ export type ServiceMessage =
       secs: number;
       alert: BackgroundAlert;
       notify: boolean;
+      quiet?: boolean;
     } & Omit<BackgroundCommand, "since_ms" | "ended">)
   | ({ type: "agent_usage"; id: string } & AgentUsage)
   // 36.17: the agent's prompt cache; null once its Claude Code says nothing of it.
@@ -210,6 +225,8 @@ export type ServiceMessage =
   | { type: "project_removed"; id: string }
   | { type: "remove_project_failed"; id: string; message: string }
   | { type: "spaces"; spaces: Space[]; current: string }
+  // 36.15: every silenced space of that service, by id.
+  | { type: "silences"; spaces: Record<string, Silence> }
   | { type: "space_failed"; message: string }
   | ({ type: "gh_accounts" } & GhAccounts)
   | { type: "gh_identity"; account: GhAccount; name: string; email: string }
@@ -724,6 +741,13 @@ export type Space = {
   env: SpaceEnv;
 };
 
+/**
+ * Mirrors `hive_protocol::Silence` (36.15): a space whose alerts are held back until `until_ms`
+ * (ms since the epoch; null: until turned on again), but those of an agent that asks for an
+ * action (a permission, a plan, a question, an error) when `except_actions`.
+ */
+export type Silence = { until_ms: number | null; except_actions: boolean };
+
 /** A project's branches; `current` is checked out in its main worktree (the "default"). */
 export type Branches = {
   project: string;
@@ -814,6 +838,8 @@ export type Mention = {
   by: string;
   ms: number;
   read: boolean;
+  /** Its worktree's space is silenced (36.15): it plays and shows nothing. Absent when not. */
+  quiet?: boolean;
 };
 
 /** Mirrors `hive_protocol::multiplayer::SeenBy`: how many of a diff's files another person saw. */
@@ -1119,7 +1145,40 @@ export type AgentStatus = {
    * then. Absent without a reminder.
    */
   remind_at?: number;
+  /**
+   * Its space is silenced and this state's alert is held back (36.15), or an earlier one of its
+   * `stop`'s group alerted this app already (36.11): an inbox item, no tone, Dock bounce or OS
+   * notification. Absent when it is not.
+   */
+  quiet?: boolean;
+  /**
+   * Why its turn failed, when that stops many agents at once (36.11): those of one `group` are one
+   * row of the bell. Absent with any other state or failure.
+   */
+  stop?: Stop;
+  /**
+   * Its last turn failed and it has done nothing since: it shows the error, or waits for the user
+   * once Claude Code told of it idle (36.13). Absent otherwise.
+   */
+  failed?: boolean;
 } & Doing;
+
+/** Mirrors `hive_protocol::StopReason` (36.11). */
+export type StopReason =
+  | "rate_limit"
+  | "authentication_failed"
+  | "oauth_org_not_allowed"
+  | "account_on_hold"
+  | "billing_error"
+  | "server_error"
+  | "cloud_credential_error";
+
+/**
+ * Mirrors `hive_protocol::Stop` (36.11): an agent stopped, with the others of its `group` on its
+ * service, by one cause. `account`: the Claude account's name, only for the owner, when there are
+ * several.
+ */
+export type Stop = { reason: StopReason; group: number; account?: string };
 
 /**
  * Mirrors `hive_protocol::AgentMark` (36.9): what the user asks of an agent that waits. Kept
@@ -1206,9 +1265,16 @@ export type Settings = {
    * `volume`: the alert tone's, in percent; 0 mutes it. `bounce`: bounce the Dock icon once when
    * an agent needs an action while Hive is not focused (17.16). `menu_bar`: show the menu bar
    * icon (17.22). `command_secs`: a shell command that ran this long notifies when it ends
-   * (17.25); 0 never.
+   * (17.25); 0 never. `away_minutes`: this long without the focus is an absence, whose return
+   * offers a summary (36.13); 0 never.
    */
-  notifications: { volume: number; bounce: boolean; menu_bar: boolean; command_secs: number };
+  notifications: {
+    volume: number;
+    bounce: boolean;
+    menu_bar: boolean;
+    command_secs: number;
+    away_minutes: number;
+  };
   agents: { silence_secs: number; confirm_close: boolean; keep_awake: boolean };
   worktrees: { default_base: string | null };
   /**

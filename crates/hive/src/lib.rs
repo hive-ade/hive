@@ -7,6 +7,7 @@ pub mod anchor;
 pub mod background;
 pub mod bridge;
 pub mod browser_cleanup;
+pub mod bursts;
 pub mod changes;
 pub mod checkout;
 pub mod cli;
@@ -62,6 +63,7 @@ pub mod settings;
 pub mod shared;
 #[cfg(unix)]
 pub mod sharing;
+pub mod silences;
 pub mod slim;
 pub mod snapshot;
 pub mod spaces;

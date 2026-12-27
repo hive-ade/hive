@@ -2,14 +2,16 @@
 //! daemon feeds events and the clock in, and sends the resulting `agent_state` messages.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hive_protocol::{
     AgentEvent, AgentState, Alert, BackgroundAlert, Control, EventKind, ListedAgent, Notification,
-    PromptCache, SubagentState,
+    PromptCache, StopReason, SubagentState,
 };
 use serde_json::Value;
 
+use crate::bursts::{Cause, Group};
 use crate::reminders::{Mark, Marks, Who};
 
 /// The apps an agent remembers having seen it (29.16): past it, the oldest is forgotten.
@@ -44,6 +46,16 @@ struct Asked {
     text: String,
     /// Wall clock (ms since the epoch) when it opened.
     since_ms: u64,
+}
+
+/// The agent's turn failed.
+#[derive(Debug)]
+struct Stopped {
+    /// Why, when that stops others too (36.11).
+    reason: Option<StopReason>,
+    /// The group it is in for each person it alerted, connected or not. A group is over once no
+    /// agent holds it, so nothing else may keep one.
+    groups: HashMap<Who, Arc<Group>>,
 }
 
 /// A detected agent: its terminal and the state of it and its live subagents.
@@ -118,6 +130,9 @@ pub struct Agent {
     /// What the dialog of the agent itself (key `None`) and of each subagent on one asks
     /// (36.10): forgotten when that one leaves its state.
     asks: HashMap<Option<String>, Asked>,
+    /// Its turn failed (36.11, 36.13), until it works, asks for something or ends one: Claude
+    /// Code's idle notice makes a failed agent wait for you, still stopped.
+    stopped: Option<Stopped>,
     /// Its state and activity when a compaction began (`PreCompact`), back at `PostCompact`.
     compacting: Option<(AgentState, Option<String>)>,
     /// Wall clock (ms since the epoch) when the displayed state began.
@@ -162,6 +177,7 @@ impl Agent {
             interrupted: false,
             activity: None,
             asks: HashMap::new(),
+            stopped: None,
             compacting: None,
             since_ms: wall_ms,
             background: Default::default(),
@@ -227,9 +243,12 @@ impl Agent {
         self.seen_by.retain(|k| keep(k));
     }
 
-    /// Forgets what the teammates `listed` refuses asked of it (36.9).
+    /// Forgets what the teammates `listed` refuses asked of it (36.9), and their groups (36.11).
     pub fn forget_people(&mut self, listed: &dyn Fn(&str) -> bool) {
         (self.marks).retain(|who, _| who.as_deref().is_none_or(listed));
+        if let Some(stop) = &mut self.stopped {
+            (stop.groups).retain(|who, _| who.as_deref().is_none_or(listed));
+        }
     }
 
     /// What each person asked of it (36.9).
@@ -403,6 +422,15 @@ impl Agent {
                     _ => {}
                 }
                 if let Some(state) = state_of(&event.kind, agent.state) {
+                    // A failure of one that failed already alerts nobody, and changes no group.
+                    if let (EventKind::TurnFailed { error }, true) =
+                        (&event.kind, agent.state != AgentState::Error)
+                    {
+                        agent.stopped = Some(Stopped {
+                            reason: stop_reason(error.as_deref()),
+                            groups: HashMap::new(),
+                        });
+                    }
                     agent.state = state;
                     agent.asking(None, state, event, now);
                 }
@@ -542,6 +570,31 @@ impl Agent {
         });
     }
 
+    /// The failure it stopped on, while that is what it shows.
+    fn stop(&self) -> Option<&Stopped> {
+        let shown = self.state == self.displayed();
+        self.stopped.as_ref().filter(|_| shown)
+    }
+
+    /// What stopped it, and others with it (36.11), while that is what it shows.
+    pub fn cause(&self) -> Option<Cause> {
+        let reason = self.stop()?.reason?;
+        let account = self.claude_dir.clone();
+        Some(Cause { account, reason })
+    }
+
+    /// It is in these groups, one for each person its stop alerts.
+    pub fn grouped(&mut self, groups: HashMap<Who, Arc<Group>>) {
+        if let Some(stop) = &mut self.stopped {
+            stop.groups = groups;
+        }
+    }
+
+    /// `who`'s group it stopped in, while that is what it shows.
+    pub fn group(&self, who: &Who) -> Option<&Group> {
+        self.stop()?.groups.get(who).map(Arc::as_ref)
+    }
+
     /// What the dialog `shown` asks (36.10): the agent's own first, then its subagents' in order.
     fn asked(&self, shown: AgentState) -> Option<&Asked> {
         let own = (self.state == shown).then_some(None);
@@ -589,6 +642,8 @@ impl Agent {
                 secs: ended.secs,
                 alert: ended.alert,
                 notify: ended.alert == BackgroundAlert::Failed && !watched,
+                // Each session's own (`daemon::alerting`).
+                quiet: false,
             })
             .collect()
     }
@@ -782,6 +837,9 @@ impl Agent {
             // Each session's own (`daemon::alerting`).
             kept: false,
             remind_at: None,
+            quiet: false,
+            stop: None,
+            failed: self.stop().is_some(),
         }
     }
 
@@ -839,6 +897,9 @@ impl Agent {
             .collect();
         update(self);
         self.forget_answered();
+        // A turn that ended after it, whose prompt came late, is no stop either.
+        let rests = matches!(self.state, AgentState::Error | AgentState::WaitingYou);
+        self.stopped = self.stopped.take().filter(|_| rests && !self.turn_ended);
         let shown = self.displayed();
         let wall = self.wall(now);
         let mut alert = None;
@@ -935,6 +996,12 @@ fn asks(tool: &Option<String>) -> Option<AgentState> {
         Some("ExitPlanMode") => Some(AgentState::WaitingPlan),
         _ => None,
     }
+}
+
+/// Why a turn failed (`StopFailure`'s `error`), when it is a cause that stops other agents too
+/// (36.11): never the agent's own request, nor a word Hive does not know.
+fn stop_reason(error: Option<&str>) -> Option<StopReason> {
+    serde_json::from_value(Value::from(error?)).ok()
 }
 
 /// The background task a `PostToolUse` started: `backgroundTaskId` (Bash
@@ -1213,6 +1280,116 @@ mod tests {
         agent.feed("s", &ask("c", "Bash"), now);
         assert_eq!(shown(&agent).0, WaitingPermission);
         assert!(pending(&agent));
+    }
+
+    #[test]
+    fn the_group_of_someone_no_longer_listed_is_forgotten() {
+        let now = Instant::now();
+        let mut agent = Agent::working(1, now);
+        agent.forget_people(&|_| false);
+        let failed = hook("StopFailure", None, json!({"error": "rate_limit"}));
+        agent.feed("s", &failed, now);
+        let mut bursts = crate::bursts::Bursts::default();
+        let cause = agent.cause().unwrap();
+        let bob = Some("bob".to_owned());
+        let groups = [None, bob.clone()].map(|who| (who.clone(), bursts.join(who, &cause, 1, 5)));
+        agent.grouped(HashMap::from(groups));
+        agent.forget_people(&|login| login == "bob");
+        assert!(agent.group(&bob).is_some());
+        agent.forget_people(&|_| false);
+        assert!(agent.group(&bob).is_none() && agent.group(&None).is_some());
+    }
+
+    #[test]
+    fn a_failure_that_stops_others_is_its_cause_until_it_works_or_asks() {
+        let now = Instant::now();
+        let failed = |error: Value| hook("StopFailure", None, json!({ "error": error }));
+        let after = |events: &[AgentEvent]| {
+            let mut agent = Agent::working(1, now);
+            agent.claude_dir = Some("/work".into());
+            for event in events {
+                agent.feed("s", event, now);
+            }
+            agent
+        };
+        let reason = |events: &[AgentEvent]| {
+            let cause = after(events).cause();
+            cause.map(|cause| {
+                assert_eq!(cause.account.as_deref(), Some("/work"));
+                cause.reason
+            })
+        };
+        // The causes of an account or the service, by the words Claude Code uses.
+        let causes = [
+            ("rate_limit", StopReason::RateLimit),
+            ("authentication_failed", StopReason::AuthenticationFailed),
+            ("oauth_org_not_allowed", StopReason::OauthOrgNotAllowed),
+            ("account_on_hold", StopReason::AccountOnHold),
+            ("billing_error", StopReason::BillingError),
+            ("server_error", StopReason::ServerError),
+            ("cloud_credential_error", StopReason::CloudCredentialError),
+        ];
+        for (error, want) in causes {
+            assert_eq!(reason(&[failed(json!(error))]), Some(want), "{error}");
+        }
+        // The agent's own, one Hive does not know, none.
+        for own in [
+            "unknown",
+            "invalid_request",
+            "max_output_tokens",
+            "model_not_found",
+            "x",
+        ] {
+            assert_eq!(reason(&[failed(json!(own))]), None, "{own}");
+        }
+        assert_eq!(reason(&[failed(Value::Null)]), None);
+        let limit = || failed(json!("rate_limit"));
+        let limited = Some(StopReason::RateLimit);
+        // Told to wait for you by a notice, it is still stopped.
+        assert_eq!(reason(&[limit(), notification("idle_prompt")]), limited);
+        // It says it failed (36.13), whatever the cause, as long as nothing else happened.
+        let own = || failed(json!("invalid_request"));
+        let says = |events: &[AgentEvent]| {
+            let message = after(events).message("s");
+            matches!(message, Control::AgentState { failed: true, .. })
+        };
+        assert!(says(&[own()]) && says(&[limit()]));
+        assert!(says(&[own(), notification("idle_prompt")]));
+        assert!(!says(&[]) && !says(&[notification("idle_prompt")]));
+        let idle = notification("idle_prompt");
+        for name in ["UserPromptSubmit", "PermissionRequest", "Stop"] {
+            let then = hook(name, None, json!({}));
+            assert!(!says(&[own(), idle.clone(), then]), "{name}");
+        }
+        // Another failure of one that failed already changes nothing.
+        let server = || failed(json!("server_error"));
+        assert_eq!(reason(&[limit(), server()]), limited);
+        assert_eq!(reason(&[failed(json!("x")), limit()]), None);
+        // It works, asks, or ended a turn since: no more; a new failure is a new cause.
+        for name in ["UserPromptSubmit", "PermissionRequest", "Stop"] {
+            assert_eq!(
+                reason(&[limit(), hook(name, None, json!({}))]),
+                None,
+                "{name}"
+            );
+        }
+        let prompt = hook("UserPromptSubmit", None, json!({}));
+        assert_eq!(
+            reason(&[limit(), prompt, server()]),
+            Some(StopReason::ServerError)
+        );
+        // A subagent's question over it is what shows; answered, the stop shows again.
+        let ask = hook("PermissionRequest", Some("a"), json!({}));
+        let mut asks = after(&[limit(), ask]);
+        assert_eq!(asks.cause(), None);
+        asks.feed("s", &hook("SessionEnd", Some("a"), json!({})), now);
+        assert!(asks.cause().is_some());
+        // A teammate's failure is not the agent's own.
+        let idle = hook("TeammateIdle", Some("t"), json!({}));
+        let start = hook("SubagentStart", Some("t"), json!({}));
+        let theirs = hook("StopFailure", Some("t"), json!({"error": "rate_limit"}));
+        let agent = after(&[start, idle, theirs]);
+        assert_eq!((shown(&agent).0, agent.cause()), (Error, None));
     }
 
     /// The field `name` of an `agent_state`, as it is sent; `None` when null or left out.
@@ -1612,6 +1789,9 @@ mod tests {
                 background: vec![],
                 kept: false,
                 remind_at: None,
+                quiet: false,
+                stop: None,
+                failed: false,
             })
         );
     }
@@ -1902,6 +2082,9 @@ mod tests {
                 background: vec![],
                 kept: false,
                 remind_at: None,
+                quiet: false,
+                stop: None,
+                failed: false,
             })
         );
         agent.feed("s", &hook("SubagentStart", Some("b"), json!({})), now);
@@ -2167,6 +2350,9 @@ mod tests {
                 background: vec![],
                 kept: false,
                 remind_at: None,
+                quiet: false,
+                stop: None,
+                failed: false,
             }
         );
         assert_eq!(listed, expected);
@@ -2996,6 +3182,7 @@ mod tests {
                 secs: 12,
                 alert: BackgroundAlert::Quiet,
                 notify: false,
+                quiet: false,
             }]
         );
         assert!(agent.finished("s").is_empty());

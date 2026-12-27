@@ -126,6 +126,44 @@ test("a tone for each alert; a message without one raises nothing", async () => 
   expect([tones, useHive.getState().inbox.length, shown.length]).toEqual([4, 4, 4]);
 });
 
+test("what the service holds back in a silenced space is its inbox item alone (36.15)", async () => {
+  apply({ type: "agent_detected", channel: 1, id: "a", project: null, worktree: null, cwd: null });
+  const quiet = { ...state("a", "error", "action"), quiet: true };
+  const messages: HostMessage[] = [
+    quiet,
+    ended({ status: "failed", alert: "failed", notify: true, quiet: true }),
+    { type: "command_finished", channel: 7, exit: 1, secs: 75, quiet: true },
+    { type: "terminal_notification", channel: 7, title: "m", body: "", notify: true, quiet: true },
+  ];
+  messages.forEach((m, i) => {
+    notify(m, useHive.getState(), clock + i * 2 * TONE_GAP_MS);
+    apply(m);
+  });
+  await settle();
+  expect([tones, useHive.getState().inbox.length, shown.length]).toEqual([0, 4, 0]);
+  // Still pending, so in the bell's count, but the Dock does not bounce.
+  expect(unseenPending(useHive.getState())).toBe(1);
+  const away = { ...useHive.getState(), focused: false };
+  expect(shouldBounce(quiet, away)).toBe(false);
+  expect(shouldBounce({ ...quiet, quiet: false }, away)).toBe(true);
+});
+
+test("a mention in a silenced space is in the inbox and says nothing (36.15)", () => {
+  forgetMentions();
+  const item = (id: string, quiet: boolean) => ({
+    ...{ id, worktree: "/r", comment: 1, file: "a.rs", line: 3, by: "bob", ms: 1, read: false },
+    quiet,
+  });
+  const mentions = (...items: ReturnType<typeof item>[]) =>
+    notify({ type: "mentions", items }, useHive.getState(), clock);
+  mentions();
+  mentions(item("1", true));
+  expect([tones, shown.length]).toEqual([0, 0]);
+  // One of another space beside it does.
+  mentions(item("1", true), item("2", true), item("3", false));
+  expect([tones, shown.length]).toEqual([1, 1]);
+});
+
 test("an agent that alerts someone else gives this app no tone, inbox item, bell count or bounce (29.16)", async () => {
   apply({ type: "agent_detected", channel: 1, id: "a", project: null, worktree: null, cwd: null });
   // As the service sends it to an app that is not one of its recipients: the state, no alert.

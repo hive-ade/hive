@@ -934,6 +934,12 @@ pub fn check(settings: &Settings) -> Result<(), String> {
         0,
         3600,
     )?;
+    range(
+        "notifications.away_minutes",
+        settings.notifications.away_minutes,
+        0,
+        240,
+    )?;
     range("agents.silence_secs", settings.agents.silence_secs, 2, 60)?;
     code(&settings.code)?;
     plugins(&settings.plugins)?;
@@ -1905,11 +1911,12 @@ mod tests {
     #[test]
     fn every_range_holds_at_its_ends_only() {
         type Field = fn(&mut Settings) -> &mut u32;
-        let fields: [(Field, u32, u32); 6] = [
+        let fields: [(Field, u32, u32); 7] = [
             (|s| s.terminal.font_size.insert(0), 8, 32),
             (|s| &mut s.terminal.scrollback, 1000, 100_000),
             (|s| &mut s.notifications.volume, 0, 100),
             (|s| &mut s.notifications.command_secs, 0, 3600),
+            (|s| &mut s.notifications.away_minutes, 0, 240),
             (|s| &mut s.agents.silence_secs, 2, 60),
             (|s| &mut s.remote.keep_minutes, 1, 10_080),
         ];

@@ -18,6 +18,7 @@ import { RunWorkflowDialog } from "./shell/RunWorkflowDialog";
 import { SessionMenu } from "./shell/SessionsView";
 import { SettingsDialog } from "./shell/SettingsDialog";
 import { Sidebar } from "./shell/Sidebar";
+import { SilenceDialog } from "./shell/SilenceDialog";
 import { SpaceDialog } from "./shell/SpaceDialog";
 import { StatusBar } from "./shell/StatusBar";
 import { TerminalArea } from "./shell/TerminalArea";
@@ -78,6 +79,7 @@ export function App() {
         {modal === "discard-review" && !blocked && <DiscardReviewDialog />}
         {under === "new-space" && !blocked && <SpaceDialog editing={false} />}
         {under === "edit-space" && !blocked && <SpaceDialog editing />}
+        {modal === "silence-space" && !blocked && <SilenceDialog />}
         {modal === "settings" && !blocked && <SettingsDialog />}
         {modal === "remove-merged" && !blocked && <RemoveMergedDialog />}
         {modal === "palette" && !blocked && <Palette />}

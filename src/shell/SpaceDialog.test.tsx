@@ -257,7 +257,13 @@ test("inbox items name their agent's space when there are several", () => {
   useHive.setState((s) => ({
     settings: {
       ...s.settings,
-      notifications: { volume: 0, bounce: true, menu_bar: true, command_secs: 10 },
+      notifications: {
+        volume: 0,
+        bounce: true,
+        menu_bar: true,
+        command_secs: 10,
+        away_minutes: 10,
+      },
     },
   }));
   act(() => {

@@ -310,6 +310,18 @@ test("an agent is kept pending on the host it runs on (36.9)", async () => {
   expect(errors.map((m) => m.host ?? null).sort()).toEqual([ALICE, MOCK_HOST, null].sort());
 });
 
+test("a joined Hive's spaces are not a teammate's to silence, whatever their role (36.15)", async () => {
+  for (const role of ["viewer", "collaborator"] as const) {
+    const { transport, got } = await joined(role);
+    useHive.setState({ host: ALICE });
+    got.length = 0;
+    await transport.silenceSpace("default", { until_ms: null, except_actions: true });
+    await settle();
+    expect(refusals(got)).toHaveLength(1);
+    expect(got.some((m) => m.type === "silences")).toBe(false);
+  }
+});
+
 test("what this app is alerted for reaches alice's Hive, or the remote's, for every role (29.16)", async () => {
   const { transport, got } = await joined("viewer");
   await transport.alertFor(true, ALICE);

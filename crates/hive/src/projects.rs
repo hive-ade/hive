@@ -449,6 +449,24 @@ impl Projects {
         entries.into_iter().map(|e| self.build(e)).collect()
     }
 
+    /// The id of the space of the project `project` (a group's repository's: its group's),
+    /// without asking git; none for one that is not followed.
+    pub fn space_of(&self, project: &str) -> Option<String> {
+        let mut entries = self.entries(&self.all()).into_iter();
+        let top = match entries.find(|e| e.id() == project)? {
+            Entry::Repo(_, Some(group)) => group,
+            entry => entry.id().to_owned(),
+        };
+        self.spaces().of(&top).map(|s| s.id.clone())
+    }
+
+    /// The paths of the worktrees of the projects in the spaces `ids`, listed once.
+    pub fn worktrees_in(&self, ids: &[String]) -> Vec<String> {
+        let held = |p: &Project| ids.iter().any(|id| self.in_space(p, id));
+        let projects = self.list().into_iter().filter(held);
+        projects.flat_map(|p| p.worktrees).map(|w| w.path).collect()
+    }
+
     /// Whether `project` is in the current space (a group's repository is in its group's).
     pub fn in_current(&self, project: &Project) -> bool {
         let (paths, _) = self.spaces().current();
@@ -2300,6 +2318,44 @@ mod tests {
         assert_eq!(projects.list(), vec![]);
         assert!(!projects.is_group(&g));
         assert!(top.join("g/api/.git").is_dir());
+    }
+
+    #[test]
+    fn a_project_a_groups_repository_and_a_worktree_name_their_space() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = canonical(tmp.path()).unwrap();
+        let at = |p: &str| top.join(p).display().to_string();
+        repo(&top.join("solo"));
+        repo(&top.join("g").join("api"));
+        let projects = load(&top.join("data"));
+        projects.add(&at("solo")).unwrap();
+        projects
+            .change_spaces(|s| s.create("Work", SpaceEnv::default()))
+            .unwrap();
+        let work = projects.current_space();
+        projects.add(&at("g")).unwrap();
+        let api = top.join("g").join("api").display().to_string();
+        for (id, space) in [
+            (at("solo"), Some(crate::spaces::DEFAULT_ID)),
+            (at("g"), Some(work.as_str())),
+            (api, Some(work.as_str())),
+            (at("other"), None),
+        ] {
+            assert_eq!(projects.space_of(&id).as_deref(), space, "{id}");
+        }
+        // Each one's main worktree is its folder, a group's too.
+        let default = crate::spaces::DEFAULT_ID.to_owned();
+        let within = |ids: &[&String]| {
+            let ids: Vec<_> = ids.iter().map(|id| (*id).clone()).collect();
+            let mut paths = projects.worktrees_in(&ids);
+            paths.sort();
+            paths
+        };
+        let api = top.join("g").join("api").display().to_string();
+        assert_eq!(within(&[]), Vec::<String>::new());
+        assert_eq!(within(&[&default]), [at("solo")]);
+        assert_eq!(within(&[&work]), [at("g"), api.clone()]);
+        assert_eq!(within(&[&default, &work]), [at("g"), api, at("solo")]);
     }
 
     #[test]

@@ -187,6 +187,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return {
         // A new service's list of the user's mentions comes after, when it has some (29.17).
         mentions: withoutHost(s.mentions, m.host),
+        // So do its silenced spaces (36.15).
+        silences: {},
         connection: {
           status: "connected",
           version: m.version,
@@ -445,6 +447,17 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       if (moved || !switched || inCurrentSpace(next, s.selection)) return spaces;
       const left = { ...next, ...leaveSpace(s) };
       return { ...spaces, spacePlaces: left.spacePlaces, ...selected(left, spacePlace(left)) };
+    }
+    case "silences": {
+      // The answer to the silence dialog's request closes it (36.15); one of another change (a
+      // silence that ends, another app's) leaves it open.
+      const { id, silence } = s.silencing ?? {};
+      const now = id === undefined ? undefined : m.spaces[id];
+      const answered =
+        now?.until_ms === silence?.until_ms && now?.except_actions === silence?.except_actions;
+      if (!s.silencing || !answered) return { silences: m.spaces };
+      const modal = s.modal === "silence-space" ? null : s.modal;
+      return { silences: m.spaces, silencing: null, spaceError: null, modal };
     }
     case "space_failed":
       return { spaceError: m.message, spaceAsked: s.spaceAsked.slice(1) };
@@ -1196,11 +1209,11 @@ function hostLinked(
   const was = s.links[host];
   const since = was?.state === link.state ? was.since : Date.now();
   const links = { ...s.links, [host]: { ...link, since } };
-  // Linked again: its service sends the user's mentions anew, when it has some (29.17), and
-  // answers nothing asked of the link before (36.14).
+  // Linked again: its service sends the user's mentions anew, when it has some (29.17), and its
+  // silenced spaces (36.15), and answers nothing asked of the link before (36.14).
   if (link.state === "connected" && was?.state !== "connected") {
-    const unasked = onHost(s, host, () => ({ spaceAsked: [] }));
-    return { ...unasked, links, mentions: withoutHost(s.mentions, host) };
+    const anew = onHost(s, host, () => ({ silences: {}, spaceAsked: [] }));
+    return { ...anew, links, mentions: withoutHost(s.mentions, host) };
   }
   // Its link down (29.15): who was there is no longer known, and nobody there is followed; a
   // new link is sent anew who is there.

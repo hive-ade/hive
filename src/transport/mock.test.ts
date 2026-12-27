@@ -830,6 +830,79 @@ test("an agent is kept pending, reminded of and left alone again, as the service
   expect(messages.at(-1)).toEqual({ type: "error", message: "That agent is no longer running" });
 });
 
+test("agents stopped by one reason are one group, the first alone alerting (36.11)", async () => {
+  const { transport, messages } = await connected();
+  const stop = async (reason: string) => {
+    const id = await transport.openTerminal("/tmp", 80, 24, () => {});
+    await transport.writeTerminal(id, `claude\rstate error ${reason}\r`);
+    await tick();
+    const m = messages.flatMap((m) => (m.type === "agent_state" ? [m] : [])).at(-1);
+    return [m?.stop, m?.notify, m?.quiet, m?.asks];
+  };
+  const limit = { reason: "rate_limit", group: 1, account: "Work" } as const;
+  expect(await stop("rate_limit")).toEqual([limit, true, undefined, undefined]);
+  expect(await stop("rate_limit")).toEqual([limit, false, true, undefined]);
+  const server = { reason: "server_error", group: 2, account: "Work" } as const;
+  expect(await stop("server_error")).toEqual([server, true, undefined, undefined]);
+});
+
+test("a silenced space's agents alert quietly, but one asking for an action (36.15)", async () => {
+  const messages: ServiceMessage[] = [];
+  const transport = createMockTransport();
+  await transport.connect((m) => messages.push(m));
+  await transport.listProjects();
+  await tick();
+  const id = await transport.openTerminal(MOCK_REPOS[0]?.path ?? "", 80, 24, () => {});
+  await tick();
+  await transport.writeTerminal(id, "claude\r");
+  await tick();
+  /** The alert, `notify` and `quiet` of the agent's state once `lines` moved it there. */
+  const after = async (...lines: string[]) => {
+    for (const line of lines) await transport.writeTerminal(id, `${line}\r`);
+    await tick();
+    const m = messages.filter((m) => m.type === "agent_state").at(-1);
+    return [m?.alert, m?.notify, m?.quiet];
+  };
+  const silences = () => messages.flatMap((m) => (m.type === "silences" ? [m.spaces] : []));
+  const finishes = () => after("work", "state waiting_you");
+  const fails = () => after("work", "state error");
+  const alerts = [await finishes(), await fails()];
+  expect(alerts).toEqual([
+    ["finished", true, undefined],
+    ["action", true, undefined],
+  ]);
+  const on = { until_ms: null, except_actions: true };
+  await transport.silenceSpace("default", on);
+  await tick();
+  expect(silences()).toEqual([{ default: on }]);
+  expect(await finishes()).toEqual(["finished", false, true]);
+  expect(await fails()).toEqual(["action", true, undefined]);
+  await transport.silenceSpace("default", { ...on, except_actions: false });
+  expect(await fails()).toEqual(["action", false, true]);
+  // A reminder the user set comes all the same.
+  const agent = `mock-session-${id}`;
+  await transport.markAgent(agent, { kind: "remind", at_ms: Date.now() }, null);
+  await wait(30);
+  expect(await after()).toEqual(["waiting", true, undefined]);
+  await transport.silenceSpace("default", null);
+  await tick();
+  expect(silences().at(-1)).toEqual({});
+  expect([await finishes(), await fails()]).toEqual(alerts);
+  // One with a time ends by itself; one replaced meanwhile does not end the new one.
+  await transport.silenceSpace("default", { until_ms: Date.now() + 50, except_actions: true });
+  await transport.silenceSpace("default", { until_ms: Date.now() + 2000, except_actions: true });
+  await wait(500);
+  expect(Object.keys(silences().at(-1) ?? {})).toEqual(["default"]);
+  await wait(2000);
+  expect(silences().at(-1)).toEqual({});
+  await transport.silenceSpace("gone", null);
+  await tick();
+  expect(messages.at(-1)).toEqual({
+    type: "space_failed",
+    message: "That space is no longer there",
+  });
+});
+
 test("typed stand-ins start and end an agent's background commands (28.8)", async () => {
   const { transport, messages, id } = await opened();
   // Not an agent's terminal yet: nothing.

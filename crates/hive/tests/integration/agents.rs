@@ -81,6 +81,9 @@ fn state(id: &str, state: AgentState, subagents: Vec<SubagentState>) -> Control 
         background: vec![],
         kept: false,
         remind_at: None,
+        quiet: false,
+        stop: None,
+        failed: state == Error,
     }
 }
 
@@ -937,6 +940,9 @@ async fn an_agent_finishing_in_view_of_the_focused_window_is_not_pending() {
             background: vec![],
             kept: false,
             remind_at: None,
+            quiet: false,
+            stop: None,
+            failed: false,
         };
         vec![(1, message)]
     };
@@ -1005,6 +1011,9 @@ async fn looking_at_an_agent_waiting_for_you_makes_it_not_pending_until_its_next
             background: vec![],
             kept: false,
             remind_at: None,
+            quiet: false,
+            stop: None,
+            failed: false,
         };
         vec![(1, message)]
     };
@@ -1579,6 +1588,38 @@ async fn an_agents_tokens_are_read_from_its_transcript_after_its_events() {
         next_usage(&mut app, seen).await,
         usage(250_001, 1_000_000, 15)
     );
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_stopped_by_one_limit_alert_once_and_share_a_group() {
+    let repo = Repo::new();
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    let cwd = repo.root.display().to_string();
+    let mut groups = Vec::new();
+    for (channel, id, quiet) in [(1, "s1", false), (2, "s2", true)] {
+        app.open_terminal(channel, &repo.root).await;
+        let terminal = channel.to_string();
+        let start = json!({"session_id": id, "cwd": cwd});
+        hook(&repo, &mut app, &terminal, "SessionStart", start).await;
+        let failed = json!({"session_id": id, "error": "rate_limit"});
+        let mut seen = hook(&repo, &mut app, &terminal, "StopFailure", failed).await;
+        let mut want = state(id, Error, vec![]);
+        if let [(_, Control::AgentState { stop, .. })] = &mut seen[..] {
+            groups.extend(stop.take().map(|stop| (stop.reason, stop.group)));
+        }
+        if let Control::AgentState {
+            notify, quiet: q, ..
+        } = &mut want
+        {
+            (*notify, *q) = (!quiet, quiet);
+        }
+        assert_eq!(seen, vec![(channel, want)]);
+    }
+    assert_eq!((groups.len(), groups[0]), (2, groups[1]));
+    assert_eq!(groups[0].0, hive_protocol::StopReason::RateLimit);
     drop(app);
     assert!(daemon.wait_exit().success());
 }

@@ -376,6 +376,10 @@ pub enum Control {
     CommandFinished {
         exit: Option<i32>,
         secs: u64,
+        /// Its space is silenced for this app (36.15): the inbox item alone. Omitted when it is
+        /// not.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        quiet: bool,
     },
     /// Service → app (17.25): a program in this terminal, which has no agent, asked for a
     /// notification (OSC 9 `<body>` or OSC 777 `notify;<title>;<body>`), its text cleaned
@@ -385,6 +389,10 @@ pub enum Control {
         title: String,
         body: String,
         notify: bool,
+        /// Its space is silenced for this app (36.15): the inbox item alone. Omitted when it is
+        /// not.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        quiet: bool,
     },
     /// An agent started in this terminal (the frame channel is its `HIVE_TERMINAL_ID`). It is
     /// placed by its own `cwd`, not the terminal's (#19): `project` and `worktree` are the ids
@@ -445,6 +453,22 @@ pub enum Control {
         /// (ms since the Unix epoch): not `pending` for them until then. Omitted without one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remind_at: Option<u64>,
+        /// Its space is silenced for this app (36.15, `SilenceSpace`) and this state's alert is
+        /// held back, or an earlier one of its burst alerted this app already (36.11, `stop`): an
+        /// `alert` is the inbox item alone, with no tone, Dock bounce or OS notification
+        /// (`notify` is false). Omitted when it is not.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        quiet: bool,
+        /// Why its turn failed, when the cause is one that stops many agents at once (36.11), for
+        /// its recipients only: the agents of one `group` are one row of the bell. Omitted with
+        /// any other state or failure, and when its alert was held back in a silenced space.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop: Option<Stop>,
+        /// The agent's own last turn failed, whatever the cause, and nothing happened since: its
+        /// `state` is that error, or waiting for you once Claude Code told of it idle (36.13).
+        /// Omitted when it is not.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        failed: bool,
     },
     /// Service → app (28.8): one of the agent's background commands (`agent`, its session
     /// id; `id`, the task id) ended, once per command: an inbox item. `alert` is the service's
@@ -465,6 +489,10 @@ pub enum Control {
         secs: u64,
         alert: BackgroundAlert,
         notify: bool,
+        /// Its space is silenced for this app (36.15): the inbox item alone, a failure's too.
+        /// Omitted when it is not.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        quiet: bool,
     },
     /// The worktrees a live subagent works in as its own (#22) and no agent runs in: the
     /// sidebar shows each only under its subagent, not in its project's list. Sent when the
@@ -609,6 +637,20 @@ pub enum Control {
     /// App → service: makes `id` the current space.
     SelectSpace {
         id: String,
+    },
+    /// App → service (36.15): silences the space `id` for the service's owner, or (`silence`
+    /// none) lets it alert again. The owner's alone, and theirs only: a teammate is alerted as
+    /// before. Answered by `Silences` (to each of their apps when that changed something), or by
+    /// `SpaceFailed`.
+    SilenceSpace {
+        id: String,
+        silence: Option<Silence>,
+    },
+    /// Service → app (36.15): the owner's silenced spaces, by id, all of them. Sent after
+    /// `Spaces` in answer to `ListProjects` when there are some, and whenever they change (one
+    /// that ended too). Never to a teammate.
+    Silences {
+        spaces: BTreeMap<String, Silence>,
     },
     /// A space request refused, with nothing changed. Shown as is.
     SpaceFailed {
@@ -2671,6 +2713,9 @@ pub struct NotificationSettings {
     /// A shell command that ran at least this many seconds notifies when it ends (17.25),
     /// 0 (never) to 3600.
     pub command_secs: u32,
+    /// Once Hive's window has been without the focus this many minutes, its return offers a
+    /// summary of what happened (36.13), 0 (never) to 240.
+    pub away_minutes: u32,
 }
 
 impl Default for NotificationSettings {
@@ -2680,6 +2725,7 @@ impl Default for NotificationSettings {
             bounce: true,
             menu_bar: true,
             command_secs: 10,
+            away_minutes: 10,
         }
     }
 }
@@ -4048,6 +4094,34 @@ pub enum Notification {
     Other(String),
 }
 
+/// Why a turn failed (`StopFailure`'s `error`), of the account or of the service (36.11): it
+/// stops every agent that depends on it. A failure of the agent's own request is none of these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    RateLimit,
+    AuthenticationFailed,
+    OauthOrgNotAllowed,
+    AccountOnHold,
+    BillingError,
+    ServerError,
+    CloudCredentialError,
+}
+
+/// An agent stopped with others for one cause (36.11): the same reason, on the same account,
+/// each within a minute of the one before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stop {
+    pub reason: StopReason,
+    /// The same for the agents that stopped together; one agent may be alone in it. Never used
+    /// again by a later group of the same service.
+    pub group: u64,
+    /// The name of the Claude account, for the owner's apps only, when there are several.
+    /// Omitted without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
 /// Visual state of an agent ("Mapeamento de estados" in `docs/hive.md`). Declared from least
 /// to most urgent, so the most urgent of several states is their `max`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -4126,6 +4200,17 @@ pub enum AgentMark {
     Remind { at_ms: u64 },
     /// Neither: pending as its state and what the person saw say.
     Clear,
+}
+
+/// A space silenced for its owner (36.15, `silence_space`): its agents and terminals alert with
+/// an inbox item alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Silence {
+    /// Until when (wall clock, ms since the Unix epoch); none until it is turned on again.
+    pub until_ms: Option<u64>,
+    /// An agent that asks for an action (a permission, a plan, a question; or an error) alerts
+    /// all the same.
+    pub except_actions: bool,
 }
 
 /// Why an agent's new state alerts (a tone, an inbox item and, out of view, an OS
@@ -4807,6 +4892,9 @@ mod tests {
             background: vec![running, ended],
             kept: true,
             remind_at: Some(6),
+            quiet: false,
+            stop: None,
+            failed: false,
         };
         assert_eq!(
             std::str::from_utf8(&Frame::control(1, &msg).payload).unwrap(),
@@ -4825,6 +4913,7 @@ mod tests {
             secs: 12,
             alert: BackgroundAlert::Failed,
             notify: true,
+            quiet: false,
         };
         assert_eq!(
             std::str::from_utf8(&Frame::control(1, &finished).payload).unwrap(),
@@ -4893,6 +4982,9 @@ mod tests {
             background: vec![],
             kept: false,
             remind_at: None,
+            quiet: false,
+            stop: None,
+            failed: false,
         };
         assert_eq!(
             &Frame::control(1, &msg).payload[..],
@@ -5108,6 +5200,19 @@ mod tests {
             },
             Control::DeleteSpace { id: "x".into() },
             Control::SelectSpace { id: "x".into() },
+            Control::SilenceSpace {
+                id: "x".into(),
+                silence: None,
+            },
+            Control::Silences {
+                spaces: BTreeMap::from([(
+                    "x".into(),
+                    Silence {
+                        until_ms: None,
+                        except_actions: false,
+                    },
+                )]),
+            },
             Control::SpaceFailed {
                 message: "m".into(),
             },
@@ -6264,7 +6369,7 @@ mod tests {
         };
         assert_eq!(
             &Frame::control(0, &settings).payload[..],
-            br#"{"type":"settings","settings":{"terminal":{"font_family":null,"font_size":null,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10},"agents":{"silence_secs":5,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false,"share_instructions":true},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"diagnostics_off":[],"servers":[]},"layout":[]},"problems":["p"]}"#
+            br#"{"type":"settings","settings":{"terminal":{"font_family":null,"font_size":null,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10,"away_minutes":10},"agents":{"silence_secs":5,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false,"share_instructions":true},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"diagnostics_off":[],"servers":[]},"layout":[]},"problems":["p"]}"#
         );
         let partial: Control = serde_json::from_str(
             r#"{"type":"set_settings","settings":{"terminal":{"cursor_style":"bar","shell":"git_bash"},"appearance":{"theme":"dusk","light_theme":"paper","diff_colors":"color-blind"},"projects":{"/r":{"later":1}},"claude":{"accounts":[{"name":"Work","config_dir":"/w"}],"account":"/w"},"keymap":{"palette":"Cmd+K","comment":3},"unknown":1}}"#,

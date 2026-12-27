@@ -801,6 +801,55 @@ button.presence-chip:focus-visible {
   color: var(--text);
 }
 
+/* Agents that stopped together (36.11): one row, whose own rows open under it, set in by the width
+   of its state cell. */
+.inbox-group {
+  width: 100%;
+  font-weight: 500;
+}
+
+.inbox-group > .inbox-since {
+  margin-left: auto;
+}
+
+.inbox-group-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.inbox .inbox-group-rows > [role="menuitem"],
+.inbox .inbox-group-rows > div > .inbox-group {
+  padding-left: var(--space-8);
+}
+
+/* A group in the summary of an absence (36.13): its rows are set in by its own cell too. */
+.inbox .inbox-group-rows .inbox-group-rows > [role="menuitem"] {
+  padding-left: calc(2 * var(--space-8));
+}
+
+/* The summary's second line (36.13): how many of each. */
+.inbox .inbox-group:has(.inbox-note) {
+  align-items: flex-start;
+  height: auto;
+  padding-block: var(--space-2);
+}
+
+.inbox-group:has(.inbox-note) > svg {
+  margin-top: var(--space-1);
+}
+
+/* Its mark is smaller than its icon, on the same line. */
+.inbox-group > .inbox-lines ~ svg {
+  margin-top: var(--space-2);
+}
+
+.inbox-note {
+  display: block;
+  font-size: var(--fs-small);
+  font-weight: 400;
+  color: var(--text-2);
+}
+
 .inbox-since {
   flex: none;
   min-width: 22px;
@@ -4703,6 +4752,20 @@ button.chevron:hover {
   color: var(--text-3);
   font-size: var(--fs-small);
   overflow-wrap: anywhere;
+}
+
+/* A silenced space (36.15), in the list and on the trigger: neutral, never a state's colour; the
+   name gives way to it. */
+.space-silenced {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  font-weight: 400;
+  white-space: nowrap;
 }
 
 .space-list hr {
