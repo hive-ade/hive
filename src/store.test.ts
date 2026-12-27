@@ -1124,6 +1124,11 @@ test("notes are kept by host; a refused one is a toast; a new link starts with n
     kind: "error",
     text: "Cannot save the note: no",
   });
+  // The service gone, its agents' cards go with them, another host's stay.
+  const card = { expanded: false, asked: false, turn: null };
+  useHive.setState({ resumeCards: { s: card, "gpu s": card } });
+  apply({ type: "disconnected", reason: "gone", bundled: false });
+  expect(Object.keys(useHive.getState().resumeCards)).toEqual(["gpu s"]);
   apply({ type: "notes", items: [{ target: tree, text: "a" }] });
   apply({ type: "welcome", version: "0.1.0", distro: null });
   expect([on(null, tree), on("gpu", tree)]).toEqual([undefined, "there"]);

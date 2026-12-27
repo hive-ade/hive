@@ -77,6 +77,7 @@ import {
 } from "../tabs";
 import {
   closeTerminal,
+  inTerminal,
   mountTerminals,
   openTerminal,
   showOpenFailure,
@@ -677,7 +678,8 @@ function TerminalHost(props: { hidden: boolean; half?: "left" | "right" }) {
     const host = ref.current as HTMLDivElement;
     const body = host.parentElement as HTMLElement;
     const onMenu = (event: globalThis.MouseEvent) => {
-      const at = terminalAt(event.target);
+      // The WebView's own menu, in a field laid over the pane (its search, a note, 36.12).
+      const at = inTerminal(event.target) ? terminalAt(event.target) : null;
       if (!at) return;
       event.preventDefault();
       setMenu({ tab: at.id, selection: at.selection, x: event.clientX, y: event.clientY });

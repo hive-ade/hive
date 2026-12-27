@@ -180,25 +180,68 @@ test("typing or pasting in its terminal puts it away; other keys do not", async 
   expect(strip()).toBeNull();
 });
 
-test("the agent's dialog closes it, unless the keyboard is in it", async () => {
+test("the agent's dialog closes it at once, unless a note is being typed", async () => {
   await shown();
   back();
   state("waiting_permission");
   expect(strip()).toBeNull();
   expect(useHive.getState().resumeCards).toEqual({});
+  // The keyboard elsewhere in it does not keep it.
   state("working");
   back();
   act(() => fireEvent.click(toggle()));
-  act(() => field().focus());
-  state("waiting_answer");
-  // A note being typed never lands in the dialog.
-  expect(document.activeElement).toBe(field());
-  // Moving inside it is not leaving it.
   act(() => toggle().focus());
-  expect(strip()).not.toBeNull();
-  act(() => toggle().blur());
+  state("waiting_plan");
   expect(strip()).toBeNull();
-  expect(useHive.getState().resumeCards).toEqual({});
+  // A note being typed never lands in the dialog; leaving its field lets the dialog show.
+  for (const leave of [() => toggle().focus(), () => field().blur()]) {
+    state("working");
+    back();
+    act(() => fireEvent.click(toggle()));
+    act(() => field().focus());
+    state("waiting_answer");
+    expect(document.activeElement).toBe(field());
+    act(leave);
+    expect(strip()).toBeNull();
+    expect(useHive.getState().resumeCards).toEqual({});
+  }
+});
+
+test("a click on its buttons takes the keyboard from nothing; folding away what has it moves it to the line", async () => {
+  const { term } = await shown();
+  act(() => term.focus());
+  back();
+  const close = () => screen.getByRole("button", { name: "Close the resume card" });
+  // Not prevented, WebKit would leave the keyboard nowhere.
+  expect(fireEvent.mouseDown(toggle())).toBe(false);
+  expect(fireEvent.mouseDown(close())).toBe(false);
+  act(() => fireEvent.click(toggle()));
+  expect(document.activeElement).toBe(term.textarea as HTMLTextAreaElement);
+  // Esc is the strip's only while the keyboard is in it.
+  expect(close().title).toBe("Close");
+  act(() => field().focus());
+  expect(close().title).toBe("Close (Esc)");
+  act(() => fireEvent.click(toggle()));
+  expect(toggle().getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(toggle());
+  act(() => toggle().blur());
+  expect(close().title).toBe("Close");
+  // A click on its text leaves the keyboard in it, for Esc.
+  act(() => (strip() as HTMLElement).focus());
+  act(() => fireEvent.keyDown(strip() as HTMLElement, { key: "Escape" }));
+  expect(strip()).toBeNull();
+});
+
+test("while the turn cannot be read (its host's link is down) the notes show", async () => {
+  await shown();
+  back(null);
+  notes("test the login");
+  expect(line()).toBe("Note: test the login");
+  act(() => fireEvent.click(toggle()));
+  expect(parts()).toEqual([]);
+  expect(field().value).toBe("test the login");
+  answer(TURN);
+  expect(line()).toStartWith("Note: test the loginYou asked:");
 });
 
 test("the search bar of the same terminal hides it", async () => {
@@ -248,6 +291,59 @@ test("a note being typed is saved, once, when Esc closes the card", async () => 
   act(() => fireEvent.keyDown(field(), { key: "Escape" }));
   expect(strip()).toBeNull();
   expect(set.mock.calls).toEqual([[{ kind: "session", id: "s" }, "ask Ana", null]]);
+});
+
+test("a note being typed is saved whatever takes the card away, never dropped for an older one", async () => {
+  const set = spyOn(transport, "setNote").mockResolvedValue();
+  const type = (value: string) => act(() => fireEvent.change(field(), { target: { value } }));
+  const texts = () => set.mock.calls.map(([, text]) => text);
+  const { id } = await shown();
+  back();
+  act(() => fireEvent.click(toggle()));
+  // The search, without a blur.
+  type("one");
+  act(() => useHive.setState({ terminalSearch: id }));
+  expect(texts()).toEqual(["one"]);
+  act(() => useHive.setState({ terminalSearch: null }));
+  notes("one");
+  // Folded; another tab; the agent ended.
+  type("two");
+  act(() => fireEvent.click(toggle()));
+  expect(texts()).toEqual(["one", "two"]);
+  notes("two");
+  act(() => fireEvent.click(toggle()));
+  type("three");
+  act(() => useHive.setState({ activeTab: null }));
+  expect(texts()).toEqual(["one", "two", "three"]);
+  act(() => useHive.setState({ activeTab: id }));
+  notes("three");
+  // Sent with Enter, then typed on: the answer to the first is older than what is typed.
+  type("four");
+  act(() => fireEvent.keyDown(field(), { key: "Enter" }));
+  type("four and five");
+  notes("four");
+  expect(field().value).toBe("four and five");
+  // Nor does another app's note replace it.
+  notes("elsewhere");
+  expect(field().value).toBe("four and five");
+  act(() => apply({ type: "agent_removed", channel: id, id: "s" }));
+  expect(strip()).toBeNull();
+  expect(texts()).toEqual(["one", "two", "three", "four", "four and five"]);
+});
+
+test("what was sent, or never typed, is not sent again as the card goes", async () => {
+  const set = spyOn(transport, "setNote").mockResolvedValue();
+  await shown();
+  back();
+  act(() => fireEvent.click(toggle()));
+  act(() => fireEvent.change(field(), { target: { value: "once" } }));
+  act(() => fireEvent.keyDown(field(), { key: "Enter" }));
+  act(() => useHive.setState({ resumeCards: {} }));
+  expect(set).toHaveBeenCalledTimes(1);
+  back();
+  act(() => fireEvent.click(toggle()));
+  act(() => useHive.setState({ resumeCards: {} }));
+  expect(set).toHaveBeenCalledTimes(1);
 });
 
 test("a session outside the followed projects takes no note", async () => {

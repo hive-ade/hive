@@ -1,3 +1,4 @@
+import { agentHost } from "./hosts";
 import { actionFailed, viewRendered } from "./pluginViews";
 import type {
   ChangedFile,
@@ -841,6 +842,10 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         agentStates: {},
         subagentWorktrees: [],
         worktreeFiles: null,
+        // Their cards too (36.12); another host's agents still run.
+        resumeCards: Object.fromEntries(
+          Object.entries(s.resumeCards).filter(([key]) => agentHost(key) !== null),
+        ),
       };
     // An error about a terminal (Q17: its input refused, its program not reading the 4 MiB
     // already waiting) is never silent: a toast says it, once while it shows.

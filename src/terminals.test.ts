@@ -103,6 +103,7 @@ const {
   mountTerminals,
   onExited,
   openTerminal,
+  paneOf,
   showAsk,
   showTerminal,
   showTerminals,
@@ -283,7 +284,7 @@ test("copy on select copies the selection when the mouse button is released, onl
   const release = (target: EventTarget = document.body) =>
     target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
   const drag = (select: () => void, target?: EventTarget) => {
-    pane.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    pane.querySelector(".xterm")?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     select();
     release(target);
   };
@@ -2259,4 +2260,53 @@ test("this app's own terminal another app drives offers Take back, and an ask to
   closeTerminal(id);
   take.mockRestore();
   over.mockRestore();
+});
+
+test("a field laid over the pane keeps its focus, pastes and compositions; the terminal takes none (36.12)", async () => {
+  asMac();
+  const write = spyOn(transport, "writeTerminal");
+  const copy = spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  const { id, term } = await open();
+  const { id: other } = await open();
+  showTerminals([id, other], other);
+  const pane = paneOf(id) as HTMLElement;
+  const field = pane.appendChild(document.createElement("input"));
+
+  // Focused by a click, its pane becomes the active one: the terminal under it takes nothing.
+  field.focus();
+  showTerminals([id, other], id);
+  expect(document.activeElement).toBe(field);
+  // Another pane still takes the keyboard from it, and its own terminal once it has it no more.
+  showTerminals([id, other], other);
+  expect(document.activeElement).toBe(terminal(other)?.textarea as HTMLElement);
+  showTerminals([id, other], id);
+  expect(document.activeElement).toBe(term.textarea as HTMLElement);
+
+  field.focus();
+  const event = new Event("paste", { bubbles: true, cancelable: true });
+  const data = new DataTransfer();
+  data.items.add(new File([], "a.png", { type: "image/png" }));
+  Object.defineProperty(event, "clipboardData", { value: data });
+  field.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(false);
+  // An apostrophe composed in the field (a dead key) is not the terminal's next key's (29.7).
+  const composed = new CompositionEvent("compositionend", { bubbles: true });
+  Object.defineProperty(composed, "data", { value: "'" });
+  field.dispatchEvent(composed);
+  const next = new KeyboardEvent("keydown", { key: "'t", bubbles: true, cancelable: true });
+  term.textarea?.dispatchEvent(next);
+  expect(next.defaultPrevented).toBe(false);
+  await settle();
+  expect(write).not.toHaveBeenCalled();
+  // Nor does a click in it copy what the terminal has selected.
+  const { settings } = useHive.getState();
+  const copying = { ...settings, terminal: { ...settings.terminal, copy_on_select: true } };
+  useHive.setState({ settings: copying });
+  await new Promise<void>((resolve) => term.write("hello", resolve));
+  term.selectAll();
+  field.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  window.dispatchEvent(new MouseEvent("mouseup"));
+  expect(copy).not.toHaveBeenCalled();
+  copy.mockRestore();
+  write.mockRestore();
 });

@@ -1,5 +1,5 @@
 import { XIcon } from "@phosphor-icons/react";
-import { type FocusEvent, useEffect, useId, useRef, useState } from "react";
+import { type FocusEvent, type MouseEvent, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import { agentHost, sessionOf } from "../hosts";
@@ -8,10 +8,11 @@ import { closeCard, expandCard, inDialog } from "../resumeCard";
 import { shortcut } from "../shortcuts";
 import { everyHost, type HiveState, noteOn, type ResumeCard, useHive } from "../store";
 import { shownTerminals } from "../tabs";
-import { endSearch, paneOf } from "../terminals";
+import { endSearch, inTerminal, paneOf } from "../terminals";
 import { transport } from "../transport";
 import { composing } from "../window";
 import { ChevronIcon, ICON } from "./icons";
+import { Scroller } from "./Scroller";
 
 // 36.12: the resume card, a strip over the top of an agent's pane when its user comes back after
 // a while: their last prompt, its last answer, the files of its last turn and their own notes.
@@ -30,6 +31,12 @@ const MODIFIERS = ["Shift", "Control", "Alt", "Meta", "CapsLock", "Fn"];
 /** Whether `event`, in a terminal, is typed into it: not a modifier alone, nor an app shortcut. */
 const typed = (event: KeyboardEvent): boolean =>
   !MODIFIERS.includes(event.key) && !event.metaKey && shortcut(event) === null;
+
+/**
+ * A click on the strip's buttons takes the keyboard from nothing: the terminal keeps it (WebKit
+ * would leave it nowhere).
+ */
+const keepFocus = (event: MouseEvent) => event.preventDefault();
 
 /** The agent whose card is open over terminal `id`: most of the time no card is. */
 function carded(s: HiveState, id: number): Agent | null {
@@ -67,10 +74,12 @@ function Strip({ agent, card, pane }: { agent: Agent; card: ResumeCard; pane: HT
   const dialog = useHive((s) => inDialog(everyHost(s).agentStates[key]?.state));
   const details = useId();
   const toggle = useRef<HTMLButtonElement>(null);
-  // While the keyboard is in the strip it stays, so a note being typed never becomes an answer
-  // to a dialog the agent has just opened.
+  /** Whether the keyboard is in the strip, and in its note. */
   const [within, setWithin] = useState(false);
-  const covered = dialog && !within;
+  const [typing, setTyping] = useState(false);
+  // It gives way to the agent's dialog, but never under a note being typed: the rest of it would
+  // go nowhere, or answer the dialog.
+  const covered = dialog && !typing;
 
   useEffect(() => {
     if (covered) closeCard(key);
@@ -79,13 +88,11 @@ function Strip({ agent, card, pane }: { agent: Agent; card: ResumeCard; pane: HT
     if (asked && expanded) toggle.current?.focus();
   }, [asked, expanded]);
   useEffect(() => {
-    const inTerminal = (event: Event) =>
-      event.target instanceof Element && event.target.closest(".xterm") !== null;
     const onKey = (event: KeyboardEvent) => {
-      if (inTerminal(event) && typed(event)) closeCard(key);
+      if (inTerminal(event.target) && typed(event)) closeCard(key);
     };
     const onPaste = (event: Event) => {
-      if (inTerminal(event)) closeCard(key);
+      if (inTerminal(event.target)) closeCard(key);
     };
     // Before the terminal, which keeps its keys to itself.
     pane.addEventListener("keydown", onKey, true);
@@ -98,8 +105,9 @@ function Strip({ agent, card, pane }: { agent: Agent; card: ResumeCard; pane: HT
 
   const files = turn?.files?.total ? turn.files : null;
   const empty = !turn?.prompt && !turn?.answer && !files && !note && !treeNote;
-  // Opened by itself, it shows only once it has something to say.
-  if (covered || (empty && !asked) || (!turn && !asked)) return null;
+  // Opened by itself, it shows only once it has something to say: the notes alone while the
+  // service cannot tell the turn (its link is down).
+  if (covered || (empty && !asked)) return null;
   const close = () => {
     closeCard(key);
     endSearch(terminal);
@@ -108,9 +116,16 @@ function Strip({ agent, card, pane }: { agent: Agent; card: ResumeCard; pane: HT
     <section
       className="resume-strip"
       aria-label="Resume card"
-      onFocus={() => setWithin(true)}
+      // No stop of Tab's: a click on its text leaves the keyboard here, where Esc closes it.
+      tabIndex={-1}
+      onFocus={(e: FocusEvent<HTMLElement>) => {
+        setWithin(true);
+        setTyping(e.target instanceof HTMLInputElement);
+      }}
       onBlur={(e: FocusEvent<HTMLElement>) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) setWithin(false);
+        if (e.currentTarget.contains(e.relatedTarget)) return;
+        setWithin(false);
+        setTyping(false);
       }}
       onKeyDown={(e) => {
         if (e.key !== "Escape" || composing(e.nativeEvent)) return;
@@ -125,7 +140,12 @@ function Strip({ agent, card, pane }: { agent: Agent; card: ResumeCard; pane: HT
           className="resume-toggle"
           aria-expanded={expanded}
           aria-controls={expanded ? details : undefined}
-          onClick={() => expandCard(key, !expanded)}
+          onMouseDown={keepFocus}
+          onClick={() => {
+            // The keyboard was perhaps in what folds away.
+            if (within) toggle.current?.focus();
+            expandCard(key, !expanded);
+          }}
         >
           <ChevronIcon open={expanded} />
           <span className="resume-line">
@@ -153,21 +173,16 @@ function Strip({ agent, card, pane }: { agent: Agent; card: ResumeCard; pane: HT
         <button
           type="button"
           className="ghost"
-          title="Close (Esc)"
+          title={within ? "Close (Esc)" : "Close"}
           aria-label="Close the resume card"
+          onMouseDown={keepFocus}
           onClick={close}
         >
           <XIcon {...ICON} />
         </button>
       </div>
       {expanded && (
-        <section
-          id={details}
-          className="resume-details"
-          aria-label="Last turn"
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: a long turn scrolls by keyboard too.
-          tabIndex={0}
-        >
+        <Scroller id={details} className="resume-details" label="Last turn">
           <dl>
             {turn?.prompt && <Part name="You asked">{turn.prompt}</Part>}
             {turn?.answer && <Part name="It answered">{turn.answer}</Part>}
@@ -179,7 +194,7 @@ function Strip({ agent, card, pane }: { agent: Agent; card: ResumeCard; pane: HT
             {treeNote && <Part name="Note on the worktree">{treeNote}</Part>}
           </dl>
           {worktree && <NoteField session={session} host={host} note={note ?? ""} />}
-        </section>
+        </Scroller>
       )}
     </section>
   );
@@ -206,16 +221,36 @@ function Files({ paths, total }: { paths: string[]; total: number }) {
   );
 }
 
-/** The note on the session, saved on Enter and when the field is left (Esc leaves it too). */
+/**
+ * The note on the session, saved on Enter, when the field is left and when it goes with what is
+ * typed in it (the card folded or closed, another tab, the search, the agent ended).
+ */
 function NoteField(props: { session: string; host: string | null; note: string }) {
   const { session, host, note } = props;
-  // What is typed, over the note it was typed on: once the note changes (saved), the note shows.
-  const [draft, setDraft] = useState({ on: note, text: note });
-  const text = draft.on === note ? draft.text : note;
+  /** What is typed and not known to be saved; null: the note shows. */
+  const [draft, setDraft] = useState<string | null>(null);
+  /** The last text sent to be saved. */
+  const [sent, setSent] = useState<string | null>(null);
+  const [last, setLast] = useState(note);
+  if (note !== last) {
+    setLast(note);
+    // The note changed: what was sent is saved. What was typed since is newer, and stays.
+    if (draft === sent) setDraft(null);
+  }
+  const leaving = useRef(() => {});
   const save = () => {
-    if (text.trim() === note) return;
-    void transport.setNote({ kind: "session", id: session }, text, host);
+    if (draft === null || draft.trim() === note) return;
+    setSent(draft);
+    // The field may go before it renders again: this text is sent once.
+    leaving.current = () => {};
+    void transport.setNote({ kind: "session", id: session }, draft, host);
   };
+  useEffect(() => {
+    leaving.current = () => {
+      if (draft !== sent) save();
+    };
+  });
+  useEffect(() => () => leaving.current(), []);
   const id = useId();
   return (
     <div className="resume-field">
@@ -226,8 +261,8 @@ function NoteField(props: { session: string; host: string | null; note: string }
         autoComplete="off"
         maxLength={NOTE_MOST}
         placeholder="What to do when you are back"
-        value={text}
-        onChange={(e) => setDraft({ on: note, text: e.target.value })}
+        value={draft ?? note}
+        onChange={(e) => setDraft(e.target.value)}
         onBlur={save}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !composing(e.nativeEvent)) save();
