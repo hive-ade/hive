@@ -30,11 +30,11 @@ four themes (`e2e/surfaces.e2e.ts`).
 | A dialog: rows of label and field, a foot with what will happen and the keys | One shell, `src/ui/Dialog.tsx`: the title with its subject in mono, label and control on one row between hairlines, a foot on the frame's colour with the literal facts at the left (folder, branch) and the buttons at the right, each with the key it answers to (`esc`, `↵`). No ×: where closing is not the same as Cancel (the waiting update), the foot has a Close, and the dialog opens on it | [New worktree](dialogs/new-worktree-initial-before-dark.webp) → [after](dialogs/new-worktree-initial-after-dark.webp) · [Silence](dialogs/silence-before-light.webp) → [after](dialogs/silence-after-light.webp) |
 | Buttons: order by weight, no filled white, no hue | The action is an outline in 600, Cancel is words; what deletes is plain ink in a dialog that opens on Cancel. The filled red and the inverted primary are gone, also from the right panel (Merge, Close) | [Delete dark](dialogs/delete-worktree-initial-before-dark.webp) → [after](dialogs/delete-worktree-initial-after-dark.webp) · [light](dialogs/delete-worktree-initial-before-light.webp) → [after](dialogs/delete-worktree-initial-after-light.webp) |
 | The palette: a list with its keys, no icons on its headings | One list for the palette, the worktree and commit pickers, the outline and the agent switcher (`src/ui/Picker.tsx`): the same place, width, rows and foot | [dark](dialogs/palette-empty-before-dark.webp) → [after](dialogs/palette-empty-after-dark.webp) · [light](dialogs/palette-empty-before-light.webp) → [after](dialogs/palette-empty-after-light.webp) · [switcher](dialogs/switcher-after-dark.webp) |
-| Settings is a view, not a card (Q9, 6; #47) | The sections are on the frame, where the tree is; the fields in the pane, at most 720 px wide; the file's path in the foot. Each row has its name, its key in `settings.json`, its help and its control. Still a modal view: Esc and Close leave it | [dark](dialogs/dialog-window-before-dark.webp) → [after](dialogs/dialog-window-after-dark.webp) · [light](dialogs/dialog-window-before-light.webp) → [after](dialogs/dialog-window-after-light.webp) · [Appearance](dialogs/appearance-before-light.webp) → [after](dialogs/appearance-after-light.webp) |
+| Settings is a view, not a card (Q9, 6; #47) | **Rejected by the human on 2026-12-27 and a dialog again (37.18, §10).** What stays of the pass: the sections with no icons, the file's path in the foot, and on each row its name, its key in `settings.json`, its help and its control | [dark](dialogs/dialog-window-before-dark.webp) → [36.1's view](dialogs/dialog-window-after-dark.webp) → [now](dialogs/settings-dialog-dark.webp) · [light](dialogs/dialog-window-before-light.webp) → [36.1's view](dialogs/dialog-window-after-light.webp) → [now](dialogs/settings-dialog-light.webp) · [Appearance](dialogs/appearance-before-light.webp) → [after](dialogs/appearance-after-light.webp) |
 | Menus: the subject on top, no icons (Q9, 7; 7.7) | The clicked thing's name, and where it is: the path of a worktree or project, a file's folder, cut at its start; a drawn mark only where it is a fact (an agent's state, a file's kind in "Replace with"). Words in sentence case | [dark](dialogs/menu-worktree-linked-before-dark.webp) → [after](dialogs/menu-worktree-linked-after-dark.webp) · [light](dialogs/menu-worktree-linked-before-light.webp) → [after](dialogs/menu-worktree-linked-after-light.webp) |
 | Toasts: what happened, then the system's words (Q9, 8) | No coloured edge. An error's sentence is bold with the reason in mono under it; a path is mono, and breaks at its slashes | [dark](dialogs/toast-stack-before-dark.webp) → [after](dialogs/toast-stack-after-dark.webp) · [light](dialogs/toast-stack-before-light.webp) → [after](dialogs/toast-stack-after-light.webp) |
 | A field's error in ink (Q9, 11) | Bold `--text` under the field, no red: red is an agent in error | [Rename](dialogs/rename-worktree-invalid-before-dark.webp) → [after](dialogs/rename-worktree-invalid-after-dark.webp) · [plugin](dialogs/plugins-plugin-unusable-before-dark.webp) → [after](dialogs/plugins-plugin-unusable-after-dark.webp) |
-| What is behind a dialog is dimmed, not blackened | The frame's own colour at 78 %, in every theme; at 45 % while a message waits beside the dialog, which a dialog's layer always covers; not at all behind the themes' list, whose preview is the window (30.5) | above |
+| What is behind a dialog is dimmed, not blackened | The frame's own colour at 78 %, in every theme; at 45 % while a message waits beside the dialog, which a dialog's layer always covers; at 30 % behind Settings (37.18); not at all behind the themes' list, whose preview is the window (30.5) | above |
 
 The connection block and the resume card take the same rows and foot
 ([block](dialogs/connection-disconnected-after-dark.webp), [card](dialogs/resume-card-open-after-dark.webp)).
@@ -56,7 +56,7 @@ The connection block and the resume card take the same rows and foot
 | "in use by fish (1): close its terminals first" did not say what | "Cannot remove shop", and the reason under it |
 | Run workflow said "No workflow…" under a read error | Only the error |
 | Sharing kept its refusal after the group was picked | It goes with the first change ([before](dialogs/sharing-form-before-light.webp) → [after](dialogs/sharing-form-after-light.webp)) |
-| At 640 × 500 the last sections of Settings were under the foot; the language servers' column was one word wide | The sections have the window's height, and scroll below it; the servers' facts go under their boxes |
+| At 640 × 500 the last sections of Settings were under the foot; the language servers' column was one word wide | The sections have the dialog's whole height, beside the title and the foot (37.18), and scroll in a lower window; the servers' facts go under their boxes |
 | Ten hosts, a long state in a narrow column | The state takes the row's free width ([before](dialogs/hosts-ten-before-dark.webp) → [after](dialogs/hosts-ten-after-dark.webp)) |
 | "Check…" and "Fetch…" had no button's look; "Open settings file" and "Reset all" were as wide as the section; "Take it" and "Keep both" touched | Each is a button of its own size; the two choices are apart |
 | A disabled option looked like any other; a number past its bounds was not marked | Quiet text; `aria-invalid` and the field's mark |
@@ -114,8 +114,9 @@ own (20.6); `Notice.detail`; `placeMenu`. Measures and tokens are in `docs/ui-re
 
 ## 7. On probation (identity Q9), for the human in the real app
 
-Built, not approved: 3 and 4; 6, Settings as a view (#47); 7, menus without icons (7.7); 8, the toast;
+Built, not approved: 3 and 4; 7, menus without icons (7.7); 8, the toast;
 11, a field's error in ink. **10, the styled tooltip, is not built**: tooltips are still the system's.
+**6, Settings as a view (#47), was rejected** on 2026-12-27 (§10).
 
 ## 8. Proposed changes (wait for the human)
 
@@ -133,3 +134,20 @@ Built, not approved: 3 and 4; 6, Settings as a view (#47); 7, menus without icon
   select; text fields and checkboxes do not change under the pointer; the multi-line fields keep the
   WebView's grip and the plugins' "Log" its triangle; the specificity warnings of §5.
 - **Kept:** the title bar's update button is the one filled button left (33.19).
+
+## 10. Settings is a dialog again (37.18)
+
+The human saw Settings as a view in v0.41.0 and asked for the dialog back, as #47 says: the terminals
+behind it must show a font, a cursor or a theme as it changes. Only the container went back; 36.1's
+rows, keys, segments, search, foot and messages stay.
+
+- **Place and size:** where the other dialogs open (88 px from the top, centred when there is no room),
+  760 px wide as before 36.1 and 608 px tall in every section, so it does not move from one to another.
+- **At 640 × 500:** the sections take the dialog's whole height, beside the title and the foot, not
+  between them, so the thirteen of them are in view
+  ([dark](dialogs/settings-dialog-640x500-dark.webp), [light](dialogs/settings-dialog-640x500-light.webp)).
+- **Behind it:** the frame's colour at 30 %, compared at 0, 20, 30 and 45 % over a full terminal in
+  Hive Dark and Hive Light. At 78 % a colour can't be judged; at 45 % the terminal's colours are visibly
+  washed out, most in Hive Light; at 0 and 20 % the window looks as if it could still be used. Its
+  surface being the panes' own, the dialogs' shadow (`--elevation-dialog`) sets it apart.
+- **Messages** are still drawn in it, above its foot, where their buttons work.

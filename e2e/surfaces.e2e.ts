@@ -87,6 +87,71 @@ test("the themes' list dims nothing: a preview is the window itself (30.5)", asy
   expect(opacity(await behind(themes))).toBe(0);
 });
 
+for (const theme of ["hive-dark", "hive-light"]) {
+  test(`what is behind Settings is dimmed little: a change shows as it is made, in ${theme} (#47)`, async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await expect(row(page, "fix-login")).toBeVisible();
+    await pickTheme(page, theme);
+    await row(page, "fix-login").click();
+    await page.getByTitle("New terminal or file").click();
+    await page.getByRole("menuitem", { name: "Terminal" }).click();
+    const terminal = page.locator(".xterm");
+    await expect(terminal).toBeVisible();
+    await page.keyboard.press(`${mod}+Comma`);
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await expect(settings).toBeVisible();
+    expect(opacity(await behind(settings))).toBeCloseTo(0.3);
+    // The terminal goes on beside it and under it.
+    const [shown, over] = [await terminal.boundingBox(), await settings.boundingBox()];
+    if (!shown || !over) throw new Error("no box");
+    expect(shown.x).toBeLessThan(over.x);
+    expect(shown.y + shown.height).toBeGreaterThan(over.y + over.height);
+  });
+}
+
+test("Settings gives the focus back to what opened it: the palette's, the menu's, a link (37.18)", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await row(page, "fix-login").click();
+  // WebKit on macOS gives a clicked button no focus.
+  await row(page, "fix-login").focus();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const closed = async (back: Locator) => {
+    await expect(page.locator("dialog")).toHaveCount(0);
+    await expect(back).toBeFocused();
+  };
+  // The palette, itself opened from the row.
+  await page.keyboard.press(`${mod}+Shift+P`);
+  await page.keyboard.type("opset");
+  await page.keyboard.press("Enter");
+  await expect(settings.getByRole("searchbox", { name: "Search settings" })).toBeFocused();
+  await settings.getByRole("button", { name: "Close" }).click();
+  await closed(row(page, "fix-login"));
+  // The macOS menu's item runs the command, with the focus where it was.
+  await page.evaluate(async () => {
+    const url = "/src/store.ts";
+    const { openModal } = await import(/* @vite-ignore */ url);
+    openModal("settings");
+  });
+  await expect(settings).toBeVisible();
+  // Esc from a field being edited leaves too.
+  await settings.getByRole("button", { name: "Terminal", exact: true }).click();
+  await settings.getByLabel("Scrollback lines", { exact: true }).fill("6000");
+  await page.keyboard.press("Escape");
+  await closed(row(page, "fix-login"));
+  // A link in a view of the side panel, on its own section.
+  await page.getByRole("tab", { name: /^Scripts/ }).click();
+  const link = page.getByRole("button", { name: "Edit this project's scripts in Settings" });
+  await link.focus();
+  await page.keyboard.press("Enter");
+  await expect(settings.getByRole("heading", { name: "Projects" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await closed(link);
+});
+
 /** An error as a failed request leaves it: it stays until dismissed. */
 const fail = (page: Page) =>
   page.evaluate(async () => {
