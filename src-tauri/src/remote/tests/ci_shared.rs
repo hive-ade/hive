@@ -453,7 +453,7 @@ async fn a_collaborator_works_in_the_shared_space_only(
         to: "bob".into(),
         app: None,
     };
-    hive.drive_terminal(mine, &over).unwrap();
+    hive.terminal_request(mine, &over).unwrap();
     // Past the `driving` his watch was told at its start (alice's).
     let mut driving = Value::Null;
     for _ in 0..8 {
@@ -482,7 +482,7 @@ async fn a_collaborator_works_in_the_shared_space_only(
     drove
         .await
         .expect("bob's keys never reached alice's terminal");
-    hive.drive_terminal(mine, &hive_protocol::Control::TakeBack)
+    hive.terminal_request(mine, &hive_protocol::Control::TakeBack)
         .unwrap();
     let back = next_from(team_rx, bob, "driving").await;
     assert_eq!(back["you"], json!(false), "{back}");
@@ -870,7 +870,7 @@ async fn bob_drops_and_rejoins(
         to: "bob".into(),
         app: None,
     };
-    hive.drive_terminal(mine, &over).unwrap();
+    hive.terminal_request(mine, &over).unwrap();
     driving_until(team_rx, bob, |d| d["terminal"] == id && d["you"] == true).await;
     team_hive
         .write_terminal(watched, "echo bob-$((6 * 7))-before\r")

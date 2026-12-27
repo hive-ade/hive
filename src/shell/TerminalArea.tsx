@@ -85,6 +85,7 @@ import {
   terminalAction,
   terminalAt,
 } from "../terminals";
+import { runsWith } from "../usage";
 import { isDirty, isFor } from "../viewer/buffer";
 import { isMac } from "../window";
 import { HostOverlay } from "./Hosts";
@@ -239,7 +240,8 @@ function TerminalTab(props: { tab: Tab; onMenu: (menu: TabMenu) => void; drag: D
   const label = title ?? name;
   const paired = pair ? `Split with ${pair.partner}` : undefined;
   const account = useHive((s) => accountLine(s, tab.id));
-  const tip = [title, tab.cwd, account].filter(Boolean).join("\n");
+  const runs = useHive((s) => runsWith(agent ? s.agentUsage[agent] : undefined));
+  const tip = [title, tab.cwd, account, runs].filter(Boolean).join("\n");
   const pinned = useHive((s) => isPinned(s, tab));
   return (
     <TabItem

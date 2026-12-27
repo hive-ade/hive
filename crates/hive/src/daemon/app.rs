@@ -595,6 +595,9 @@ pub(super) async fn app_frame(
         Ok(Control::HandOver { to, app }) => state.hand_over(session, channel, (to, app)).await,
         Ok(Control::TakeBack) => state.take_back(session, channel).await,
         Ok(Control::AskToDrive) => state.ask_to_drive(session, channel),
+        Ok(Control::FindPaths { query, texts }) => {
+            state.find_paths(session, channel, query, texts);
+        }
         Ok(Control::WatchWorktree { path, base }) => {
             state.watch_worktree(session, Some((path, base))).await;
         }
@@ -2476,6 +2479,8 @@ mod tests {
             context_tokens: 7,
             context_limit: 200_000,
             output_tokens: 2,
+            model: None,
+            effort: None,
         };
         let read = named.usage.read("s", &[dir.path().to_owned()], &log);
         assert_eq!(read, Some(usage.clone()));

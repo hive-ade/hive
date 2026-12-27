@@ -9,7 +9,7 @@ import {
   test,
 } from "bun:test";
 import { FitAddon } from "@xterm/addon-fit";
-import type { Terminal } from "@xterm/xterm";
+import type { ILink, ILinkProvider, Terminal } from "@xterm/xterm";
 import { asMac } from "../test/mac";
 import { notice } from "../test/notice";
 import { detachAfterAll } from "../test/transport";
@@ -114,6 +114,7 @@ const {
   watchTerminal,
   zoomTerminals,
 } = await import("./terminals");
+const { onMessage } = await import("./connect");
 
 const written = (term: Terminal) =>
   new Promise<string>((resolve) =>
@@ -341,6 +342,29 @@ test("an OSC 8 link opens outside the app, only when safe; never a browser dialo
   expect(openSpy).not.toHaveBeenCalled();
   confirmSpy.mockRestore();
   openSpy.mockRestore();
+});
+
+test("a path a terminal printed opens its file on a click with the command key (36.19)", async () => {
+  const { id, term } = await open();
+  const find = spyOn(transport, "findPaths").mockResolvedValue();
+  term.write("\x1b]8;;https://example.com/x\x07web\x1b]8;;\x07 src/a.ts:42\r\n");
+  await written(term);
+  const { linkProviders } = (
+    term as unknown as { _core: { _linkProviderService: { linkProviders: ILinkProvider[] } } }
+  )._core._linkProviderService;
+  // xterm's OSC 8 provider is before it: its links win.
+  expect(linkProviders).toHaveLength(2);
+  const links: ILink[] = [];
+  linkProviders[1]?.provideLinks(1, (found) => links.push(...(found ?? [])));
+  expect(find.mock.calls).toEqual([[id, expect.any(Number), ["src/a.ts:42"]]]);
+  const query = find.mock.calls[0]?.[1] as number;
+  const paths = [{ path: "src/a.ts", line: 42 }];
+  // As the service's answer comes (`connect.ts`).
+  onMessage({ type: "terminal_paths", channel: id, query, worktree: "/w", paths });
+  links[0]?.activate(new MouseEvent("mouseup", { ctrlKey: true }), "src/a.ts:42");
+  await settle();
+  expect(useHive.getState().openFile).toMatchObject({ worktree: "/w", path: "src/a.ts" });
+  find.mockRestore();
 });
 
 test("no OSC 52 handler: what a terminal prints never writes the clipboard (spike §8)", async () => {

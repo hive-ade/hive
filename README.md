@@ -212,6 +212,7 @@ The shortcuts below are Windows'; on macOS **Ctrl+Shift** is **⇧⌘**.
 | Comment on the selected lines | Ctrl+Shift+M | ⇧⌘M |
 | Settings / keyboard shortcuts | Ctrl+, / Ctrl+Shift+/ | ⌘, / ⌘/ |
 | Copy / paste in the terminal | Ctrl+Shift+C / Ctrl+Shift+V | ⌘C / ⌘V |
+| Open a file whose path a terminal printed (`src/a.ts:42`), at its line | Ctrl+click | ⌘-click |
 | Save (in the editor) | Ctrl+S | ⌘S |
 | Next / previous occurrence of the symbol under the cursor (in the editor) | F7 / Shift+F7 | F7 / ⇧F7 |
 | Go to definition / find all references (in the editor; or Ctrl+click / ⌘-click a name) | F12 / Shift+F12 | F12 / ⇧F12 |

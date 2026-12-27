@@ -290,6 +290,16 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
     check(&mut state).unwrap();
     assert_eq!(state["background"][0]["command"], clipped);
     assert_eq!(state["background"][0]["description"], clipped);
+    // The model of an agent and of its subagents (36.18).
+    let mut usage = json!({"type": "agent_usage", "model": long, "effort": "high"});
+    check(&mut usage).unwrap();
+    assert_eq!(
+        (&usage["model"], &usage["effort"]),
+        (&json!(clipped), &json!("high"))
+    );
+    let mut subagents = json!({"type": "agent_state", "subagents": [{"model": long}]});
+    check(&mut subagents).unwrap();
+    assert_eq!(subagents["subagents"][0]["model"], clipped);
     let mut ended = json!({"type": "background_finished", "command": long, "description": long});
     check(&mut ended).unwrap();
     assert_eq!(
@@ -417,6 +427,15 @@ fn references_and_definitions_are_capped_and_their_paths_and_words_clipped() {
     assert_eq!(
         long["files"][0]["matches"][0]["text"],
         format!("{}…", "é".repeat(TEXT))
+    );
+    let long = "p".repeat(PATH + 1);
+    let mut found =
+        json!({"type": "terminal_paths", "worktree": long, "paths": [null, {"path": long}]});
+    check(&mut found).unwrap();
+    let clipped = format!("{}…", "p".repeat(PATH));
+    assert_eq!(
+        found,
+        json!({"type": "terminal_paths", "worktree": clipped, "paths": [null, {"path": clipped}]})
     );
     let mut far = json!({"type": "definition", "locations": [{"path": "p".repeat(PATH + 1)}]});
     check(&mut far).unwrap();

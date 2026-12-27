@@ -646,6 +646,23 @@ test("with more than one Claude account, the tab's tooltip and the menus name th
   expect(note()).toBe("Claude account: Work");
 });
 
+test("the tab's tooltip has its agent's model and effort (36.18)", async () => {
+  const { id } = await openShown();
+  const tip = () => screen.getByRole("tab", { name: /fix-login/ }).parentElement?.title;
+  const usage = { context_tokens: 9, context_limit: 300_000, output_tokens: 9 };
+  const runs = { model: "claude-opus-5-5", effort: "max" } as const;
+  act(() => {
+    const place = { project: shop.id, worktree: fixLogin.id, cwd: fixLogin.path };
+    apply({ type: "agent_detected", channel: id, id: "s1", ...place });
+    apply({ type: "agent_usage", id: "another", ...usage, ...runs });
+  });
+  expect(tip()).toBe(fixLogin.path);
+  act(() => apply({ type: "agent_usage", id: "s1", ...usage, ...runs }));
+  expect(tip()).toBe(`${fixLogin.path}\nModel: claude-opus-5-5 · Effort: max`);
+  act(() => apply({ type: "agent_removed", channel: id, id: "s1" }));
+  expect(tip()).toBe(fixLogin.path);
+});
+
 /** Four terminals of fix-login, 1 and 2 a pair, 3 and 4 the pair shown with 4 focused (20.5). */
 function twoPairs() {
   show();

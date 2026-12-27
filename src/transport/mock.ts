@@ -196,7 +196,11 @@ export const MOCK_STATES: [string, AgentState, Subagent[], string | null][] = [
     "shop",
     "with_subagents",
     [
-      sub("a1", "Explore", "working", null, "Searching useSession"),
+      {
+        ...sub("a1", "Explore", "working", null, "Searching useSession"),
+        model: "claude-haiku-4-5",
+        effort: "low",
+      },
       sub("a2", null, "working", null, "Reading src/auth/session.ts"),
     ],
     "Find where sessions expire",
@@ -257,6 +261,8 @@ function mockStates(): ServiceMessage[] {
         context_tokens: cached?.context ?? (i + 1) * 23_000,
         context_limit: 200_000,
         output_tokens: (i + 1) * 4_100,
+        model: "claude-opus-5-5",
+        effort: "high",
       },
       ...caches,
     ];
@@ -2918,6 +2924,23 @@ export function createMockTransport(
       // Then Bob, watching it too, asks this app, its driver now.
       const asked = { terminal: watching.get(id)?.id ?? id, by: "bob", by_name: "Bob" };
       setTimeout(() => later({ type: "drive_asked", channel: id, ...asked, app: "bobs-mac" }), 50);
+    },
+    // The files of its worktree, as the service resolves them (36.19); its folder never moves.
+    async findPaths(id, query, texts) {
+      const worktree = worktreeAt(terminals.get(id)?.cwd ?? "");
+      const listed = worktree ? (files.get(worktree.path) ?? mockFiles(worktree)) : [];
+      const paths = texts.map((text) => {
+        const [named, line] = text.split(":");
+        const path = named.replace(`${worktree?.path}/`, "").replace(/^\.\//, "");
+        return listed.includes(path) ? { path, line: Number(line) || null } : null;
+      });
+      later({
+        type: "terminal_paths",
+        channel: id,
+        query,
+        worktree: worktree?.path ?? null,
+        paths,
+      });
     },
     async writeTerminal(id, data) {
       const terminal = terminals.get(id);
