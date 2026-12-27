@@ -83,18 +83,35 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await head.click();
     const added = view.locator(".cm-line.cm-changedLine");
     await expect(added).toHaveCount(4);
+    // The Tab key alone, from the text: each button in view, then back.
+    await expect(view.getByRole("button", { name: `Stage ${IMPORT}` })).toBeVisible();
+    await view.locator(".cm-content").focus();
+    for (const change of [IMPORT, TTL]) {
+      for (const action of ["Stage", "Discard"]) {
+        await page.keyboard.press("Tab");
+        await expect(view.getByRole("button", { name: `${action} ${change}` })).toBeFocused();
+      }
+    }
+    await page.keyboard.press("Shift+Tab");
+    await expect(view.getByRole("button", { name: `Stage ${TTL}` })).toBeFocused();
+    await page.keyboard.press("Tab");
     const discard = view.getByRole("button", { name: `Discard ${TTL}` });
-    await discard.press("Enter");
+    await page.keyboard.press("Enter");
     // Off the disk, with the other change left; its Undo says what it was.
     await expect(discard).toHaveCount(0);
     await expect(added).toHaveCount(1);
+    // Enter again, or held, does nothing to another change.
+    await expect(view.locator(".cm-content")).toBeFocused();
     const messages = page.getByRole("status", { name: "Messages" });
-    await expect(messages).toContainText("Discarded a change in session.ts");
+    await expect(messages).toContainText(
+      "Discarded a change in session.ts (3 lines added, 1 removed)",
+    );
     await expectNoAxeViolations(page, [".hunk-actions", ".toasts"]);
     await page.screenshot({ path: `target/e2e/hunks-discarded-${theme}.png` });
     // A second one is undone first, then the first.
     await view.getByRole("button", { name: `Discard ${IMPORT}` }).press("Enter");
     await expect(added).toHaveCount(0);
+    await expect(messages).toContainText("and 1 more");
     const undo = messages.getByRole("button", { name: "Undo" });
     await undo.press("Enter");
     await expect(added).toHaveCount(1);
@@ -137,4 +154,40 @@ test("diff: the changes' buttons in the smallest window, over long lines", async
   await expect(
     view.getByRole("button", { name: "Unstage the change at line 1 (1 line added)" }),
   ).toBeVisible();
+});
+
+test("diff: the notice of a discard leaves the last change's buttons in reach", async ({
+  page,
+}) => {
+  const { view, head } = await openDiff(page);
+  await head.click();
+  await page.evaluate(async () => {
+    const [store, service] = ["/src/store.ts", "/src/transport/index.ts"];
+    const { useHive } = await import(/* @vite-ignore */ store);
+    const { transport } = await import(/* @vite-ignore */ service);
+    useHive.setState({ panelWidth: 280, sidebarWidth: 180 });
+    const { worktree, path, content, version } = useHive.getState().file;
+    // Changes all the way down, a line apart.
+    const more = Array.from({ length: 30 }, (_, i) => `new ${i}\n// session helper ${i}\n`);
+    await transport.saveFile(worktree, path, `${content}${more.join("")}the end`, version);
+    await transport.listChanges(worktree, "head");
+  });
+  await page.setViewportSize({ width: 640, height: 500 });
+  await view.getByRole("button", { name: `Discard ${IMPORT}` }).click();
+  const toast = page.getByRole("status", { name: "Messages" }).locator(".toast");
+  await expect(toast).toContainText("Discarded a change");
+  // The very last line's, scrolled to the end.
+  const last = view.getByRole("button", { name: "Discard the change at line 101 (1 line added)" });
+  const end = () =>
+    view.locator(".cm-scroller").evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+  await expect
+    .poll(async () => {
+      await end();
+      const [button, notice] = [await last.boundingBox(), await toast.boundingBox()];
+      return button && notice && Math.round(notice.y - button.y - button.height);
+    })
+    .toBeGreaterThanOrEqual(0);
+  await page.screenshot({ path: "target/e2e/hunks-notice-narrow.png" });
 });

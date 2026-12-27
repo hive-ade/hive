@@ -2702,6 +2702,11 @@ div.media-view {
   color: var(--text-4);
 }
 
+/* Room to scroll the last lines' buttons out from under a notice, which stays (37.15). */
+:where(.app:has(> .toasts > .toast)) .file-view .cm-content {
+  padding-bottom: 120px;
+}
+
 /* Not an agent's failure: the theme's error ink (33.20), as the panel's other errors do under
    Hive's themes (ink there, git's red under One). */
 .file-view .files-error {
