@@ -21,6 +21,7 @@ use super::session::{Cap, Session};
 use super::{Gone, State};
 use crate::VERSION;
 use crate::adapter::{self, Adapter, ClaudeCode};
+use crate::projects::Projects;
 use crate::terminal::Input;
 use crate::{
     changes, comments, dirs, file, procs, review, table, table_edit, theme, uninstall, worktree,
@@ -393,7 +394,7 @@ impl State {
 /// new connection of this app took over.
 async fn app_connection<R, W>(
     mut reader: FramedRead<R, FrameCodec>,
-    mut writer: FramedWrite<W, FrameCodec>,
+    writer: FramedWrite<W, FrameCodec>,
     state: &Arc<State>,
     link: super::Link,
 ) -> Option<Gone>
@@ -413,6 +414,7 @@ where
         control_tx,
         terminal_tx.clone(),
     ));
+    let mut writer = out(writer);
     let apps = if shared(state) { OWNER_APPS } else { 1 };
     if !state.seat_owner(&session, apps) {
         let message = Control::Error {
@@ -423,8 +425,9 @@ where
     }
     state.presence_join(&session);
     // First after `welcome`: the terminals a dropped connection left, for the app to attach.
+    // Past the queue, which may have another's message already (one of them that ended just now).
     if let Some(kept) = state.terminals_kept() {
-        state.reply(&session, 0, &kept);
+        let _ = writer.feed(Frame::control(0, &kept)).await;
     }
     state.send_settings(&session).await;
     state.send_themes(&session).await;
@@ -440,7 +443,7 @@ where
         state.reply(&session, 0, &Control::RestoreSessions { sessions });
     }
     let watched = session.spectating.clone();
-    let writing = write_watched(out(writer), control_rx, terminal_rx, (None, watched));
+    let writing = write_watched(writer, control_rx, terminal_rx, (None, watched));
     let writer = tokio::spawn(writing);
     let ended = loop {
         let frame = tokio::select! {
@@ -923,8 +926,13 @@ pub(super) async fn app_frame(
         Ok(Control::RemoveProject { id }) => {
             let (state, session, work) = (state.clone(), session.clone(), session.clone());
             work.spawn(async move {
-                let going = tokio::task::block_in_place(|| state.projects.worktrees_of(&id));
-                state.end_held_in(&going).await;
+                // Its closed terminals held for their Undo (36.20) end first, unless it is
+                // refused whatever runs there.
+                let going = tokio::task::block_in_place(|| state.projects.leaving(&id));
+                if let Ok((_, worktrees)) = going {
+                    let going: Vec<String> = worktrees.into_iter().chain([id.clone()]).collect();
+                    state.end_held_in(&going).await;
+                }
                 // In turn with git's registry, whose list may still have the project.
                 let _turn = state.changing.lock().await;
                 let terminals = state.terminals.lock().await;
@@ -1064,8 +1072,10 @@ pub(super) async fn app_frame(
             });
         }
         Ok(Control::RemoveWorktree { path, force }) => {
+            let of = path.clone();
+            let going = move |p: &Projects| p.removable(&of).map(|()| vec![of]);
             let archiving = state.clone();
-            state.change_worktree_going(session, vec![path.clone()], move |projects| {
+            state.change_worktrees_going(session, going, move |projects| {
                 let archive = |root: &str| archiving.archive(root, &path);
                 match projects.remove_worktree(&path, force, procs::Source::System, archive) {
                     Ok(project) => {
@@ -1085,19 +1095,21 @@ pub(super) async fn app_frame(
             })
         }
         Ok(Control::RenameWorktree { path, name }) => {
-            state.change_worktree_going(session, vec![path.clone()], move |projects| match projects
-                .rename_worktree(&path, &name, procs::Source::System)
-            {
-                Ok((project, to)) => Control::WorktreeRenamed {
-                    project,
-                    from: path,
-                    path: to,
-                },
-                Err(err) => Control::RenameWorktreeFailed {
-                    path,
-                    name,
-                    message: err.to_string(),
-                },
+            let (of, to) = (path.clone(), name.clone());
+            let going = move |p: &Projects| p.renamable(&of, &to).map(|()| vec![of]);
+            state.change_worktrees_going(session, going, move |projects| {
+                match projects.rename_worktree(&path, &name, procs::Source::System) {
+                    Ok((project, to)) => Control::WorktreeRenamed {
+                        project,
+                        from: path,
+                        path: to,
+                    },
+                    Err(err) => Control::RenameWorktreeFailed {
+                        path,
+                        name,
+                        message: err.to_string(),
+                    },
+                }
             })
         }
         Ok(Control::CreateReview { path }) => state.change_worktrees(session, move |projects| {
@@ -1157,8 +1169,10 @@ pub(super) async fn app_frame(
             })
         }
         Ok(Control::DiscardReview { path, force }) => {
+            let of = path.clone();
+            let going = move |p: &Projects| review::discardable(p, &of).map(|()| vec![of]);
             let archiving = state.clone();
-            state.change_worktree_going(session, vec![path.clone()], move |projects| {
+            state.change_worktrees_going(session, going, move |projects| {
                 let archive = |root: &str| archiving.archive(root, &path);
                 match review::discard(projects, &path, force, procs::Source::System, archive) {
                     Ok(project) => Control::WorktreeRemoved { project, path },
@@ -2350,6 +2364,58 @@ mod tests {
             got.push((frame.channel, frame.to_control().unwrap()));
         }
         got
+    }
+
+    /// `terminals_kept` is the first message after `welcome` (26.16), whatever the service tells
+    /// every app as this one takes its seat.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_kept_terminals_are_told_before_what_every_app_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let place = hive_protocol::KeptTerminal {
+            channel: 4,
+            cwd: "/r".into(),
+            worktree: None,
+            account: String::new(),
+            offset: 0,
+        };
+        state.kept().insert(4, place.clone());
+        let (frames, _frames) = mpsc::unbounded_channel();
+        let output = crate::terminal::Output::new(4, frames, true);
+        let typing = crate::terminal::typing().0;
+        #[cfg(unix)]
+        let (client, server) = tokio::net::UnixStream::pair().unwrap();
+        #[cfg(windows)]
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let (read, write) = tokio::io::split(server);
+        let told = Control::AgentRemoved { id: "s".into() };
+        let serving = {
+            // Seated, it waits for this to list them.
+            let mut inputs = state.inputs();
+            inputs.insert(4, (typing, output));
+            let serving = tokio::spawn({
+                let state = state.clone();
+                async move {
+                    let reader = FramedRead::new(read, FrameCodec);
+                    let link = Default::default();
+                    app_connection(reader, FramedWrite::new(write, FrameCodec), &state, link).await
+                }
+            });
+            let seated = std::time::Instant::now();
+            while state.apps.all().is_empty() {
+                assert!(seated.elapsed().as_secs() < 10, "never seated");
+                std::thread::yield_now();
+            }
+            state.reply(&state.apps.all()[0], 0, &told);
+            serving
+        };
+        let (mine, _theirs) = tokio::io::split(client);
+        let mut frames = FramedRead::new(mine, FrameCodec);
+        let kept = Control::TerminalsKept {
+            terminals: vec![place],
+        };
+        assert_eq!(controls(&mut frames, 2).await, [(0, kept), (0, told)]);
+        serving.abort();
     }
 
     #[tokio::test]

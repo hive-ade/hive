@@ -581,24 +581,10 @@ impl Projects {
         Ok(self.project(&id))
     }
 
-    /// The paths of the project `id`'s worktrees, a group's repositories' included.
-    pub fn worktrees_of(&self, id: &str) -> Vec<String> {
-        let projects = self.list().into_iter();
-        let its = projects.filter(|p| p.id == id || p.parent.as_deref() == Some(id));
-        its.flat_map(|p| p.worktrees).map(|w| w.path).collect()
-    }
-
-    /// Stops following the project `id` (9.28), a group with its repositories (14.1); nothing
-    /// on disk changes. Refused while a process of one of Hive's terminals (their session
-    /// ids, `terminals`, as `proc` lists processes) works in it or one of its worktrees, and
-    /// for a group's repository (it follows its folder). Answers its worktrees' paths and a
-    /// group's repositories.
-    pub fn remove(
-        &self,
-        id: &str,
-        proc: procs::Source,
-        terminals: &HashSet<i32>,
-    ) -> io::Result<(Vec<String>, Vec<String>)> {
+    /// What goes with the project `id` once it is followed no more: its repositories (a group's;
+    /// else itself) and their worktrees' paths. Fails for one that cannot go: not followed, or a
+    /// group's repository (it follows its folder).
+    pub fn leaving(&self, id: &str) -> io::Result<(Vec<String>, Vec<String>)> {
         let entries = self.entries(&self.all());
         let repos: Vec<String> = match entries.iter().find(|e| e.id() == id) {
             None => return Err(not_followed(id)),
@@ -617,6 +603,21 @@ impl Projects {
             .flat_map(|repo| self.listed(repo).worktrees)
             .map(|w| w.path)
             .collect();
+        Ok((repos, worktrees))
+    }
+
+    /// Stops following the project `id` (9.28), a group with its repositories (14.1); nothing
+    /// on disk changes. Refused while a process of one of Hive's terminals (their session
+    /// ids, `terminals`, as `proc` lists processes) works in it or one of its worktrees, and
+    /// for a group's repository (it follows its folder). Answers its worktrees' paths and a
+    /// group's repositories.
+    pub fn remove(
+        &self,
+        id: &str,
+        proc: procs::Source,
+        terminals: &HashSet<i32>,
+    ) -> io::Result<(Vec<String>, Vec<String>)> {
+        let (repos, worktrees) = self.leaving(id)?;
         // The root too, in case its worktrees cannot be listed (e.g. its folder is gone).
         let dirs = std::iter::once(id).chain(worktrees.iter().map(String::as_str));
         let mut busy: Vec<procs::Proc> = dirs
@@ -706,12 +707,7 @@ impl Projects {
         name: &str,
         proc: procs::Source,
     ) -> io::Result<(Project, String)> {
-        let (owner, wt) = self.linked(path)?;
-        if !wt.claude {
-            return Err(io::Error::other(format!(
-                "only worktrees under {WORKTREES_DIR} can be renamed"
-            )));
-        }
+        let owner = self.claudes(path)?;
         unused(proc, Path::new(path))?;
         let to = worktree::rename(Path::new(&owner.id), Path::new(path), name);
         let to = to.map(|to| to.to_string_lossy().into_owned());
@@ -720,6 +716,28 @@ impl Projects {
         }
         self.forget();
         Ok((self.project(&owner.id), to?))
+    }
+
+    /// Fails when the worktree `path` cannot be removed whatever works in it: not one of a
+    /// followed project, or its main one.
+    pub fn removable(&self, path: &str) -> io::Result<()> {
+        self.linked(path).map(drop)
+    }
+
+    /// Fails when the worktree `path` cannot be renamed to `name` whatever works in it.
+    pub fn renamable(&self, path: &str, name: &str) -> io::Result<()> {
+        let owner = self.claudes(path)?;
+        self.validate_worktree_name(&owner.id, name)
+    }
+
+    /// The followed project holding the Claude worktree `path`: the only ones renamed.
+    fn claudes(&self, path: &str) -> io::Result<Project> {
+        match self.linked(path)? {
+            (owner, wt) if wt.claude => Ok(owner),
+            _ => Err(io::Error::other(format!(
+                "only worktrees under {WORKTREES_DIR} can be renamed"
+            ))),
+        }
     }
 
     /// The followed project holding the worktree `path`, when it is not the main one.
@@ -2273,13 +2291,6 @@ mod tests {
         // Both get the group's space environment.
         assert_eq!(projects.space_env(&at("g/docs")), env);
         assert_eq!(projects.space_env(&at("g/web")), env);
-
-        // The worktrees of the group are its repositories' too (36.20).
-        let mut of_group = projects.worktrees_of(&g);
-        of_group.sort();
-        assert_eq!(of_group, [g.clone(), at("g/api"), at("g/web")]);
-        assert_eq!(projects.worktrees_of(&at("g/web")), [at("g/web")]);
-        assert!(projects.worktrees_of(&at("g/docs")).is_empty());
 
         // A process of a terminal of Hive's in the folder keeps the group; a repository of it
         // is removed only with it.
