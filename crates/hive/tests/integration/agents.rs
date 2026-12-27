@@ -76,6 +76,7 @@ fn state(id: &str, state: AgentState, subagents: Vec<SubagentState>) -> Control 
         subagents,
         activity: None,
         asks: None,
+        asks_since_ms: None,
         since_ms: 0,
         background: vec![],
         kept: false,
@@ -728,7 +729,7 @@ async fn agent_states_follow_hook_events_and_terminal_silence() {
                         ..sub("a", WaitingPermission)
                     }],
                 ),
-                "make",
+                "make…",
             )],
         ),
         // A failed tool is routine: still working, never an error.
@@ -896,6 +897,7 @@ async fn an_agent_finishing_in_view_of_the_focused_window_is_not_pending() {
             subagents: vec![],
             activity: None,
             asks: None,
+            asks_since_ms: None,
             since_ms: 0,
             background: vec![],
             kept: false,
@@ -963,6 +965,7 @@ async fn looking_at_an_agent_waiting_for_you_makes_it_not_pending_until_its_next
             subagents: vec![],
             activity: None,
             asks: None,
+            asks_since_ms: None,
             since_ms: 0,
             background: vec![],
             kept: false,
@@ -1547,8 +1550,13 @@ async fn an_agents_tokens_are_read_from_its_transcript_after_its_events() {
 
 /// `message` (an `agent_state`) with what the dialog shown asks (36.10).
 fn asks(mut message: Control, what: &str) -> Control {
-    if let Control::AgentState { asks, .. } = &mut message {
-        *asks = Some(what.into());
+    if let Control::AgentState {
+        asks,
+        asks_since_ms,
+        ..
+    } = &mut message
+    {
+        (*asks, *asks_since_ms) = (Some(what.into()), Some(0));
     }
     message
 }
@@ -1868,6 +1876,10 @@ async fn what_an_agent_asks_reaches_the_app_and_neither_the_log_nor_hive_agents(
     let repo = Repo::new();
     let log = repo.env.path("daemon.log");
     let file = std::fs::File::create(&log).unwrap();
+    // A warning at its start, so what is read below is its log.
+    let data = repo.env.path("data/hive");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("themes"), "a file").unwrap();
     let mut service = repo.env.hive();
     service.stdout(file.try_clone().unwrap()).stderr(file);
     let mut daemon = repo.env.daemon_with(&mut service);
@@ -1902,6 +1914,10 @@ async fn what_an_agent_asks_reaches_the_app_and_neither_the_log_nor_hive_agents(
     drop(app);
     assert!(daemon.wait_exit().success());
     let logged = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        logged.contains("hive: warning: cannot make the themes folder"),
+        "{logged}"
+    );
     assert!(!logged.contains("MARKER"), "{logged}");
 }
 

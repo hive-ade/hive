@@ -2462,6 +2462,7 @@ mod tests {
             subagents: vec![],
             activity: None,
             asks: None,
+            asks_since_ms: None,
             since_ms: 0,
             background: vec![],
             kept: false,

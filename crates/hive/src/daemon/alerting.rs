@@ -242,9 +242,11 @@ fn as_alerted(message: &Control, alerted: Alerted, told: bool) -> Option<Control
             kept,
             remind_at,
             asks,
+            asks_since_ms,
             ..
         } => {
             *asks = asks.take().filter(|_| told);
+            *asks_since_ms = asks_since_ms.filter(|_| told);
             // Reminded of later (36.9), its state alerts nobody meanwhile.
             let now = alerted.remind_at.is_none();
             *pending = alerted.pending;

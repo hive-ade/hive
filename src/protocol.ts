@@ -1097,10 +1097,14 @@ export type AgentStatus = {
   subagents: Subagent[];
   /**
    * What the dialog it is on asks (36.10), one line of untrusted text the service cleaned and cut:
-   * only for the bell's list. A command may hold a secret, so it never goes to an OS notification,
-   * the tray or a log. Absent without one, or when this user is not alerted for the agent.
+   * only for the bell's list. A command may hold a secret, so this field is put in no OS
+   * notification, tray or log (`activity`, which has a Bash command's first line when the call has
+   * no description, has its own rule). Absent without one, or when this user is not alerted for the
+   * agent.
    */
   asks?: string;
+  /** When the dialog that `asks` opened (ms since the epoch); absent without `asks`. */
+  asks_since_ms?: number;
   /** Its background commands (28.8), running ones oldest first; absent when there are none. */
   background?: BackgroundCommand[];
   /**
