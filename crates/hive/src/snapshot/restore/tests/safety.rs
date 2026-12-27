@@ -425,6 +425,32 @@ fn what_a_killed_restore_was_writing_is_cleared_at_the_start() {
     assert_eq!(std::fs::read_dir(&all).unwrap().count(), 1);
 }
 
+/// Edited once the turn is there and before its files are compared: its bytes then are not known,
+/// and it is told so, not left out in silence.
+#[test]
+fn a_file_edited_before_the_turn_is_compared_is_named_with_why() {
+    let s = setup();
+    s.write("a", "1");
+    s.write("b", "1");
+    std::thread::scope(|threads| {
+        let (id, dir) = s.at();
+        s.snapshots.while_comparing(&dir, &id, |waited| {
+            threads.spawn(|| s.take("s"));
+            let started = Instant::now();
+            while !waited() && started.elapsed() < std::time::Duration::from_secs(20) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(waited());
+            s.write("a", "2");
+        });
+    });
+    s.write("b", "2");
+    let (files, kept) = s.plan("s");
+    assert_eq!(files, [("b".to_owned(), Write)]);
+    assert_eq!(kept, [("a".to_owned(), INEXACT.to_owned())]);
+    assert!(INEXACT.contains("it changed as the turn started"));
+}
+
 /// What a restore set aside and could not put back is no file of the worktree's: no turn takes
 /// it, and no restore deletes it.
 #[test]

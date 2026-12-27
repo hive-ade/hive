@@ -321,6 +321,31 @@ async fn history(app: &mut Conn, path: &str, n: usize) -> Vec<PastTurn> {
     panic!("the turns never came");
 }
 
+/// Waits until what each of the `n` turns kept proves of its files is noted, which a turn's
+/// listing does not wait for: a file edited before that is not restored.
+async fn proven(repo: &Repo, n: usize) {
+    let noted = || {
+        let stores = std::fs::read_dir(repo.env.path("data/hive/snapshots")).unwrap();
+        let records = stores.map(|store| store.unwrap().path().join("turns.json"));
+        let turns = records.filter_map(|record| {
+            let record: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(record).ok()?).ok()?;
+            Some(record["turns"].as_array()?.clone())
+        });
+        turns
+            .flatten()
+            .filter(|turn| turn["proof"].is_string())
+            .count()
+    };
+    for _ in 0..200 {
+        if noted() == n {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the turns were never compared");
+}
+
 // 37.13: from the prompts to the history, the diff of an earlier turn, a restore refused while
 // the agent works, the restore, its undo, and what is left once the session ended.
 #[tokio::test]
@@ -344,6 +369,7 @@ async fn an_earlier_turn_is_listed_compared_with_restored_and_undone() {
     hook("SessionStart", json!({}));
     hook("UserPromptSubmit", json!({"prompt": "First\nmore"}));
     history(&mut app, &root, 1).await;
+    proven(&repo, 1).await;
     repo.write("a.txt", "agent\n");
     repo.write("new.txt", "n\n");
     hook("UserPromptSubmit", json!({"prompt": "Second"}));
