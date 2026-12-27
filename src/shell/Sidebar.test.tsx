@@ -439,10 +439,10 @@ test("an agent waiting for you shows how long its prompt cache lasts (36.17)", (
         const rest = { context_limit: 1_000_000, output_tokens: 9 };
         apply({ type: "agent_usage", id: "s1", context_tokens, ...rest });
       });
-    const cache = (left: number | null) =>
+    const cache = (left: number | null, recache_tokens: number | null = 84_400) =>
       act(() => {
         const expires_at = left === null ? null : Math.floor(Date.now() / 1000) + left;
-        apply({ type: "agent_cache", id: "s1", cache: { expires_at, recache_tokens: 84_400 } });
+        apply({ type: "agent_cache", id: "s1", cache: { expires_at, recache_tokens } });
       });
     const pass = (seconds: number) => act(() => jest.advanceTimersByTime(seconds * 1000));
     const note = () => tree().querySelector(".state-cache");
@@ -455,10 +455,14 @@ test("an agent waiting for you shows how long its prompt cache lasts (36.17)", (
     expect(note()).toBeNull();
     cache(9 * 60 - 1);
     expect(note()?.textContent).toBe("cache 8 min");
-    expect(note()?.getAttribute("title")).toContain("84k tokens");
-    // Between the state and its time, and part of the row's name for a screen reader.
-    expect(note()?.previousElementSibling?.className).toBe("state-label");
-    expect(note()?.nextElementSibling?.className).toBe("state-time");
+    // The row's tooltip has it too, after its folder: it stays there with no room on the line.
+    const tooltip = () => tree().querySelector(".tree-row.agent")?.getAttribute("title");
+    expect(tooltip()).toBe(
+      `${main?.path}\nThe prompt cache goes cold in 8 min: a prompt after that reads 84k tokens again`,
+    );
+    // Between the state and its time.
+    expect(note()?.parentElement?.previousElementSibling?.className).toBe("state-label");
+    expect(note()?.parentElement?.nextElementSibling?.className).toBe("state-time");
     pass(7 * 60);
     expect(note()?.textContent).toBe("cache 1 min");
     pass(60);
@@ -466,10 +470,16 @@ test("an agent waiting for you shows how long its prompt cache lasts (36.17)", (
     // Cold, a small session says nothing; a large one does.
     pass(60);
     expect(note()).toBeNull();
-    context(99_999);
-    expect(note()).toBeNull();
-    context(100_000);
+    expect(tooltip()).toBe(main?.path);
+    // By the tokens read again, known before the transcript's usage; never by its context, which
+    // is still the old one right after a compaction, when those tokens are not known.
+    cache(null, 100_000);
     expect(note()?.textContent).toBe("cache cold");
+    expect(tooltip()).toContain("the next prompt reads 100k tokens again");
+    context(500_000);
+    cache(null, null);
+    expect(note()).toBeNull();
+    cache(null, 100_000);
     // Each state that waits for you, and no other.
     const waiting = [
       "waiting_permission",

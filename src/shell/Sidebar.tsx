@@ -542,25 +542,28 @@ function Since({ since }: { since: number }) {
   return <span className="state-time">{useElapsed(since)}</span>;
 }
 
+/** No clock: for a row with nothing to count. */
+const noTick = () => () => {};
+
 /**
- * How long the prompt cache of an agent waiting for you still lasts, or that a large session's
- * went cold (36.17), before you prompt it; counted on the rows' clock.
+ * What an agent waiting for you says of its prompt cache (36.17): how long it still lasts, or that
+ * a large one went cold, before you prompt it; counted on the rows' clock.
  */
-function CacheNote({ cache, context }: { cache: PromptCache; context: number }) {
-  const minutes = useSyncExternalStore(onTick, () => cacheMinutes(cache, clock.now));
-  const note = cacheNote(cache, minutes, context);
-  return note ? (
-    <span className="state-cache" title={note.title}>
-      {note.text}
-    </span>
-  ) : null;
+function useCacheNote(cache: PromptCache | undefined, state: AgentState | undefined) {
+  const shown = state?.startsWith("waiting_") ? cache : undefined;
+  const minutes = useSyncExternalStore(shown ? onTick : noTick, () =>
+    shown ? cacheMinutes(shown, clock.now) : null,
+  );
+  return shown ? cacheNote(shown, minutes) : null;
 }
 
 /**
  * An agent's two lines beside its cell (33.2 §5.1, approved with the tree): who it is (the title,
  * then the share of its context used), and its state (the name, what it is doing, its prompt cache
- * while it waits for you, for how long). The time, the cache and the context share never shrink: the activity gives way first, then the title. The
- * cell names the state for screen readers; it arrives on a call (`arrive`, keyed by its parent).
+ * while it waits for you, for how long). The time and the context share never shrink: the activity
+ * gives way first, then the cache, left out whole, then the state's name; on the first line, the
+ * title. The cell names the state for screen readers; it arrives on a call (`arrive`, keyed by its
+ * parent).
  */
 function StateLines({
   state,
@@ -574,11 +577,12 @@ function StateLines({
   state: AgentState;
   doing?: Doing;
   usage?: AgentUsage;
-  cache?: PromptCache;
+  cache?: string;
   title: ReactNode;
   quiet?: boolean;
   calls: number;
 }) {
+  const activity = doing?.activity && <span className="state-activity">{doing.activity}</span>;
   return (
     <>
       <StateCell key={calls} state={state} muted={quiet} arrive={calls > 0} />
@@ -600,9 +604,13 @@ function StateLines({
           >
             {STATE_LABEL[state]}
           </span>
-          {doing?.activity && <span className="state-activity">{doing.activity}</span>}
-          {cache && state.startsWith("waiting_") && (
-            <CacheNote cache={cache} context={usage?.context_tokens ?? 0} />
+          {cache ? (
+            <span className="state-fit">
+              {activity}
+              <span className="state-cache">{cache}</span>
+            </span>
+          ) : (
+            activity
           )}
           {doing && <Since since={doing.since_ms} />}
         </span>
@@ -628,7 +636,10 @@ function AgentRow({
   const shown = useHive((s) => s.activeTab === agent.terminal) || picked;
   const status = useHive((s) => s.agentStates[agent.id]);
   const usage = useHive((s) => s.agentUsage[agent.id]);
-  const cache = useHive((s) => s.agentCaches[agent.id]);
+  const cache = useCacheNote(
+    useHive((s) => s.agentCaches[agent.id]),
+    status?.state,
+  );
   // Its cell arrives on each of the service's calls (33.23).
   const call = useHive((s) => s.agentCalls[agent.id]);
   const calls = useArrival(status?.state, call);
@@ -648,7 +659,7 @@ function AgentRow({
       <div
         ref={row}
         className="tree-row agent"
-        title={[agent.cwd, account].filter(Boolean).join("\n") || undefined}
+        title={[agent.cwd, account, cache?.title].filter(Boolean).join("\n") || undefined}
         data-selected={shown}
         {...drag}
       >
@@ -672,7 +683,7 @@ function AgentRow({
             state={status?.state ?? "idle"}
             doing={status}
             usage={usage}
-            cache={cache}
+            cache={cache?.text}
             title={name}
             quiet={muted(status)}
             calls={calls}

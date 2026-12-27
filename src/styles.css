@@ -3252,7 +3252,6 @@ button.chevron:hover {
 /* The state's name, what it is doing, and for how long: the time is the last thing, right-aligned
    in one column with the subagents' times, and never cut; the activity gives way first. */
 .state-line {
-  container: state-line / inline-size;
   grid-column: 1 / -1;
   grid-row: 2;
   display: flex;
@@ -3279,18 +3278,39 @@ button.chevron:hover {
   color: var(--text-3);
 }
 
-/* The prompt cache of an agent waiting for the user (36.17): whole, or not there at all on a line
-   too narrow to keep "waiting for you" whole beside it. */
+/* The activity and the prompt cache of an agent waiting for the user (36.17), in what the state's
+   name and the time leave: the activity gives way first; with no room for the whole cache it wraps
+   to a second line, never seen, and the activity has the room. Never the name's: the box asks for
+   nothing, and its gap is inside it (its empty first item, as tall as the
+   line, keeps the cache free to wrap out of sight). */
+.state-fit {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 15px;
+  margin-left: calc(-1 * var(--space-3));
+  display: flex;
+  flex-wrap: wrap;
+  overflow: hidden;
+}
+
+.state-fit::before {
+  content: "";
+  height: 15px;
+}
+
+.state-fit > * {
+  margin-left: var(--space-3);
+}
+
+.state-fit > .state-activity {
+  flex: 1 1 0;
+  max-width: max-content;
+}
+
 .state-cache {
   flex: none;
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
-}
-
-@container state-line (max-width: 176px) {
-  .state-cache {
-    display: none;
-  }
 }
 
 .state-time {
