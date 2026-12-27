@@ -122,6 +122,9 @@ const OWNERS = [
   "moveSession",
   // Its terminal opens as an account the service picks (32.8q), an owner's choice (§3).
   "resumeSession",
+  // Their prompts and notes (36.12).
+  "getResumeCard",
+  "setNote",
 ] as const satisfies readonly (keyof Transport)[];
 
 /** A request's type on the wire, from its method's name: `saveFile` is `save_file`. */

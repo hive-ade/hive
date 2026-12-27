@@ -92,6 +92,7 @@ import { AddFolderIcon, CloseIcon, FileIcon, ICON, PlusIcon, TerminalIcon } from
 import { PluginView } from "./PluginView";
 import { FilePresence, TerminalPresence } from "./Presence";
 import { PluginIcon } from "./pluginIcons";
+import { ResumeStrips } from "./ResumeStrip";
 import { closeFile, FileView } from "./RightPanel";
 import { ResizeHandle } from "./resize";
 import { StateCell, StateLegend, useArrival } from "./StateCell";
@@ -745,6 +746,7 @@ function TerminalHost(props: { hidden: boolean; half?: "left" | "right" }) {
       )}
       {!hidden && panes.length > 0 && <HostOverlay />}
       <TerminalSearch />
+      <ResumeStrips />
       {menu && <TerminalPaneMenu menu={menu} onClose={closeMenu} />}
     </>
   );

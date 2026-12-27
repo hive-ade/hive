@@ -48,6 +48,7 @@ test("a worktree's right click opens its menu at the pointer; main and foreign o
     ["Copy path", false],
     ["Show in Explorer", false],
     ["Push…", false],
+    ["Note…", false],
     ["Review in a new worktree…", false],
     ["Rename…", false],
     ["Delete…", false],
@@ -112,6 +113,8 @@ test("arrows move between enabled items; Esc, Tab, a click outside, scrolling an
   fireEvent.keyDown(m, { key: "ArrowDown" });
   fireEvent.keyDown(m, { key: "ArrowDown" });
   expect(document.activeElement).toBe(item("Push…"));
+  fireEvent.keyDown(m, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(item("Note…"));
   fireEvent.keyDown(m, { key: "ArrowDown" });
   expect(document.activeElement).toBe(item("Review in a new worktree…"));
   fireEvent.keyDown(m, { key: "ArrowDown" });
@@ -664,4 +667,14 @@ test("Push… opens the push dialog; a detached worktree has none (27.6)", () =>
   expect(target).toHaveBeenCalledWith(login.path);
   expect(screen.getByRole("dialog", { name: "Push" })).toBeTruthy();
   target.mockRestore();
+});
+
+test("Note… opens the dialog for the worktree's own note (36.12)", () => {
+  show();
+  rightClick("fix-login");
+  fireEvent.click(item("Note…"));
+  expect(menu()).toBeNull();
+  const target = { kind: "worktree" as const, path: login.path };
+  expect(useHive.getState().noteDialog).toEqual({ target, host: null, name: "fix-login" });
+  expect(screen.getByRole("dialog")).toBeTruthy();
 });

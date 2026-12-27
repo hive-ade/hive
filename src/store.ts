@@ -58,6 +58,7 @@ import type {
   LineSide,
   Mention,
   NameCheck,
+  NoteTarget,
   NotificationPermission,
   Occurrences,
   PluginGrammar,
@@ -70,6 +71,7 @@ import type {
   Project,
   ProjectScripts,
   ReferenceFile,
+  ResumeTurn,
   ReviewComment,
   SearchResults,
   ServiceMessage,
@@ -411,6 +413,7 @@ export type Modal =
   | "uninstall"
   | "remove-worktree"
   | "rename-worktree"
+  | "note"
   | "review-worktree"
   | "bring-back"
   | "discard-review"
@@ -426,6 +429,16 @@ export type Modal =
   | "push"
   | "run-workflow"
   | null;
+/** What the note dialog edits (36.12). */
+export type NoteDialog = { target: NoteTarget; host: string | null; name: string };
+
+/**
+ * An agent's resume card (36.12): one line, or the whole of it (`expanded`); whether the user
+ * asked for it (it then takes the keyboard, and shows even with nothing to tell); and the last
+ * turn as the service read it, null until then.
+ */
+export type ResumeCard = { expanded: boolean; asked: boolean; turn: ResumeTurn | null };
+
 /**
  * A message shown as a toast (10.3): an `error` (why something failed, 9.21) stays until
  * dismissed; an `info` confirmation ("Copied …") fades after `INFO_MS` (`Toasts`).
@@ -790,6 +803,15 @@ export type HiveState = {
   sharing: Record<string, SharingView>;
   /** Each host's mentions of the user (29.17), by host (`hostKey`), as its service last sent. */
   mentions: Record<string, Mention[]>;
+  /**
+   * Each host's notes of the user's (36.12), by host (`hostKey`), then by what each is on
+   * (`noteKey`), as its service last sent them.
+   */
+  notes: Record<string, Record<string, string>>;
+  /** What the note dialog edits (36.12), of which host, and its name. */
+  noteDialog: NoteDialog | null;
+  /** The resume cards open over their terminals (36.12), by agent (`src/resumeCard.ts`). */
+  resumeCards: Record<string, ResumeCard>;
   /** The project a dialog opened for (e.g. the row's "New worktree"). */
   modalProject: string | null;
   /** The section Settings opens on (27.8: the hosts popover opens Hosts); null: its default. */
@@ -1021,6 +1043,9 @@ export const initialState: HiveState = {
   hostClaude: null,
   sharing: {},
   mentions: {},
+  notes: {},
+  noteDialog: null,
+  resumeCards: {},
   modalProject: null,
   settingsSection: null,
   modalWorktree: null,
@@ -1755,6 +1780,20 @@ export const openModal = (
     spaceError: null,
     worktreeDialog: initialState.worktreeDialog,
   });
+/** The key of a note's target in a host's `notes` (36.12). */
+export const noteKey = (target: NoteTarget): string =>
+  target.kind === "session" ? `session:${target.id}` : `worktree:${target.path}`;
+/** The user's note on `target` of `host` (36.12), if any. */
+export const noteOn = (
+  s: Pick<HiveState, "notes">,
+  host: string | null,
+  target: NoteTarget,
+): string | undefined => s.notes[hostKey(host)]?.[noteKey(target)];
+/** The dialog that writes the note on `target` of the shown host, named `name` (36.12). */
+export function openNote(target: NoteTarget, name: string): void {
+  useHive.setState((s) => ({ noteDialog: { target, host: s.host, name } }));
+  openModal("note");
+}
 export const openMenu = (menu: WorktreeMenu | null) => useHive.setState({ menu });
 export const openProjectMenu = (projectMenu: ProjectMenu | null) =>
   useHive.setState({ projectMenu });
