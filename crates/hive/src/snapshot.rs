@@ -25,6 +25,7 @@ use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -133,8 +134,36 @@ pub struct Snapshots {
     comparing: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
     /// The sessions whose snapshot is being taken, and whether they edited a file meanwhile.
     pending: Mutex<HashMap<String, bool>>,
+    /// The turns being written, or waiting to be: the store's folder and the worktree of each,
+    /// which the store's record may not name yet.
+    writing: Mutex<Vec<(PathBuf, String)>>,
+    /// Hive is being uninstalled ([`Snapshots::leave`]).
+    left: AtomicBool,
     size_cap: u64,
     prune_every: Duration,
+}
+
+/// A turn being written ([`Snapshots::writing`]), until this is dropped.
+struct Writing<'a> {
+    all: &'a Mutex<Vec<(PathBuf, String)>>,
+    one: (PathBuf, String),
+}
+
+impl<'a> Writing<'a> {
+    fn new(all: &'a Mutex<Vec<(PathBuf, String)>>, one: (PathBuf, String)) -> Self {
+        lock(all).push(one.clone());
+        Self { all, one }
+    }
+}
+
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        let mut all = lock(self.all);
+        // One of them: two sessions may start a turn in one worktree.
+        if let Some(at) = all.iter().position(|one| *one == self.one) {
+            all.swap_remove(at);
+        }
+    }
 }
 
 /// The repository of a worktree, as git names it.
@@ -186,6 +215,8 @@ impl Snapshots {
             #[cfg(unix)]
             comparing: Mutex::default(),
             pending: Mutex::default(),
+            writing: Mutex::default(),
+            left: AtomicBool::new(false),
             size_cap: SIZE_CAP,
             prune_every: PRUNE_EVERY,
         }
@@ -292,7 +323,10 @@ impl Snapshots {
         listed: impl FnOnce(&str),
     ) -> io::Result<Turn> {
         let (id, session, now_ms) = (&turn.worktree, &turn.session, turn.started_ms);
+        // Told before the store is waited for, until the record names it.
+        let _writing = Writing::new(&self.writing, (store.dir.clone(), id.clone()));
         let mut pruned = lock(held);
+        self.stays()?;
         // A record that cannot be read would leave refs no turn names, keeping their objects
         // forever: the store starts again.
         if store.read_whole().is_none() {
@@ -507,7 +541,7 @@ impl Snapshots {
     /// caps drop them (37.13). What restores replaced longer than the age cap before `now_ms`
     /// goes too, in every repository: one with no more turns has no other time to.
     pub fn end(&self, session: &str, now_ms: u64) {
-        self.each_store(|store| {
+        self.each_store(None, |store| {
             #[cfg(unix)]
             saves::sweep(&store.dir.join("saves"), now_ms);
             #[cfg(windows)]
@@ -521,9 +555,10 @@ impl Snapshots {
         });
     }
 
-    /// Drops the turns of `worktrees`, removed, and what restores there replaced (37.13).
+    /// Drops the turns of `worktrees`, removed, and what restores there replaced (37.13). Waits
+    /// for no other repository's turn.
     pub fn forget(&self, worktrees: &[String]) {
-        self.each_store(|store| {
+        self.each_store(Some(worktrees), |store| {
             for id in worktrees {
                 let _ = std::fs::remove_dir_all(store.saves(id));
             }
@@ -537,8 +572,9 @@ impl Snapshots {
     }
 
     /// The worktree `from` is now `to` (4.5): its turns and what its restores replaced follow it.
+    /// Waits for no other repository's turn.
     pub fn rename(&self, from: &str, to: &str) {
-        self.each_store(|store| {
+        self.each_store(Some(&[from.to_owned()]), |store| {
             // Each whatever comes of the other.
             let turns = store.change(&mut |record| {
                 for turn in record.turns.iter_mut().filter(|t| t.worktree == from) {
@@ -556,7 +592,7 @@ impl Snapshots {
     /// that is gone, and every store that holds nothing (at start). What restores replaced goes
     /// by its age and its caps alone: a worktree may be on a drive that is not there now.
     pub fn sweep(&self, now_ms: u64) {
-        self.each_store(|store| {
+        self.each_store(None, |store| {
             #[cfg(unix)]
             {
                 let all = store.dir.join("saves");
@@ -567,14 +603,46 @@ impl Snapshots {
         });
     }
 
-    /// Runs `work` on every store, held: the turns of one whose repository is gone are dropped
-    /// first, and one left with nothing is deleted.
-    fn each_store(&self, mut work: impl FnMut(&Store) -> io::Result<()>) {
+    /// Hive is being uninstalled: once this returns, no turn and no restore makes the folder
+    /// again. One under way ends first; one that waits for a store does nothing.
+    pub fn leave(&self) {
+        self.left.store(true, Ordering::SeqCst);
+        // Whoever holds a store looked before it was told.
+        let stores: Vec<_> = lock(&self.stores).values().cloned().collect();
+        for held in stores {
+            drop(lock(&held));
+        }
+    }
+
+    /// Fails once Hive is being uninstalled. Asked with the store held, before it is made.
+    fn stays(&self) -> io::Result<()> {
+        if self.left.load(Ordering::SeqCst) {
+            return Err(io::Error::other("Hive is being uninstalled"));
+        }
+        Ok(())
+    }
+
+    /// Whether `store` has, or is about to have, something of one of `worktrees`. Holds no store.
+    fn names(&self, store: &Store, worktrees: &[String]) -> bool {
+        // In this order: a turn is no longer being written only once the record names it.
+        let written = |(dir, id): &(PathBuf, String)| *dir == store.dir && worktrees.contains(id);
+        lock(&self.writing).iter().any(written)
+            || (store.read().turns.iter()).any(|t| worktrees.contains(&t.worktree))
+            || worktrees.iter().any(|id| store.saves(id).exists())
+    }
+
+    /// Runs `work` on every store, or only on those with something of the worktrees `of`, held:
+    /// the turns of one whose repository is gone are dropped first, and one left with nothing is
+    /// deleted.
+    fn each_store(&self, of: Option<&[String]>, mut work: impl FnMut(&Store) -> io::Result<()>) {
         let Ok(dirs) = std::fs::read_dir(&self.root) else {
             return;
         };
         for dir in dirs.filter_map(Result::ok) {
             let store = Store { dir: dir.path() };
+            if of.is_some_and(|worktrees| !self.names(&store, worktrees)) {
+                continue;
+            }
             let held = self.held(&store);
             let _held = lock(&held);
             let there = if store.read().repo.exists() {

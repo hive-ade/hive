@@ -2286,3 +2286,34 @@ fn a_conflict_that_names_no_file_is_told() {
     });
     assert_eq!(w.found(), ["one: two[]", "two: one[]"]);
 }
+
+/// A run under way ends before its folder is removed, and none makes it again.
+#[test]
+fn no_run_makes_the_radars_folder_again_once_hive_is_uninstalled() {
+    let w = World::new(&["one", "two", "three"]);
+    for name in ["one", "two", "three"] {
+        w.write(name, "a", &edited(1, name));
+    }
+    let merging = w.top.join("merging");
+    let what = format!("touch '{}'; sleep 0.5", merging.display());
+    let git = fake::before("merge-tree", &what);
+    let (radar, root) = (&w.radar, w.top.join("hive/radar"));
+    std::thread::scope(|threads| {
+        let left = threads.spawn(|| {
+            let started = Instant::now();
+            while !merging.exists() && started.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            radar.leave();
+            std::fs::remove_dir_all(&root).unwrap();
+        });
+        // Cut after its first merge.
+        w.run();
+        left.join().unwrap();
+    });
+    drop(git);
+    assert!(merging.exists() && !root.exists());
+    w.changed("one");
+    assert_eq!(w.run(), []);
+    assert!(!root.exists());
+}

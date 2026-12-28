@@ -290,6 +290,23 @@ fn what_a_stopped_comparison_had_read_stays_known() {
     assert_eq!(unread(&s, &tree), ["c"]);
 }
 
+/// What is read is in the index: a large file of Git LFS's would be read at every turn.
+#[test]
+fn a_file_of_another_size_than_its_blob_is_told_without_reading_it() {
+    let s = setup();
+    s.write(".gitattributes", "*.t text\n");
+    s.write("dos.t", "a\r\n");
+    s.write("unix.t", "a\n");
+    let (turn, proof) = s.proof();
+    assert_eq!(sorted(&proof), ["dos.t"]);
+    let (store, id) = (s.store(), id(&s.root));
+    let git = store.as_hives(&s.root, &id, &turn.tree).unwrap();
+    let read = store.run(git, &args(&["ls-files"]), &[]).unwrap();
+    let read = String::from_utf8(read).unwrap();
+    let read: Vec<_> = read.lines().collect();
+    assert_eq!(read, [".gitattributes", ".gitignore", "a", "unix.t"]);
+}
+
 #[test]
 fn files_are_read_so_many_bytes_at_a_time() {
     let files = |sizes: &[u64]| -> Vec<(Vec<u8>, u64)> {

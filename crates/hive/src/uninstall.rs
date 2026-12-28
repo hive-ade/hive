@@ -30,9 +30,9 @@ const PROGRAM: [&str; 3] = ["bin", "shell", "hive-hooks.json"];
 
 /// What else Hive writes in its folder ([`Paths`]), and nothing else is removed from it: a
 /// `HIVE_HOME` naming another folder (`~/.claude`, a projects folder) loses nothing of its own.
-/// A name followed by a `.` and more is that file's own (`spaces.json.corrupt`), and so is what a
-/// write that was stopped left (`spaces.tmp`, `wrapper::write_atomic`). The integration tests fail
-/// on a file of the service's that is not here (`common::Env`).
+/// A file whose name is one of these, a `.` and more is that one's own (`spaces.json.corrupt`), and
+/// so is what a write that was stopped left (`spaces.tmp`, `wrapper::write_atomic`). The
+/// integration tests fail on a file of the service's that is not here (`common::Env`).
 const DATA: [&str; 27] = [
     "settings.json",
     // A new install's, before it has its name (`settings::write_new_install`).
@@ -70,20 +70,22 @@ const DATA: [&str; 27] = [
     "plugins-data",
 ];
 
-/// Whether `entry` (of Hive's folder) is one of `names` or a file of one of them.
+/// Whether `entry` (of Hive's folder) is one of `names` or a file of one of them: Hive makes no
+/// folder beside one of its own, so a `snapshots.bak` is the user's.
 fn named(entry: &Path, names: &[&str]) -> bool {
     let name = entry
         .file_name()
         .map(|n| n.to_string_lossy())
         .unwrap_or_default();
+    let file = std::fs::symlink_metadata(entry).is_ok_and(|there| there.is_file());
     let own = |known: &&str| {
-        name == **known
-            || name
-                .strip_prefix(*known)
-                .is_some_and(|rest| rest.starts_with('.'))
-            || known
-                .strip_suffix(".json")
-                .is_some_and(|stem| name.strip_prefix(stem) == Some(".tmp"))
+        let beside = name
+            .strip_prefix(*known)
+            .is_some_and(|rest| rest.starts_with('.'));
+        let half_written = known
+            .strip_suffix(".json")
+            .is_some_and(|stem| name.strip_prefix(stem) == Some(".tmp"));
+        name == **known || file && (beside || half_written)
     };
     names.iter().any(own)
 }
@@ -668,6 +670,24 @@ mod tests {
             assert!(listed.contains(&item), "{name}: {listed:?}");
             assert!(kept.iter().all(|(path, _)| *path != item.0), "{name}");
         }
+    }
+
+    #[test]
+    fn a_folder_of_the_users_beside_one_of_hives_stays() {
+        let s = Setup::new(true);
+        let at = |name: &str| s.home().join(".hive").join(name);
+        for name in ["snapshots", "snapshots.bak", "spaces.tmp"] {
+            std::fs::create_dir_all(at(name)).unwrap();
+        }
+        for name in ["spaces.json.corrupt", "settings.tmp"] {
+            std::fs::write(at(name), "{}").unwrap();
+        }
+        let listed = s.listed(&Choice::default());
+        let goes = |name: &str| (listed.iter()).any(|(path, _)| *path == format!("~/.hive/{name}"));
+        for name in ["snapshots", "spaces.json.corrupt", "settings.tmp"] {
+            assert!(goes(name), "{name}");
+        }
+        assert!(!goes("snapshots.bak") && !goes("spaces.tmp"));
     }
 
     #[test]

@@ -964,8 +964,11 @@ impl State {
             .map_or_else(Default::default, |places| uninstall::plan(places, choice))
     }
 
-    /// Removes what uninstalling with `choice` removes; what could not go.
+    /// Removes what uninstalling with `choice` removes; what could not go. A turn or a run of the
+    /// radar still queued would make its folder again.
     fn uninstall(&self, choice: &uninstall::Choice) -> Vec<hive_protocol::UninstallFailure> {
+        self.snapshots.leave();
+        self.radar.leave();
         let plan = self.uninstall_plan(choice);
         (self.places.as_ref()).map_or_else(Vec::new, |places| {
             uninstall::remove(&plan, &places.paths, &uninstall::System)
@@ -3239,6 +3242,25 @@ mod tests {
         assert_eq!(worked.load(Ordering::SeqCst), 2);
         drop(held);
         assert_eq!(in_turn(&busy, &newest, work(true)).await, done);
+    }
+
+    /// What waits for its turn when Hive is uninstalled would make its folder again.
+    #[test]
+    fn an_uninstall_takes_no_more_snapshots() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        crate::health::tests::run(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a"), "a").unwrap();
+        crate::health::tests::run(&repo, &["add", "a"]);
+        crate::health::tests::commit(&repo, "a");
+        let id = repo.display().to_string();
+        let take = |now| state.snapshots.take(&repo, &id, "s", now);
+        take(1).unwrap();
+        assert_eq!(state.uninstall(&uninstall::Choice::default()), []);
+        let refused = take(2).unwrap_err().to_string();
+        assert_eq!(refused, "Hive is being uninstalled");
     }
 
     #[tokio::test]

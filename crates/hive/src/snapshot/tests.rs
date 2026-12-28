@@ -906,3 +906,141 @@ fn a_file_changed_in_the_tick_it_was_staged_is_in_the_snapshot_as_it_is() {
     let blob = entry.split_whitespace().nth(2).unwrap();
     assert_eq!(since.blob(blob).unwrap(), b"2");
 }
+
+/// Another repository beside `root`, with a commit.
+fn beside(root: &Path) -> PathBuf {
+    let other = root.with_file_name("other");
+    std::fs::create_dir(&other).unwrap();
+    run(&other, &["init", "-q", "-b", "main"]);
+    std::fs::write(other.join("o"), "o").unwrap();
+    run(&other, &["add", "o"]);
+    commit(&other, "o");
+    other
+}
+
+const LONG: Duration = Duration::from_secs(20);
+
+/// Whether `work` ends while `held` is; it is let go before this returns.
+fn ends_beside(held: &Mutex<Instant>, work: impl FnOnce() + Send) -> bool {
+    let guard = lock(held);
+    std::thread::scope(|threads| {
+        let (done, ended) = std::sync::mpsc::channel();
+        threads.spawn(move || {
+            work();
+            let _ = done.send(());
+        });
+        let ended = ended.recv_timeout(LONG).is_ok();
+        drop(guard);
+        ended
+    })
+}
+
+#[test]
+fn a_worktree_removed_or_renamed_waits_for_no_other_repositorys_turn() {
+    let (_tmp, root, snapshots) = repo();
+    let other = beside(&root);
+    take(&snapshots, &root, "s", 1);
+    take(&snapshots, &other, "o", 1);
+    let busy = snapshots.store(&Repo::of(&other).unwrap()).1;
+    let store = snapshots.store(&Repo::of(&root).unwrap()).0;
+    assert!(ends_beside(&busy, || snapshots.rename(&id(&root), "/renamed")));
+    assert_eq!(store.read().turns[0].worktree, "/renamed");
+    let renamed = ["/renamed".to_owned()];
+    assert!(ends_beside(&busy, || snapshots.forget(&renamed)));
+    // It had nothing else; the busy one kept its own, which its own worktree's removal finds.
+    assert!(!store.dir.exists());
+    assert_eq!(snapshots.turns(&other, &id(&other)).len(), 1);
+    snapshots.forget(&[id(&other)]);
+    assert_eq!(std::fs::read_dir(&snapshots.root).unwrap().count(), 0);
+}
+
+#[test]
+fn a_worktree_with_only_what_restores_replaced_is_forgotten_too() {
+    let (_tmp, root, snapshots) = repo();
+    take(&snapshots, &root, "s", 1);
+    let store = snapshots.store(&Repo::of(&root).unwrap()).0;
+    let saves = store.saves("/gone");
+    std::fs::create_dir_all(&saves).unwrap();
+    snapshots.forget(&["/another".into()]);
+    assert!(saves.exists());
+    snapshots.forget(&["/gone".into()]);
+    assert!(!saves.exists());
+    assert_eq!(store.read().turns.len(), 1);
+}
+
+/// The store's record does not name it yet.
+#[test]
+fn the_turn_being_written_goes_with_its_worktree() {
+    let (_tmp, root, snapshots) = repo();
+    let id = id(&root);
+    let (store, held) = snapshots.store(&Repo::of(&root).unwrap());
+    std::thread::scope(|threads| {
+        let under_way = lock(&held);
+        let taken = threads.spawn(|| snapshots.take(&root, &id, "s", 1));
+        let started = Instant::now();
+        while lock(&snapshots.writing).is_empty() && started.elapsed() < LONG {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(store.read().turns.is_empty());
+        assert!(snapshots.names(&store, std::slice::from_ref(&id)));
+        drop(under_way);
+        taken.join().unwrap().unwrap();
+    });
+    assert!(lock(&snapshots.writing).is_empty());
+    snapshots.forget(std::slice::from_ref(&id));
+    assert!(!snapshots.names(&store, std::slice::from_ref(&id)));
+    // Of two in one worktree, one is still being written when the other is done.
+    let one = || Writing::new(&snapshots.writing, (store.dir.clone(), id.clone()));
+    let (first, second) = (one(), one());
+    drop(first);
+    assert!(snapshots.names(&store, std::slice::from_ref(&id)));
+    let elsewhere = Store {
+        dir: store.dir.join("x"),
+    };
+    assert!(!snapshots.names(&elsewhere, std::slice::from_ref(&id)));
+    assert!(!snapshots.names(&store, &["/other".into()]));
+    drop(second);
+    assert!(!snapshots.names(&store, &[id]));
+}
+
+/// A turn queued on its store's lock while Hive is uninstalled.
+#[test]
+fn nothing_makes_the_folder_again_once_hive_is_uninstalled() {
+    let (_tmp, root, snapshots) = repo();
+    take(&snapshots, &root, "s", 1);
+    let held = snapshots.store(&Repo::of(&root).unwrap()).1;
+    let under_way = lock(&held);
+    std::thread::scope(|threads| {
+        let queued = threads.spawn(|| snapshots.take(&root, &id(&root), "queued", 2));
+        let started = Instant::now();
+        while lock(&snapshots.writing).is_empty() && started.elapsed() < LONG {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let left = threads.spawn(|| {
+            snapshots.leave();
+            std::fs::remove_dir_all(&snapshots.root).unwrap();
+        });
+        // What is under way ends first.
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!left.is_finished() && snapshots.root.exists());
+        drop(under_way);
+        left.join().unwrap();
+        let refused = queued.join().unwrap().unwrap_err();
+        assert_eq!(refused.to_string(), "Hive is being uninstalled");
+    });
+    // Nor does a repository it never saw, a plan, or an end.
+    let other = beside(&root);
+    assert!(snapshots.take(&other, &id(&other), "o", 3).is_err());
+    #[cfg(unix)]
+    {
+        let id = id(&root);
+        let at = restore::Place {
+            dir: &root,
+            id: &id,
+        };
+        let from = hive_protocol::RestoreFrom::Save { id: 1 };
+        assert!(snapshots.plan(at, &from, None).is_err());
+    }
+    snapshots.end("s", 4);
+    assert!(!snapshots.root.exists());
+}

@@ -170,6 +170,8 @@ struct Repos {
     runs: u64,
     /// By project id.
     kept: HashMap<String, Kept>,
+    /// Hive is being uninstalled ([`Radar::leave`]): no run does anything.
+    left: bool,
 }
 
 /// What is kept of one repository between runs.
@@ -647,6 +649,13 @@ impl Radar {
         self.stopped.store(true, Ordering::SeqCst);
     }
 
+    /// Hive is being uninstalled: once this returns, no run makes the radar's folder again. One
+    /// under way ends first, at its next git call.
+    pub fn leave(&self) {
+        self.stop();
+        lock(&self.repos).left = true;
+    }
+
     /// Compares the worktrees that changed of one of `projects`' repositories (the current
     /// space's): the one compared longest ago, of those whose rest is over at `now`. What is kept
     /// of any other project goes. Runs git: call it on a blocking thread.
@@ -654,6 +663,9 @@ impl Radar {
         let start = Instant::now();
         let mut repos = lock(&self.repos);
         let repos = &mut *repos;
+        if repos.left {
+            return Ran::default();
+        }
         if !repos.cleared {
             let _ = std::fs::remove_dir_all(&self.root);
             repos.cleared = true;

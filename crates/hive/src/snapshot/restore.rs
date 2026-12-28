@@ -148,6 +148,7 @@ impl Snapshots {
         let comparing = self.comparing(&store, at.id);
         let _comparing = lock(&comparing);
         let _lock = lock(&held);
+        self.stays()?;
         // Its turns may have gone while the repository was not there: what restores replaced
         // did not.
         store.create(&repo)?;
