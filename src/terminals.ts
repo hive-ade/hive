@@ -207,6 +207,8 @@ type Entry = {
   marks: Marks;
   /** The observer that follows its screen's size: the one of the host it was last shown in. */
   followedBy?: ResizeObserver;
+  /** The cells it was last fitted with (`cells`). */
+  fitted?: string;
   /**
    * A shared service's terminal this app watches (29.14a): read-only, at its driver's size,
    * scaled to its pane, never refitted.
@@ -1354,6 +1356,30 @@ function fitShown(): void {
 }
 
 /**
+ * The size of a terminal's cells in device pixels, and the page's density: what a fit starts from
+ * and never changes. In CSS pixels a cell of xterm's DOM renderer depends on how many there are
+ * (it rounds the whole screen), so there a fit can undo the last one.
+ */
+function cells(term: Terminal): string {
+  const { width, height } = renderCore(term)._renderService?.dimensions.device?.cell ?? {};
+  return `${width}×${height} at ${devicePixelRatio}`;
+}
+
+/**
+ * The screens of the shown terminals changed size with no change of the host. Those with other
+ * cells (another display's density, WebGL gone or back) are refitted; the others changed by their
+ * own fit and are only centred again, or the two would follow each other without end.
+ */
+function screensChanged(): void {
+  for (const id of shown) {
+    const entry = entries.get(id);
+    if (!entry) continue;
+    if (entry.fitted === cells(entry.term)) centre(entry);
+    else fitEntry(entry);
+  }
+}
+
+/**
  * The room left of a text `width` wide centred in `pane` (38.23), never negative: to the nearest
  * device pixel of the page at `density`, wherever the pane begins, so the text is drawn sharp.
  */
@@ -1370,15 +1396,22 @@ export function textInset(
 const SCROLLBAR = 14;
 
 /**
- * Fits a terminal to its pane; a watched one keeps its driver's size, scaled down to fit the
- * pane, never above 100 % (29.14a, `watchScale`). Its text is centred in the pane (38.23): what
- * the columns leave, the scrollbar's room included, is shared by the two sides.
+ * Fits a terminal to its pane and centres it there. One another app drives keeps the driver's
+ * size (29.14b), as a watched one.
  */
 function fitEntry(entry: Entry): void {
-  // One it drives fits its pane; one another app drives keeps the driver's size (29.14b).
-  const driven = !!useHive.getState().terminals[entry.id]?.driving;
-  const own = drivesIt(entry.id) || (!entry.watched && !driven);
-  if (own) entry.fit.fit();
+  if (drivesIt(entry.id)) entry.fit.fit();
+  entry.fitted = cells(entry.term);
+  centre(entry);
+}
+
+/**
+ * Centres a terminal's text in its pane (38.23): what the columns leave, the scrollbar's room
+ * included, is shared by the two sides. One at its driver's size is scaled down to fit the pane,
+ * never above 100 % (29.14a, `watchScale`).
+ */
+function centre(entry: Entry): void {
+  const own = drivesIt(entry.id);
   const screen = entry.el.querySelector<HTMLElement>(".xterm-screen");
   const xterm = entry.term.element;
   if (!screen || !xterm) return;
@@ -1588,7 +1621,7 @@ function hide(entry: Entry): void {
  */
 type RenderCore = {
   _renderService?: {
-    readonly dimensions: object;
+    readonly dimensions: { device?: { cell: { width: number; height: number } } };
     setRenderer(renderer: object): void;
     handleResize(cols: number, rows: number): void;
   };
@@ -1696,9 +1729,19 @@ function applySettings(s: ThemeState): void {
 export function mountTerminals(element: HTMLElement): () => void {
   host = element;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const refit = () => {
+  /** Whether what waits is a fit of every terminal shown, not of its screens' new cells only. */
+  let all = false;
+  const settle = () => {
     clearTimeout(timer);
-    timer = setTimeout(fitShown, RESIZE_DEBOUNCE_MS);
+    timer = setTimeout(() => {
+      if (all) fitShown();
+      else screensChanged();
+      all = false;
+    }, RESIZE_DEBOUNCE_MS);
+  };
+  const refit = () => {
+    all = true;
+    settle();
   };
   const unsubscribe = useHive.subscribe((s, prev) => {
     const themed = s.theme !== prev.theme || s.systemAppearance !== prev.systemAppearance;
@@ -1706,7 +1749,9 @@ export function mountTerminals(element: HTMLElement): () => void {
     if (s.splitPercent !== prev.splitPercent) refit();
     if (s.agents !== prev.agents || s.agentStates !== prev.agentStates) outline();
   });
-  const observer = new ResizeObserver(refit);
+  const observer = new ResizeObserver((changes) =>
+    changes.some(({ target }) => target === element) ? refit() : settle(),
+  );
   sizes = observer;
   observer.observe(element);
   for (const type of PINCH_EVENTS)

@@ -61,10 +61,17 @@ class FakeWebgl {
 mock.module("@xterm/addon-webgl", () => ({ WebglAddon: FakeWebgl }));
 
 // Only the manager's ResizeObserver exists in these tests; it is triggered by hand.
-let observed: { fire: () => void; disconnected: boolean; on: Element[] } | null = null;
+let observed: { fire: (target?: Element) => void; disconnected: boolean; on: Element[] } | null =
+  null;
 globalThis.ResizeObserver = class {
   constructor(callback: ResizeObserverCallback) {
-    observed = { fire: () => callback([], this), disconnected: false, on: [] };
+    observed = {
+      // The host's size changed, or `target`'s.
+      fire: (target: Element = host) =>
+        callback([{ target } as unknown as ResizeObserverEntry], this),
+      disconnected: false,
+      on: [],
+    };
   }
   observe(el: Element) {
     observed?.on.push(el);
@@ -697,6 +704,51 @@ test("resizes of the host are debounced into one fit of the shown terminal", asy
   await new Promise((resolve) => setTimeout(resolve, 80));
   expect(fit).toHaveBeenCalledTimes(1);
   unmount = mountTerminals(host);
+  fit.mockRestore();
+});
+
+test("a fit that changes its own screen's size causes no other one; other cells do (38.23)", async () => {
+  const { id, term } = await open();
+  const pane = laidOut(id);
+  showTerminal(id);
+  const screen = pane.querySelector(".xterm-screen") as HTMLElement;
+  let text = 770;
+  Object.defineProperty(screen, "offsetWidth", { get: () => text });
+  type Core = { _renderService: { dimensions: { device: { cell: Record<string, number> } } } };
+  const { cell } = (term as unknown as { _core: Core })._core._renderService.dimensions.device;
+  const inset = () => pane.style.getPropertyValue("--text-inset");
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 80));
+  const fit = spyOn(FitAddon.prototype, "fit");
+  // Fitted, its screen has another size, its cells of the same device pixels: it is centred again
+  // and never fitted again, which could undo that fit, and so on without end.
+  text = 760;
+  observed?.fire(screen);
+  await wait();
+  expect(fit).not.toHaveBeenCalled();
+  expect(inset()).toBe("20px");
+  // Cells of other pixels, by either side, or of a display of another density: one fit each.
+  const density = spyOn(globalThis, "devicePixelRatio", "get");
+  const others = [
+    () => (cell.width = 15),
+    () => (cell.height = 33),
+    () => density.mockReturnValue(3),
+  ];
+  for (const [i, change] of others.entries()) {
+    change();
+    observed?.fire(screen);
+    observed?.fire(screen);
+    await wait();
+    expect(fit).toHaveBeenCalledTimes(i + 1);
+    observed?.fire(screen);
+    await wait();
+    expect(fit).toHaveBeenCalledTimes(i + 1);
+  }
+  // The host's own size, and a screen's right after it: fitted.
+  observed?.fire();
+  observed?.fire(screen);
+  await wait();
+  expect(fit).toHaveBeenCalledTimes(4);
+  density.mockRestore();
   fit.mockRestore();
 });
 

@@ -9,15 +9,17 @@ import { mac, mod } from "./host";
 const SCROLLBAR = 14;
 
 /** Opens a terminal in fix-login, alone. */
-async function open(page: Page, url = "/") {
-  await page.goto(url);
+async function open(page: Page, webgl = true) {
+  await page.goto("/");
   await page
     .getByRole("navigation", { name: "Projects" })
     .getByRole("button", { name: "fix-login", exact: true })
     .click();
   await page.getByTitle("New terminal or file").click();
   await page.getByRole("menuitem", { name: "Terminal" }).click();
-  await expect(page.locator(".terminal-pane:visible canvas").first()).toBeAttached();
+  await expect(
+    page.locator(`.terminal-pane:visible ${webgl ? "canvas" : ".xterm-rows"}`).first(),
+  ).toBeAttached();
 }
 
 /** Every terminal's font size, as Settings sets it. */
@@ -115,6 +117,25 @@ test("both panes of a split are centred, wherever the divider is", async ({ page
     await page.mouse.move(x + by, y, { steps: 4 });
     await page.mouse.up();
     for (const pane of panes) await centred(pane, `divider moved by ${by}`);
+  }
+});
+
+test("a terminal beside a file is centred in its side", async ({ page }) => {
+  await open(page);
+  await page.evaluate(async () => {
+    const [store, tabs] = ["/src/store.ts", "/src/tabs.ts"];
+    const { setOpenFile, useHive } = await import(/* @vite-ignore */ store);
+    const { fileKey } = await import(/* @vite-ignore */ tabs);
+    const worktree = useHive.getState().tabs[0].cwd;
+    setOpenFile({ worktree, path: "README.md" });
+    const file = useHive.getState().openFiles[0];
+    useHive.setState({ splits: [{ left: 1, right: fileKey(file) }] });
+  });
+  await expect(page.locator('.terminal-host[data-half="left"]')).toBeVisible();
+  const pane = page.locator(".terminal-pane:visible");
+  for (const width of [1440, 1283]) {
+    await page.setViewportSize({ width, height: 900 });
+    await centred(pane, `beside a file in ${width}`);
   }
 });
 
@@ -229,8 +250,7 @@ test("the scrollbar is by the edge, clear of the text, and the mouse hits the ce
     };
   });
   expect(thumb.left - (screen.x + screen.width)).toBeGreaterThanOrEqual(6);
-  expect(host.x + host.width - thumb.right).toBeGreaterThan(0);
-  expect(host.x + host.width - thumb.right).toBeLessThanOrEqual(19);
+  expect(host.x + host.width - thumb.right).toBeCloseTo(12, 0);
 
   // A drag selects the cells under it, from the first column and to the last, by the scrollbar.
   const cell = screen.width / cols;
@@ -306,4 +326,96 @@ test("what floats over the terminal, and the shell's marks, line up with the tex
   expect(note.right).toBeCloseTo(note.text.right, 0);
   const { left, right } = await room(pane);
   expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
+});
+
+test("without WebGL, a terminal is fitted once at any size, never again and again", async ({
+  browser,
+}) => {
+  const page = await browser.newPage({
+    deviceScaleFactor: 2,
+    viewport: { width: 1440, height: 700 },
+  });
+  // xterm's DOM renderer, its fallback, gives a cell the size that rounds the whole screen: a row
+  // less can make the cells so much smaller that one more fits, and the other way round.
+  await page.addInitScript(() => {
+    const get = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string) {
+      return kind.startsWith("webgl") ? null : get.call(this, kind as "2d");
+    } as typeof get;
+  });
+  await open(page, false);
+  const pane = page.locator(".terminal-pane:visible");
+  /** The heights of the pane where the fit of N rows gives N - 1, and of N - 1 gives N. */
+  const unsettled = () =>
+    pane.evaluate(async (el) => {
+      const url = "/src/terminals.ts";
+      const { terminal } = await import(/* @vite-ignore */ url);
+      const cell = terminal(1)._core._renderService.dimensions.device.cell.height as number;
+      const fit = (height: number, rows: number) =>
+        Math.floor(height / (Math.round((rows * cell) / devicePixelRatio) / rows));
+      const now = (el as HTMLElement).clientHeight;
+      const by: number[] = [];
+      for (let height = now - 200; height < now + 200; height++) {
+        const rows = fit(height, fit(height, 20));
+        if (fit(height, rows) !== rows && fit(height, fit(height, rows)) === rows)
+          by.push(height - now);
+      }
+      return by;
+    });
+  let by: number[] = [];
+  for (let size = 10; size <= 24; size++) {
+    await fontSize(page, size);
+    by = await unsettled();
+    if (by.length > 0) break;
+  }
+  expect(by.length).toBeGreaterThan(0);
+  await page.evaluate(async () => {
+    const url = "/src/transport/index.ts";
+    const { transport } = await import(/* @vite-ignore */ url);
+    const w = window as unknown as { resizes: number[][] };
+    w.resizes = [];
+    transport.resizeTerminal = async (_id: number, cols: number, rows: number) => {
+      w.resizes.push([cols, rows]);
+    };
+  });
+  const resizes = () =>
+    page.evaluate(() => {
+      const w = window as unknown as { resizes: number[][] };
+      return w.resizes.splice(0);
+    });
+  // The page still opening fits it too (its fonts, its layout): over before anything is counted.
+  await page.evaluate(async () => void (await document.fonts.ready));
+  await expect
+    .poll(async () => {
+      await page.waitForTimeout(500);
+      return (await resizes()).length;
+    })
+    .toBe(0);
+  for (const more of by.slice(0, 3)) {
+    await page.setViewportSize({ width: 1440, height: 700 + more });
+    await page.waitForTimeout(1000);
+    const sent = await resizes();
+    expect(sent.length, `${more}px more: ${JSON.stringify(sent)}`).toBeLessThanOrEqual(1);
+    const { left, right } = await room(pane);
+    expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
+  }
+
+  // To a display of another density and back, in a pane of such a height: its cells are of other
+  // pixels, so it is fitted, once each time. Playwright tells no page of one: xterm is told here.
+  const density = (dpr: number) =>
+    page.evaluate(async (dpr) => {
+      const url = "/src/terminals.ts";
+      const { terminal } = await import(/* @vite-ignore */ url);
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: dpr });
+      terminal(1)._core._renderService.handleDevicePixelRatioChange();
+    }, dpr);
+  for (const dpr of [1, 2]) {
+    await density(dpr);
+    await page.waitForTimeout(1000);
+    const sent = await resizes();
+    expect(sent, `at ${dpr}x`).toHaveLength(1);
+    const { left, right } = await room(pane);
+    expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
+  }
+  await page.close();
 });
