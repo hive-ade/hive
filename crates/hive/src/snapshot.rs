@@ -160,9 +160,8 @@ impl Drop for Writing<'_> {
     fn drop(&mut self) {
         let mut all = lock(self.all);
         // One of them: two sessions may start a turn in one worktree.
-        if let Some(at) = all.iter().position(|one| *one == self.one) {
-            all.swap_remove(at);
-        }
+        let at = all.iter().position(|one| *one == self.one);
+        let _ = at.map(|at| all.swap_remove(at));
     }
 }
 
