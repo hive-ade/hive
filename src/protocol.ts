@@ -54,6 +54,10 @@ export type ServiceMessage =
   | { type: "plugin_failed"; message: string }
   // 31.2i: the last 64 KiB of a plugin's log (31.2f), answering `get_plugin_log`.
   | { type: "plugin_log"; id: string; text: string }
+  // 38.21a: the language servers Hive can download, by plugin id, and one of them each time it
+  // changes (its download goes, ends, or it is removed).
+  | { type: "stored_servers"; servers: StoredServer[] }
+  | { type: "stored_server"; server: StoredServer }
   // 31.2b: the grammars of the plugins in use, for the editor's languages.
   | { type: "plugin_grammars"; grammars: PluginGrammar[] }
   // 31.2h: what a plugin's view or status item shows at a place (its tree, its status, or why
@@ -482,6 +486,31 @@ export type ServiceMessage =
 
 /** Where the service runs on Windows (12.5.4). */
 export type AppMode = "wsl" | "native";
+
+/** The language server of one plugin, as the service's store has it (38.21a). */
+export type StoredServer = {
+  /** The plugin's id, as `installServer` names it. */
+  plugin: string;
+  /** The server's name (`rust-analyzer`). */
+  name: string;
+  /** The version Hive names and its download's bytes; null: no build for this computer. */
+  offered: ServerVersion | null;
+  /** The version installed and its bytes on disk. */
+  installed: ServerVersion | null;
+  /** Installing now replaces the installed one with another build. */
+  update: boolean;
+  /** The download on its way; `received` is 0 while it waits for its turn. */
+  download: { received: number; size: number } | null;
+  /** Why the last install failed. */
+  failed: { kind: ServerFailureKind; message: string } | null;
+  /** The bytes a removal could not delete (tried again when the service starts). */
+  left: number;
+};
+
+export type ServerVersion = { version: string; bytes: number };
+
+/** What kind of failure an install had (38.21a): which actions fit it. */
+export type ServerFailureKind = "network" | "mismatch" | "archive" | "publisher" | "disk" | "other";
 
 /**
  * Why a remote host's link stopped (26.17): only `network` is retried by itself. `denied`

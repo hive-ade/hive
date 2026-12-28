@@ -1,10 +1,14 @@
-//! The command line: `host <id> <plugin.wasm>`, `check <plugin.wasm>`, `--version`. The service
-//! is the only caller of `host`; `check` is what `hive plugin check` asks about a plugin's code.
+//! The command line: `host <id> <plugin.wasm>`, `check <plugin.wasm>`, `fetch <folder>
+//! <download…>`, `--version`. The service is the only caller of `host` and `fetch`; `check` is
+//! what `hive plugin check` asks about a plugin's code.
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::Path;
 
+use hive::servers::Download;
+
+use crate::fetch::Fetcher;
 use crate::runtime::Runtime;
 use crate::serve::{Link, serve};
 
@@ -16,7 +20,8 @@ pub const WASM_LIMIT: u64 = 32 << 20;
 /// linear memory that moves as it grows is mapped twice for a moment.
 pub const MEMORY_LIMIT: u64 = 1_073_741_824;
 
-const USAGE: &str = "usage: hive-plugins host <id> <plugin.wasm> | check <plugin.wasm>";
+const USAGE: &str = "usage: hive-plugins host <id> <plugin.wasm> | check <plugin.wasm> | \
+                     fetch <folder> <format> <size> <sha256> <unpacked> <program> -- <url>";
 
 /// Runs the command `args` (the program's name first) with `link` as the frames' ends and
 /// `errors` as the log; the process's exit code: 0 done, 1 a problem, 2 a bad command.
@@ -33,6 +38,13 @@ pub fn run(args: Vec<OsString>, link: Link, errors: &mut dyn Write) -> u8 {
         ["host", id, wasm] => match host(Path::new(wasm), link) {
             Ok(()) => return 0,
             Err(why) => (1, format!("hive-plugins: {id}: {why}")),
+        },
+        ["fetch", into, download @ ..] => match Download::from_args(download) {
+            Ok(download) => {
+                let mut said = link.into_output();
+                return Fetcher::default().run(Path::new(into), &download, &mut said);
+            }
+            Err(why) => (2, format!("{why}\n{USAGE}")),
         },
         _ => (2, USAGE.to_owned()),
     };

@@ -1,0 +1,509 @@
+//! Unix only: the stand-ins are `sh` scripts.
+#![cfg(unix)]
+
+use std::os::unix::fs::PermissionsExt;
+
+use tokio::sync::mpsc::UnboundedReceiver;
+
+use super::super::{Format, Get};
+use super::*;
+use crate::program::write_program;
+
+const HERE: Platform = Platform::DarwinArm64;
+const TEAM: &str = "UBF8T346G9";
+
+/// A publisher that refuses with its words, or accepts, and keeps what it was asked.
+#[derive(Default)]
+struct Signed {
+    refused: Option<String>,
+    asked: Mutex<Vec<(PathBuf, String)>>,
+}
+
+impl Publisher for Signed {
+    fn check(&self, program: &Path, team: &str) -> Result<(), String> {
+        let mut asked = self.asked.lock().unwrap();
+        asked.push((program.to_owned(), team.to_owned()));
+        self.refused.clone().map_or(Ok(()), Err)
+    }
+}
+
+fn pin(plugin: &str, digit: &str, team: Option<&str>) -> Pin {
+    let get = Get {
+        url: "https://registry.npmjs.org/a".into(),
+        format: Format::TarGz,
+        size: 10,
+        unpacked: 100,
+        sha256: digit.repeat(64),
+        program: "bin/server".into(),
+        team: team.map(str::to_owned),
+    };
+    let download = Download::try_from(get).unwrap();
+    Pin {
+        plugin: plugin.into(),
+        name: format!("{plugin}-server"),
+        version: digit.into(),
+        get: [(HERE, download.clone()), (Platform::LinuxX64, download)].into(),
+    }
+}
+
+/// Unpacks a server of 3 bytes, as `hive-plugins fetch` leaves it.
+const UNPACK: &str = "mkdir -p \"$2/files/bin\"; printf one > \"$2/files/bin/server\"; \
+                      chmod 500 \"$2/files/bin/server\"; echo '{\"unpacked\":3}'";
+
+struct Fixture {
+    tmp: tempfile::TempDir,
+    publisher: Arc<Signed>,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        Self {
+            tmp: tempfile::tempdir().unwrap(),
+            publisher: Arc::default(),
+        }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.tmp.path().join(name)
+    }
+
+    /// A child that runs `script`.
+    fn config(&self, script: &str) -> Config {
+        let program = self.path("hive-plugins");
+        write_program(&program, format!("#!/bin/sh\n{script}\n"));
+        Config {
+            platform: Some(HERE),
+            publisher: self.publisher.clone(),
+            ..Config::new(program)
+        }
+    }
+
+    fn servers(&self, pins: Vec<Pin>, config: Config) -> Running {
+        let store = Store::new(self.path("servers"));
+        let (servers, told) = Servers::new(store, pins, config);
+        Running { servers, told }
+    }
+
+    /// The servers of `rust` alone, whose child runs `script`.
+    fn rust(&self, script: &str) -> Running {
+        self.servers(vec![pin("rust", "1", None)], self.config(script))
+    }
+
+    /// The hidden folders of the store.
+    fn hidden(&self) -> usize {
+        let read = std::fs::read_dir(self.path("servers"));
+        let names = read.into_iter().flatten().flatten();
+        let hidden = names.filter(|e| e.file_name().to_string_lossy().starts_with('.'));
+        hidden.count()
+    }
+}
+
+struct Running {
+    servers: Servers,
+    told: UnboundedReceiver<StoredServer>,
+}
+
+impl Running {
+    /// The next change told, at most 20 s from now.
+    async fn next(&mut self) -> StoredServer {
+        let next = tokio::time::timeout(Duration::from_secs(20), self.told.recv());
+        next.await.expect("a change in time").unwrap()
+    }
+
+    /// The first change `is` accepts.
+    async fn until(&mut self, is: impl Fn(&StoredServer) -> bool) -> StoredServer {
+        loop {
+            let next = self.next().await;
+            if is(&next) {
+                return next;
+            }
+        }
+    }
+
+    async fn ended(&mut self) -> StoredServer {
+        self.until(|server| server.download.is_none()).await
+    }
+}
+
+/// Waits, at most 20 s, until `path` is there.
+async fn there(path: &Path) {
+    for _ in 0..2000 {
+        if path.exists() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("{} never came", path.display());
+}
+
+fn version(version: &str, bytes: u64) -> Option<ServerVersion> {
+    Some(ServerVersion {
+        version: version.into(),
+        bytes,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_downloads_checks_and_installs_a_server() {
+    let at = Fixture::new();
+    let args = at.path("args");
+    let script = format!(
+        "printf '%s\\n' \"$@\" \"$HOME\" > '{}'\necho '{{\"received\":4}}'\n\
+         echo '{{\"received\":99}}'\n{UNPACK}",
+        args.display()
+    );
+    let mut on = at.servers(vec![pin("rust", "1", Some(TEAM))], at.config(&script));
+    let new = StoredServer {
+        plugin: "rust".into(),
+        name: "rust-server".into(),
+        offered: version("1", 10),
+        installed: None,
+        update: false,
+        download: None,
+        failed: None,
+        left: 0,
+    };
+    assert_eq!(on.servers.all(), std::slice::from_ref(&new));
+    // Nothing is downloaded, nor made, by asking.
+    assert!(!at.path("servers").exists() && on.told.try_recv().is_err());
+
+    on.servers.install("rust").unwrap();
+    // Waiting, then what arrived, never more than there is.
+    for received in [0, 4, 10] {
+        let download = Some(ServerDownload { received, size: 10 });
+        let going = StoredServer {
+            download,
+            ..new.clone()
+        };
+        assert_eq!(on.next().await, going);
+    }
+    let installed = StoredServer {
+        installed: version("1", 3),
+        ..new
+    };
+    assert_eq!(on.next().await, installed);
+    assert_eq!(on.servers.all(), [installed]);
+    let lease = on.servers.lease("rust").ok().unwrap();
+    assert_eq!(std::fs::read(lease.program()).unwrap(), b"one");
+    assert_eq!(at.hidden(), 0);
+
+    // The child: its folder, the download, and nothing of the environment.
+    let args = std::fs::read_to_string(args).unwrap();
+    let args: Vec<_> = args.lines().collect();
+    let sha = "1".repeat(64);
+    let url = "https://registry.npmjs.org/a";
+    assert_eq!(args[0], "fetch");
+    assert!(args[1].starts_with(&*at.path("servers/.get-").to_string_lossy()));
+    assert_eq!(
+        args[2..],
+        ["tar.gz", "10", &sha, "100", "bin/server", "--", url, ""]
+    );
+    // Its publisher, asked of the program before it had a server's name.
+    let asked = at.publisher.asked.lock().unwrap().clone();
+    let program = Path::new(args[1]).join("files/bin/server");
+    assert_eq!(asked, [(program, TEAM.to_owned())]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_its_publisher_did_not_sign_is_never_installed() {
+    let mut at = Fixture::new();
+    at.publisher = Arc::new(Signed {
+        refused: Some("not theirs\n".into()),
+        ..Signed::default()
+    });
+    let pins = || vec![pin("rust", "1", Some(TEAM))];
+    let mut on = at.servers(pins(), at.config(UNPACK));
+    on.servers.install("rust").unwrap();
+    let ended = on.ended().await;
+    let failed = ended.failed.unwrap();
+    assert_eq!(failed.kind, Kind::Publisher);
+    assert_eq!(
+        failed.message.trim(),
+        "The program is not signed by its publisher: not theirs"
+    );
+    assert_eq!((ended.installed, at.hidden()), (None, 0));
+
+    // Linux has no such signature: only the SHA-256.
+    let config = Config {
+        platform: Some(Platform::LinuxX64),
+        ..at.config(UNPACK)
+    };
+    let mut on = at.servers(pins(), config);
+    on.servers.install("rust").unwrap();
+    assert_eq!(on.ended().await.installed, version("1", 3));
+    assert_eq!(at.publisher.asked.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failure_is_told_until_the_next_try() {
+    let at = Fixture::new();
+    let long = "x".repeat(1000);
+    let lost = "The download ended before it was done.";
+    let cases = [
+        (
+            r#"echo '{"failed":{"kind":"mismatch","message":"another file"}}'"#.to_owned(),
+            Kind::Mismatch,
+            "another file",
+        ),
+        // It ended, or said what is no line of its own.
+        ("exit 1".into(), Kind::Other, lost),
+        ("echo nonsense; sleep 60".into(), Kind::Other, lost),
+        // It said it was done, but its program is not there.
+        (
+            r#"echo '{"unpacked":3}'"#.into(),
+            Kind::Disk,
+            "It could not be written: its program is not there. It needs 1 MB of free space.",
+        ),
+    ];
+    for (script, kind, message) in cases {
+        let mut on = at.rust(&script);
+        on.servers.install("rust").unwrap();
+        let ended = on.ended().await;
+        assert_eq!(ended.failed, Some(failure(kind, message)));
+        assert_eq!(on.servers.all(), [ended]);
+        assert_eq!(at.hidden(), 0);
+        // The next try starts without it.
+        on.servers.install("rust").unwrap();
+        assert_eq!(on.next().await.failed, None);
+        on.ended().await;
+    }
+    let script = format!(r#"echo '{{"failed":{{"kind":"disk","message":"{long}"}}}}'"#);
+    let mut on = at.rust(&script);
+    on.servers.install("rust").unwrap();
+    let failed = on.ended().await.failed.unwrap();
+    assert!(failed.message.chars().count() <= MESSAGE + 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_child_that_cannot_start_or_never_ends_fails_the_install() {
+    let at = Fixture::new();
+    let config = Config::new(at.path("none"));
+    assert_eq!((config.platform, config.time), (Platform::here(), TIME));
+    let config = Config {
+        platform: Some(HERE),
+        ..config
+    };
+    let mut on = at.servers(vec![pin("rust", "1", None)], config);
+    on.servers.install("rust").unwrap();
+    let failed = on.ended().await.failed.unwrap();
+    assert_eq!(failed.kind, Kind::Other);
+    let start = format!(
+        "rust-server cannot be installed: {}: ",
+        at.path("none").display()
+    );
+    assert!(failed.message.starts_with(&start), "{}", failed.message);
+
+    let config = Config {
+        time: Duration::from_millis(100),
+        ..at.config("exec sleep 60")
+    };
+    let mut on = at.servers(vec![pin("rust", "1", None)], config);
+    on.servers.install("rust").unwrap();
+    let failed = on.ended().await.failed;
+    let late = failure(Kind::Network, "The download took too long.");
+    assert_eq!((failed, at.hidden()), (Some(late), 0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_store_that_cannot_be_written_fails_the_install() {
+    let at = Fixture::new();
+    std::fs::write(at.path("servers"), "a file in its place").unwrap();
+    let mut on = at.rust(UNPACK);
+    on.servers.install("rust").unwrap();
+    assert_eq!(on.ended().await.failed.unwrap().kind, Kind::Disk);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_click_joins_the_first_and_a_third_plugin_waits() {
+    let at = Fixture::new();
+    let (runs, go) = (at.path("runs"), at.path("go"));
+    let script = format!(
+        "echo run >> '{}'\nwhile [ ! -e '{}' ]; do sleep 0.02; done\n{UNPACK}",
+        runs.display(),
+        go.display()
+    );
+    let started = || {
+        let text = std::fs::read_to_string(at.path("runs"));
+        text.unwrap_or_default().lines().count()
+    };
+    let pins = ["a", "b", "c"].map(|plugin| pin(plugin, "1", None));
+    let mut on = at.servers(pins.to_vec(), at.config(&script));
+    for plugin in ["a", "b", "c", "a", "b", "c"] {
+        on.servers.install(plugin).unwrap();
+    }
+    for _ in 0..2000 {
+        if started() == AT_ONCE {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // Long enough for a third to have started.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(started(), AT_ONCE);
+    let going = on.servers.all();
+    assert!(going.iter().all(|server| server.download.is_some()));
+    std::fs::write(go, "").unwrap();
+    for _ in 0..3 {
+        assert_eq!(on.ended().await.installed, version("1", 3));
+    }
+    assert_eq!(started(), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_download_ends_its_child_and_leaves_nothing() {
+    let at = Fixture::new();
+    let pid = at.path("pid");
+    let script = format!(
+        "touch \"$2/archive\"; echo $$ > '{0}.new'; mv '{0}.new' '{0}'; exec sleep 60",
+        pid.display()
+    );
+    let pins = ["a", "b", "c"].map(|plugin| pin(plugin, "1", None));
+    let mut on = at.servers(pins.to_vec(), at.config(&script));
+    // Nothing on its way: nothing happens.
+    on.servers.cancel("a");
+    on.servers.cancel("unknown");
+    assert!(on.told.try_recv().is_err());
+
+    on.servers.install("a").unwrap();
+    there(&pid).await;
+    assert_eq!(at.hidden(), 1);
+    on.servers.cancel("a");
+    let ended = on.ended().await;
+    assert_eq!((ended.failed, ended.installed), (None, None));
+    assert_eq!(at.hidden(), 0);
+    let child: i32 = std::fs::read_to_string(&pid)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let alive = nix::sys::signal::kill(nix::unistd::Pid::from_raw(child), None);
+    assert!(alive.is_err(), "its child still runs");
+
+    // One waiting for its turn never starts.
+    for plugin in ["a", "b", "c"] {
+        on.servers.install(plugin).unwrap();
+    }
+    on.servers.cancel("c");
+    let ended = on.ended().await;
+    assert_eq!((&*ended.plugin, ended.failed), ("c", None));
+    on.servers.leave();
+    assert!(on.servers.jobs().running.is_empty());
+    assert_eq!(at.hidden(), 0);
+    // Nothing is installed any more.
+    on.servers.install("b").unwrap();
+    let refused = on.until(|server| server.failed.is_some()).await;
+    let message = refused.failed.unwrap().message;
+    assert!(message.contains("Hive is being uninstalled"), "{message}");
+}
+
+/// A publisher asked while the install is cancelled.
+struct Cancelling(Mutex<Option<Servers>>);
+
+impl Publisher for Cancelling {
+    fn check(&self, _: &Path, _: &str) -> Result<(), String> {
+        let servers = self.0.lock().unwrap().take().unwrap();
+        servers.cancel("rust");
+        // Still on its way: a new click is told to wait.
+        let again = servers.install("rust");
+        assert_eq!(again, Err("rust-server is still being cancelled".into()));
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_cancelled_while_it_is_checked_is_not_installed() {
+    let at = Fixture::new();
+    let publisher = Arc::new(Cancelling(Mutex::default()));
+    let config = Config {
+        publisher: publisher.clone(),
+        ..at.config(UNPACK)
+    };
+    let mut on = at.servers(vec![pin("rust", "1", Some(TEAM))], config);
+    *publisher.0.lock().unwrap() = Some(on.servers.clone());
+    on.servers.install("rust").unwrap();
+    let ended = on.ended().await;
+    assert_eq!((ended.failed, ended.installed), (None, None));
+    assert_eq!(at.hidden(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_update_replaces_and_a_removal_removes() {
+    let at = Fixture::new();
+    let mut on = at.rust(UNPACK);
+    on.servers.install("rust").unwrap();
+    on.ended().await;
+
+    // The next Hive names another build.
+    let two = vec![pin("rust", "2", None)];
+    let mut on = at.servers(two, at.config(UNPACK));
+    let old = on.servers.all().remove(0);
+    assert_eq!((old.update, old.installed), (true, version("1", 3)));
+    assert_eq!(old.offered, version("2", 10));
+    let running = on.servers.lease("rust").ok().unwrap();
+    on.servers.install("rust").unwrap();
+    // The old one is there while the new one comes.
+    assert_eq!(on.next().await.installed, version("1", 3));
+    let new = on.ended().await;
+    assert_eq!((new.update, new.installed), (false, version("2", 3)));
+    assert!(running.program().exists());
+    drop(running);
+
+    on.servers.remove("rust").await.unwrap();
+    let removed = on.next().await;
+    assert_eq!((removed.installed, removed.left), (None, 0));
+    assert!(on.servers.lease("rust").is_err());
+    let again = on.servers.remove("rust").await;
+    assert_eq!(again, Err("rust-server is not installed".into()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_stops_the_download_first() {
+    let at = Fixture::new();
+    let mut on = at.rust("touch \"$2/started\"; echo '{\"received\":1}'; exec sleep 60");
+    on.servers.install("rust").unwrap();
+    on.until(|server| server.download.is_some_and(|d| d.received == 1))
+        .await;
+    on.servers.remove("rust").await.unwrap();
+    assert!(on.ended().await.failed.is_none());
+    assert_eq!(at.hidden(), 0);
+    assert!(on.servers.jobs().running.is_empty());
+
+    // One that cannot be removed says why.
+    on.servers.leave();
+    let refused = on.servers.remove("rust").await.unwrap_err();
+    assert_eq!(
+        refused,
+        "rust-server was not removed: Hive is being uninstalled"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_without_a_server_or_a_build_is_refused() {
+    let at = Fixture::new();
+    let on = at.rust(UNPACK);
+    let unknown = "No plugin \"x\" has a server to download";
+    assert_eq!(on.servers.install("x"), Err(unknown.into()));
+    assert_eq!(on.servers.remove("x").await, Err(unknown.into()));
+    for platform in [None, Some(Platform::DarwinX64)] {
+        let config = Config {
+            platform,
+            ..at.config(UNPACK)
+        };
+        let on = at.servers(vec![pin("rust", "1", None)], config);
+        assert_eq!(on.servers.all()[0].offered, None);
+        let refused = on.servers.install("rust");
+        let none = "rust-server has no build for this computer";
+        assert_eq!(refused, Err(none.into()));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_sweeps_the_store() {
+    let at = Fixture::new();
+    let on = at.rust(UNPACK);
+    std::fs::create_dir_all(at.path("servers/.get-1-1/files")).unwrap();
+    on.servers.sweep();
+    assert_eq!(at.hidden(), 0);
+    let meta = std::fs::metadata(at.path("hive-plugins")).unwrap();
+    assert_eq!(meta.permissions().mode() & 0o111, 0o111);
+}

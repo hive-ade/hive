@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 bytes = "1.12.1"
+hive = { version = "0.42.0", path = "../hive" }
 hive-protocol = { version = "0.1.0", path = "../hive-protocol" }
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider"] }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
@@ -21,7 +22,8 @@ workspace = true
 nix = { version = "0.32.0", features = ["resource"] }
 
 [dev-dependencies]
-hive = { path = "../hive" }
+flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+sha2 = { version = "0.11.3", default-features = false }
 tempfile = "3.27.0"
 tokio = { version = "1.53.1", features = ["rt", "macros", "time"] }
 wat = "1.264.0"
