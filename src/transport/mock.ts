@@ -11,6 +11,7 @@ import type {
   CommitInfo,
   DiffBase,
   Dirs,
+  FileClass,
   FileMedia,
   FileStatus,
   FileText,
@@ -284,6 +285,8 @@ const change = (
   added: number | null,
   removed: number | null,
   old_path: string | null = null,
+  // The real rules live in Rust (`hive::class`, 37.14).
+  kind: FileClass = "code",
 ): ChangedFile => ({
   path,
   status,
@@ -292,6 +295,7 @@ const change = (
   removed,
   // What `git add` and `git mv` staged (27.6): new and renamed files.
   staged: status === "added" || status === "renamed" ? "yes" : "no",
+  ...(kind !== "code" && { class: kind }),
 });
 
 /** What differs from HEAD in the fake worktrees, by path (after the prototype's screen 1g). */
@@ -305,18 +309,30 @@ export const MOCK_CHANGES: Record<string, ChangedFile[]> = {
     change("src/checkout/shipping.ts", "untracked", 42, 0),
   ],
   "/home/user/projects/api": [
-    change("docs/api.md", "modified", 4, 2),
+    change("docs/api.md", "modified", 4, 2, null, "docs"),
     change("src/routes/orders.ts", "modified", 18, 5),
-    change("test/routes/orders.test.ts", "added", 22, 0),
+    change("test/routes/orders.test.ts", "added", 22, 0, null, "tests"),
   ],
   "/home/user/projects/api/.claude/worktrees/refactor-auth": [
     change("assets/logo.png", "modified", null, null),
-    change("package.json", "modified", 1, 1),
+    change("package.json", "modified", 1, 1, null, "docs"),
     change("src/auth/token.ts", "renamed", 2, 1, "src/auth/jwt-token.ts"),
     change("src/legacy/jwt.ts", "deleted", 0, 30),
     change("src/middleware/auth.ts", "modified", 21, 17),
   ],
 };
+
+/** feat-checkout's changes with `?mock=noise`: a file or more of each class (37.14). */
+export const MOCK_NOISE: ChangedFile[] = [
+  change("bun.lock", "modified", 412, 380, null, "generated"),
+  change("docs/checkout.md", "modified", 12, 3, null, "docs"),
+  change("package.json", "modified", 2, 1, null, "docs"),
+  change("src/api/client.ts", "modified", 96, 14, null, "generated"),
+  change("src/checkout/CheckoutSummary.tsx", "modified", 6, 2),
+  change("src/checkout/money.ts", "renamed", 0, 0, "src/money.ts", "renamed"),
+  change("src/checkout/shipping.test.ts", "added", 30, 0, null, "tests"),
+  change("src/checkout/shipping.ts", "untracked", 42, 0),
+];
 
 /**
  * Another person's counts of seen files (29.17), by worktree: a teammate saw one of
@@ -1534,6 +1550,10 @@ export function createMockTransport(
   const runs = createMockRuns(later);
   /** The fake worktrees' changes as staging and commits leave them (27.6), and each one's base. */
   const changed = structuredClone(MOCK_CHANGES);
+  if (scenario === "noise") {
+    changed["/home/user/projects/shop/.claude/worktrees/feat-checkout"] =
+      structuredClone(MOCK_NOISE);
+  }
   const bases = new Map<string, DiffBase>();
   const resend = (path: string) => later(markedChanges(path, bases.get(path) ?? "head"));
   const git = createMockGit(later, holder, changed, resend, runs);
@@ -1847,6 +1867,8 @@ export function createMockTransport(
   // A stand-in for `hive::seen` (27.1): by `<worktree>\n<base>`, each marked file's text when
   // marked (its diff's identity here); a file written since is changed since seen.
   const seenMarks = new Map<string, Map<string, string>>();
+  // Their texts then (`hive::seen_texts`, 37.12), by the same keys and the file.
+  const seenTexts = new Map<string, string | null>();
   const textOf = (worktree: string, path: string) => written.get(`${worktree}/${path}`) ?? "";
   const markedChanges = (path: string, asked: DiffBase) => {
     const listed = changes(projects, path, asked, changed);
@@ -1854,7 +1876,9 @@ export function createMockTransport(
     const files = listed.files.map((f): ChangedFile => {
       const mark = marks.get(f.path);
       if (mark === undefined) return f;
-      return { ...f, seen: mark === textOf(path, f.path) ? "seen" : "changed" };
+      if (mark === textOf(path, f.path)) return { ...f, seen: "seen" };
+      const kept = seenTexts.get(`${path}\n${listed.base}\n${f.path}`) != null;
+      return { ...f, seen: "changed", ...(kept && { since_seen: true }) };
     });
     const seenBy = MOCK_SEEN_BY[path];
     return { ...listed, files, ...(seenBy && listed.files.length > 0 && { seen_by: seenBy }) };
@@ -2674,13 +2698,23 @@ export function createMockTransport(
       bases.set(path, base);
       later(markedChanges(path, base));
     },
-    async markSeen(path, base, paths, seen) {
+    async markSeen(path, base, paths, seen, shown) {
       const listed = changes(projects, path, base, changed);
+      // Changed since it was shown: not marked, and said (37.12).
+      const at = (f: ChangedFile) => fileAt(path, f.path).version ?? "";
+      const moved =
+        seen && shown !== undefined
+          ? listed.files.find((f) => paths.includes(f.path) && at(f) !== shown)
+          : undefined;
+      if (moved) {
+        return void later({ ...markedChanges(path, base), not_marked: moved.path });
+      }
       const key = `${path}\n${listed.base}`;
       const marks = seenMarks.get(key) ?? new Map<string, string>();
       for (const f of listed.files.filter((f) => paths.includes(f.path))) {
         if (seen) marks.set(f.path, textOf(path, f.path));
         else marks.delete(f.path);
+        seenTexts.set(`${key}\n${f.path}`, fileAt(path, f.path).content);
       }
       seenMarks.set(key, marks);
       later(markedChanges(path, base));
@@ -2830,7 +2864,7 @@ export function createMockTransport(
       );
       later({ type: "search_results", ...answer, matches, error: null });
     },
-    async openFile(worktree, path, base) {
+    async openFile(worktree, path, base, sinceSeen) {
       // A definition's file outside the worktree (30.3, Q5): read-only, only once one named it.
       if (path.startsWith("/")) {
         const named = code.named.has(path);
@@ -2847,7 +2881,10 @@ export function createMockTransport(
       const turn = typeof base === "object" && "turn" in base;
       const same = turn && !sinceTurn(changed, worktree).some((f) => f.path === path);
       const at = folder ? { base: null } : same ? { base: read.content } : {};
-      later({ type: "file", ...read, ...at });
+      // Its text when it was marked seen (37.12), while it is kept.
+      const marked = seenTexts.get(`${worktree}\n${base}\n${path}`);
+      const since = marked == null ? { since_seen: false } : { base: marked, since_seen: true };
+      later({ type: "file", ...read, ...at, ...(sinceSeen && since) });
     },
     async openTable(worktree, path) {
       later({ type: "table", ...table(fileAt(worktree, path)) });

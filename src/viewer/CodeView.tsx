@@ -25,7 +25,7 @@ export function notice(text: FileText): string | null {
 }
 
 /**
- * The open file in CodeMirror, read-only: a unified diff against HEAD when `diff` (a deleted
+ * The open file in CodeMirror, read-only: a unified diff against its base when `diff` (a deleted
  * file shows all removed, a new one all added), else its text. Key it by the file, so the
  * view is created once per open file and only updated with each new answer.
  */
@@ -37,10 +37,13 @@ export function CodeView({ text, diff }: { text: FileText; diff: boolean }) {
   // The rendered Markdown's place when the file switched from it (21.3).
   const place = useRef<number | undefined>(undefined);
   const { path, worktree } = text;
+  // Whether its diff is with the base: the removed lines of "Since I saw it" (37.12) are not in
+  // it, so nothing can say who wrote them.
+  const withBase = useRef(true);
   useEffect(() => {
     const file = { worktree, path };
     // Its diff's removed lines are the base's (27.5).
-    const menu = lineMenu(file, true);
+    const menu = lineMenu(file, () => withBase.current);
     const created = createViewer(parent.current as HTMLDivElement, path, selectIn(file), menu);
     viewer.current = created;
     const untrack = trackView(file, created.view);
@@ -61,6 +64,7 @@ export function CodeView({ text, diff }: { text: FileText; diff: boolean }) {
   useEffect(() => {
     const original = diff ? (text.base ?? "") : null;
     const view = viewer.current as Viewer;
+    withBase.current = !text.since_seen;
     view.show({ content: text.content ?? "", original });
     restoreView(view.view, saved.current, place.current);
     saved.current = null;

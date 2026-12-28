@@ -923,12 +923,14 @@ fn unmarked(message: &Control) -> Cow<'_, Control> {
         error,
         turns,
         seen_by: _,
+        not_marked: _,
     } = message
     else {
         return Cow::Borrowed(message);
     };
     let unseen = |file: &hive_protocol::ChangedFile| hive_protocol::ChangedFile {
         seen: None,
+        since_seen: false,
         ..file.clone()
     };
     Cow::Owned(Control::Changes {
@@ -942,6 +944,7 @@ fn unmarked(message: &Control) -> Cow<'_, Control> {
         error: error.clone(),
         turns: turns.clone(),
         seen_by: Vec::new(),
+        not_marked: None,
     })
 }
 

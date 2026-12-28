@@ -15,7 +15,7 @@ import { PLACE_NUMBERS } from "./persist";
 import { closeViewTab, runPluginCommand } from "./pluginViews";
 import type { Agent, PluginInfo } from "./protocol";
 import { cardAgent, toggleCard } from "./resumeCard";
-import { closeFile } from "./shell/RightPanel";
+import { closeFile, goToUnseen, unseenAhead } from "./shell/RightPanel";
 import { findInTerminal } from "./shell/TerminalSearch";
 import {
   activateTab,
@@ -233,6 +233,7 @@ const NEEDS: Partial<Record<string, (s: HiveState) => boolean>> = {
   "resume-card": (s) => cardAgent(s) !== null,
   // So what it did (37.8).
   timeline: (s) => cardAgent(s) !== null,
+  "next-unseen-file": unseenAhead,
 };
 
 /** Whether the command `c` may run now, in its context and the user's role. */
@@ -278,6 +279,7 @@ const RUNS: Record<string, () => void> = {
     const agent = cardAgent(useHive.getState());
     if (agent) openTimeline(agent.id);
   },
+  "next-unseen-file": goToUnseen,
   "toggle-markdown": () => setRendered(!renderedShown(useHive.getState())),
   "close-tab": closeActiveTab,
   "pin-tab": pinShownTab,

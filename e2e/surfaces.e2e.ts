@@ -88,7 +88,7 @@ test("the themes' list dims nothing: a preview is the window itself (30.5)", asy
 });
 
 for (const theme of ["hive-dark", "hive-light"]) {
-  test(`what is behind Settings is dimmed little: a change shows as it is made, in ${theme} (#47)`, async ({
+  test(`what is behind Settings is dimmed little, and the terminal is in view beside it and under it, in ${theme} (#47)`, async ({
     page,
   }) => {
     await page.goto("/");
@@ -110,6 +110,25 @@ for (const theme of ["hive-dark", "hive-light"]) {
     expect(shown.y + shown.height).toBeGreaterThan(over.y + over.height);
   });
 }
+
+test("what was typed in Settings just before Esc or Close is kept (37.21)", async ({ page }) => {
+  await page.goto("/");
+  await expect(row(page, "fix-login")).toBeVisible();
+  const size = page.getByLabel("Font size", { exact: true });
+  for (const [value, leave] of [
+    ["15", () => page.keyboard.press("Escape")],
+    ["17", () => page.getByRole("dialog").getByRole("button", { name: "Close" }).click()],
+  ] as const) {
+    await page.keyboard.press(`${mod}+Comma`);
+    await size.fill(value);
+    await leave();
+    await expect(page.locator("dialog")).toHaveCount(0);
+    await page.keyboard.press(`${mod}+Comma`);
+    await expect(size).toHaveValue(value);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("dialog")).toHaveCount(0);
+  }
+});
 
 test("Settings gives the focus back to what opened it: the palette's, the menu's, a link (37.18)", async ({
   page,

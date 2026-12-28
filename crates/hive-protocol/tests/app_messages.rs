@@ -864,6 +864,8 @@ fn samples() -> Vec<Control> {
                 removed: Some(0),
                 staged: Some(Staged::Partly),
                 seen: Some(SeenMark::Seen),
+                class: FileClass::Tests,
+                since_seen: true,
             }],
             added: 1,
             removed: 0,
@@ -877,7 +879,9 @@ fn samples() -> Vec<Control> {
             seen_by: vec![multiplayer::SeenBy {
                 name: s("bob"),
                 count: 1,
+                noise: 1,
             }],
+            not_marked: Some(s("a")),
         },
         Commits {
             path: s("/r"),
@@ -1097,6 +1101,7 @@ fn samples() -> Vec<Control> {
                 version: s("4-1"),
             }),
             external: false,
+            since_seen: Some(true),
         },
         FileRange {
             id: 1,

@@ -17,6 +17,7 @@ import {
   savedAgentOrder,
   savedAgentPlaces,
   savedAlertEvery,
+  savedFileOrder,
   savedHostPlaces,
   savedLayout,
   savedPlaces,
@@ -24,6 +25,7 @@ import {
   savedTabOrder,
   savedUnseenOnly,
   savedWidths,
+  saveFileOrder,
   saveHostPlaces,
   saveLayout,
   savePlaces,
@@ -103,6 +105,7 @@ import type {
   WorktreeScripts,
 } from "./protocol";
 import type { OpenPull, PullBusy, PullError, PullState, Pulls } from "./pulls";
+import { type FileOrder, startsFolded } from "./reading";
 import { moveNextTo } from "./reorder";
 import type { JobLog, OpenRun, RunBusy, RunError, Runs } from "./runs";
 import {
@@ -209,6 +212,16 @@ export type FileTab = OpenFile & {
   rendered?: boolean;
   /** A table file (23.6, `isTable`) shows as text, not as its table. */
   asText?: boolean;
+  /**
+   * Its diff is "Since I saw it" (37.12): with the text it was marked seen with, not the base.
+   * Gone once it is no longer offered (marked seen again) or the worktree's base is picked.
+   */
+  sinceSeen?: boolean;
+  /**
+   * The last "Seen" of its header did not mark it: it changed after it was shown (37.12). Until
+   * it is marked.
+   */
+  notMarked?: boolean;
   /** The rendered view's scroll as it was last seen (21.3), in pixels. */
   renderedScroll?: number;
   /**
@@ -631,8 +644,11 @@ export type HiveState = {
    */
   // ponytail: kept for the window's life, even if the folder goes away outside Hive.
   newFolders: Record<string, string[]>;
-  /** The entry just renamed or moved: the Files tree makes its row the active one once listed. */
-  movedRow: OpenFile | null;
+  /**
+   * The entry just renamed or moved: the Files tree makes its row the active one once listed;
+   * with `diff`, the file just gone to in the Diff view, for its tree (37.14).
+   */
+  movedRow: (OpenFile & { diff?: true }) | null;
   /** The question of the "confirm" modal (`ask`). */
   question: Question | null;
   /** The toasts shown (10.3), oldest first, at most `NOTICE_LIMIT`. */
@@ -969,6 +985,8 @@ export type HiveState = {
   diffBases: Record<string, DiffBase>;
   /** The Diff view lists only the files not marked seen (27.1; kept between runs, 28.27). */
   unseenOnly: boolean;
+  /** How the Diff view lists the files (37.14; kept between runs). */
+  fileOrder: FileOrder;
   /**
    * "Alert me for every shared agent" (29.16, the bell's menu): this app's own setting, kept
    * between runs and sent to each remote host as `alert_for`; off: only my agents.
@@ -1205,6 +1223,7 @@ export const initialState: HiveState = {
   changesSeen: {},
   diffBases: {},
   unseenOnly: false,
+  fileOrder: "reading",
   alertEvery: false,
   file: null,
   table: null,
@@ -1568,6 +1587,7 @@ export const useHive = create<HiveState>()(() => ({
   ...savedWidths(),
   ...savedLayout(),
   unseenOnly: savedUnseenOnly(),
+  fileOrder: savedFileOrder(),
   alertEvery: savedAlertEvery(),
   agentOrder: savedAgentOrder(),
   ...savedAgentPlaces(),
@@ -1585,6 +1605,7 @@ useHive.subscribe(saveAgentOrder);
 useHive.subscribe(saveAgentPlaces);
 useHive.subscribe(saveLayout);
 useHive.subscribe(saveUnseenOnly);
+useHive.subscribe(saveFileOrder);
 useHive.subscribe(saveAlertEvery);
 useHive.subscribe(followSpacePlaces);
 useHive.subscribe(saveHosts);
@@ -2092,6 +2113,30 @@ export const setRendered = (rendered: boolean) =>
     ),
   }));
 
+/** The open file's diff is "Since I saw it" (37.12); its text being edited keeps the base's. */
+export const sinceSeenShown = (s: HiveState) => !!s.openFile && sinceSeenOf(s, s.openFile);
+
+/** Compares the open file with its text when it was marked seen, or with the base again (37.12). */
+export const setSinceSeen = (sinceSeen: boolean) =>
+  useHive.setState((s) => ({
+    openFiles: s.openFiles.map((t) =>
+      s.openFile && isFor(t, s.openFile) ? { ...t, sinceSeen } : t,
+    ),
+  }));
+
+/** `files` with "Since I saw it" left in those `leaves` says; `files` itself when none is in it. */
+export const leaveSinceSeen = (files: FileTab[], leaves: (f: FileTab) => boolean): FileTab[] =>
+  files.some((f) => f.sinceSeen && leaves(f))
+    ? files.map((f) => (f.sinceSeen && leaves(f) ? { ...f, sinceSeen: false } : f))
+    : files;
+
+/** Whether file `f`'s diff is shown "Since I saw it" (37.12), in whichever pane it is. */
+export const sinceSeenOf = (s: HiveState, f: OpenFile): boolean => {
+  const tab = s.openFiles.find((t) => isFor(t, f));
+  const editing = s.openFile && isFor(f, s.openFile) ? s.editing : tab?.editing;
+  return !editing && !!tab?.sinceSeen;
+};
+
 /** A table's buffer asked of the service (25.4): after `edit`, or with none as it is. */
 export type TableAsk = OpenFile & { edit: TableEdit | null };
 
@@ -2253,10 +2298,13 @@ export const setVisible = (visible: boolean) => useHive.setState({ visible });
 export const toggleCollapsed = (id: string) =>
   useHive.setState((s) => ({ collapsed: withCollapsed(s.collapsed, { [id]: !s.collapsed[id] }) }));
 
-/** Whether tree node `key` is `value` by default: a folder collapsed, anything else open. */
+/**
+ * Whether tree node `key` is `value` by default: a folder collapsed, and a group of the Diff with
+ * nothing to read (37.14), anything else open.
+ */
 // A declaration, not a const: the launch reads it (`startHosts`) before this line runs.
 function byDefault(key: string, value: boolean): boolean {
-  return value === (key.startsWith("files:") || key.startsWith("changes:"));
+  return value === (key.startsWith("files:") || key.startsWith("changes:") || startsFolded(key));
 }
 
 /**
@@ -2599,12 +2647,13 @@ export function baseKey(base: DiffBase): string {
   return "turn" in base ? `turn:${base.turn.session}` : `commit:${base.commit.id}`;
 }
 
-/** Picks the base the worktree at `path` is compared with. */
+/** Picks the base the worktree at `path` is compared with, its files' diffs included (37.12). */
 export function setDiffBase(path: string, base: DiffBase): void {
   // Moved last: the least recently picked are the first a cap forgets (28.27).
   useHive.setState((s) => {
     const { [path]: _, ...rest } = s.diffBases;
-    return { diffBases: { ...rest, [path]: base } };
+    const openFiles = leaveSinceSeen(s.openFiles, (f) => f.worktree === path);
+    return { diffBases: { ...rest, [path]: base }, openFiles };
   });
 }
 

@@ -50,6 +50,7 @@ pub const COMMAND_IDS: &[&str] = &[
     "find-in-terminal",
     "resume-card",
     "timeline",
+    "next-unseen-file",
     "toggle-markdown",
     "close-tab",
     "pin-tab",
