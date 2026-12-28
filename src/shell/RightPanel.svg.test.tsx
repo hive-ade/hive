@@ -76,7 +76,8 @@ const image = () => body().querySelector<HTMLImageElement>(".media-view img");
 const drawn = () => {
   const [type, text] = (image()?.src ?? "").split(",");
   expect(type).toBe("data:image/svg+xml;charset=utf-8");
-  return decodeURIComponent(text as string);
+  expect(text).toStartWith("%EF%BB%BF");
+  return decodeURIComponent(text as string).slice(1);
 };
 
 test("an SVG with a text and an image opens as its text; the eye shows the image and back", () => {
@@ -135,6 +136,40 @@ test("a change on disk redraws the image; under unsaved edits it shows the banne
   answer(SVG, { version: "v3" });
   expect(within(body()).getByRole("alert").textContent).toContain("Changed on disk.");
   expect(drawn()).toBe("<svg/>");
+});
+
+test("an SVG deleted on disk while its image shows says so, until it is back", () => {
+  open(true, [{ ...change, status: "deleted" }]);
+  answer(SVG);
+  fireEvent.click(eye() as HTMLElement);
+  answer(null, { base: SVG, media: null, version: null });
+  expect(pressed()).toBe("true");
+  expect(body().textContent).toBe("The file was deleted: there is no image to show.");
+  // One gone with no base to compare with either.
+  answer(null, { media: null, version: null, error: `${PATH} does not exist` });
+  expect(body().textContent).toBe("The file was deleted: there is no image to show.");
+  // Under unsaved edits its text is still there to draw, and "Keep mine" keeps it.
+  answer(SVG);
+  act(() => useHive.setState((s) => ({ edit: s.edit && { ...s.edit, doc: toText("<svg/>") } })));
+  answer(null, { base: SVG, media: null, version: null });
+  expect(body().textContent).toContain("Deleted on disk.");
+  expect(drawn()).toBe("<svg/>");
+  fireEvent.click(screen.getByRole("button", { name: "Keep mine" }));
+  expect(body().textContent).toBe("");
+  expect(drawn()).toBe("<svg/>");
+});
+
+test("a text being edited is drawn though the file on disk has none to show any more", () => {
+  open();
+  answer(SVG);
+  act(() => useHive.setState((s) => ({ edit: s.edit && { ...s.edit, doc: toText("<svg/>") } })));
+  fireEvent.click(eye() as HTMLElement);
+  for (const patch of [{ too_large: true }, { binary: true }]) {
+    answer(null, { base: null, version: "v2", ...patch });
+    expect(pressed()).toBe("true");
+    expect(drawn()).toBe("<svg/>");
+    expect(body().textContent).toBe("");
+  }
 });
 
 test("a changed SVG from the Diff tab shows its diff, and the eye its image", () => {

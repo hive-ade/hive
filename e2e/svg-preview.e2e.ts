@@ -200,35 +200,33 @@ test("svg preview: any size fits the view, one with no size of its own too", asy
   await page.screenshot({ path: "target/e2e/svg-preview-narrow.png" });
 });
 
-/**
- * The colours in the checks at the image's left edge that are none of theirs. WebKit's conic
- * gradient left some pixels to the theme, in a shot of the page but not in one of the image.
- */
-async function strayColours(page: Page, image: Locator, shot: Buffer) {
-  const box = await image.boundingBox();
-  if (!box) throw new Error("not laid out");
-  const at = { png: shot.toString("base64"), x: Math.ceil(box.x), y: Math.ceil(box.y) };
+/** The colours ("r,g,b", each once) of the page's `shot` in the `width` × `height` box at `x`, `y`. */
+async function colours(page: Page, shot: Buffer, x: number, y: number, width = 1, height = 1) {
+  const box = [x, y, width, height].map(Math.round) as [number, number, number, number];
   return page.evaluate(
-    async ({ png, x, y, height }) => {
+    async ({ png, box }) => {
       const picture = new Image();
       picture.src = `data:image/png;base64,${png}`;
       await picture.decode();
       const context = new OffscreenCanvas(picture.width, picture.height).getContext("2d");
-      context?.drawImage(picture, 0, 0);
-      // Clear of the drawing and of the box's own fractional border.
-      const { data } = context?.getImageData(x + 2, y + 2, 40, height) ?? { data: [] };
+      if (!context) throw new Error("no 2D context");
+      context.drawImage(picture, 0, 0);
+      const { data } = context.getImageData(...box);
       const found = new Set<string>();
-      for (let i = 0; i < data.length; i += 4) {
-        const grey = data[i] as number;
-        if (grey < 0x70 || grey > 0x90) found.add([...data.slice(i, i + 3)].join());
-      }
+      for (let i = 0; i < data.length; i += 4) found.add([...data.slice(i, i + 3)].join());
       return [...found];
     },
-    { ...at, height: Math.floor(box.height) - 6 },
+    { png: shot.toString("base64"), box },
   );
 }
 
-test("svg preview: dark and light drawings show on a dark and a light theme", async ({ page }) => {
+/** Whether a colour is one of the checks', or a mix of the two: a grey between them. */
+const ofChecks = (colour: string) =>
+  colour.split(",").every((c) => Number(c) >= 0x74 && Number(c) <= 0x8c);
+
+test("svg preview: dark and light drawings show, on checks no theme shows through", async ({
+  page,
+}) => {
   const app = await start(page);
   const line = (colour: string, y: number) =>
     `<path d="M2 ${y}h20" stroke="${colour}" stroke-width="3"/>`;
@@ -237,9 +235,46 @@ test("svg preview: dark and light drawings show on a dark and a light theme", as
   for (const theme of ["hive-dark", "one-light"]) {
     await pickTheme(page, theme);
     await expectNoAxeViolations(page, [".file-view"]);
+    // Of the page: WebKit's conic gradient left some pixels to the theme in it, and none in a
+    // shot of the image alone.
     const shot = await page.screenshot({ path: `target/e2e/svg-preview-${theme}.png` });
-    expect(await strayColours(page, app.image, shot)).toEqual([]);
+    const box = await app.image.boundingBox();
+    if (!box) throw new Error("not laid out");
+    const middle = box.x + box.width / 2;
+    expect(await colours(page, shot, middle, box.y + (box.height * 4) / 16)).toEqual(["17,17,17"]);
+    expect(await colours(page, shot, middle, box.y + (box.height * 11) / 16)).toEqual([
+      "255,255,255",
+    ]);
+    // The left edge, clear of the drawing and of the box's own fractional border.
+    const edge = await colours(page, shot, box.x + 2, box.y + 2, 40, box.height - 6);
+    expect(edge.length).toBeGreaterThan(1);
+    expect(edge.filter((colour) => !ofChecks(colour))).toEqual([]);
   }
+});
+
+test("svg preview: an encoding the text declares does not change it", async ({ page }) => {
+  const app = await start(page);
+  const text = svg('width="200" height="40"', '<text x="2" y="30" font-size="30">éé</text>');
+  const drawn = () =>
+    app.image.evaluate((e: HTMLImageElement) => {
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("no 2D context");
+      context.drawImage(e, 0, 0);
+      return canvas.toDataURL();
+    });
+  await draw(page, app, text);
+  await expect.poll(() => natural(app.image)).toEqual([200, 40]);
+  const plain = await drawn();
+  // The buffer is text, sent as UTF-8 whatever the file's own encoding: WebKit would obey this.
+  for (const encoding of ["ISO-8859-1", "UTF-16"]) {
+    await draw(page, app, `<?xml version="1.0" encoding="${encoding}"?>${text}`);
+    await expect.poll(() => natural(app.image)).toEqual([200, 40]);
+    expect(await drawn()).toBe(plain);
+  }
+  await draw(page, app, text.replace("éé", "Ã©Ã©"));
+  await expect.poll(() => natural(app.image)).toEqual([200, 40]);
+  expect(await drawn()).not.toBe(plain);
 });
 
 test("svg preview: a remote host's file", async ({ page }) => {

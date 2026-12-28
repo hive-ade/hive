@@ -1870,7 +1870,6 @@ export function FileView(props: {
   const why = text && notice(text);
   const external = !!text?.external;
   const dirty = !!edit && isDirty(edit);
-  const Preview = preview === "svg" ? SvgView : RenderedView;
   // An HTML page (24.4) shows as its text, with a Preview as Markdown's.
   const page = text?.media && isPage(text.media) ? text.media : null;
   const media = text && asMedia(text);
@@ -2076,12 +2075,22 @@ export function FileView(props: {
           )
         ) : rendered && page ? (
           <PagePreview media={page} path={openFile.path} />
+        ) : rendered && preview === "svg" && (edit || text) ? (
+          // The text being edited, even when the file on disk has none to show any more (`why`).
+          <SvgView
+            file={openFile}
+            text={edit ? edit.doc.toString() : (text?.content ?? "")}
+            deleted={edit?.saved === null}
+          />
         ) : rendered ? (
           why ? (
             <div className="hint file-why">{why}</div>
           ) : // Once there is text to render, so its kept scroll fits in it (21.3).
           edit || text ? (
-            <Preview file={openFile} text={edit ? edit.doc.toString() : (text?.content ?? "")} />
+            <RenderedView
+              file={openFile}
+              text={edit ? edit.doc.toString() : (text?.content ?? "")}
+            />
           ) : (
             LOADING
           )
@@ -2241,10 +2250,11 @@ function RenderedView({ file, text }: { file: OpenFile; text: string }) {
  * An SVG as its image (38.22), with its unsaved edits; Ctrl+S saves them and shows the text
  * again, as in a Markdown file's preview.
  */
-function SvgView({ file, text }: { file: OpenFile; text: string }) {
+function SvgView(props: { file: OpenFile; text: string; deleted?: boolean }) {
+  const { file, text, deleted } = props;
   useSaveKey(file, () => {
     saveOpenFile();
     setRendered(false);
   });
-  return <SvgPreview text={text} path={file.path} />;
+  return <SvgPreview text={text} path={file.path} deleted={deleted} />;
 }

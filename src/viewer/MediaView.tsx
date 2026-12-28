@@ -33,27 +33,31 @@ export function MediaView({ media, path }: { media: FileMedia; path: string }) {
   );
 }
 
-/** The longest text drawn: the service sends no longer one, but unsaved edits may be. */
+/** The longest text drawn, in bytes of UTF-8: the service's own limit, which unsaved edits may pass. */
 export const SVG_LIMIT = 1024 * 1024;
 
 /**
  * An SVG's text as an image's URL: `data:`, which the app's CSP admits in `img-src` (not `blob:`).
- * Its charset wins over the one the text declares, and a lone surrogate, which cannot be encoded,
- * is replaced.
+ * It starts with a byte order mark: without one WebKit reads it in the encoding the text declares
+ * (`<?xml … encoding="ISO-8859-1"?>`), whatever the URL's charset. The decoder drops the text's
+ * own mark, and replaces a lone surrogate, which cannot be encoded.
  */
 export const svgUrl = (text: string) =>
-  `data:${SVG};charset=utf-8,${encodeURIComponent(new TextDecoder().decode(new TextEncoder().encode(text)))}`;
+  `data:${SVG};charset=utf-8,%EF%BB%BF${encodeURIComponent(new TextDecoder().decode(new TextEncoder().encode(text)))}`;
 
 /**
  * An SVG's text as its image (38.22), only ever in an `<img>`, where no script of it runs and
- * nothing outside it loads. The engine says whether it is a valid one.
+ * nothing outside it loads. The engine says whether it is a valid one. `deleted`: the file is gone
+ * from the disk, which an empty text then comes from.
  */
-export function SvgPreview({ text, path }: { text: string; path: string }) {
+export function SvgPreview(props: { text: string; path: string; deleted?: boolean }) {
+  const { text, path, deleted } = props;
   const [invalid, setInvalid] = useState<string | null>(null);
   if (text.trim() === "") {
-    return <div className="hint file-why">The file is empty: there is no image to show.</div>;
+    const why = deleted ? "was deleted" : "is empty";
+    return <div className="hint file-why">The file {why}: there is no image to show.</div>;
   }
-  if (text.length > SVG_LIMIT) {
+  if (new TextEncoder().encode(text).length > SVG_LIMIT) {
     return <div className="hint file-why">Too large to show as an image: over 1 MiB of text.</div>;
   }
   if (invalid === text) {

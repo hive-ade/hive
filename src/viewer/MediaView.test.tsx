@@ -73,7 +73,8 @@ test("an SVG's text shows as an img alone, from a data: URL, on the background o
 });
 
 test("the URL holds the whole text as UTF-8, a character that is none as its replacement", () => {
-  const head = "data:image/svg+xml;charset=utf-8,";
+  // The byte order mark: WebKit would read the text in the encoding it declares, if any.
+  const head = "data:image/svg+xml;charset=utf-8,%EF%BB%BF";
   const read = (text: string) => {
     const url = svgUrl(text);
     expect(url).toStartWith(head);
@@ -83,6 +84,8 @@ test("the URL holds the whole text as UTF-8, a character that is none as its rep
   };
   expect(read('<a b="#f00">é 😀 % &amp;\r\n</a>')).toBe('<a b="#f00">é 😀 % &amp;\r\n</a>');
   expect(read("a\ud800b")).toBe("a\ufffdb");
+  // Its own mark is not repeated: a second one would be a character before the declaration.
+  expect(read("\ufeff<a/>")).toBe("<a/>");
 });
 
 test("a text that is no SVG says so, until it changes", () => {
@@ -109,6 +112,11 @@ test("an empty text and one over the limit are never drawn", () => {
   }
   expect(SVG_LIMIT).toBe(1024 * 1024);
   expect(said("x".repeat(SVG_LIMIT))).toBeNull();
+  // Bytes of UTF-8, as the service counts them.
+  expect(said("é".repeat(SVG_LIMIT / 2))).toBeNull();
+  expect(said(`${"é".repeat(SVG_LIMIT / 2)}x`)).toBe(
+    "Too large to show as an image: over 1 MiB of text.",
+  );
   expect(said("x".repeat(SVG_LIMIT + 1))).toBe(
     "Too large to show as an image: over 1 MiB of text.",
   );
