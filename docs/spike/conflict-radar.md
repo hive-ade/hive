@@ -63,6 +63,7 @@ The store (`<data>/radar/<project>/`) is a cache with no record: deleted when th
 
 - A file merged by a custom driver (`merge=<name>`) is merged as text, so it may be told when the driver would have solved it.
 - Files kept by a filter (git-lfs) are read as they are on disk, as the snapshots read them.
+- What a restore set aside in a worktree (`.hive-restore-<n>.tmp`, 37.13) is not its work, untracked or staged, as in the snapshots; once committed it is a file like any other.
 - A submodule both sides moved to different commits is told, even when one commit contains the other: Hive's store has no submodule to look into.
 - A file larger than 1 MiB that both sides edited is not compared, a lockfile or a generated one included: it is told as one that may conflict.
 - A folder's listing is not weighed: one with millions of entries is left to the limit on git's memory (a million entries take 316 MB, by the security review's measurement).
