@@ -986,3 +986,7 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 37.23 | `windows.yml` runs no mutant either, and `mutants-new.yml` leaves the Windows files out: the platform is frozen (D17.0), and the weekly run tests every one of their mutants. | pending |
 | 37.23 | A branch's mutants on demand are a manual run of `mutants-new.yml` (`scripts/ci.sh dispatch mutants-new.yml [base=<rev>]`), in place of `ci.yml`'s `mutants-base` input: it runs the mutants alone, and touches no issue. | pending |
 | 37.23 | A run of `mutants-new.yml` with survivors, or cut short, is red on `main`'s commit, as the weekly one: seen on GitHub, and read by no gate. | pending |
+| 38.23 | The scrollbar is 7 px nearer the edge (its thumb 12 px from it, 19 before): with the text centred in the same columns, at its old place it would touch the text. | pending |
+| 38.23 | A split's panes have 14 px on every side, where the outer edges had 16 and the divider's sides 12: the same widths and columns, and each text centred in its half. The outline of a pane that needs you is 6 px out of it (4 before), clear of the scrollbar. | pending |
+| 38.23 | The search bar ends where the text does, no longer over the scrollbar; a watched terminal smaller than its pane is centred across it, still at its top. | pending |
+| 38.24 | "CPU and memory" and "Usage history" always open 88 px from the top, whatever they hold, and are at most the window less 112 px tall (less 48 before): in a window too low for them their body scrolls sooner. | pending |
