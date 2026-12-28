@@ -1,0 +1,225 @@
+import { readFileSync } from "node:fs";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expectNoAxeViolations } from "./axe";
+import { keyLabel, mod } from "./host";
+import { pickTheme } from "./theme";
+
+// 38.22: an SVG's tab shows its text or, with Markdown's preview button, its image.
+
+const conf = JSON.parse(
+  readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"),
+);
+/** The app's own CSP for images: the page is served with it, so the preview is drawn under it. */
+const imgSrc = (conf.app.security.csp as string)
+  .split(";")
+  .map((directive) => directive.trim())
+  .find((directive) => directive.startsWith("img-src "));
+
+const svg = (attributes: string, inside: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" ${attributes}>${inside}</svg>`;
+const RED = '<rect id="r" width="100%" height="100%" fill="#f00"/>';
+
+/** Writes icon.svg in a terminal of the worktree shown, as an agent would, and opens it. */
+async function open(page: Page) {
+  await page.getByTitle("New terminal or file").click();
+  await page.getByRole("menuitem", { name: "Terminal" }).click();
+  await page.keyboard.type("touch icon.svg");
+  await page.keyboard.press("Enter");
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await panel.getByRole("tablist", { name: "Panel" }).getByRole("tab", { name: "Files" }).click();
+  await page
+    .getByRole("region", { name: "Files" })
+    .getByRole("treeitem", { name: "icon.svg" })
+    .click();
+  const view = page.getByRole("region", { name: "icon.svg" });
+  await expect(view.locator(".cm-content")).toContainText("<svg");
+  return {
+    view,
+    eye: view.getByRole("button", { name: "Show as an image" }),
+    image: view.getByRole("img", { name: "icon.svg" }),
+  };
+}
+
+/** The app under its own `img-src`, with icon.svg of fix-login open. */
+async function start(page: Page) {
+  expect(imgSrc).toContain("data:");
+  await page.route("/", async (route) => {
+    const response = await route.fetch();
+    const headers = { ...response.headers(), "Content-Security-Policy": imgSrc as string };
+    await route.fulfill({ response, headers });
+  });
+  await page.goto("/");
+  const tree = page.getByRole("navigation", { name: "Projects" });
+  await tree.getByRole("button", { name: "fix-login" }).click();
+  return open(page);
+}
+
+/** Replaces the whole text with `text`, unsaved, and shows it as an image. */
+async function draw(page: Page, { view, eye }: Awaited<ReturnType<typeof open>>, text: string) {
+  if ((await eye.getAttribute("aria-pressed")) === "true") await eye.click();
+  await view.locator(".cm-content").click();
+  await page.keyboard.press(`${mod}+a`);
+  await page.keyboard.insertText(text);
+  await eye.click();
+}
+
+/** The image's size of its own, once it is drawn. */
+const natural = (image: Locator) =>
+  image.evaluate((e: HTMLImageElement) => [e.naturalWidth, e.naturalHeight]);
+
+/** The image is drawn whole inside its view, `ratio` wide for its height (null: it has none). */
+async function expectFits(view: Locator, image: Locator, ratio: number | null) {
+  await expect.poll(async () => (await image.boundingBox())?.width ?? 0).toBeGreaterThan(20);
+  const box = await image.boundingBox();
+  const around = await view.locator(".media-view").boundingBox();
+  if (!box || !around) throw new Error("not laid out");
+  if (ratio) expect(Math.abs(box.width / box.height - ratio)).toBeLessThan(0.05 * ratio);
+  expect(box.x).toBeGreaterThanOrEqual(around.x);
+  expect(box.y).toBeGreaterThanOrEqual(around.y);
+  expect(box.x + box.width).toBeLessThanOrEqual(around.x + around.width + 1);
+  expect(box.y + box.height).toBeLessThanOrEqual(around.y + around.height + 1);
+}
+
+test("svg preview: the eye and its key show the text being edited as an image, and back", async ({
+  page,
+}) => {
+  const { view, eye, image } = await start(page);
+  await expect(eye).toHaveAttribute("aria-pressed", "false");
+  await expect(eye).toHaveAttribute("title", keyLabel("Show as an image (Ctrl+Shift+V)"));
+  await eye.click();
+  await expect(eye).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => natural(image)).toEqual([96, 64]);
+  await expect(view.locator(".cm-editor")).toHaveCount(0);
+
+  // The key goes back to the text, where typing goes on, at the cursor that was left.
+  await page.keyboard.press(`${mod}+Shift+V`);
+  const text = view.locator(".cm-content");
+  await text.click();
+  await page.keyboard.press(`${mod}+a`);
+  await page.keyboard.insertText(`${svg('width="30" height="20"', RED)}\n<!--two-->\n<!--three-->`);
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press(`${mod}+Shift+V`);
+  await expect.poll(() => natural(image)).toEqual([30, 20]);
+  await page.keyboard.press(`${mod}+Shift+V`);
+  await expect(view.locator(".cm-activeLine")).toHaveText("<!--two-->");
+  await view.locator(".cm-line", { hasText: "two" }).click();
+  await page.keyboard.insertText("<!--here-->");
+  await expect(text).toContainText("<!--here-->");
+
+  // Unsaved until now: Ctrl+S from the image saves it and shows the text.
+  const unsaved = page.getByRole("button", { name: "Close file icon.svg (unsaved changes)" });
+  await expect(unsaved).toBeVisible();
+  await eye.click();
+  await expect(image).toBeVisible();
+  await page.keyboard.press(`${mod}+s`);
+  await expect(unsaved).toBeHidden();
+  await expect(eye).toHaveAttribute("aria-pressed", "false");
+  await expect(text).toContainText("<!--here-->");
+});
+
+test("svg preview: no script of it runs and nothing outside it loads", async ({ page }) => {
+  const reached: string[] = [];
+  const hostile = svg(
+    'width="30" height="20" onload="fetch(\'https://example.com/onload\')"',
+    `<style>@import url("https://example.com/style.css");</style>${RED}
+     <image href="https://example.com/image.png" width="5" height="5"/>
+     <script>
+       document.getElementById("r").setAttribute("fill", "#0f0");
+       fetch("https://example.com/script");
+     </script>`,
+  );
+  await page.context().route("https://example.com/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/page.svg") return route.fulfill({ body: hostile, contentType: "image/svg+xml" });
+    reached.push(path);
+    return route.fulfill({ body: "", headers: { "Access-Control-Allow-Origin": "*" } });
+  });
+  const app = await start(page);
+  await draw(page, app, hostile);
+  await expect.poll(() => natural(app.image)).toEqual([30, 20]);
+  // Still as its text draws it: its script would have painted it green.
+  const colour = await app.image.evaluate((e: HTMLImageElement) => {
+    const context = document.createElement("canvas").getContext("2d");
+    context?.drawImage(e, 0, 0);
+    return [...(context?.getImageData(20, 15, 1, 1).data ?? [])];
+  });
+  expect(colour).toEqual([255, 0, 0, 255]);
+  await page.waitForTimeout(300);
+  expect(reached).toEqual([]);
+
+  // Opened as a document it does all of it, so the checks above would have seen it.
+  const other = await page.context().newPage();
+  await other.goto("https://example.com/page.svg");
+  await expect(other.locator("#r")).toHaveAttribute("fill", "#0f0");
+  await expect
+    .poll(() => [...new Set(reached)].sort())
+    .toEqual(["/image.png", "/onload", "/script", "/style.css"]);
+});
+
+test("svg preview: an invalid text and an empty one say so in words", async ({ page }) => {
+  const app = await start(page);
+  const said = app.view.locator(".file-why");
+  // Cut short, with no namespace (no engine draws it as an image), and no SVG at all.
+  for (const text of [svg('width="9" height="9"', RED).slice(0, -3), "<svg></svg>", "hello"]) {
+    await draw(page, app, text);
+    await expect(said).toHaveText("Not a valid SVG: there is no image to show.");
+    await expect(app.image).toHaveCount(0);
+  }
+  await expectNoAxeViolations(page, [".file-view"]);
+  await page.screenshot({ path: "target/e2e/svg-preview-invalid.png" });
+  await draw(page, app, svg('width="9" height="9"', RED));
+  await expect.poll(() => natural(app.image)).toEqual([9, 9]);
+  await expect(said).toHaveCount(0);
+  await draw(page, app, " ");
+  await expect(said).toHaveText("The file is empty: there is no image to show.");
+});
+
+test("svg preview: any size fits the view, one with no size of its own too", async ({ page }) => {
+  const app = await start(page);
+  const { view, image } = app;
+  // Both side panels at their narrowest, so the smallest window leaves the file a pane.
+  await page.evaluate(async () => {
+    const store = "/src/store.ts";
+    const { useHive } = await import(/* @vite-ignore */ store);
+    useHive.setState({ panelWidth: 280, sidebarWidth: 180 });
+  });
+  for (const [attributes, ratio] of [
+    ['viewBox="0 0 24 24"', 1],
+    ['viewBox="0 0 400 100"', 4],
+    ['width="100%" height="100%" viewBox="0 0 24 24"', 1],
+    // No size and no `viewBox`: the engine gives it a box, and it has no proportion to keep.
+    ["", null],
+    ['width="100000" height="50000"', 2],
+  ] as const) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await draw(page, app, svg(attributes, RED));
+    await expectFits(view, image, ratio);
+    await page.setViewportSize({ width: 640, height: 500 });
+    await expectFits(view, image, ratio);
+  }
+  await page.screenshot({ path: "target/e2e/svg-preview-narrow.png" });
+});
+
+test("svg preview: dark and light drawings show on a dark and a light theme", async ({ page }) => {
+  const app = await start(page);
+  const line = (colour: string, y: number) =>
+    `<path d="M2 ${y}h20" stroke="${colour}" stroke-width="3"/>`;
+  await draw(page, app, svg('viewBox="0 0 24 16"', line("#111", 4) + line("#fff", 11)));
+  await expect(app.image).toBeVisible();
+  for (const theme of ["hive-dark", "one-light"]) {
+    await pickTheme(page, theme);
+    await expect(app.image).toHaveCSS("background-image", /conic-gradient\(/);
+    await expectNoAxeViolations(page, [".file-view"]);
+    await page.screenshot({ path: `target/e2e/svg-preview-${theme}.png` });
+  }
+});
+
+test("svg preview: a remote host's file", async ({ page }) => {
+  await page.goto("/?mock=remote");
+  await expect(page.locator(".hosts-item")).toHaveText("1 host");
+  await page.getByRole("combobox", { name: "Space" }).click();
+  await page.getByRole("option", { name: "Default · gpu-box", exact: true }).click();
+  const app = await open(page);
+  await draw(page, app, svg('width="30" height="20"', RED));
+  await expect.poll(() => natural(app.image)).toEqual([30, 20]);
+});
