@@ -54,6 +54,8 @@ for (const panelWidth of [280, 640]) {
       (w) => localStorage.setItem("hive.widths", JSON.stringify({ panelWidth: w })),
       panelWidth,
     );
+    // Tall enough for the details whole: the scrollbar takes its width from the bar (38.10).
+    await page.setViewportSize({ width: 1280, height: 2400 });
     await page.goto("/");
     const tree = page.getByRole("navigation", { name: "Projects" });
     await tree
