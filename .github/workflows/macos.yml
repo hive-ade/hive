@@ -1,7 +1,7 @@
 # The only place the macOS-only code runs (#39, TODO 5.3): the Rust and frontend tests,
-# coverage and the diff's mutants of `crates/hive/src/macos.rs` and `src-tauri/src/macos.rs`
-# (excluded from the Linux gates, see COVERAGE_EXCLUSIONS.md; every one of their mutants runs
-# weekly, mutants-full.yml), and the release bundle built without publishing it.
+# coverage of `crates/hive/src/macos.rs` and `src-tauri/src/macos.rs` (excluded from the Linux
+# gates, see COVERAGE_EXCLUSIONS.md; their mutants run after the merge, mutants-new.yml, and all of
+# them weekly, mutants-full.yml), and the release bundle built without publishing it.
 name: macos
 
 on:
@@ -59,8 +59,6 @@ jobs:
       RUST_BACKTRACE: 1
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: stable
@@ -70,11 +68,11 @@ jobs:
         continue-on-error: true
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
-          tool: cargo-llvm-cov@0.9.4,cargo-mutants@27.1.0,cargo-nextest@0.9.152
+          tool: cargo-llvm-cov@0.9.4
       - if: steps.tools.outcome == 'failure'
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
-          tool: cargo-llvm-cov@0.9.4,cargo-mutants@27.1.0,cargo-nextest@0.9.152
+          tool: cargo-llvm-cov@0.9.4
       # Saved on `main` only; a branch restores `main`'s (TODO 32.8a).
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
@@ -107,26 +105,6 @@ jobs:
             lcov.info
             coverage.json
           retention-days: 7
-      # The diff's mutants (D2, D6), as mutants.yml on Linux: a file the branch did not change
-      # runs none, and nothing runs on `main` (its commits come from tested branches); every
-      # mutant runs weekly (mutants-full.yml). `--no-config`: `.cargo/mutants.toml` excludes
-      # these files for Linux, so its `[profile.mutants]` build and nextest (fails fast: the
-      # first failing test ends the mutant's run) are passed here. One run per crate: a run's
-      # unmutated baseline tests every package it mutates. The baseline has no time limit; each
-      # mutant's is cargo-mutants' own, sized from the baseline, at least 120 s
-      # (`--minimum-test-timeout`), and a mutant that times out still fails the job. A fixed
-      # `--timeout` also limited the baseline, which `hive`'s suite outgrew (18.18).
-      - run: |
-          if [ "$GITHUB_REF" = refs/heads/main ]; then echo "on main: nothing to test"; exit 0; fi
-          base=$(git merge-base origin/main HEAD)
-          for f in crates/hive/src/macos.rs src-tauri/src/macos.rs; do
-            git diff "$base" -- "$f" > diff.patch
-            if [ -s diff.patch ]; then
-              cargo mutants --no-config --profile mutants --test-tool nextest -f "$f" --in-diff diff.patch -j 2 --minimum-test-timeout 120
-            else
-              echo "$f: unchanged, no mutants"
-            fi
-          done
       - run: bun test
       # release.sh and the gates' memory watchdog (TODO 17.2), as ci.yml does on Linux.
       # The real certificate's signature runs only here, so skipping it is a failure.

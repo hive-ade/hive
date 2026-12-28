@@ -11,7 +11,7 @@ inputs:
   cache-key:
     description: >-
       A cache shared by every job that passes the same key (Swatinem/rust-cache's `shared-key`:
-      the mutants baseline, shards and `warm` build the same tree); without one, the job's own.
+      the mutants baseline and shards build the same tree); without one, the job's own.
     default: ""
   cache-save:
     description: >-

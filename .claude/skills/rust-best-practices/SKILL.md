@@ -24,7 +24,7 @@ Apply these guidelines when writing or reviewing Rust code. Based on Apollo Grap
 - **Never silence a lint or a test** (`CLAUDE.md` rule 6): no `#[allow(...)]`, no `#[expect(...)]`, no `#[ignore]`, no `#[coverage(off)]`, no `#[mutants::skip]`. Fix the code; a lint you believe is wrong goes to the human. Changing `clippy.toml` or the workspace lint table is changing a gate: the human's decision.
 - **No `unwrap()` / `expect()` outside tests**, binaries included: a panic in the service kills every terminal.
 - **No new dependency or host tool** (`insta`, `rstest`, `flamegraph`, a nightly toolchain) without the human (`CLAUDE.md` rule 3); crates go in with `cargo add -p <crate>`, never by editing `Cargo.toml`.
-- **The gates:** `cargo fmt --all --check` (stable rustfmt, the repository's config) and `cargo clippy --workspace --all-targets -- -D warnings`; 100% line coverage and no missed mutant still apply.
+- **The gates:** `cargo fmt --all --check` (stable rustfmt, the repository's config) and `cargo clippy --workspace --all-targets -- -D warnings`; 100% line coverage still applies, and a missed mutant is a missing test (tested after the merge, not a gate).
 - Agent shells need `export PATH=$HOME/.cargo/bin:$PATH`.
 
 ## Best Practices Reference

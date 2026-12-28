@@ -11,7 +11,7 @@ Input: a branch or worktree path (default: the current checkout). Diff it with `
 Flag, with file:line and the offending hunk:
 - `#[ignore]`, `#[allow(...)]`, `#[coverage(off)]`, `#[mutants::skip]`, `// biome-ignore`, `@ts-ignore`, `@ts-expect-error`, `.skip`/`.only` in tests.
 - Deleted or loosened assertions (an exact `assert_eq!` turned into `assert!(…is_ok())`, a count replaced by `>= 0`, a removed `expect(...)` in a TS test), deleted tests, tests that call code without asserting on behaviour.
-- New coverage exclusions (`--ignore-filename-regex`, `bunfig.toml` threshold, `COVERAGE_EXCLUSIONS.md`) or changes to `scripts/gates.sh`, `clippy.toml`, `deny.toml`, `biome.json`, CI workflows that make a gate easier to pass.
+- New coverage exclusions (`--ignore-filename-regex`, `bunfig.toml` threshold, `COVERAGE_EXCLUSIONS.md`) or changes to `scripts/gates.sh`, `clippy.toml`, `deny.toml`, `biome.json`, CI workflows that make a gate easier to pass. The mutants are no gate since the human's decision of 2026-12-28 (they run after the merge, `mutants-new.yml`): their absence from a branch's CI is not a finding; `#[mutants::skip]`, a new `exclude_globs` in `.cargo/mutants.toml` or a run that leaves mutants out is.
 - `unwrap()` / `expect()` outside `#[cfg(test)]` and `tests/`; shell strings built from input (`sh -c`, `format!` into a command); loops a mutated helper could make endless.
 - Hand-edited dependency sections or lockfiles, and dependencies added without a reason in the task report.
 - Edits to `docs/hive.md` or `docs/prototype/`.

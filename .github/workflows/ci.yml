@@ -1,18 +1,14 @@
 # Every quality gate of CLAUDE.md on Linux. GitHub Actions is the authority (TODO 5.11, D17.6):
 # a task merges into `main` only when this workflow and macos.yml are green on its branch tip,
 # and Linux-only code is verified only here. scripts/gates.sh is the local equivalent of the Rust
-# jobs on the human's Mac.
+# jobs on the human's Mac. No mutants: they are tested after the merge (mutants-new.yml; the human,
+# 2026-12-28).
 name: ci
 
 on:
   push:
     branches: [main, "task/**"]
   workflow_dispatch:
-    inputs:
-      mutants-base:
-        description: Diff base for the mutants (default the merge base with main)
-        type: string
-        default: ""
 
 # The checks only read the repository.
 permissions:
@@ -91,16 +87,6 @@ jobs:
             lcov.info
             coverage.json
           retention-days: 7
-
-  # The diff's mutants, sharded by their number (mutants.yml, TODO 7.1). `mutants-base` re-runs
-  # them for another range (e.g. to measure a change to the mutants setup).
-  mutants:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    uses: ./.github/workflows/mutants.yml
-    with:
-      in-diff: true
-      base: ${{ inputs.mutants-base }}
 
   frontend:
     needs: changes
@@ -197,7 +183,7 @@ jobs:
           retention-days: 7
 
   # What this push can change, from the branch's diff since it left `main` (merge base with
-  # origin/main, as mutants.yml); everything on `main` and on a manual run. `code`: anything but
+  # origin/main); everything on `main` and on a manual run. `code`: anything but
   # docs (Markdown, docs/, the agents' skills), so a docs-only push runs no gate; except
   # docs/architecture.md, whose message catalog a protocol test reads, and docs/plugins.md, which
   # hive-plugin's and hive's tests read (TODO 31.2j). `windows` (TODO 9.4): what

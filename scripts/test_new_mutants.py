@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import new_mutants as new  # noqa: E402
 
 SCRIPT = Path(new.__file__)
-A, B, MAC = "src/a.rs", "src/b.rs", new.MACOS_FILES[0]
+A, B, MAC = "src/a.rs", "src/b.rs", "crates/hive/src/macos.rs"
 
 FAKE_GH = """#!/usr/bin/env python3
 import pathlib, re, shutil, sys

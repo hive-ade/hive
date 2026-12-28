@@ -35,7 +35,6 @@ import weekly_mutants as weekly
 # `main` when its mutants stopped being tested before the merge: CI tested those of every branch
 # merged up to here.
 START = "1e05e80f9002b87a97a6986f4ebcfb9aacf53ff3"
-MACOS_FILES = ("crates/hive/src/macos.rs", "src-tauri/src/macos.rs")
 # A macOS mutant took about 3.5 min on 2026-12-28 (62 in 221 min, two at a time): under 2 h a shard.
 MACOS_PER_SHARD = 30
 MACOS_SHARDS = 16

@@ -397,14 +397,14 @@ Windows keeps building and its tests run in CI ([`windows.yml`](.github/workflow
 Every change must pass these (see `CLAUDE.md`):
 
 ```sh
-# Rust (scripts/gates.sh runs them all; MUTANTS=0 skips mutation testing, BASE=<rev> sets its diff base)
+# Rust (scripts/gates.sh runs them all, then the mutants; MUTANTS=0 skips those, BASE=<rev> sets their diff base)
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings   # --locked: also the lockfile check
 cargo deny check
 cargo machete
 cargo test --workspace --doc --locked   # the doctests; llvm-cov below runs every other test
 cargo llvm-cov --workspace --locked --fail-under-lines 100 --ignore-filename-regex 'src-tauri/src/main\.rs|crates/hive/src/macos\.rs|crates/hive/src/windows[^/]*\.rs|crates/hive-plugin/src/native_bindings\.rs'
-cargo mutants --in-diff <(git diff main -- '*.rs')    # no missed mutants
+cargo mutants --in-diff <(git diff main -- '*.rs')    # not required: CI runs it after the merge
 
 # Frontend
 bun install --frozen-lockfile
@@ -425,9 +425,9 @@ docker run --rm --ipc=host -v "$PWD":/work -v hive-e2e-nm:/work/node_modules -v 
 
 On a Linux host whose Chromium lacks `libnss3`/`libnspr4`, prefix `LD_LIBRARY_PATH` with a folder holding them.
 
-- 100% line coverage in Rust and in the frontend, plus mutation testing on the changed code. Excluded files are listed with their reasons in [`COVERAGE_EXCLUSIONS.md`](COVERAGE_EXCLUSIONS.md).
+- 100% line coverage in Rust and in the frontend, plus mutation testing of the changed code after it reaches `main`: it blocks no merge and no release, and each surviving mutant becomes a task. Excluded files are listed with their reasons in [`COVERAGE_EXCLUSIONS.md`](COVERAGE_EXCLUSIONS.md).
 - Integration tests run the real `hive` with a temporary `HOME`/`XDG_*` and a stand-in `claude`; they never touch your environment.
-- CI: [`ci.yml`](.github/workflows/ci.yml) runs the gates a push needs (none for a docs-only branch), the diff's mutants in parallel shards ([`mutants.yml`](.github/workflows/mutants.yml)); [`mutants-full.yml`](.github/workflows/mutants-full.yml) tests the mutants of some files of `main` each week, the longest untested first, and keeps an issue open until clean runs in a row have tested every file. [`macos.yml`](.github/workflows/macos.yml) runs on every push to `main` and `task/*` branches (clippy, coverage and mutants of the macOS-only code, `bun test`, and a release bundle when the change can affect it). [`audit.yml`](.github/workflows/audit.yml) looks for known vulnerabilities in the dependencies weekly. [`release.yml`](.github/workflows/release.yml) runs on `v*` tags.
+- CI: [`ci.yml`](.github/workflows/ci.yml) runs the gates a push needs (none for a docs-only branch). [`mutants-new.yml`](.github/workflows/mutants-new.yml) tests the mutants of what is new on `main` after each push, in shards ([`mutants.yml`](.github/workflows/mutants.yml)); [`mutants-full.yml`](.github/workflows/mutants-full.yml) tests the mutants of some files of `main` each week, the longest untested first, and keeps an issue open until clean runs in a row have tested every file. [`macos.yml`](.github/workflows/macos.yml) runs on every push to `main` and `task/*` branches (clippy, coverage of the macOS-only code too, `bun test`, and a release bundle when the change can affect it). [`audit.yml`](.github/workflows/audit.yml) looks for known vulnerabilities in the dependencies weekly. [`release.yml`](.github/workflows/release.yml) runs on `v*` tags.
 
 ### Releasing
 
