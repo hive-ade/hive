@@ -21,9 +21,11 @@ use std::time::Instant;
 use hive_protocol::FrameType;
 use hive_protocol::{Control, Frame, Guest, Project, Space, Worktree};
 use tokio::sync::{Notify, mpsc};
+use tokio::task::JoinHandle;
 
 use super::Watching;
 use super::roles::{self, Audience};
+use super::timeline::View;
 
 /// The most frames waiting to be written to a teammate's app (D29.10, as the app's own
 /// `QUEUE_FRAMES`, 26.19). Teammates join a remote Linux service only, so the caps are Unix's.
@@ -179,6 +181,10 @@ pub(super) struct Session {
     channels: Mutex<Channels>,
     /// The worktree of its files panel, while one is watched.
     pub(super) watching: tokio::sync::Mutex<Option<Watching>>,
+    /// The timeline its app shows (37.8), while it does.
+    timeline: Mutex<View>,
+    /// The task that sends it `resources` while its app shows them (37.7).
+    resources: Mutex<Option<JoinHandle<()>>>,
     /// The terminal (by the service's id) in view in its focused window; 0 when none.
     watched: AtomicU32,
     /// Its searches: one at a time (R32.2.7).
@@ -186,7 +192,7 @@ pub(super) struct Session {
     /// Its `get_moved`s (37.16): the newest is answered, none once it ended.
     pub(super) moves: Turns,
     /// Whether its window is visible (`view`).
-    pub(super) visible: AtomicBool,
+    pub(super) visible: tokio::sync::watch::Sender<bool>,
     /// Its "Alert me for: every shared agent" (`alert_for`, 29.16); false at first.
     every: AtomicBool,
     /// The sessions list it has, so an unchanged one is not sent again.
@@ -446,10 +452,12 @@ impl Session {
             terminal,
             channels: Mutex::default(),
             watching: tokio::sync::Mutex::new(None),
+            timeline: Mutex::default(),
+            resources: Mutex::default(),
             watched: AtomicU32::new(0),
             searches: Turns::default(),
             moves: Turns::default(),
-            visible: AtomicBool::new(true),
+            visible: tokio::sync::watch::Sender::new(true),
             every: AtomicBool::new(false),
             listed: Mutex::default(),
             scripted: Mutex::default(),
@@ -459,6 +467,24 @@ impl Session {
             spectating: Arc::default(),
             terminals_told: Mutex::default(),
         }
+    }
+
+    /// The timeline its app shows (37.8).
+    pub(super) fn timeline(&self) -> MutexGuard<'_, View> {
+        lock(&self.timeline)
+    }
+
+    /// `task` sends it `resources` from now on, none without it (37.7): the one before ends.
+    pub(super) fn watch_resources(&self, task: Option<JoinHandle<()>>) {
+        let before = std::mem::replace(&mut *lock(&self.resources), task);
+        if let Some(before) = before {
+            before.abort();
+        }
+    }
+
+    /// The task that sends it `resources`, taken: the caller ends it.
+    pub(super) fn take_resources(&self) -> Option<JoinHandle<()>> {
+        lock(&self.resources).take()
     }
 
     /// The same session, closed by `close` (a teammate's seat's, 29.12).

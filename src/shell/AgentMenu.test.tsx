@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, type Mock, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { App } from "../App";
-import type { AgentStatus } from "../protocol";
+import type { AgentStatus, HostMessage } from "../protocol";
 import { apply } from "../reduce";
-import { initialState, useHive } from "../store";
+import { initialState, openAgentMenu, openModal, useHive } from "../store";
 import { transport } from "../transport";
 import { agentStatus, MOCK_REPOS } from "../transport/mock";
 
@@ -53,13 +53,15 @@ const items = (of = menu()) =>
   within(of)
     .getAllByRole("menuitem")
     .map((item) => item.textContent);
+const TIMELINE = "Timeline…";
+const CPU = "CPU and memory…";
 const REMIND = ["Remind me in 30 min", "Remind me in 1 h", "Remind me tomorrow"];
 
 test("a seen agent's row has its menu: kept pending, by its keys, the focus back on the row", () => {
   open({ pending: false });
   row().focus();
   fireEvent.contextMenu(row());
-  expect(items()).toEqual(["Keep pending", ...REMIND]);
+  expect(items()).toEqual(["Keep pending", ...REMIND, TIMELINE, CPU]);
   const [keep, half] = within(menu()).getAllByRole("menuitem");
   expect(document.activeElement).toBe(keep as HTMLElement);
   fireEvent.keyDown(menu(), { key: "ArrowDown" });
@@ -74,13 +76,13 @@ test("a seen agent's row has its menu: kept pending, by its keys, the focus back
 test("a kept agent is offered to stop; a pending one to be kept, or reminded of at the time chosen", () => {
   open({ kept: true });
   fireEvent.contextMenu(row());
-  expect(items()).toEqual(["Stop keeping pending", ...REMIND]);
+  expect(items()).toEqual(["Stop keeping pending", ...REMIND, TIMELINE, CPU]);
   fireEvent.click(screen.getByRole("menuitem", { name: "Stop keeping pending" }));
   expect(sent.mock.calls).toEqual([["s1", { kind: "clear" }, null]]);
   sent.mockClear();
   says({});
   fireEvent.contextMenu(row());
-  expect(items()).toEqual(["Keep pending", ...REMIND]);
+  expect(items()).toEqual(["Keep pending", ...REMIND, TIMELINE, CPU]);
   const before = Date.now();
   fireEvent.click(screen.getByRole("menuitem", { name: "Remind me in 30 min" }));
   const [id, mark, host] = sent.mock.calls[0] ?? [];
@@ -103,7 +105,7 @@ test("while reminded, the row and the tab are muted with the time, and the menu 
   expect(row().closest(".tree-row")?.getAttribute("title")).toContain("\nReminder at 23:59");
   expect(tab().closest("[title]")?.getAttribute("title")).toContain("Reminder");
   fireEvent.contextMenu(row());
-  expect(items()).toEqual(["Keep pending", ...REMIND, "Cancel reminderat 23:59"]);
+  expect(items()).toEqual(["Keep pending", ...REMIND, "Cancel reminderat 23:59", TIMELINE, CPU]);
   fireEvent.click(screen.getByRole("menuitem", { name: /Cancel reminder/ }));
   expect(sent.mock.calls).toEqual([["s1", { kind: "clear" }, null]]);
 });
@@ -111,7 +113,7 @@ test("while reminded, the row and the tab are muted with the time, and the menu 
 test("the menu of an agent at work says there is nothing, and one that ends closes it", () => {
   open({ ...agentStatus("working") });
   fireEvent.contextMenu(row());
-  expect(within(menu()).queryAllByRole("menuitem")).toEqual([]);
+  expect(items()).toEqual([TIMELINE, CPU]);
   // Read after what the menu is about: the agent, its state's cell (36.1).
   const said = (menu().getAttribute("aria-describedby") ?? "").split(" ");
   expect(said.map((id) => document.getElementById(id)?.textContent)).toEqual(["fix login", NOTE]);
@@ -121,7 +123,7 @@ test("the menu of an agent at work says there is nothing, and one that ends clos
   );
   // It waits meanwhile: the menu offers it.
   says({});
-  expect(items()).toEqual(["Keep pending", ...REMIND]);
+  expect(items()).toEqual(["Keep pending", ...REMIND, TIMELINE, CPU]);
   expect(document.getElementById(menu().getAttribute("aria-describedby") ?? "")?.textContent).toBe(
     "fix login",
   );
@@ -156,11 +158,60 @@ test("a row of the bell's list opens its agent's menu with the right arrow or a 
   expect(screen.queryByRole("menu", { name: "Agent fix login" })).toBeNull();
   fireEvent.keyDown(item, { key: "ArrowRight" });
   expect(screen.queryByRole("menu", { name: "Notifications" })).toBeNull();
-  expect(items()).toEqual(["Keep pending", ...REMIND]);
+  expect(items()).toEqual(["Keep pending", ...REMIND, TIMELINE, CPU]);
   expect(menu().contains(document.activeElement)).toBe(true);
   fireEvent.keyDown(menu(), { key: "Escape" });
   expect(document.activeElement).toBe(bell());
   fireEvent.contextMenu(listed(), { clientX: 5, clientY: 6 });
   fireEvent.click(screen.getByRole("menuitem", { name: "Remind me tomorrow" }));
   expect(sent.mock.calls[0]?.[1].kind).toBe("remind");
+});
+
+test("it opens the agent's timeline, never of a teammate's Hive (37.8)", () => {
+  const watch = spyOn(transport, "watchTimeline").mockResolvedValue();
+  const unwatch = spyOn(transport, "unwatchTimeline").mockResolvedValue();
+  open();
+  fireEvent.contextMenu(row());
+  fireEvent.click(screen.getByRole("menuitem", { name: TIMELINE }));
+  expect(screen.queryByRole("menu")).toBeNull();
+  const dialog = screen.getByRole("dialog", { name: "Timeline" });
+  expect(dialog.textContent).toContain("fix login");
+  expect(watch.mock.calls).toEqual([["s1", null, null]]);
+  const host = "alice@gpu";
+  const you = { name: "bob", display: "Bob", role: "collaborator" };
+  const place = { project: shop.id, worktree: shop.path, cwd: shop.path };
+  act(() => {
+    openModal(null);
+    const link = { state: "connected", owner: "alice", you };
+    apply({ type: "host_link", host, ...link } as HostMessage);
+    apply({ type: "agent_detected", channel: 9, id: `${host} s2`, ...place, host } as HostMessage);
+    openAgentMenu({ agent: `${host} s2`, x: 0, y: 0 });
+  });
+  const hers = screen.getByRole("menu", { name: "Agent Claude" });
+  expect(within(hers).queryByRole("menuitem", { name: TIMELINE })).toBeNull();
+  watch.mockRestore();
+  unwatch.mockRestore();
+});
+
+test("it opens what the agent's terminal takes, never of a teammate's Hive (37.7)", () => {
+  const watch = spyOn(transport, "watchResources").mockResolvedValue();
+  open();
+  fireEvent.contextMenu(row());
+  fireEvent.click(screen.getByRole("menuitem", { name: CPU }));
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(screen.getByRole("dialog", { name: "CPU and memory" })).not.toBeNull();
+  expect(useHive.getState().resources).toMatchObject({ host: null, agent: "s1" });
+  watch.mockRestore();
+  const host = "alice@gpu";
+  const you = { name: "bob", display: "Bob", role: "collaborator" };
+  const place = { project: shop.id, worktree: shop.path, cwd: shop.path };
+  act(() => {
+    openModal(null);
+    const link = { state: "connected", owner: "alice", you };
+    apply({ type: "host_link", host, ...link } as HostMessage);
+    apply({ type: "agent_detected", channel: 9, id: `${host} s2`, ...place, host } as HostMessage);
+    openAgentMenu({ agent: `${host} s2`, x: 0, y: 0 });
+  });
+  const hers = screen.getByRole("menu", { name: "Agent Claude" });
+  expect(within(hers).queryByRole("menuitem", { name: CPU })).toBeNull();
 });

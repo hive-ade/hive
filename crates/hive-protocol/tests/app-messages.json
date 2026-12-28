@@ -142,7 +142,12 @@
         "activity": null,
         "since_ms": 1,
         "model": "claude-haiku-4-5",
-        "effort": "low"
+        "effort": "low",
+        "stuck": {
+          "kind": "long",
+          "tool": "Bash",
+          "since_ms": 1
+        }
       }
     ],
     "activity": "Reading a.rs",
@@ -181,7 +186,13 @@
       "group": 4,
       "account": "Work"
     },
-    "failed": true
+    "failed": true,
+    "stuck": {
+      "kind": "repeating",
+      "tool": "Edit",
+      "times": 5,
+      "secs": 180
+    }
   },
   {
     "type": "background_finished",
@@ -197,6 +208,13 @@
     "alert": "failed",
     "notify": true,
     "quiet": true
+  },
+  {
+    "type": "rule_alert",
+    "id": "s",
+    "rule": "Secrets",
+    "tone": true,
+    "notify": true
   },
   {
     "type": "subagent_worktrees",
@@ -1105,6 +1123,107 @@
     }
   },
   {
+    "type": "timeline",
+    "id": "s",
+    "timeline": {
+      "at_ms": 9,
+      "turns": [
+        {
+          "n": 1,
+          "start_ms": 2,
+          "ms": 7,
+          "how": "running",
+          "prompted": true,
+          "calls": 1
+        }
+      ],
+      "earlier": true,
+      "shown": {
+        "n": 1,
+        "ms": 7,
+        "partial": true,
+        "waited": {
+          "ms": 3,
+          "running": true,
+          "unsure": true
+        },
+        "lanes": [
+          {
+            "kind": "permission",
+            "name": "Bash",
+            "total": {
+              "ms": 3,
+              "running": true,
+              "unsure": true
+            },
+            "calls": 1,
+            "bars": [
+              {
+                "n": 2,
+                "start": 4,
+                "end": 5,
+                "how": "ok",
+                "by": "Explore",
+                "unsure": true
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "resources",
+    "available": true,
+    "memory": "footprint",
+    "terminals": [
+      {
+        "id": 1,
+        "cwd": "/r",
+        "worktree": "/r",
+        "opener": "Bob",
+        "agent": {
+          "id": "s",
+          "title": "t"
+        },
+        "cpu": 1500,
+        "memory": 9,
+        "processes": [
+          {
+            "pid": 7,
+            "started": 8,
+            "name": "claude",
+            "cpu": 1500,
+            "memory": 9
+          }
+        ],
+        "more": 0
+      }
+    ],
+    "left": [
+      {
+        "pid": 9,
+        "started": 8,
+        "name": "node vite",
+        "cpu": 0,
+        "memory": 9,
+        "cwd": "/r",
+        "worktree": "/r",
+        "below": [
+          "esbuild"
+        ],
+        "below_more": 0
+      }
+    ],
+    "left_more": 0
+  },
+  {
+    "type": "process_ended",
+    "pid": 9,
+    "started": 8,
+    "error": "e"
+  },
+  {
     "type": "notes",
     "items": [
       {
@@ -1489,8 +1608,10 @@
       },
       "agents": {
         "silence_secs": 5,
+        "long_command_mins": 20,
         "confirm_close": true,
-        "keep_awake": true
+        "keep_awake": true,
+        "alert_rules": []
       },
       "worktrees": {
         "default_base": null

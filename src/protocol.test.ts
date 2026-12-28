@@ -110,6 +110,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
     quiet: true,
     stop: true,
     failed: true,
+    stuck: true,
   },
   background_finished: {
     channel: true,
@@ -126,6 +127,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
     notify: true,
     quiet: true,
   },
+  rule_alert: { channel: true, id: true, rule: true, tone: true, notify: true },
   agent_usage: {
     id: true,
     context_tokens: true,
@@ -289,6 +291,8 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
   },
   session_files: { id: true, files: true, truncated: true },
   resume_card: { id: true, prompt: true, answer: true, files: true },
+  resources: { available: true, memory: true, terminals: true, left: true, left_more: true },
+  process_ended: { pid: true, started: true, error: true },
   notes: { items: true },
   usage_history: {
     days: true,
@@ -313,6 +317,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
     error: true,
   },
   restored: { path: true, files: true, save: true, undone: true, error: true },
+  timeline: { id: true, timeline: true },
   file_saved: { worktree: true, path: true, version: true },
   save_failed: { worktree: true, path: true, error: true, message: true },
   file_created: { worktree: true, path: true },

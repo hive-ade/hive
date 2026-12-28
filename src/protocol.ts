@@ -202,6 +202,16 @@ export type ServiceMessage =
       notify: boolean;
       quiet?: boolean;
     } & Omit<BackgroundCommand, "since_ms" | "ended">)
+  // 37.9: the agent met one of the user's own alert rules, by its name: a bell row, with the tone
+  // and an OS notification as the service says. Never what matched.
+  | {
+      type: "rule_alert";
+      channel: number;
+      id: string;
+      rule: string;
+      tone: boolean;
+      notify: boolean;
+    }
   | ({ type: "agent_usage"; id: string } & AgentUsage)
   // 36.17: the agent's prompt cache; null once its Claude Code says nothing of it.
   | { type: "agent_cache"; id: string; cache: PromptCache | null }
@@ -398,6 +408,12 @@ export type ServiceMessage =
   | ({ type: "turns" } & Turns)
   | ({ type: "restore_plan" } & RestorePlan)
   | ({ type: "restored" } & Restored)
+  // What an agent did in its turns (37.8), while the dialog that asked for it is open.
+  | { type: "timeline"; id: string; timeline: Timeline }
+  // What the terminals take of the machine (37.7), sent while the dialog asks for it; and a
+  // process that was ended, or why it was not.
+  | ({ type: "resources" } & Resources)
+  | { type: "process_ended"; pid: number; started: number; error: string | null }
   | { type: "file_saved"; worktree: string; path: string; version: string }
   | { type: "save_failed"; worktree: string; path: string; error: SaveError; message: string }
   | { type: "file_created"; worktree: string; path: string }
@@ -1086,6 +1102,119 @@ export type NoteTarget = { kind: "session"; id: string } | { kind: "worktree"; p
 /** A note of the user's (36.12): one plain line. */
 export type Note = { target: NoteTarget; text: string };
 
+/**
+ * How a turn, or one thing in it, ended (37.8): `asking` is a call that waits for a permission, and
+ * `unfinished` one whose end nothing told, nor when.
+ */
+export type BarState = "running" | "asking" | "ok" | "failed" | "interrupted" | "unfinished";
+/** One turn of an agent in `timeline` (37.8). */
+export type TimelineTurn = {
+  /** What names it in this agent's timeline. */
+  n: number;
+  /** On the service's clock. */
+  start_ms: number;
+  ms: number;
+  how: BarState;
+  /** False when Hive saw no prompt begin it: a background task did, or the prompt is gone. */
+  prompted: boolean;
+  /** Its tool calls, its subagents' too. */
+  calls: number;
+};
+/**
+ * The time something took, overlaps counted once; `running`: it still grows; `unsure`: some of it
+ * is a guess, as a bar's.
+ */
+export type Total = { ms: number; running: boolean; unsure: boolean };
+/**
+ * One thing in a lane (37.8), in ms from the turn's start; it has no `end` while it goes on, or may.
+ * A dialog is `interrupted` when its turn ended with it open, and `unfinished` when nothing tells
+ * when it was answered: the agent did something else beside it.
+ */
+export type Bar = {
+  /** What names it in this agent's timeline. */
+  n: number;
+  start: number;
+  end: number | null;
+  how: BarState;
+  /** The subagent whose dialog or compaction it is; left out for the agent's own. */
+  by?: string;
+  /**
+   * No hook tells when a permission is given, so a wait took this long at most, its command's run
+   * in it, and a call that did not say how long it ran has no time but its end.
+   */
+  unsure?: boolean;
+};
+/** A lane of a turn (37.8): a tool, a subagent, the compactions, or a kind of dialog. */
+export type Lane = {
+  kind: "tool" | "subagent" | "compaction" | "permission" | "plan" | "answer";
+  name: string | null;
+  total: Total;
+  calls: number;
+  bars: Bar[];
+};
+/** What a turn was made of (37.8), its lanes in the order they first appeared. */
+export type TurnLanes = {
+  n: number;
+  /** To the end of the last thing in it: past the turn's own when a subagent outlived it. */
+  ms: number;
+  /** Some of what it did is no longer kept. */
+  partial: boolean;
+  /** How long some dialog was open for the user. */
+  waited: Total;
+  lanes: Lane[];
+};
+/** An agent's turns (37.8), the newest first, and one of them whole. */
+export type Timeline = {
+  /** The service's clock as it was made. */
+  at_ms: number;
+  turns: TimelineTurn[];
+  /** It had turns before these, no longer kept. */
+  earlier: boolean;
+  /** The turn asked for; null when there is none, or it is no longer kept. */
+  shown: TurnLanes | null;
+};
+/** One process in `resources` (37.7); `pid` and `started` name it. */
+export type ProcessUse = {
+  pid: number;
+  started: number;
+  /** Its program, and the script an interpreter runs; never its arguments. */
+  name: string;
+  /** In thousandths of one core; null until it was read twice. */
+  cpu: number | null;
+  /** In bytes. */
+  memory: number;
+};
+/** An open terminal in `resources` (37.7), its sums and its busiest processes. */
+export type TerminalUse = {
+  id: number;
+  cwd: string;
+  worktree: string | null;
+  /** The teammate who opened it; null: the user. */
+  opener: string | null;
+  agent: { id: string; title: string | null } | null;
+  cpu: number | null;
+  memory: number;
+  processes: ProcessUse[];
+  more: number;
+};
+/** A process a closed terminal left behind (37.7), and the first ones it started, by name. */
+export type LeftProcess = ProcessUse & {
+  cwd: string | null;
+  worktree: string | null;
+  below: string[];
+  below_more: number;
+};
+/** What each terminal's processes use, and those closed terminals left behind (37.7). */
+export type Resources = {
+  /** False on native Windows, which reads none. */
+  available: boolean;
+  /** macOS's physical footprint, or Linux's resident memory. */
+  memory: "footprint" | "resident";
+  terminals: TerminalUse[];
+  left: LeftProcess[];
+  left_more: number;
+};
+
 /** A session's last turn (36.12), each part null when its service has none. */
 export type ResumeTurn = {
   prompt: string | null;
@@ -1279,8 +1408,18 @@ export type Subagent = {
   teammate_name: string | null;
   state: AgentState;
   worktree: string | null;
+  /** It looks stuck (37.6); absent when it does not. */
+  stuck?: Stuck;
 } & Running &
   Doing;
+
+/**
+ * Mirrors `hive_protocol::Stuck` (37.6): the same call `times` times in the last `secs` seconds, or
+ * one running since `since_ms` (ms since the epoch). It only informs: no alert, nothing pending.
+ */
+export type Stuck =
+  | { kind: "repeating"; tool: string; times: number; secs: number }
+  | { kind: "long"; tool: string; since_ms: number };
 
 /** A Claude Code effort level (36.18). */
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
@@ -1351,6 +1490,8 @@ export type AgentStatus = {
    * once Claude Code told of it idle (36.13). Absent otherwise.
    */
   failed?: boolean;
+  /** The agent itself looks stuck (37.6); absent when it does not. */
+  stuck?: Stuck;
 } & Doing;
 
 /** Mirrors `hive_protocol::StopReason` (36.11). */
@@ -1403,6 +1544,19 @@ export type BackgroundAlert = "quiet" | "failed";
  */
 /** A Claude account's 5-hour or 7-day usage window: the percentage used and when it resets (Unix s). */
 export type SessionWindow = { used_percentage: number; resets_at: number };
+/**
+ * One of the user's own alert rules (37.9): what an agent does or how it is (`when`), and whether
+ * its alert plays the tone and shows an OS notification besides the bell's row. Absent, `on` is
+ * true, `tone` and `notify` false.
+ */
+export type AlertRule = { name: string; on?: boolean; tone?: boolean; notify?: boolean } & (
+  | { when: "file"; pattern: string }
+  | { when: "command"; text: string }
+  | { when: "context"; percent: number }
+  | { when: "failures"; count: number }
+  | { when: "stuck" }
+);
+
 /** Which window a `usage_alert` is about: the 5-hour one or the 7-day one. */
 export type UsageWindow = "session" | "week";
 
@@ -1469,7 +1623,15 @@ export type Settings = {
     command_secs: number;
     away_minutes: number;
   };
-  agents: { silence_secs: number; confirm_close: boolean; keep_awake: boolean };
+  agents: {
+    silence_secs: number;
+    long_command_mins: number;
+    confirm_close: boolean;
+    keep_awake: boolean;
+    /** The user's own alert rules (37.9): as written by hand, so one listed in the `problems` of
+     * the settings, which the service skips, may be anything (`listRules`). */
+    alert_rules: AlertRule[];
+  };
   worktrees: { default_base: string | null };
   /**
    * By project id. `code` (30.2a, Q4): whether its language servers may run (they run its

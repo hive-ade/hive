@@ -136,6 +136,13 @@ const OWNERS = [
   "planRestore",
   "restore",
   "undoRestore",
+  // What their agents did (37.8).
+  "watchTimeline",
+  "unwatchTimeline",
+  // Their processes (37.7).
+  "watchResources",
+  "unwatchResources",
+  "endProcess",
 ] as const satisfies readonly (keyof Transport)[];
 
 /** A request's type on the wire, from its method's name: `saveFile` is `save_file`. */

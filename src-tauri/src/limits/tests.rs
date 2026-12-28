@@ -103,12 +103,14 @@ fn more_than_20_notifications_in_10_seconds_is_a_flood() {
         json!({"type": "usage_alert"}),
         json!({"type": "agent_state", "notify": true}),
         json!({"type": "background_finished", "alert": "failed", "notify": true}),
+        json!({"type": "rule_alert", "rule": "r", "tone": false, "notify": true}),
     ];
     assert!(alerting_ones.iter().all(alerting));
     let quiet = [
         badge,
         json!({"type": "agent_state", "notify": false}),
         json!({"type": "background_finished", "alert": "failed", "notify": false}),
+        json!({"type": "rule_alert", "rule": "r", "tone": true, "notify": false}),
     ];
     assert!(!quiet.iter().any(alerting));
 }
@@ -147,6 +149,15 @@ fn what_a_remote_s_agent_asks_is_shown_without_control_or_invisible_characters()
     let long = typed(state(json!("é".repeat(TEXT + 1)))).unwrap();
     assert_eq!(long["asks"], "é".repeat(TEXT));
     assert!(typed(state(json!({"x": 1}))).is_err());
+}
+
+#[test]
+fn the_name_of_a_remote_s_alert_rule_is_shown_clean_and_clipped() {
+    let alert = |rule: String| json!({"type": "rule_alert", "id": "a", "rule": rule, "tone": true, "notify": false});
+    let read = typed(alert("a\u{202E}b\u{1b}c".into())).unwrap();
+    assert_eq!(read["rule"], "ab c");
+    let long = typed(alert("é".repeat(TEXT + 1))).unwrap();
+    assert_eq!(long["rule"], "é".repeat(TEXT));
 }
 
 #[test]
@@ -907,6 +918,126 @@ fn a_shared_services_terminals_show_people_and_paths_cut_and_never_disguised() {
     );
     assert_eq!((TERMINALS, PERSON, PATH), (1000, 40, 4096));
     assert!(bidi('\u{202A}') && bidi('\u{2069}') && !bidi('\u{2029}') && !bidi('a'));
+}
+
+#[test]
+fn a_remotes_timeline_is_capped_and_names_no_disguised_tool() {
+    let sent = |kind: &str, turns: usize, lanes: usize, bars: usize| {
+        let mut of = vec![json!({"bars": [0]}); lanes];
+        of[0]["bars"] = json!(vec![0; bars]);
+        json!({"type": kind, "timeline": {"turns": vec![0; turns], "shown": {"lanes": of}}})
+    };
+    // 1000 turns, 1001 lanes and 1000 bars but in the first.
+    let most = TIMELINE - 3001;
+    assert_eq!(check(&mut sent("timeline", 1000, 1001, most)), Ok(()));
+    let over = "sent a timeline of 5001 items, over the 5000 the app takes";
+    for mut one_more in [
+        sent("timeline", 1001, 1001, most),
+        sent("timeline", 1000, 1001, most + 1),
+        sent("timeline", 999, 1002, most),
+    ] {
+        assert_eq!(check(&mut one_more), Err(over.to_owned()));
+    }
+    assert_eq!(check(&mut sent("files", 1001, 1001, most)), Ok(()));
+    assert_eq!(
+        check(&mut json!({"type": "timeline", "timeline": {"turns": [], "shown": null}})),
+        Ok(())
+    );
+
+    let name = format!("Ba\u{202E}sh\n{}", "x".repeat(LANE));
+    let shown = format!("Bash {}", "x".repeat(LANE - 5));
+    let total = json!({"ms": 1, "running": false, "unsure": false});
+    let bar = json!({"n": 1, "start": 0, "end": 1, "how": "ok", "by": name});
+    let own = json!({"n": 2, "start": 0, "end": null, "how": "running"});
+    let lane =
+        json!({"kind": "tool", "name": name, "total": total, "calls": 1, "bars": [bar, own]});
+    let message = json!({"type": "timeline", "id": "s", "timeline": {
+        "at_ms": 1, "turns": [], "earlier": false,
+        "shown": {"n": 1, "ms": 1, "partial": false, "waited": total, "lanes": [lane]}}});
+    let lane = &typed(message).unwrap()["timeline"]["shown"]["lanes"][0];
+    assert_eq!(lane["name"], *shown);
+    assert_eq!(lane["bars"][0]["by"], *shown);
+    assert_eq!(lane["bars"][1]["by"], Value::Null);
+}
+
+#[test]
+fn a_remotes_timeline_holds_no_time_a_date_cannot() {
+    let sent = |ms: u64| {
+        let total = json!({"ms": ms, "running": false, "unsure": false});
+        let bars = json!([{"n": 1, "start": ms, "end": ms, "how": "ok"},
+                          {"n": 2, "start": ms, "end": null, "how": "running"}]);
+        let lane =
+            json!({"kind": "tool", "name": "Bash", "total": total, "calls": 1, "bars": bars});
+        let turn = json!({"n": 1, "start_ms": ms, "ms": ms, "how": "ok", "prompted": true,
+                          "calls": 1});
+        json!({"type": "timeline", "id": "s", "timeline": {
+            "at_ms": ms, "turns": [turn], "earlier": false,
+            "shown": {"n": 1, "ms": ms, "partial": false, "waited": total, "lanes": [lane]}}})
+    };
+    for (ms, shown) in [(u64::MAX, TIME), (TIME + 1, TIME), (TIME, TIME), (7, 7)] {
+        let typed = typed(sent(ms)).unwrap();
+        assert_eq!(typed["timeline"], sent(shown)["timeline"]);
+    }
+    // An agent with no turn shows none.
+    let mut empty = sent(TIME + 1);
+    empty["timeline"]["turns"] = json!([]);
+    empty["timeline"]["shown"] = Value::Null;
+    let typed = typed(empty).unwrap();
+    assert_eq!(typed["timeline"]["at_ms"], TIME);
+    assert_eq!(typed["timeline"]["shown"], Value::Null);
+    // The sums the app makes of them, a turn's start and a bar's end or its length, fit a date.
+    let most = 8_640_000_000_000_000;
+    assert_eq!((3 * TIME).max(most), most);
+}
+
+#[test]
+fn a_remotes_resources_are_capped_and_name_no_disguised_process() {
+    let many = |kind: &str, terminals: usize, processes: usize, left: usize| {
+        let mut open = vec![json!({"processes": []}); terminals];
+        open[0]["processes"] = json!(vec![0; processes]);
+        json!({"type": kind, "terminals": open, "left": vec![0; left]})
+    };
+    let mut most = many("resources", TERMINALS, PROCESSES - 5, 5);
+    assert_eq!(check(&mut most), Ok(()));
+    let over = |processes: usize, terminals: usize| {
+        Err(format!(
+            "sent {processes} processes of {terminals} terminals, over the 10000 of 1000 the app \
+             takes"
+        ))
+    };
+    let mut left = many("resources", 1, PROCESSES - 5, 6);
+    assert_eq!(check(&mut left), over(PROCESSES + 1, 1));
+    let mut open = many("resources", TERMINALS + 1, 0, 0);
+    assert_eq!(check(&mut open), over(0, TERMINALS + 1));
+    assert_eq!(check(&mut many("files", 1, PROCESSES + 1, 0)), Ok(()));
+
+    let name = format!("no\u{202E}de\n{}", "x".repeat(PROCESS));
+    let shown = format!("node {}", "x".repeat(PROCESS - 5));
+    let path = format!("/{}", "p".repeat(PATH));
+    let process = json!({"pid": 7, "started": 8, "name": name, "cpu": null, "memory": 9});
+    let mut left = process.clone();
+    (left["cwd"], left["worktree"]) = (json!(path), json!(path));
+    (left["below"], left["below_more"]) = (json!(vec![&name; BELOW + 1]), json!(2));
+    let mut message = json!({
+        "type": "resources", "available": true, "memory": "resident", "left_more": 0,
+        "terminals": [{"id": 1, "cwd": path, "worktree": path, "opener": "B\u{202E}ob",
+                       "agent": null, "cpu": null, "memory": 9, "processes": [process], "more": 0}],
+        "left": [left],
+    });
+    assert_eq!(check(&mut message), Ok(()));
+    let sent = typed(message).unwrap();
+    let terminal = &sent["terminals"][0];
+    assert_eq!(terminal["opener"], "Bob");
+    assert_eq!(terminal["processes"][0]["name"], *shown);
+    assert_eq!(sent["left"][0]["name"], *shown);
+    assert_eq!(sent["left"][0]["below"], json!(vec![&shown; BELOW]));
+    let cut = format!("/{}…", "p".repeat(PATH - 1));
+    for placed in [terminal, &sent["left"][0]] {
+        assert_eq!(
+            (&placed["cwd"], &placed["worktree"]),
+            (&json!(cut), &json!(cut))
+        );
+    }
 }
 
 #[test]

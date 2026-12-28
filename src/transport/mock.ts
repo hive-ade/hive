@@ -38,6 +38,7 @@ import type {
   SpaceEnv,
   Stop,
   StopReason,
+  Stuck,
   Subagent,
   TableEdit,
   TableText,
@@ -55,10 +56,13 @@ import { createMockHunks } from "./mockHunks";
 import { MOCK_MOVED, movedBlocks, movedTexts } from "./mockMoved";
 import { MOCK_EXAMPLE, mockPlugins } from "./mockPlugins";
 import { createMockPulls } from "./mockPulls";
+import { mockResources } from "./mockResources";
 import { mockResume } from "./mockResume";
+import { refusedRule, ruleProblems } from "./mockRules";
 import { createMockRuns } from "./mockRuns";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 import { mockThemes } from "./mockThemes";
+import { mockTimeline } from "./mockTimeline";
 import { MOCK_HISTORY, mockTurns } from "./mockTurns";
 import { midTurn, mockUpdates } from "./mockUpdate";
 import { mockUsage } from "./mockUsage";
@@ -1661,6 +1665,7 @@ export function createMockTransport(
   let sessions = MOCK_SESSIONS;
   // Notes on what the fake service follows or runs (36.12).
   const usage = mockUsage(later);
+  const timeline = mockTimeline(later);
   const resume = mockResume(later, (target) => {
     if (target.kind === "worktree") {
       return worktreeAt(target.path)
@@ -1672,6 +1677,21 @@ export function createMockTransport(
       [...terminals.values()].some((t) => t.agent === target.id);
     return known ? null : `no session ${target.id} in the followed projects`;
   });
+  // What the open terminals take of the machine (37.7).
+  const resources = mockResources(later, () =>
+    [...terminals].map(([id, { cwd, agent }]) => {
+      const titleOf = (agent: string) => {
+        const sent = titles.get(agent);
+        return sent?.type === "agent_title" ? sent.title : null;
+      };
+      return {
+        id,
+        cwd,
+        worktree: place(cwd),
+        agent: agent === null ? null : { id: agent, title: titleOf(agent) },
+      };
+    }),
+  );
   /** Sends the current space's sessions, as the service does when asked or when they change. */
   /** The account of the space of the project holding `cwd` (22.5); one no account has is the default one. */
   const spaceAccountOf = (cwd: string) => {
@@ -1718,11 +1738,14 @@ export function createMockTransport(
   );
   /** Their commands as the keymap names them, `<plugin>.<id>`. */
   const pluginCommands = pluginsInUse.flatMap((p) => p.commands.map((c) => `${p.id}.${c.id}`));
-  /** The settings with the keymap's problems, as the service sends them (28.7). */
+  /** The settings with the keymap's problems (28.7) and the alert rules' (37.9), as sent. */
   const settingsMessage = (): ServiceMessage => ({
     type: "settings",
     settings,
-    problems: keymapProblems(settings.keymap, platform(), pluginCommands),
+    problems: [
+      ...keymapProblems(settings.keymap, platform(), pluginCommands),
+      ...ruleProblems(settings.agents.alert_rules),
+    ],
   });
   /** Its themes folder (30.5): the built-ins, a fine theme and a broken one. */
   const themes = mockThemes();
@@ -1829,12 +1852,15 @@ export function createMockTransport(
     // An update waiting for the agents mid-turn looks again (33.17).
     setTimeout(updates.changed, 0);
   };
-  /** The agent's state again, its background commands changed (no alert). */
-  const resendState = (id: string) => {
+  /** The agent's state again, its background commands changed or it looks `stuck` (no alert). */
+  const resendState = (id: string, stuck?: Stuck) => {
     const state = states.get(id) ?? "idle";
     const background = backgrounds.get(id) ?? [];
     const listed = background.length ? { background } : {};
-    later({ type: "agent_state", id, ...agentStatus(state), subagents: [], ...listed });
+    // A stuck agent is doing something, longer than its row is wide.
+    const activity = "Run every test of the workspace again, then build it";
+    const sign = stuck ? { stuck, activity, since_ms: Date.now() } : {};
+    later({ type: "agent_state", id, ...agentStatus(state), subagents: [], ...listed, ...sign });
   };
   /**
    * Stand-ins for an agent's background commands (28.8), typed in its terminal: `bg-start <id>
@@ -2244,6 +2270,11 @@ export function createMockTransport(
       const missing = changed.map((k) => next.appearance[k]).find((id) => !themes.has(id));
       if (missing && missing !== "system") {
         later({ type: "settings_failed", message: `No theme ${missing} in ~/.hive/themes` });
+        return;
+      }
+      const refused = refusedRule(next.agents.alert_rules, settings.agents.alert_rules);
+      if (refused) {
+        later({ type: "settings_failed", message: refused });
         return;
       }
       // As the service: an account a space uses is not removed (22.5), and an empty default
@@ -2933,6 +2964,8 @@ export function createMockTransport(
     },
     getResumeCard: resume.transport.getResumeCard,
     setNote: resume.transport.setNote,
+    ...timeline,
+    ...resources,
     async moveSession(id, config_dir) {
       const found = sessions.find((x) => x.id === id);
       const running = [...terminals.values()].some((t) => t.agent === id);
@@ -3263,6 +3296,22 @@ export function createMockTransport(
           setState(terminal.agent, next, null, asks.join(" "));
         }
         if (terminal.agent && line.startsWith("bg-")) backgroundMarks(id, terminal.agent, line);
+        // `stuck repeating <times>` and `stuck long <minutes>` make it look stuck (37.6), until it is
+        // sent another state.
+        const [, kind, count] = line.match(/^stuck (repeating|long) (\d+)$/) ?? [];
+        if (terminal.agent && kind) {
+          const since_ms = Date.now() - Number(count) * 60_000;
+          const long = { kind: "long" as const, tool: "Bash", since_ms };
+          const again = { kind: "repeating" as const, tool: "Bash", secs: 180 };
+          resendState(terminal.agent, kind === "long" ? long : { ...again, times: Number(count) });
+        }
+        // `rule <name>` has it meet an alert rule of that name (37.9), told as that rule asks.
+        if (terminal.agent && line.startsWith("rule ")) {
+          const rule = line.slice(5);
+          const { tone = false, notify = false } =
+            settings.agents.alert_rules.find((r) => r.name === rule) ?? {};
+          later({ type: "rule_alert", channel: id, id: terminal.agent, rule, tone, notify });
+        }
         // `title <name>` names its session, as Claude Code's own title would (`agent_title`).
         if (terminal.agent && line.startsWith("title ")) {
           later({ type: "agent_title", channel: id, id: terminal.agent, title: line.slice(6) });

@@ -111,6 +111,35 @@ test("a usage alert in the inbox is about no agent: choosing it only closes the 
   expect(useHive.getState().selection).toBe("x");
 });
 
+test("an alert of a rule goes to its agent while it runs (37.9)", () => {
+  render(<App />);
+  act(() => {
+    apply({ type: "welcome", version: "0.1.0", distro: null });
+    apply({
+      type: "agent_detected",
+      channel: 1,
+      id: "a",
+      project: null,
+      worktree: null,
+      cwd: null,
+    });
+    addToInbox({ ruled: "gone", at: Date.now() - 5_000, text: "Claude matched “A”" });
+    addToInbox({ ruled: "a", at: Date.now() - 5_000, text: "Claude matched “B”", space: "Work" });
+    useHive.setState({ tabs: [{ id: 1, cwd: "/x" }], activeTab: null });
+  });
+  const bell = document.querySelector(".pending-bell") as HTMLButtonElement;
+  expect(bell.querySelector(".pending-count")).toBeNull();
+  fireEvent.click(bell);
+  const items = screen.getAllByRole("menuitem") as HTMLButtonElement[];
+  expect(items.map((i) => [i.textContent, i.disabled, i.title])).toEqual([
+    ["Claude matched “B”Work · 5s ago", false, ""],
+    ["Claude matched “A”5s ago", true, "This agent has ended"],
+  ]);
+  fireEvent.click(items[0] as HTMLButtonElement);
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(useHive.getState().activeTab).toBe(1);
+});
+
 test("the open inbox renders on a tick only when an item's time text changes (19.15)", () => {
   jest.useFakeTimers();
   try {

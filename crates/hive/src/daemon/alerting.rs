@@ -11,6 +11,7 @@
 
 use std::collections::HashSet;
 use std::sync::{Arc, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use hive_protocol::{AgentState, BackgroundAlert, Control, ListedAgent, Stop};
 
@@ -18,6 +19,7 @@ use super::{Session, State};
 use crate::alerts::{self, Alarm, Alerted, Person};
 use crate::bursts::{Bursts, Cause};
 use crate::reminders::{Mark, Who};
+use crate::rules::Rule;
 use crate::states::Agent;
 
 /// The id `hive agents` is counted by among the sessions: no session has it.
@@ -256,6 +258,36 @@ impl State {
             if let Some(shown) = as_alerted(message, alerted, told, stop) {
                 session.deliver(agent.channel, &shown, (scope.as_ref(), &taken));
             }
+        }
+    }
+
+    /// Tells the owner's apps that the agent `id` met `rule`, one of their own (37.9), whoever
+    /// drives it: with what the rule asks for, held back as any other alert is (a silenced space,
+    /// the agent in view), or when too many rules alerted just now. Never a teammate, nor the
+    /// agent of a closed terminal held for its Undo (36.20).
+    pub(super) fn rule_alert(&self, id: &str, agent: &Agent, rule: Rule, now: Instant) {
+        let sessions = self.apps.all();
+        let taken = self.held_terminals(&sessions);
+        let scope = self.scope(&sessions);
+        let mut sent = self.sent_to(agent, &sessions);
+        sent.retain(|session| session.owner());
+        // No action is asked of the user, whatever else their silence lets through.
+        let silence = self.silence_of(agent.project.as_deref());
+        let quiet = alerts::held_back(Alarm::default(), silence, false);
+        let watched = |session: &Session| agent.watchers.contains(&self.app_key(session));
+        // Only what some app will play or show uses up what may be loud.
+        let asks = (sent.iter()).any(|session| rule.tone || rule.notify && !watched(session));
+        let mut latest = self.loud.lock().unwrap_or_else(PoisonError::into_inner);
+        let loud = asks && !quiet && latest.take(now);
+        drop(latest);
+        for session in sent {
+            let message = Control::RuleAlert {
+                id: id.to_owned(),
+                rule: rule.name.clone(),
+                tone: loud && rule.tone,
+                notify: loud && rule.notify && !watched(&session),
+            };
+            session.deliver(agent.channel, &message, (scope.as_ref(), &taken));
         }
     }
 

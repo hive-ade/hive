@@ -498,6 +498,17 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             },
             Owner,
         ),
+        (Control::WatchResources, Owner),
+        (Control::UnwatchResources, Owner),
+        (Control::EndProcess { pid: 7, started: 8 }, Owner),
+        (
+            Control::WatchTimeline {
+                id: "s".into(),
+                turn: None,
+            },
+            Owner,
+        ),
+        (Control::UnwatchTimeline, Owner),
         (
             Control::SetNote {
                 target: hive_protocol::NoteTarget::Worktree { path: w() },
@@ -877,6 +888,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "AgentDetected",
     "AgentState",
     "BackgroundFinished",
+    "RuleAlert",
     "SubagentWorktrees",
     "AgentTitle",
     "AgentUsage",
@@ -952,6 +964,9 @@ const SERVICE_MESSAGES: &[&str] = &[
     "Restored",
     "Moved",
     "UsageHistory",
+    "Timeline",
+    "Resources",
+    "ProcessEnded",
     "Notes",
     "NoteFailed",
     "SearchResults",
@@ -1234,6 +1249,7 @@ fn a_teammate_is_sent_only_what_its_audience_lets_it_see() {
         "SessionUsage",
         "UsageAlert",
         "UsageHistory",
+        "RuleAlert",
         "Diagnostics",
         "Shared",
         "UninstallList",

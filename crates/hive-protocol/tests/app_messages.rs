@@ -115,6 +115,11 @@ sort! {
         | Restore
         | UndoRestore
         | GetUsageHistory
+        | WatchTimeline
+        | UnwatchTimeline
+        | WatchResources
+        | UnwatchResources
+        | EndProcess
         | SetNote
         | SearchFiles
         | ListDirs
@@ -199,6 +204,7 @@ sort! {
         | AgentDetected
         | AgentState
         | BackgroundFinished
+        | RuleAlert
         | SubagentWorktrees
         | AgentTitle
         | AgentUsage
@@ -272,6 +278,9 @@ sort! {
         | Turns
         | RestorePlan
         | Restored
+        | Timeline
+        | Resources
+        | ProcessEnded
         | Notes
         | NoteFailed
         | SearchResults
@@ -498,6 +507,10 @@ fn samples() -> Vec<Control> {
                 since_ms: 1,
                 model: Some(s("claude-haiku-4-5")),
                 effort: Some(Effort::Low),
+                stuck: Some(Stuck::Long {
+                    tool: s("Bash"),
+                    since_ms: 1,
+                }),
             }],
             activity: Some(s("Reading a.rs")),
             asks: Some(s("make deploy")),
@@ -537,6 +550,11 @@ fn samples() -> Vec<Control> {
                 account: Some(s("Work")),
             }),
             failed: true,
+            stuck: Some(Stuck::Repeating {
+                tool: s("Edit"),
+                times: 5,
+                secs: 180,
+            }),
         },
         BackgroundFinished {
             agent: s("s"),
@@ -551,6 +569,12 @@ fn samples() -> Vec<Control> {
             alert: BackgroundAlert::Failed,
             notify: true,
             quiet: true,
+        },
+        RuleAlert {
+            id: s("s"),
+            rule: s("Secrets"),
+            tone: true,
+            notify: true,
         },
         SubagentWorktrees { worktrees: vec![] },
         AgentTitle {
@@ -1087,6 +1111,92 @@ fn samples() -> Vec<Control> {
                 paths: vec![s("a.rs")],
                 total: 2,
             }),
+        },
+        Control::Timeline {
+            id: s("s"),
+            timeline: hive_protocol::Timeline {
+                at_ms: 9,
+                turns: vec![TimelineTurn {
+                    n: 1,
+                    start_ms: 2,
+                    ms: 7,
+                    how: BarState::Running,
+                    prompted: true,
+                    calls: 1,
+                }],
+                earlier: true,
+                shown: Some(TurnLanes {
+                    n: 1,
+                    ms: 7,
+                    partial: true,
+                    waited: Total {
+                        ms: 3,
+                        running: true,
+                        unsure: true,
+                    },
+                    lanes: vec![Lane {
+                        kind: LaneKind::Permission,
+                        name: Some(s("Bash")),
+                        total: Total {
+                            ms: 3,
+                            running: true,
+                            unsure: true,
+                        },
+                        calls: 1,
+                        bars: vec![Bar {
+                            n: 2,
+                            start: 4,
+                            end: Some(5),
+                            how: BarState::Ok,
+                            by: Some(s("Explore")),
+                            unsure: true,
+                        }],
+                    }],
+                }),
+            },
+        },
+        Resources {
+            available: true,
+            memory: MemoryKind::Footprint,
+            terminals: vec![TerminalUse {
+                id: 1,
+                cwd: s("/r"),
+                worktree: Some(s("/r")),
+                opener: Some(s("Bob")),
+                agent: Some(TerminalAgent {
+                    id: s("s"),
+                    title: Some(s("t")),
+                }),
+                cpu: Some(1500),
+                memory: 9,
+                processes: vec![ProcessUse {
+                    pid: 7,
+                    started: 8,
+                    name: s("claude"),
+                    cpu: Some(1500),
+                    memory: 9,
+                }],
+                more: 0,
+            }],
+            left: vec![LeftProcess {
+                process: ProcessUse {
+                    pid: 9,
+                    started: 8,
+                    name: s("node vite"),
+                    cpu: Some(0),
+                    memory: 9,
+                },
+                cwd: Some(s("/r")),
+                worktree: Some(s("/r")),
+                below: vec![s("esbuild")],
+                below_more: 0,
+            }],
+            left_more: 0,
+        },
+        ProcessEnded {
+            pid: 9,
+            started: 8,
+            error: Some(s("e")),
         },
         Notes {
             items: vec![Note {

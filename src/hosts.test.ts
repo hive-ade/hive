@@ -136,6 +136,7 @@ test("agent keys name their host; a local agent keeps its id", () => {
   const state = sample("agent_state");
   expect(keyed(state)).toBe(state);
   expect(keyed({ ...state, host: HOST })).toMatchObject({ id: "gpu-box s", host: HOST });
+  expect(keyed({ ...sample("rule_alert"), host: HOST })).toMatchObject({ id: "gpu-box s" });
   const opened = { ...sample("terminal_opened"), host: HOST };
   expect(keyed(opened)).toBe(opened);
   expect(spaceLabel({ name: "Work" }, HOST)).toBe("Work · gpu-box");

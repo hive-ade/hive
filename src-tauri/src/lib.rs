@@ -972,6 +972,9 @@ struct Link {
     /// The terminals this link had when its service welcomed it (kept across a drop): each one
     /// the service's `terminals_kept` does not list ended with the old connection (26.17).
     unconfirmed: HashSet<u32>,
+    /// The page asked for `resources` (37.7) and has not said it closed them: one that crashed
+    /// or was reloaded never does.
+    watching: bool,
     /// The remote host this link reaches (26.17); `None` for the local service. Its messages
     /// to the UI carry it as `host`.
     host: Option<String>,
@@ -1188,6 +1191,23 @@ impl Link {
         Ok(id)
     }
 
+    /// Has the service send its `resources` (37.7), or no more.
+    fn watch_resources(&mut self, watch: bool) -> Result<(), String> {
+        let ask = [Control::UnwatchResources, Control::WatchResources];
+        self.send(0, &ask[usize::from(watch)])?;
+        self.watching = watch;
+        Ok(())
+    }
+
+    /// A new page shows no resources: the service stops measuring for the one before it, which
+    /// can no longer say so.
+    fn forget_resources(&mut self) {
+        if self.watching {
+            // Not connected: nothing measures.
+            let _ = self.watch_resources(false);
+        }
+    }
+
     /// Replays the connection to a reloaded UI: `welcome`, each terminal kept through a
     /// WebContent crash (`terminal_kept`), then the settings, projects and states again.
     fn replay(&mut self) {
@@ -1195,6 +1215,7 @@ impl Link {
             return;
         };
         self.to_ui(welcome);
+        self.forget_resources();
         self.replay_terminals();
         let _ = self.send(0, &Control::GetSettings);
         let _ = self.send(0, &Control::ListProjects);
@@ -2666,6 +2687,33 @@ impl Host {
             .send(0, &Control::GetUsageHistory { days, all_accounts })
     }
 
+    /// The timeline of the agent `id` (37.8), its turn `turn` shown, or the newest: `timeline`
+    /// arrives now and whenever it changes, until [`Host::unwatch_timeline`] or the connection's
+    /// end.
+    pub fn watch_timeline(&self, id: String, turn: Option<u64>) -> Result<(), String> {
+        self.link().send(0, &Control::WatchTimeline { id, turn })
+    }
+
+    pub fn unwatch_timeline(&self) -> Result<(), String> {
+        self.link().send(0, &Control::UnwatchTimeline)
+    }
+
+    /// What the terminals take of the machine (37.7): `resources` arrives now and then, until
+    /// [`Hive::unwatch_resources`] or the connection's end.
+    pub fn watch_resources(&self) -> Result<(), String> {
+        self.link().watch_resources(true)
+    }
+
+    pub fn unwatch_resources(&self) -> Result<(), String> {
+        self.link().watch_resources(false)
+    }
+
+    /// Ends a process a closed terminal left behind (37.7), which the service checks again. The
+    /// answer arrives as `process_ended`.
+    pub fn end_process(&self, pid: u32, started: u64) -> Result<(), String> {
+        self.link().send(0, &Control::EndProcess { pid, started })
+    }
+
     /// The user's note on a session or a worktree (36.12). The answer arrives as `notes` or
     /// `note_failed`.
     pub fn set_note(&self, target: NoteTarget, text: String) -> Result<(), String> {
@@ -3751,6 +3799,7 @@ const REMOTE_TO_UI: &[&str] = &[
     "agent_title",
     "agent_state",
     "background_finished",
+    "rule_alert",
     "agent_usage",
     "agent_cache",
     "subagent_worktrees",
@@ -3796,8 +3845,13 @@ const REMOTE_TO_UI: &[&str] = &[
     "restored",
     // What the host's owner used there (37.10), the same.
     "usage_history",
+    // What its agents did, and when (37.8), the owner's alone too.
+    "timeline",
     "notes",
     "note_failed",
+    // What its terminals take of it (37.7), the owner's alone too.
+    "resources",
+    "process_ended",
     "files",
     "changes",
     "comments",
@@ -4436,6 +4490,41 @@ pub mod commands {
     ) -> Result<(), String> {
         hive.on(host.as_deref())?
             .get_usage_history(days, all_accounts)
+    }
+
+    #[tauri::command]
+    pub fn watch_timeline(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: String,
+        turn: Option<u64>,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.watch_timeline(id, turn)
+    }
+
+    #[tauri::command]
+    pub fn unwatch_timeline(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
+        hive.on(host.as_deref())?.unwatch_timeline()
+    }
+
+    #[tauri::command]
+    pub fn watch_resources(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
+        hive.on(host.as_deref())?.watch_resources()
+    }
+
+    #[tauri::command]
+    pub fn unwatch_resources(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
+        hive.on(host.as_deref())?.unwatch_resources()
+    }
+
+    #[tauri::command]
+    pub fn end_process(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        pid: u32,
+        started: u64,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.end_process(pid, started)
     }
 
     #[tauri::command]

@@ -1,6 +1,7 @@
 import {
   AtIcon,
   BellIcon,
+  BellRingingIcon,
   ClockCounterClockwiseIcon,
   GaugeIcon,
   GitMergeIcon,
@@ -384,6 +385,7 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
       {stopRows(inbox, stopOf).map((row) => {
         if ("key" in row) return stoppedRow(row);
         const { item } = row;
+        if ("ruled" in item) return <RuledItem key={item.id} item={item} onGo={go} />;
         if ("offer" in item) return <OfferItem key={item.id} item={item} onClose={onClose} />;
         if ("summary" in item) {
           return (
@@ -503,6 +505,33 @@ function PendingRow(props: {
             {status.asks}
           </span>
         )}
+      </span>
+    </button>
+  );
+}
+
+/** An agent that met one of the user's own rules (37.9): choosing it goes there while it runs. */
+function RuledItem({
+  item,
+  onGo,
+}: {
+  item: Alerted<{ ruled: string }>;
+  onGo: (agent: Agent | undefined) => () => void;
+}) {
+  const agent = useHive((s) => everyHost(s).agents[item.ruled]);
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={!agent}
+      title={agent ? undefined : "This agent has ended"}
+      onClick={onGo(agent)}
+    >
+      <BellRingingIcon className="inbox-ruled" {...ICON} weight="bold" />
+      <span className="label">{item.text}</span>
+      <span className="inbox-meta">
+        {item.space && `${item.space} · `}
+        <Ago at={item.at} />
       </span>
     </button>
   );

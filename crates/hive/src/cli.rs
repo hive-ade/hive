@@ -153,6 +153,11 @@ pub fn run() -> ExitCode {
         return code;
     }
     let cli = Cli::parse();
+    // Run from a Hive terminal (37.7): what these two run is no process of that terminal's.
+    if matches!(cli.command, Command::Daemon { .. } | Command::Bridge { .. }) {
+        // SAFETY: the process still has one thread.
+        unsafe { std::env::remove_var(hive_protocol::TERMINAL_KEY) };
+    }
     let paths = Paths::from_env();
     // `hive statusline` exits with the user's statusline's code.
     let mut code = 0;

@@ -1165,3 +1165,148 @@ async fn only_an_agents_recipients_are_told_why_it_stopped() {
         "{sent}"
     );
 }
+
+/// The alerts of the user's own rules (37.9) `app` was sent since the last look: the channel, the
+/// agent, the rule, its tone and its notification.
+fn ruled(app: &mut App) -> Vec<(u32, String, String, bool, bool)> {
+    let mut out = Vec::new();
+    while let Ok(frame) = app.sent.try_recv() {
+        if let Control::RuleAlert {
+            id,
+            rule,
+            tone,
+            notify,
+        } = frame.to_control().unwrap()
+        {
+            out.push((frame.channel, id, rule, tone, notify));
+        }
+    }
+    out
+}
+
+/// A rule named "R" that asks for a `tone` and a notification (`notify`).
+fn asks_for(tone: bool, notify: bool) -> crate::rules::Rule {
+    let rule = serde_json::json!({"name": "R", "when": "stuck", "tone": tone, "notify": notify});
+    let rules = hive_protocol::AlertRules(serde_json::json!([rule]));
+    crate::rules::active(&rules, None).remove(0)
+}
+
+fn told(channel: u32, tone: bool, notify: bool) -> (u32, String, String, bool, bool) {
+    (channel, "s".into(), "R".into(), tone, notify)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_alerts_the_owners_apps_alone_whoever_drives_the_agent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, mut owner, mut bob, mut carol) = service(tmp.path());
+    // Bob's terminal, which the owner watches and carol, who asked for every alert.
+    listed(&state, 7, "bob");
+    bob.session.channels().map(2, 7);
+    carol.session.spectating.start(3, (7, None));
+    carol.session.alert_for(true);
+    owner.session.spectating.start(4, (7, None));
+    let agent = Agent::working(7, Instant::now());
+    let now = Instant::now();
+    for (tone, notify) in [(true, true), (true, false), (false, true), (false, false)] {
+        state.rule_alert("s", &agent, asks_for(tone, notify), now);
+        assert_eq!(ruled(&mut owner), [told(4, tone, notify)]);
+    }
+    assert_eq!((ruled(&mut bob), ruled(&mut carol)), (vec![], vec![]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_notifies_the_apps_where_its_agent_is_not_in_view() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (stops, mut owner, _bob, _carol) = stops(tmp.path());
+    let mut laptop = seat(&stops.state, None, "laptop");
+    laptop.session.spectating.start(9, (1, None));
+    let mut agent = Agent::working(1, Instant::now());
+    agent.viewed_by(HashSet::from([stops.state.app_key(&owner.session)]));
+    let now = Instant::now();
+    (stops.state).rule_alert("s", &agent, asks_for(true, true), now);
+    assert_eq!(ruled(&mut owner), [told(1, true, false)]);
+    assert_eq!(ruled(&mut laptop), [told(9, true, true)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_in_a_silenced_space_is_a_row_of_the_bell_and_a_held_terminals_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut stops, mut owner, _bob, _carol) = stops(tmp.path());
+    let project = repo(tmp.path(), "shared");
+    stops.state.projects.add(&project).unwrap();
+    stops.agents.get_mut(&1).unwrap().project = Some(project);
+    listed(&stops.state, 5, &me(&stops.state));
+    owner.session.channels().map(5, 5);
+    stops.works(5, None);
+    let owners = HashSet::from([stops.state.app_key(&owner.session)]);
+    stops.agents.get_mut(&5).unwrap().viewed_by(owners);
+    let now = Instant::now();
+    let alert = |stops: &Stops, channel, rule| {
+        let agent = &stops.agents[&channel];
+        stops.state.rule_alert("s", agent, rule, now);
+    };
+    // Not even one that lets the agents' questions through: a rule asks nothing of the user.
+    for except_actions in [false, true] {
+        let silence = Silence {
+            until_ms: None,
+            except_actions,
+        };
+        let space = crate::spaces::DEFAULT_ID;
+        let at = crate::hook::now_ms();
+        let set = (stops.state).silence_space(&owner.session, space, Some(silence), at);
+        set.await.unwrap();
+        alert(&stops, 1, asks_for(true, true));
+        assert_eq!(ruled(&mut owner), [told(1, false, false)]);
+    }
+    // Neither these nor a rule that asks for nothing uses up what may be heard in a minute.
+    stops.state.holds.keep(2);
+    for _ in 0..crate::rules::LOUD {
+        alert(&stops, 1, asks_for(true, true));
+        alert(&stops, 2, asks_for(true, true));
+        alert(&stops, 3, asks_for(false, false));
+        // In view wherever it could be shown.
+        alert(&stops, 5, asks_for(false, true));
+    }
+    let heard = ruled(&mut owner);
+    assert_eq!(heard.len(), 3 * crate::rules::LOUD);
+    assert!(heard.iter().all(|a| a.0 != 2 && !a.3 && !a.4), "{heard:?}");
+    // What may: that many, then rows alone until a minute has gone.
+    for _ in 0..crate::rules::LOUD {
+        alert(&stops, 3, asks_for(false, true));
+        assert_eq!(ruled(&mut owner), [told(3, false, true)]);
+    }
+    alert(&stops, 4, asks_for(true, true));
+    assert_eq!(ruled(&mut owner), [told(4, false, false)]);
+    let later = now + crate::rules::AGAIN;
+    (stops.state).rule_alert("s", &stops.agents[&4], asks_for(true, true), later);
+    assert_eq!(ruled(&mut owner), [told(4, true, true)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rule_about_an_agent_that_looks_stuck_alerts_on_the_tick_that_finds_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, mut owner, _bob, _carol) = service(tmp.path());
+    let mut settings = hive_protocol::Settings::default();
+    settings.agents.long_command_mins = 5;
+    settings.agents.alert_rules = hive_protocol::AlertRules(serde_json::json!([
+        {"name": "R", "when": "stuck", "tone": true},
+        {"name": "Off", "when": "stuck", "on": false},
+    ]));
+    state.settings.set(settings).unwrap();
+    listed(&state, 1, &me(&state));
+    owner.session.channels().map(1, 1);
+    let start = Instant::now();
+    let call = serde_json::json!({"session_id": "s", "tool_name": "Bash"});
+    let call = ClaudeCode.translate("PreToolUse", Some("1".into()), call);
+    let mut agent = Agent::new(1, start, 0);
+    agent.apply("s", &call, 1, start, &|_| None);
+    state.agents.lock().await.insert("s".into(), agent);
+    let none = std::collections::HashMap::new();
+    let mut heard = Vec::new();
+    for secs in [299, 300, 600] {
+        let now = start + std::time::Duration::from_secs(secs);
+        state.tick_agents(&none, now).await;
+        heard.push(ruled(&mut owner));
+    }
+    assert_eq!(heard, [vec![], vec![told(1, true, false)], vec![]]);
+}

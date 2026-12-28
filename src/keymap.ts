@@ -583,9 +583,23 @@ export const COMMAND_TABLE: readonly Bindable[] = [
     defaults: { windows: none, mac: none },
   },
   {
+    // 37.8: no default on either platform.
+    id: "timeline",
+    label: "Show the agent's timeline",
+    context: "terminal",
+    defaults: { windows: none, mac: none },
+  },
+  {
     // 37.14: no default on either platform, as `pin-tab`.
     id: "next-unseen-file",
     label: "Next unseen file",
+    context: "any",
+    defaults: { windows: none, mac: none },
+  },
+  {
+    // 37.7: no default on either platform.
+    id: "resources",
+    label: "CPU and memory",
     context: "any",
     defaults: { windows: none, mac: none },
   },

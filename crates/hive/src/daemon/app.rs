@@ -357,6 +357,8 @@ impl State {
             self.foreign().extend(mine.iter().copied());
             self.end_terminals(&mine).await;
         }
+        // Nor are processes read for it any more (37.7).
+        session.watch_resources(None);
         // Its files watch ends with it, taken over (already out of the sessions) too (29.18):
         // else its watcher and its listings would run on, outside every budget.
         if let Some(watching) = session.watching.lock().await.take() {
@@ -385,9 +387,7 @@ impl State {
         let sessions = self.apps.all();
         let owners: Vec<_> = sessions.iter().filter(|s| s.owner()).collect();
         if !owners.is_empty() {
-            let visible = owners
-                .iter()
-                .any(|s| s.visible.load(std::sync::atomic::Ordering::Relaxed));
+            let visible = owners.iter().any(|s| *s.visible.borrow());
             self.visible
                 .send_if_modified(|was| std::mem::replace(was, visible) != visible);
         }
@@ -624,9 +624,7 @@ pub(super) async fn app_frame(
                 .as_ref()
                 .is_none_or(|t| crate::presence::check_tab(t).is_ok());
             let (tab, line) = if checked { (tab, line) } else { (None, None) };
-            session
-                .visible
-                .store(visible, std::sync::atomic::Ordering::Relaxed);
+            session.visible.send_replace(visible);
             state.revisible();
             let shown = terminal.filter(|_| focused);
             session.watch(shown.and_then(|t| session.terminal_of(t)).unwrap_or(0));
@@ -672,6 +670,8 @@ pub(super) async fn app_frame(
             state.terminals_changed().await;
         }
         Ok(Control::Resync) => {
+            // The page that showed a timeline (37.8) is gone.
+            session.timeline().close();
             resync(state).await;
             // A reloaded UI cleared its lists with the welcome replayed: the mentions (29.17; the
             // owner's are from memory, a teammate's `resync` is answered in `share`), the notes
@@ -1335,7 +1335,12 @@ pub(super) async fn app_frame(
             state.ask_usage(session, days, all_accounts);
         }
         Ok(Control::GetResumeCard { id }) => state.resume_card(session, id),
+        Ok(Control::WatchTimeline { id, turn }) => state.watch_timeline(session, id, turn).await,
+        Ok(Control::UnwatchTimeline) => session.timeline().close(),
         Ok(Control::SetNote { target, text }) => state.set_note(session, target, text),
+        Ok(Control::WatchResources) => state.watch_resources(session),
+        Ok(Control::UnwatchResources) => session.watch_resources(None),
+        Ok(Control::EndProcess { pid, started }) => state.end_process(session, pid, started),
         Ok(Control::LocateSession { id, target }) => {
             state.sessions(session, move |projects, sessions, _| {
                 let wslpath = OsStr::new("wslpath");
@@ -2405,7 +2410,7 @@ mod tests {
         assert!(!*state.visible.borrow());
         let (one, _, _) = super::super::test_app(&state, Some(std::time::Duration::from_secs(9)));
         let (two, _, _) = super::super::test_app(&state, Some(std::time::Duration::from_secs(9)));
-        let hide = |s: &Session, v| s.visible.store(v, std::sync::atomic::Ordering::Relaxed);
+        let hide = |s: &Session, v| s.visible.send_replace(v);
         state.revisible();
         assert!(*state.visible.borrow());
         hide(&one, false);
@@ -2649,6 +2654,7 @@ mod tests {
             quiet: false,
             stop: None,
             failed: false,
+            stuck: None,
         };
         // Each agent's state; the named one's name too, and only after its state.
         let named = Control::AgentTitle {

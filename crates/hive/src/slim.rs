@@ -48,11 +48,12 @@ const ID_LIMIT: usize = 256;
 const MAX_RUNS: usize = 4096;
 
 /// The slimmed `PostToolUse` payload: [`KEPT`] fields, `tool_use_id` when it is a plain id,
-/// what it runs with ([`Running`]), `tool_response`'s [`KEPT_RESPONSE`] fields, and `hive_edit`
-/// for a file edit. Anything that is
+/// how long it took ([`crate::spans::duration`]), what it runs with ([`Running`]),
+/// `tool_response`'s [`KEPT_RESPONSE`] fields, and `hive_edit` for a file edit. Anything that is
 /// not a JSON object is kept as it is (the adapter reads nothing from it).
 pub fn slim(payload: Value) -> Value {
     let running = Running::of(&payload);
+    let duration = crate::spans::duration(&payload);
     let Value::Object(mut raw) = payload else {
         return payload;
     };
@@ -68,6 +69,9 @@ pub fn slim(payload: Value) -> Value {
     }
     if let Some(id) = raw.remove("tool_use_id").filter(plain_id) {
         out.insert("tool_use_id".to_owned(), id);
+    }
+    if let Some(ms) = duration {
+        out.insert("duration_ms".to_owned(), ms.into());
     }
     let response = raw.remove("tool_response");
     if let Some(Value::Object(response)) = &response {
@@ -445,6 +449,25 @@ mod tests {
             slimmed["session_id"],
             "0b5c9e7e-1111-4c2d-9f00-aaaaaaaaaaaa"
         );
+    }
+
+    #[test]
+    fn how_long_it_took_is_kept_when_it_can_be() {
+        let took = |ms: Value| {
+            let mut payload = edit_payload(Value::Null);
+            payload["duration_ms"] = ms;
+            slim(payload).get("duration_ms").cloned()
+        };
+        assert_eq!(took(json!(1234)), Some(json!(1234)));
+        for odd in [
+            json!(-1),
+            json!("5"),
+            json!(1.5),
+            json!(u64::MAX),
+            json!([1]),
+        ] {
+            assert_eq!(took(odd.clone()), None, "{odd}");
+        }
     }
 
     #[test]

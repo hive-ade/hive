@@ -27,6 +27,7 @@ export const REMOTE_TYPES = [
   "agent_title",
   "agent_state",
   "background_finished",
+  "rule_alert",
   "agent_usage",
   "agent_cache",
   "subagent_worktrees",
@@ -74,6 +75,10 @@ export const REMOTE_TYPES = [
   "turns",
   "restore_plan",
   "restored",
+  "timeline",
+  // What its terminals take of it (37.7), the owner's alone too.
+  "resources",
+  "process_ended",
   "files",
   "changes",
   "comments",
@@ -161,9 +166,11 @@ const AGENT_TYPES: readonly ServiceMessage["type"][] = [
   "agent_removed",
   "agent_title",
   "agent_state",
+  "rule_alert",
   "agent_usage",
   "resume_card",
   "agent_cache",
+  "timeline",
 ];
 
 /**

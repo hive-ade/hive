@@ -255,6 +255,13 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::UndoRestore { .. }
         // It reads every changed file (37.16): the owner's machine works it out for its owner.
         | Control::GetMoved { .. }
+        // What the owner's agents did, and when (37.8).
+        | Control::WatchTimeline { .. }
+        | Control::UnwatchTimeline
+        // The owner's processes (37.7): a teammate neither sees nor ends them.
+        | Control::WatchResources
+        | Control::UnwatchResources
+        | Control::EndProcess { .. }
         | Control::ListDirs { .. }
         | Control::OpenInEditor { .. }
         | Control::GetSettings
@@ -343,6 +350,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::AgentDetected { .. }
         | Control::AgentState { .. }
         | Control::BackgroundFinished { .. }
+        | Control::RuleAlert { .. }
         | Control::SubagentWorktrees { .. }
         | Control::AgentTitle { .. }
         | Control::AgentUsage { .. }
@@ -418,6 +426,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::RestorePlan { .. }
         | Control::Restored { .. }
         | Control::UsageHistory { .. }
+        | Control::Timeline { .. }
+        | Control::Resources { .. }
+        | Control::ProcessEnded { .. }
         | Control::Notes { .. }
         | Control::NoteFailed { .. }
         | Control::SearchResults { .. }
@@ -580,6 +591,10 @@ tables! {
             | GetMoved | Moved
             // What the owner used (37.10).
             | GetUsageHistory | UsageHistory
+            // What the owner's agents did, and when (37.8).
+            | WatchTimeline | UnwatchTimeline | Timeline
+            // The owner's processes (37.7).
+            | WatchResources | UnwatchResources | Resources | EndProcess | ProcessEnded
             | SearchFiles | ListDirs | OpenFile | ReadFile | OpenTable | EditTable | SaveFile
             | CreateFile | RenameFile | MoveFile | CreateFolder | DeleteFile | OpenInEditor
             | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing
@@ -594,6 +609,8 @@ tables! {
             | WatchTerminal | UnwatchTerminal
             // Every worktree of a repository, a space's not shared too (37.11).
             | Conflicts
+            // The owner's own rules (37.9).
+            | RuleAlert
             | SubagentWorktrees | SessionUsage | UsageAlert | AddProjectFailed | DirCreated
             | CreateDirFailed | RemoveProjectFailed | ClaudeLogins | GhAccounts | GhIdentity
             | GhIdentityFailed | Notice | PullDone | RunDone | RunFailed | Workflows

@@ -79,6 +79,7 @@ import type {
   ProjectScripts,
   PromptCache,
   ReferenceFile,
+  Resources,
   RestoreFrom,
   RestorePlan,
   ResumeTurn,
@@ -100,6 +101,7 @@ import type {
   TableEdit,
   TableText,
   ThemeInfo,
+  Timeline,
   Turns,
   UninstallFailure,
   UninstallList,
@@ -313,6 +315,8 @@ export type InboxSubject =
   | { agent: string; state: AgentState; stop?: Stop }
   /** A usage alert (17.23), about no agent: clicking the item only closes the inbox. */
   | { agent: null; state: null }
+  /** The agent, by its key, that met one of the user's own rules (37.9): clicking goes to it. */
+  | { ruled: string }
   /** Clicking the item opens the dialog removing the worktree while it is there. */
   | { offer: RemoveOffer }
   /**
@@ -382,7 +386,13 @@ export const DEFAULT_SETTINGS: Settings = {
     command_secs: 10,
     away_minutes: 10,
   },
-  agents: { silence_secs: 5, confirm_close: true, keep_awake: true },
+  agents: {
+    silence_secs: 5,
+    long_command_mins: 20,
+    confirm_close: true,
+    keep_awake: true,
+    alert_rules: [],
+  },
   worktrees: { default_base: null },
   projects: {},
   claude: {
@@ -495,6 +505,8 @@ export type Modal =
   | "note"
   | "turn-history"
   | "restore"
+  | "timeline"
+  | "resources"
   | "review-worktree"
   | "bring-back"
   | "discard-review"
@@ -549,6 +561,32 @@ export type UndoRestore = {
 };
 /** What the note dialog edits (36.12). */
 export type NoteDialog = { target: NoteTarget; host: string | null; name: string };
+
+/**
+ * What the timeline dialog shows (37.8): the agent's key and its name as it opened, the turn picked
+ * (null: the newest, whichever that is), what the service last sent and when that came; and when the
+ * agent ended, if it did meanwhile, which leaves the picture as it was. Ms on this app's clock.
+ */
+export type TimelineView = {
+  agent: string;
+  name: string;
+  turn: number | null;
+  sent: Timeline | null;
+  at: number;
+  ended: number | null;
+};
+
+/**
+ * What the CPU and memory dialog shows (37.7): the processes of `host` (null: this Mac's), as last
+ * `sent`, the terminal of `agent` (its key) unfolded; and, by process (`processKey`), those asked
+ * to end: null until the service answers, then why one was not.
+ */
+export type ResourcesView = {
+  host: string | null;
+  agent: string | null;
+  sent: Resources | null;
+  ending: Record<string, string | null>;
+};
 
 /**
  * An agent's resume card (36.12): one line, or the whole of it (`expanded`); whether the user
@@ -976,6 +1014,10 @@ export type HiveState = {
   noteDialog: NoteDialog | null;
   /** The last answer to "Usage history" (37.10), of the shown host; null before the first. */
   usageHistory: UsageHistory | null;
+  /** The timeline dialog's (37.8); null once it closed, so nothing of it stays. */
+  timeline: TimelineView | null;
+  /** The CPU and memory dialog's (37.7), the last one opened; null when none was. */
+  resources: ResourcesView | null;
   /** The resume cards open over their terminals (36.12), by agent (`src/resumeCard.ts`). */
   resumeCards: Record<string, ResumeCard>;
   /** The project a dialog opened for (e.g. the row's "New worktree"). */
@@ -1245,6 +1287,8 @@ export const initialState: HiveState = {
   notes: {},
   noteDialog: null,
   usageHistory: null,
+  timeline: null,
+  resources: null,
   resumeCards: {},
   modalProject: null,
   settingsSection: null,
@@ -2005,7 +2049,16 @@ export const openModal = (
     spaceError: null,
     silencing: null,
     worktreeDialog: initialState.worktreeDialog,
+    timeline: null,
   });
+/** The timeline of the agent keyed `agent` (37.8), its newest turn first. */
+export function openTimeline(agent: string): void {
+  openModal("timeline");
+  useHive.setState((s) => {
+    const name = everyHost(s).agentTitles[agent] ?? "Claude";
+    return { timeline: { agent, name, turn: null, sent: null, at: 0, ended: null } };
+  });
+}
 /** The key of a note's target in a host's `notes` (36.12). */
 export const noteKey = (target: NoteTarget): string =>
   target.kind === "session" ? `session:${target.id}` : `worktree:${target.path}`;

@@ -66,10 +66,14 @@ export function followPanel(transport: Transport): () => void {
  * Tells the service which terminal is in view (none while a file is shown), whether the window
  * has the focus and whether it is visible, whenever one changes and after a new `welcome`: the
  * service decides that an agent waiting for you there was already seen (hive.md item 5, 15.6),
- * and pauses its health check while the window is hidden (D18.11). Returns the unsubscribe.
+ * and pauses its health check while the window is hidden (D18.11). The host the CPU and memory
+ * dialog last opened on (37.7), when it is another one, hears the visibility too: its service
+ * reads no processes for a hidden window. Returns the unsubscribe.
  */
 export function followView(transport: Transport): () => void {
   let sent: unknown[] = [];
+  /** What the dialog's host was last told, by its link; null when it was told nothing. */
+  let measured: string | null = null;
   /** The host last told where this app is, until it is told this app left it. */
   let placed: string | null | undefined;
   const sync = (s: HiveState) => {
@@ -92,6 +96,15 @@ export function followView(transport: Transport): () => void {
     if (placed !== undefined && placed !== s.host) {
       void transport.setView(null, false, s.visible, NOWHERE, placed);
       placed = undefined;
+    }
+    // Kept up after the dialog closes: a host left hidden would stay paused.
+    const other = s.resources && s.resources.host !== s.host ? s.resources : null;
+    const link = other?.host != null ? s.links[other.host] : null;
+    const linked = other && (other.host === null || link?.state === "connected");
+    const told = linked ? `${hostKey(other.host)}:${link?.since}:${s.visible}` : null;
+    if (told !== measured) {
+      measured = told;
+      if (linked) void transport.setView(null, false, s.visible, NOWHERE, other.host);
     }
     if (s.connection.status !== "connected" || view.every((v, i) => v === sent[i])) return;
     sent = [...view];

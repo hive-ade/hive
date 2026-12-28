@@ -363,6 +363,9 @@ test("numbers and texts are saved once typing pauses; non-numbers are not sent",
     screen.getByRole("button", { name: "Increase Silence before waiting for you (seconds)" }),
   );
   await waitFor(() => expect(settings().agents.silence_secs).toBe(10));
+  const long = input("Same command before it looks stuck (minutes)");
+  fireEvent.change(long, { target: { value: "45" } });
+  await waitFor(() => expect(settings().agents.long_command_mins).toBe(45));
   set.mockRestore();
 });
 
@@ -1329,8 +1332,23 @@ test("the search lists every matching field across sections", () => {
   // Picking a section clears the search.
   section("Agents");
   expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("");
-  // Two agents' settings.
-  expect(labels()).toHaveLength(2);
+  // The four agents' settings.
+  expect(labels()).toHaveLength(4);
+});
+
+test("a wrong alert rule is told in the Agents section, not in the keymap's (37.9)", () => {
+  open();
+  const wrong = structuredClone(DEFAULT_SETTINGS);
+  wrong.agents.alert_rules = [{ name: "", when: "stuck" }];
+  const problems = ["keymap: Hive has no command", "agents.alert_rules[0]: needs a `name`"];
+  act(() => apply({ type: "settings", settings: wrong, problems }));
+  section("Keyboard");
+  const warnings = () =>
+    [...document.querySelectorAll(".settings-body .field-warning")].map((w) => w.textContent);
+  expect(warnings()).toEqual(["keymap: Hive has no command"]);
+  section("Agents");
+  expect(warnings()).toEqual(["Skipped: needs a `name`"]);
+  expect(screen.getByRole("group", { name: "Alert rules" })).toBeTruthy();
 });
 
 const fixedRows = () =>

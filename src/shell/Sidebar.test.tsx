@@ -10,6 +10,7 @@ import type {
   Project,
   Running,
   ServiceMessage,
+  Stuck,
   Subagent,
 } from "../protocol";
 import { apply } from "../reduce";
@@ -623,6 +624,51 @@ test("an agent's tooltip has its model and effort, each subagent's its own (36.1
     "Model: claude-sonnet-5",
     "",
   ]);
+});
+
+test("an agent and a subagent that look stuck each have a quiet sign in words (37.6)", () => {
+  render(<App />);
+  const [main] = shop.worktrees;
+  const minutesAgo = (n: number) => Date.now() - n * 60_000;
+  const again: Stuck = { kind: "repeating", tool: "Bash", times: 5, secs: 180 };
+  const long: Stuck = { kind: "long", tool: "Edit", since_ms: minutesAgo(65) };
+  const say = (own?: Stuck, sub?: Stuck) =>
+    act(() => {
+      const explorer: Subagent = {
+        id: "a1",
+        agent_type: "Explore",
+        teammate_name: null,
+        state: "working",
+        worktree: null,
+        activity: null,
+        since_ms: Date.now(),
+        stuck: sub,
+      };
+      const status = agentStatus("working", null, Date.now());
+      apply({ type: "agent_state", id: "s1", ...status, subagents: [explorer], stuck: own });
+    });
+  act(() => {
+    apply({ type: "projects", projects: [shop] });
+    apply({ type: "agent_detected", channel: 1, id: "s1", project: shop.id, ...at(main) });
+  });
+  const row = () => tree().querySelector<HTMLElement>(".tree-row.agent") as HTMLElement;
+  const line = () => tree().querySelector<HTMLElement>(".subagent-line") as HTMLElement;
+  const signs = () => within(tree()).queryAllByRole("img", { name: /same/i });
+  say();
+  expect(signs()).toHaveLength(0);
+  say(again);
+  const words = "Same command 5× in 3 min";
+  expect(within(row()).getByRole("img", { name: words }).title).toBe(words);
+  // In the row's own name, so a screen reader says it with the agent.
+  expect(within(row()).getByRole("button", { name: /working.*Same command 5×/ })).toBeTruthy();
+  expect(row().title).toBe(`${main?.path}\n${words}`);
+  expect(signs()).toHaveLength(1);
+  say(undefined, long);
+  expect(within(line()).getByRole("img", { name: "1 h 5 min in the same Edit call" })).toBeTruthy();
+  expect(row().title).toBe(`${main?.path}\nExplore: 1 h 5 min in the same Edit call`);
+  expect(signs()).toHaveLength(1);
+  // It asks nothing of the user.
+  expect(document.querySelector(".pending-count")).toBeNull();
 });
 
 test("a tick renders only the rows whose time text changed (19.15)", () => {

@@ -265,6 +265,12 @@ test("every token the rules use is defined, and every token defined is used", ()
     "--dialog-height",
     "--docs-width",
     "--docs-height",
+    // A bar of the timeline, and the chart's length and time (37.8), in ms.
+    "--bar-start",
+    "--bar-end",
+    "--axis",
+    "--now",
+    "--lane",
   ];
   const missing = [...used].filter((name) => !defined.has(name) && !fromCode.includes(name));
   expect(missing).toEqual([]);

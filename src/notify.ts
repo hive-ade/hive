@@ -188,6 +188,10 @@ export function notify(
     backgroundFinished(s, message, now, wall);
     return;
   }
+  if (message.type === "rule_alert") {
+    ruleMet(s, message, now, wall);
+    return;
+  }
   if (message.type === "agent_removed") noLongerWaits(message.id);
   if (message.type !== "agent_state") return;
   // Right after a reattach, the host's summary stands for its alerts (`summarize`), and says who
@@ -311,6 +315,24 @@ function backgroundFinished(
   // the notification names the command by its description only.
   const shown = backgroundText(s, { ...m, command: "" });
   void transport.showNotification(shown.title, shown.body, shown.agent);
+}
+
+/**
+ * An agent met one of the user's own alert rules (37.9): a row of the bell, which waits for
+ * nothing, with the tone and an OS notification (a click goes to the agent) when the service says
+ * so. It names the rule and the agent only: neither the service nor this knows more to say.
+ */
+function ruleMet(
+  s: HiveState,
+  m: Extract<ServiceMessage, { type: "rule_alert" }> & { host?: string },
+  now: number,
+  wall: number,
+): void {
+  const text = `${everyHost(s).agentTitles[m.id] ?? "Claude"} matched “${m.rule}”`;
+  const host = m.host === undefined ? {} : { host: m.host };
+  addToInbox({ ruled: m.id, at: wall, text, space: spaceName(s, m.id), ...host });
+  if (m.tone) toneAt(s, now);
+  if (m.notify) void transport.showNotification(text, agentPlace(s, m.id), m.id);
 }
 
 /** How a background command that did not fail ended, in its alert (28.8). */

@@ -14,6 +14,7 @@ import { NoteDialog } from "./shell/NoteDialog";
 import { Palette } from "./shell/Palette";
 import { PluginInstallDialog } from "./shell/PluginInstallDialog";
 import { PushDialog } from "./shell/PushDialog";
+import { ResourcesDialog } from "./shell/ResourcesDialog";
 import { RestoreDialog } from "./shell/RestoreDialog";
 import { BringBackDialog, DiscardReviewDialog, ReviewWorktreeDialog } from "./shell/ReviewDialogs";
 import { RightPanel } from "./shell/RightPanel";
@@ -25,6 +26,7 @@ import { SilenceDialog } from "./shell/SilenceDialog";
 import { SpaceDialog } from "./shell/SpaceDialog";
 import { StatusBar } from "./shell/StatusBar";
 import { TerminalArea } from "./shell/TerminalArea";
+import { TimelineDialog } from "./shell/TimelineDialog";
 import { TitleBar } from "./shell/TitleBar";
 import { Toasts } from "./shell/Toasts";
 import { TranslocatedDialog } from "./shell/TranslocatedDialog";
@@ -84,6 +86,8 @@ export function App() {
         {modal === "turn-history" && !blocked && <TurnHistory />}
         {modal === "restore" && !blocked && <RestoreDialog />}
         {modal === "usage" && !blocked && <UsageDialog />}
+        {modal === "timeline" && !blocked && <TimelineDialog />}
+        {under === "resources" && !blocked && <ResourcesDialog />}
         {modal === "review-worktree" && !blocked && <ReviewWorktreeDialog />}
         {modal === "bring-back" && !blocked && <BringBackDialog />}
         {modal === "discard-review" && !blocked && <DiscardReviewDialog />}

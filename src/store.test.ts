@@ -80,6 +80,23 @@ test("the keymap's problems are kept and said once each time they change (28.7)"
   expect(notices()).toEqual(["Ignoring settings.json"]);
 });
 
+test("the alert rules' problems are said apart from the keymap's (37.9)", () => {
+  const notices = () => useHive.getState().notices.map((n) => n.text);
+  const send = (problems: string[]) =>
+    apply({ type: "settings", settings: DEFAULT_SETTINGS, problems });
+  const keymap = "The keymap has a problem: see Settings → Keyboard";
+  const rule = "agents.alert_rules[0]: needs a `name`";
+  send(["keymap: x", rule]);
+  const rules = "The alert rules have a problem: see Settings → Agents";
+  expect(notices()).toEqual([keymap, rules]);
+  // Each says so again only when its own change.
+  useHive.setState({ notices: [] });
+  send(["keymap: x", rule, "agents.alert_rules[1]: needs a `name`"]);
+  expect(notices()).toEqual(["The alert rules have 2 problems: see Settings → Agents"]);
+  send(["keymap: x"]);
+  expect(notices()).toEqual([]);
+});
+
 test("welcome and version_mismatch set the connection", () => {
   apply({ type: "welcome", version: "0.1.0", distro: "Ubuntu" });
   expect(useHive.getState().connection).toEqual({

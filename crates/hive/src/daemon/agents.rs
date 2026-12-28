@@ -115,6 +115,10 @@ impl State {
         for finished in agent.finished(id) {
             self.agent_out(agent, &finished, None);
         }
+        // After the state it acts in (37.9).
+        for rule in agent.rules_met(&self.settings.alert_rules(), event, now) {
+            self.rule_alert(id, agent, rule, now);
+        }
         if event.subagent.is_none() {
             let place = agent.worktree.as_deref();
             self.prompted_snapshot(id, place, &event.kind, prompt_line(event));
@@ -135,6 +139,7 @@ impl State {
         }
         self.plugin_agent_changed(id, agent, Some(before));
         if event.subagent.is_none() && matches!(event.kind, EventKind::SessionEnded { .. }) {
+            self.send_timelines(&agents, crate::hook::now_ms());
             agents.remove(id);
             self.forget_marks(id);
             let id = id.clone();
@@ -235,6 +240,13 @@ impl State {
         agent.claude_dir = claude_dir;
         // A resumed session's (36.9).
         agent.restore(self.reminders.of(&id));
+        if let Some(known) = agents.get_mut(&id) {
+            agent.again(known);
+        }
+        let source = event.raw.get("source").and_then(serde_json::Value::as_str);
+        if !matches!(source, Some("startup" | "clear")) {
+            agent.resumed();
+        }
         let state = agent.message(&id);
         self.to_app(channel, &agent.detected(&id)).await;
         self.agent_out(&agent, &state, None);
@@ -410,9 +422,35 @@ impl State {
                 self.agent_changed(agent, &message);
             }
         }
+        self.look_stuck(&mut agents, now);
+        self.look_rules(&mut agents, now);
         self.expire_background(&mut agents, now).await;
         self.remind(&mut agents, clock.1);
+        self.send_timelines(&agents, clock.1);
         self.power_changed(&agents);
+    }
+
+    /// Bounds the agents' records and sends the new state of each agent that looks stuck, or no
+    /// longer does, only because time went by (37.6): a long call sends no event.
+    fn look_stuck(&self, agents: &mut HashMap<String, Agent>, now: Instant) {
+        crate::spans::trim(agents.values_mut().map(Agent::spans_mut));
+        let long = self.settings.long_command();
+        for (id, agent) in agents.iter_mut() {
+            if let Some(message) = agent.look_stuck(id, long, now) {
+                self.agent_out(agent, &message, None);
+            }
+        }
+    }
+
+    /// Alerts of the agents whose context, or a sign that they look stuck, meets one of the user's
+    /// own rules (37.9).
+    fn look_rules(&self, agents: &mut HashMap<String, Agent>, now: Instant) {
+        let rules = self.settings.alert_rules();
+        for (id, agent) in agents.iter_mut() {
+            for rule in agent.rules_look(&rules, now) {
+                self.rule_alert(id, agent, rule, now);
+            }
+        }
     }
 
     /// Drops the background commands that ended 10 s or more before `now` (28.8), sending each
@@ -578,6 +616,50 @@ mod tests {
             None
         );
         assert_eq!(line("Stop", serde_json::json!({"prompt": "x"})), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_command_longer_than_the_setting_looks_stuck_on_the_tick_that_finds_it() {
+        use crate::adapter::{Adapter, ClaudeCode};
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(dir.path());
+        let mut settings = Settings::default();
+        settings.agents.long_command_mins = 5;
+        state.settings.set(settings).unwrap();
+        let start = Instant::now();
+        let call = serde_json::json!({"session_id": "s", "tool_name": "Bash"});
+        let call = ClaudeCode.translate("PreToolUse", Some("1".into()), call);
+        let mut agent = Agent::new(1, start, 0);
+        agent.apply("s", &call, 1, start, &|_| None);
+        state.agents.lock().await.insert("s".into(), agent);
+        let none = HashMap::new();
+        let mut looks = Vec::new();
+        for secs in [299, 300] {
+            let now = start + std::time::Duration::from_secs(secs);
+            state.tick_agents(&none, now).await;
+            let message = state.agents.lock().await["s"].message("s");
+            looks.push(matches!(
+                message,
+                Control::AgentState { stuck: Some(_), .. }
+            ));
+        }
+        assert_eq!(looks, [false, true]);
+        // Past the most records, the quietest agents' are emptied, and their signs with them.
+        let mut agents = state.agents.lock().await;
+        for n in 0..crate::spans::RECORDS {
+            let mut later = Agent::new(1, start, 0);
+            let now = start + std::time::Duration::from_secs(1);
+            later.apply("s", &call, 1, now, &|_| None);
+            agents.insert(n.to_string(), later);
+        }
+        drop(agents);
+        let now = start + std::time::Duration::from_secs(300);
+        state.tick_agents(&none, now).await;
+        let agents = state.agents.lock().await;
+        assert_eq!(agents["s"].spans().iter().count(), 0);
+        assert_eq!(agents["0"].spans().iter().count(), 2);
+        let message = agents["s"].message("s");
+        assert!(matches!(message, Control::AgentState { stuck: None, .. }));
     }
 
     #[tokio::test(flavor = "multi_thread")]

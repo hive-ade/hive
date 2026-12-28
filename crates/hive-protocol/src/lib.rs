@@ -23,6 +23,11 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// Largest payload accepted in either direction.
 pub const MAX_PAYLOAD: usize = 4_194_304; // 4 MiB
 
+/// The variable a terminal's processes inherit, that names the terminal (37.7,
+/// `hive::resources`). The app and the service drop it from their own environment as they start
+/// (a Hive opened from a Hive terminal), so nothing else they run has it.
+pub const TERMINAL_KEY: &str = "HIVE_TERMINAL_KEY";
+
 const HEADER_LEN: usize = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -497,6 +502,10 @@ pub enum Control {
         /// Omitted when it is not.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         failed: bool,
+        /// The agent itself looks stuck (37.6): a quiet sign that only informs, so it changes no
+        /// `pending` and no `alert`. Omitted when it does not.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stuck: Option<Stuck>,
     },
     /// Service → app (28.8): one of the agent's background commands (`agent`, its session
     /// id; `id`, the task id) ended, once per command: an inbox item. `alert` is the service's
@@ -521,6 +530,17 @@ pub enum Control {
         /// Omitted when it is not.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         quiet: bool,
+    },
+    /// Service → app (37.9): the agent `id` met one of the user's own alert rules
+    /// (`agents.alert_rules`), named `rule`: a bell row, with the tone when `tone` and an OS
+    /// notification when `notify`, as the rule asks, less what a silenced space, the agent in view
+    /// or too many at once hold back. Never what matched. To the owner's apps only, on the agent's
+    /// terminal channel.
+    RuleAlert {
+        id: String,
+        rule: String,
+        tone: bool,
+        notify: bool,
     },
     /// The worktrees a live subagent works in as its own (#22) and no agent runs in: the
     /// sidebar shows each only under its subagent, not in its project's list. Sent when the
@@ -1589,6 +1609,21 @@ pub enum Control {
         answer: Option<String>,
         files: Option<TurnFiles>,
     },
+    /// App → service (37.8), the owner's only: the timeline of the agent `id`, showing its turn
+    /// `turn` (`TimelineTurn.n`), or the newest one, whichever that is, when `None`. Answered by
+    /// `Timeline` now, and again when it changed, at most once a second, until
+    /// `UnwatchTimeline`, another `WatchTimeline` or the connection's end.
+    WatchTimeline {
+        id: String,
+        turn: Option<u64>,
+    },
+    /// App → service (37.8): no more `Timeline`.
+    UnwatchTimeline,
+    /// What the agent `id` did in its turns, and when (37.8). Never a teammate's.
+    Timeline {
+        id: String,
+        timeline: Timeline,
+    },
     /// App → service (36.12), the owner's only: the user's note on a session or a worktree is now
     /// `text`, one plain line cut at the service's cap; an empty one deletes it. Answered by
     /// `Notes` to every app of the owner's, or by `NoteFailed`.
@@ -1604,6 +1639,36 @@ pub enum Control {
     /// No note was saved, and why (shown as is).
     NoteFailed {
         message: String,
+    },
+    /// App → service (37.7), the owner's only: sends `Resources` now and every two seconds, until
+    /// `UnwatchResources` or the connection's end. Processes are read only meanwhile.
+    WatchResources,
+    /// App → service (37.7): no more `Resources`.
+    UnwatchResources,
+    /// What each open terminal's processes take of the machine (37.7), the busiest first, and
+    /// the processes that closed terminals left behind. Never a teammate's.
+    Resources {
+        /// False where the service cannot read them (native Windows): the lists are empty, and
+        /// it is sent once.
+        available: bool,
+        memory: MemoryKind,
+        terminals: Vec<TerminalUse>,
+        left: Vec<LeftProcess>,
+        /// How many more were left behind than sent.
+        left_more: u32,
+    },
+    /// App → service (37.7), the owner's only: ends one process of `Resources`' `left`, which must
+    /// still be the same one (`pid` and `started`) and still left behind. Answered by
+    /// `ProcessEnded`.
+    EndProcess {
+        pid: u32,
+        started: u64,
+    },
+    /// The process is gone, or, with an `error`, was not ended, and why (shown as is).
+    ProcessEnded {
+        pid: u32,
+        started: u64,
+        error: Option<String>,
     },
     /// App → service: the lines of a followed worktree's files holding `query` (fixed string,
     /// any case; ignored and binary files skipped), answered by `SearchResults`.
@@ -2122,7 +2187,8 @@ pub enum Control {
     /// The service's settings (`~/.hive/settings.json`): sent to the app right
     /// after `Welcome`, and in answer to `GetSettings` and to a saved `SetSettings`.
     /// `problems`: one line per problem of a setting that is ignored but never refuses the
-    /// file (the keymap's, [`keymap::check`]); empty when none.
+    /// file: the keymap's (`keymap…`, [`keymap::check`]), then the alert rules'
+    /// (`agents.alert_rules…`, 37.9); empty when none.
     Settings {
         settings: Settings,
         #[serde(default)]
@@ -2972,19 +3038,40 @@ impl Default for NotificationSettings {
 pub struct AgentSettings {
     /// Seconds without terminal output after which a working agent waits for you, 2 to 60.
     pub silence_secs: u32,
+    /// Minutes in the same command after which an agent looks stuck (37.6), 5 to 240.
+    pub long_command_mins: u32,
     /// Closing the app asks first while agents run.
     pub confirm_close: bool,
     /// The service keeps the computer from sleeping while idle as long as an agent works or
     /// has subagents at work (17.17; macOS only).
     pub keep_awake: bool,
+    /// The user's own alert rules (37.9); none by default.
+    pub alert_rules: AlertRules,
+}
+
+/// The settings' `agents.alert_rules` (37.9): a list of rules, each `{name, on, when, tone,
+/// notify}` and what its `when` needs: `pattern` (`file`), `text` (`command`), `percent`
+/// (`context`), `count` (`failures`), nothing (`stuck`). Kept as any JSON value, so a rule written
+/// wrong by hand never makes the settings file invalid: `Settings.problems` lists it, and it stays
+/// in the file as written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AlertRules(pub serde_json::Value);
+
+impl Default for AlertRules {
+    fn default() -> Self {
+        Self(serde_json::Value::Array(Vec::new()))
+    }
 }
 
 impl Default for AgentSettings {
     fn default() -> Self {
         Self {
             silence_secs: 5,
+            long_command_mins: 20,
             confirm_close: true,
             keep_awake: true,
+            alert_rules: AlertRules::default(),
         }
     }
 }
@@ -3742,6 +3829,72 @@ pub struct Session {
     /// The files Hive recorded it changing (27.5), 0 when none.
     #[serde(default)]
     pub files_changed: u64,
+}
+
+/// What the `memory` of a process is in `Resources` (37.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryKind {
+    /// macOS's physical footprint, as Activity Monitor shows it.
+    Footprint,
+    /// Linux's resident memory: what processes share is counted in each of them.
+    Resident,
+}
+
+/// One process in `Resources` (37.7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessUse {
+    pub pid: u32,
+    /// When it started, in the system's own unit: with `pid`, it names one process.
+    pub started: u64,
+    /// Its program, and the script an interpreter runs ("node vite"); never its arguments.
+    pub name: String,
+    /// The CPU it used since the last `Resources`, in thousandths of one core (a process on
+    /// several cores passes 1000); `None` until it was read twice.
+    pub cpu: Option<u32>,
+    /// In bytes, as `Resources.memory` says.
+    pub memory: u64,
+}
+
+/// An open terminal in `Resources` (37.7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalUse {
+    /// Its `HIVE_TERMINAL_ID`.
+    pub id: u32,
+    pub cwd: String,
+    /// The worktree it opened in.
+    pub worktree: Option<String>,
+    /// The name of the teammate who opened it; `None` for the owner's own.
+    pub opener: Option<String>,
+    pub agent: Option<TerminalAgent>,
+    /// The sums of all its processes, `more` too.
+    pub cpu: Option<u32>,
+    pub memory: u64,
+    /// The busiest first, at most the service's cap.
+    pub processes: Vec<ProcessUse>,
+    /// How many more it has.
+    pub more: u32,
+}
+
+/// The agent of a terminal in `Resources` (37.7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalAgent {
+    pub id: String,
+    pub title: Option<String>,
+}
+
+/// A process that a closed terminal left behind (37.7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftProcess {
+    #[serde(flatten)]
+    pub process: ProcessUse,
+    /// The folder it runs in, and the followed worktree holding it.
+    pub cwd: Option<String>,
+    pub worktree: Option<String>,
+    /// The names of the first processes it started, or that those started: they may stop with it.
+    pub below: Vec<String>,
+    /// How many more there are.
+    pub below_more: u32,
 }
 
 /// The files a session's last turn changed (36.12): the first of them by path, and how many in all.
@@ -4961,6 +5114,141 @@ pub struct SubagentState {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<Effort>,
+    /// It looks stuck (37.6), in `agent_state` only; left out when it does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stuck: Option<Stuck>,
+}
+
+/// Why an agent or a subagent looks stuck (37.6), from its tool calls: the tool's name only
+/// (untrusted text, cleaned and cut), never what it was called with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Stuck {
+    /// The same call `times` times in the last `secs` seconds.
+    Repeating { tool: String, times: u32, secs: u32 },
+    /// One call running since `since_ms` (ms since the Unix epoch), past
+    /// `agents.long_command_mins`.
+    Long { tool: String, since_ms: u64 },
+}
+
+/// An agent's turns (37.8), from its hooks alone: which tools, never what they were called with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Timeline {
+    /// The service's clock as it was made (ms since the Unix epoch): what still goes on is
+    /// measured up to here, and grows with the time since.
+    pub at_ms: u64,
+    /// The newest first; empty before its first turn.
+    pub turns: Vec<TimelineTurn>,
+    /// It had turns before these, no longer kept.
+    pub earlier: bool,
+    /// The turn asked for; `None` when there is none, or it is no longer kept.
+    pub shown: Option<TurnLanes>,
+}
+
+/// One turn of an agent in `Timeline` (37.8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelineTurn {
+    /// What names it in this agent's timeline.
+    pub n: u64,
+    /// Wall clock (ms since the Unix epoch).
+    pub start_ms: u64,
+    /// How long the agent's own turn took, or has so far.
+    pub ms: u64,
+    pub how: BarState,
+    /// False when Hive saw no prompt begin it: a background task did, or the prompt is gone.
+    pub prompted: bool,
+    /// Its tool calls, its subagents' too.
+    pub calls: u32,
+}
+
+/// What a turn was made of (37.8): a lane for each tool, subagent, kind of dialog and for the
+/// compactions, in the order they first appeared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnLanes {
+    pub n: u64,
+    /// From its start to the end of the last thing in it: past the turn's own end when a
+    /// subagent outlived it.
+    pub ms: u64,
+    /// Some of what it did is no longer kept, so its totals are of the rest.
+    pub partial: bool,
+    /// How long some dialog was open for the user.
+    pub waited: Total,
+    pub lanes: Vec<Lane>,
+}
+
+/// The time something took, overlaps counted once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Total {
+    pub ms: u64,
+    /// It still grows.
+    pub running: bool,
+    /// Some of it is a guess ([`Bar::unsure`]).
+    pub unsure: bool,
+}
+
+/// A lane of a turn (37.8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lane {
+    pub kind: LaneKind,
+    /// The tool's name, or the subagent's when it has one (untrusted text, cleaned and cut);
+    /// `None` for the other kinds.
+    pub name: Option<String>,
+    /// Without the bars whose end nobody told ([`BarState::Unfinished`]).
+    pub total: Total,
+    /// A tool's calls, or those the subagent made.
+    pub calls: u32,
+    /// By start.
+    pub bars: Vec<Bar>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LaneKind {
+    /// The agent's own calls of one tool.
+    Tool,
+    /// One subagent's runs.
+    Subagent,
+    Compaction,
+    /// A dialog open for the user, the agent's or a subagent's: a permission, a plan, a question.
+    Permission,
+    Plan,
+    Answer,
+}
+
+/// One thing in a lane (37.8), in ms from the turn's start. A call's is the time it ran, without
+/// its wait for a permission where that is known.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bar {
+    /// What names it in this agent's timeline.
+    pub n: u64,
+    pub start: u64,
+    /// `None` while it goes on, or may. Of an [`BarState::Unfinished`] one, the latest it can have
+    /// ended.
+    pub end: Option<u64>,
+    pub how: BarState,
+    /// The subagent whose dialog or compaction it is; left out for the agent's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// No hook tells when a permission is given, so a wait took this long at most, its command's
+    /// run in it, and a call that did not say how long it ran has no time but its end. Left out
+    /// when it is known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsure: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BarState {
+    Running,
+    /// A call that asked for the user's permission: not known to run yet.
+    Asking,
+    Ok,
+    Failed,
+    /// The user stopped it. A dialog: its turn ended with it open.
+    Interrupted,
+    /// Nothing said how it ended, nor when: a refused call, or one cut by an interrupt; a dialog the
+    /// agent did something else beside, before anything told that it was answered.
+    Unfinished,
 }
 
 /// A Claude Code effort level (36.18), as its hooks' `effort.level` names it.
@@ -5533,6 +5821,7 @@ mod tests {
             quiet: false,
             stop: None,
             failed: false,
+            stuck: None,
         };
         assert_eq!(
             std::str::from_utf8(&Frame::control(1, &msg).payload).unwrap(),
@@ -5614,6 +5903,7 @@ mod tests {
                 since_ms: 7,
                 model: None,
                 effort: None,
+                stuck: None,
             }],
             activity: None,
             asks: None,
@@ -5625,6 +5915,7 @@ mod tests {
             quiet: false,
             stop: None,
             failed: false,
+            stuck: None,
         };
         assert_eq!(
             &Frame::control(1, &msg).payload[..],
@@ -6725,6 +7016,183 @@ mod tests {
     }
 
     #[test]
+    fn a_timeline_round_trips() {
+        let bar = |end, how, by: Option<&str>| Bar {
+            n: 6,
+            start: 1,
+            end,
+            how,
+            by: by.map(str::to_owned),
+            unsure: by.is_some(),
+        };
+        let lanes = [
+            (LaneKind::Tool, "tool", Some("Bash")),
+            (LaneKind::Subagent, "subagent", None),
+            (LaneKind::Compaction, "compaction", None),
+            (LaneKind::Permission, "permission", None),
+            (LaneKind::Plan, "plan", None),
+            (LaneKind::Answer, "answer", None),
+        ];
+        let hows = [
+            (BarState::Running, "running"),
+            (BarState::Asking, "asking"),
+            (BarState::Ok, "ok"),
+            (BarState::Failed, "failed"),
+            (BarState::Interrupted, "interrupted"),
+            (BarState::Unfinished, "unfinished"),
+        ];
+        for ((kind, kind_word, name), (how, how_word)) in lanes.into_iter().zip(hows) {
+            let message = Control::Timeline {
+                id: "s".into(),
+                timeline: Timeline {
+                    at_ms: 9,
+                    turns: vec![TimelineTurn {
+                        n: 1,
+                        start_ms: 2,
+                        ms: 3,
+                        how,
+                        prompted: true,
+                        calls: 4,
+                    }],
+                    earlier: false,
+                    shown: Some(TurnLanes {
+                        n: 1,
+                        ms: 5,
+                        partial: true,
+                        waited: Total::default(),
+                        lanes: vec![Lane {
+                            kind,
+                            name: name.map(str::to_owned),
+                            total: Total {
+                                ms: 6,
+                                running: true,
+                                unsure: true,
+                            },
+                            calls: 7,
+                            bars: vec![bar(None, how, None), bar(Some(8), how, Some("Explore"))],
+                        }],
+                    }),
+                },
+            };
+            let name = name.map_or("null".to_owned(), |name| format!("\"{name}\""));
+            let json = format!(
+                concat!(
+                    r#"{{"type":"timeline","id":"s","timeline":{{"at_ms":9,"turns":["#,
+                    r#"{{"n":1,"start_ms":2,"ms":3,"how":"{how}","prompted":true,"calls":4}}],"#,
+                    r#""earlier":false,"shown":{{"n":1,"ms":5,"partial":true,"#,
+                    r#""waited":{{"ms":0,"running":false,"unsure":false}},"lanes":[{{"kind":"{kind}","#,
+                    r#""name":{name},"total":{{"ms":6,"running":true,"unsure":true}},"calls":7,"bars":["#,
+                    r#"{{"n":6,"start":1,"end":null,"how":"{how}"}},"#,
+                    r#"{{"n":6,"start":1,"end":8,"how":"{how}","by":"Explore","unsure":true}}]}}]}}}}}}"#
+                ),
+                how = how_word,
+                kind = kind_word,
+                name = name,
+            );
+            let frame = Frame::control(0, &message);
+            assert_eq!(std::str::from_utf8(&frame.payload).unwrap(), json);
+            assert_eq!(frame.to_control().unwrap(), message);
+        }
+        for (message, json) in [
+            (
+                Control::WatchTimeline {
+                    id: "s".into(),
+                    turn: None,
+                },
+                r#"{"type":"watch_timeline","id":"s","turn":null}"#,
+            ),
+            (
+                Control::WatchTimeline {
+                    id: "s".into(),
+                    turn: Some(3),
+                },
+                r#"{"type":"watch_timeline","id":"s","turn":3}"#,
+            ),
+            (Control::UnwatchTimeline, r#"{"type":"unwatch_timeline"}"#),
+        ] {
+            let frame = Frame::control(0, &message);
+            assert_eq!(frame.payload, json.as_bytes());
+            assert_eq!(frame.to_control().unwrap(), message);
+        }
+    }
+
+    #[test]
+    fn the_resources_round_trip() {
+        let process = ProcessUse {
+            pid: 7,
+            started: 8,
+            name: "node vite".into(),
+            cpu: Some(1500),
+            memory: 9,
+        };
+        for (message, json) in [
+            (Control::WatchResources, r#"{"type":"watch_resources"}"#),
+            (Control::UnwatchResources, r#"{"type":"unwatch_resources"}"#),
+            (
+                Control::Resources {
+                    available: true,
+                    memory: MemoryKind::Footprint,
+                    terminals: vec![TerminalUse {
+                        id: 1,
+                        cwd: "/r".into(),
+                        worktree: Some("/r".into()),
+                        opener: None,
+                        agent: Some(TerminalAgent {
+                            id: "s".into(),
+                            title: None,
+                        }),
+                        cpu: None,
+                        memory: 9,
+                        processes: Vec::new(),
+                        more: 1,
+                    }],
+                    left: vec![LeftProcess {
+                        process,
+                        cwd: Some("/r".into()),
+                        worktree: None,
+                        below: vec!["esbuild".into()],
+                        below_more: 2,
+                    }],
+                    left_more: 0,
+                },
+                concat!(
+                    r#"{"type":"resources","available":true,"memory":"footprint","terminals":["#,
+                    r#"{"id":1,"cwd":"/r","worktree":"/r","opener":null,"#,
+                    r#""agent":{"id":"s","title":null},"cpu":null,"memory":9,"processes":[],"more":1}],"#,
+                    r#""left":[{"pid":7,"started":8,"name":"node vite","cpu":1500,"memory":9,"#,
+                    r#""cwd":"/r","worktree":null,"below":["esbuild"],"below_more":2}],"left_more":0}"#
+                ),
+            ),
+            (
+                Control::Resources {
+                    available: false,
+                    memory: MemoryKind::Resident,
+                    terminals: Vec::new(),
+                    left: Vec::new(),
+                    left_more: 0,
+                },
+                r#"{"type":"resources","available":false,"memory":"resident","terminals":[],"left":[],"left_more":0}"#,
+            ),
+            (
+                Control::EndProcess { pid: 7, started: 8 },
+                r#"{"type":"end_process","pid":7,"started":8}"#,
+            ),
+            (
+                Control::ProcessEnded {
+                    pid: 7,
+                    started: 8,
+                    error: Some("e".into()),
+                },
+                r#"{"type":"process_ended","pid":7,"started":8,"error":"e"}"#,
+            ),
+        ] {
+            let frame = Frame::control(0, &message);
+            assert_eq!(frame.payload, json.as_bytes());
+            assert_eq!(frame.to_control().unwrap(), message);
+        }
+    }
+
+    #[test]
     fn the_resume_card_and_notes_round_trip() {
         let session = NoteTarget::Session { id: "s".into() };
         let worktree = NoteTarget::Worktree { path: "/r".into() };
@@ -7394,7 +7862,7 @@ mod tests {
         };
         assert_eq!(
             &Frame::control(0, &settings).payload[..],
-            br#"{"type":"settings","settings":{"terminal":{"font_family":null,"font_size":null,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10,"away_minutes":10},"agents":{"silence_secs":5,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false,"share_instructions":true},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"diagnostics_off":[],"servers":[]},"layout":[]},"problems":["p"]}"#
+            br#"{"type":"settings","settings":{"terminal":{"font_family":null,"font_size":null,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10,"away_minutes":10},"agents":{"silence_secs":5,"long_command_mins":20,"confirm_close":true,"keep_awake":true,"alert_rules":[]},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false,"share_instructions":true},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"diagnostics_off":[],"servers":[]},"layout":[]},"problems":["p"]}"#
         );
         let partial: Control = serde_json::from_str(
             r#"{"type":"set_settings","settings":{"terminal":{"cursor_style":"bar","shell":"git_bash"},"appearance":{"theme":"dusk","light_theme":"paper","diff_colors":"color-blind"},"projects":{"/r":{"later":1}},"claude":{"accounts":[{"name":"Work","config_dir":"/w"}],"account":"/w"},"keymap":{"palette":"Cmd+K","comment":3},"unknown":1}}"#,

@@ -151,6 +151,16 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.renameWorktree("/r/w", "y");
   await tauriTransport.getResumeCard("s", null);
   await tauriTransport.getResumeCard("s", "gpu");
+  await tauriTransport.watchTimeline("s", null, null);
+  await tauriTransport.watchTimeline("s", 3, "gpu");
+  await tauriTransport.unwatchTimeline(null);
+  await tauriTransport.unwatchTimeline("gpu");
+  await tauriTransport.watchResources(null);
+  await tauriTransport.watchResources("gpu");
+  await tauriTransport.unwatchResources(null);
+  await tauriTransport.unwatchResources("gpu");
+  await tauriTransport.endProcess(7, 8, null);
+  await tauriTransport.endProcess(7, 8, "gpu");
   await tauriTransport.setNote({ kind: "worktree", path: "/r/w" }, "n", null);
   await tauriTransport.setNote({ kind: "session", id: "s" }, "", "gpu");
   await tauriTransport.createReview("/r/w");
@@ -286,6 +296,16 @@ test("terminal and project actions call their commands", async () => {
     ["rename_worktree", { path: "/r/w", name: "y" }],
     ["get_resume_card", { id: "s", host: undefined }],
     ["get_resume_card", { id: "s", host: "gpu" }],
+    ["watch_timeline", { id: "s", turn: null, host: undefined }],
+    ["watch_timeline", { id: "s", turn: 3, host: "gpu" }],
+    ["unwatch_timeline", { host: undefined }],
+    ["unwatch_timeline", { host: "gpu" }],
+    ["watch_resources", { host: undefined }],
+    ["watch_resources", { host: "gpu" }],
+    ["unwatch_resources", { host: undefined }],
+    ["unwatch_resources", { host: "gpu" }],
+    ["end_process", { pid: 7, started: 8, host: undefined }],
+    ["end_process", { pid: 7, started: 8, host: "gpu" }],
     ["set_note", { target: { kind: "worktree", path: "/r/w" }, text: "n", host: undefined }],
     ["set_note", { target: { kind: "session", id: "s" }, text: "", host: "gpu" }],
     ["create_review", { path: "/r/w" }],
