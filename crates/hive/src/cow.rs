@@ -128,9 +128,9 @@ pub fn copy_attributes(from: &File, to: &File) {
         let name = name.as_ptr().cast();
         let value = filled(|at, len| unsafe { libc::fgetxattr(from, name, at.cast(), len) });
         // One that cannot be read is left out: an empty one would say something else.
-        if let Some(value) = value {
-            let _ = unsafe { libc::fsetxattr(to, name, value.as_ptr().cast(), value.len(), 0) };
-        }
+        let _ = value.map(|value| unsafe {
+            libc::fsetxattr(to, name, value.as_ptr().cast(), value.len(), 0)
+        });
     }
 }
 

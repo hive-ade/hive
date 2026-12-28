@@ -389,18 +389,17 @@ fn plainly(err: io::Error) -> io::Error {
 
 /// The lines of `files`, each with the bytes to read for it, together until they are `most`.
 fn batches(files: Vec<(Vec<u8>, u64)>, most: u64) -> Vec<Vec<u8>> {
-    let mut batches = Vec::new();
-    let mut left = 0;
+    let (mut batches, mut batch) = (Vec::new(), Vec::new());
+    let mut left = most;
     for (line, size) in files {
+        batch.extend(line);
+        left = left.saturating_sub(size);
         if left == 0 {
-            batches.push(Vec::new());
+            batches.push(std::mem::take(&mut batch));
             left = most;
         }
-        if let Some(batch) = batches.last_mut() {
-            batch.extend(line);
-        }
-        left = left.saturating_sub(size);
     }
+    batches.extend((!batch.is_empty()).then_some(batch));
     batches
 }
 

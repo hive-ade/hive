@@ -512,7 +512,7 @@ impl Snapshots {
             saves::sweep(&store.dir.join("saves"), now_ms);
             #[cfg(windows)]
             let _ = now_ms;
-            store.change(|record| {
+            store.change(&mut |record| {
                 for turn in record.turns.iter_mut().filter(|t| t.session == session) {
                     turn.ended = true;
                 }
@@ -527,7 +527,7 @@ impl Snapshots {
             for id in worktrees {
                 let _ = std::fs::remove_dir_all(store.saves(id));
             }
-            store.change(|record| {
+            store.change(&mut |record| {
                 let of = |t: &Turn| worktrees.contains(&t.worktree);
                 let (gone, kept) = record.turns.drain(..).partition(of);
                 record.turns = kept;
@@ -540,7 +540,7 @@ impl Snapshots {
     pub fn rename(&self, from: &str, to: &str) {
         self.each_store(|store| {
             // Each whatever comes of the other.
-            let turns = store.change(|record| {
+            let turns = store.change(&mut |record| {
                 for turn in record.turns.iter_mut().filter(|t| t.worktree == from) {
                     to.clone_into(&mut turn.worktree);
                 }
@@ -563,7 +563,7 @@ impl Snapshots {
                 saves::tidy(&all);
                 saves::sweep(&all, now_ms);
             }
-            store.change(|record| trim(&mut record.turns, now_ms, |w| Path::new(w).exists()))
+            store.change(&mut |record| trim(&mut record.turns, now_ms, |w| Path::new(w).exists()))
         });
     }
 
@@ -755,7 +755,7 @@ impl Store {
     }
 
     /// Runs `change` on the record; the turns it returns, removed from it, lose their snapshots.
-    fn change(&self, change: impl FnOnce(&mut Record) -> Vec<Turn>) -> io::Result<()> {
+    fn change(&self, change: &mut dyn FnMut(&mut Record) -> Vec<Turn>) -> io::Result<()> {
         let mut record = self.read();
         let was = record.clone();
         let dropped = change(&mut record);

@@ -1319,6 +1319,19 @@ fn what_is_written_in_between_is_neither_replaced_nor_deleted() {
         (s.read("temp"), s.read("a")),
         (b"mine".to_vec(), b"new".to_vec())
     );
+    // Nor from there when its place is taken again: here by the file itself, which a service
+    // killed as it put it there left with both names, so that moving it aside does nothing.
+    let seen = start();
+    s.write("a", "mine");
+    s.remove("temp");
+    std::fs::hard_link(s.root.join("a"), s.root.join("temp")).unwrap();
+    let stuck = take_out(&folder, "a", "temp", &seen).unwrap_err();
+    assert!(is_left(&stuck));
+    assert_eq!(stuck.to_string(), left("temp").to_string());
+    assert_eq!(
+        (s.read("temp"), s.read("a")),
+        (b"mine".to_vec(), b"mine".to_vec())
+    );
     assert_eq!(
         left("temp").to_string(),
         "it changed meanwhile, and is now beside it as temp"
