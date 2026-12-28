@@ -986,3 +986,15 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 37.23 | `windows.yml` runs no mutant either, and `mutants-new.yml` leaves the Windows files out: the platform is frozen (D17.0), and the weekly run tests every one of their mutants. | pending |
 | 37.23 | A branch's mutants on demand are a manual run of `mutants-new.yml` (`scripts/ci.sh dispatch mutants-new.yml [base=<rev>]`), in place of `ci.yml`'s `mutants-base` input: it runs the mutants alone, and touches no issue. | pending |
 | 37.23 | A run of `mutants-new.yml` with survivors, or cut short, is red on `main`'s commit, as the weekly one: seen on GitHub, and read by no gate. | pending |
+| 38.13 | An archive is one git bundle in Hive's folder (`archives/<id>/`), not a ref in the project's `.git`: `git gc`, a deleted branch and a new clone in the same place do not touch it, and nothing of Hive's shows in the user's repository. | pending |
+| 38.13 | The bundle leaves out the commits of `main`, `master`, `trunk` and the remotes' default branches, so that it stays small. An archive whose project lost those commits says it cannot come back. | pending |
+| 38.13 | An archive stays after a restore, with the date it came back, until the user deletes it. At most 500 are kept: past that a new one is refused, and none is deleted by itself. | pending |
+| 38.13 | A restored worktree whose folder is taken, or whose branch moved or is checked out elsewhere, comes back as `<name>-restored` (`-2`, …). The dialog says so before. | pending |
+| 38.13 | The Claude session is offered on a restore only in the folder it was in: Claude Code finds a session by its folder. | pending |
+| 38.13 | The setup script does not run on a restore: the files come back as they were, and the user runs it when ignored files (`node_modules`) are needed. | pending |
+| 38.13 | The worktree's note, comments, seen marks and turn history go when it is archived, as when it is deleted. | pending |
+| 38.13 | A review worktree is not archived: it is brought back or discarded, as today. | pending |
+| 38.13 | A worktree is idle after 7 days without a changed file, a commit, a Claude session or a process in it. In "Remove merged worktrees…" an idle one with uncommitted changes, on no branch or of unknown status is only archived from there. | pending |
+| 38.13 | The size on disk reads at most 2 million files and one minute per worktree: past that the row says "at least", and the worktree is not said to be idle. | pending |
+| 38.13 | Archiving, the archives and the sizes are the owner's only: a teammate on a shared Hive sees none of them. | pending |
+| 38.13 | Native Windows refuses to archive, with the reason: as the restore of files (37.13), it is not built there. | pending |
