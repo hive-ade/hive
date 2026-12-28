@@ -431,7 +431,7 @@ export interface Transport {
    * `usage_history`, more than once while logs are still to be counted. The owner's only.
    */
   getUsageHistory(days: number[], allAccounts: boolean): Promise<void>;
-    /**
+  /**
    * What the agent `id` of `host` (null: this Mac's) did in its turns, with its turn `turn`
    * (null: the newest) whole (37.8): `timeline` comes now, and again when it changed, until
    * `unwatchTimeline` or another turn is asked for. The owner's only.
