@@ -175,6 +175,14 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     ("turns", "prompt"),
     ("turns", "paths"),
     ("restore_plan", "why"),
+    // What an archive does not keep and why, how it comes back, and its session's title (38.13;
+    // its service keeps 200 names of 1000 characters).
+    ("archive_plan", "path"),
+    ("archive_plan", "why"),
+    ("archive_plan", "notes"),
+    ("archive_plan", "session"),
+    ("archives", "session"),
+    ("archive_restore_plan", "notes"),
     // Why a file has no hunks, and why nothing was done with one (37.15).
     ("file_hunks", "note"),
     ("file_hunks", "failed"),

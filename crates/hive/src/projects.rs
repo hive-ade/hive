@@ -686,9 +686,7 @@ impl Projects {
         name: &str,
         head: worktree::Head,
     ) -> io::Result<(Project, worktree::Created)> {
-        let created = worktree::create_on(&self.root(id)?, name, head);
-        self.forget();
-        Ok((self.project(id), created?))
+        self.with_worktree(id, |root| worktree::create_on(root, name, head))
     }
 
     /// Removes the linked worktree `path` of a followed project, with `--force` when `force`;
@@ -715,6 +713,54 @@ impl Projects {
         self.forget();
         removed?;
         Ok(self.project(&owner.id))
+    }
+
+    /// The main worktree's path of the followed project holding the worktree `path`, when that one
+    /// may be archived (38.13).
+    pub fn archivable(&self, path: &str) -> io::Result<String> {
+        match self.linked(path)? {
+            (_, wt) if wt.review_of.is_some() => Err(io::Error::other(
+                "This is a review: bring back its changes or discard it",
+            )),
+            (owner, _) => Ok(owner.id),
+        }
+    }
+
+    /// Removes the worktree `path` of a followed project once `archive` saved it (38.13): given
+    /// the project's id and what removes the folder, it calls that last. Without `force`, never
+    /// while a process (as `proc` lists them) works in it, looked at again right before.
+    pub fn archive_worktree(
+        &self,
+        path: &str,
+        force: bool,
+        proc: procs::Source,
+        archive: impl FnOnce(&str, &dyn Fn() -> io::Result<()>) -> io::Result<()>,
+    ) -> io::Result<Project> {
+        let root = self.archivable(path)?;
+        let at = Path::new(path);
+        let free = || match force {
+            true => Ok(()),
+            false => unused(proc, at),
+        };
+        free()?;
+        // Its changes are saved: git need not keep it for them.
+        let remove = || free().and_then(|()| worktree::remove_path(Path::new(&root), at, true));
+        let archived = archive(&root, &remove);
+        self.forget();
+        archived?;
+        Ok(self.project(&root))
+    }
+
+    /// The followed project `id` once `make` made a worktree of it, given its main worktree, and
+    /// what that answered.
+    pub fn with_worktree<T>(
+        &self,
+        id: &str,
+        make: impl FnOnce(&Path) -> io::Result<T>,
+    ) -> io::Result<(Project, T)> {
+        let made = make(&self.root(id)?);
+        self.forget();
+        Ok((self.project(id), made?))
     }
 
     /// Renames the Claude worktree `path` of a followed project to `name`, never while a

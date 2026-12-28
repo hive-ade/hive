@@ -1225,7 +1225,7 @@ pub(crate) fn set_aside(path: &[u8]) -> bool {
 /// index is one git compares, since it may have changed in the tick it was staged. A newer copy
 /// (Linux) would have it taken as it was staged, so the copy has its name only once it is as old:
 /// one a killed service left is written over, or goes with the indexes (`Store::prune`).
-fn seed(user: &Path, index: &Path) -> io::Result<()> {
+pub(crate) fn seed(user: &Path, index: &Path) -> io::Result<()> {
     let staged = user.metadata()?.modified()?;
     let new = index.with_extension("new.index");
     std::fs::copy(user, &new)?;

@@ -4,6 +4,8 @@ pub mod actions;
 pub mod adapter;
 pub mod alerts;
 pub mod anchor;
+#[cfg_attr(windows, path = "windows_archive.rs")]
+pub mod archive;
 pub mod background;
 pub mod bridge;
 pub mod browser_cleanup;
@@ -20,6 +22,7 @@ pub mod contrast;
 pub mod cow;
 pub mod daemon;
 pub mod dirs;
+pub mod disk_use;
 pub mod fanout;
 #[cfg(unix)]
 pub mod fds;

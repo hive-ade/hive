@@ -191,6 +191,8 @@ pub(super) struct Session {
     pub(super) searches: Turns,
     /// Its `get_moved`s (37.16): the newest is answered, none once it ended.
     pub(super) moves: Turns,
+    /// Its `measure_worktrees` (38.13): the newest is the one answered.
+    pub(super) measures: Turns,
     /// Whether its window is visible (`view`).
     pub(super) visible: tokio::sync::watch::Sender<bool>,
     /// Its "Alert me for: every shared agent" (`alert_for`, 29.16); false at first.
@@ -457,6 +459,7 @@ impl Session {
             watched: AtomicU32::new(0),
             searches: Turns::default(),
             moves: Turns::default(),
+            measures: Turns::default(),
             visible: tokio::sync::watch::Sender::new(true),
             every: AtomicBool::new(false),
             listed: Mutex::default(),
@@ -556,6 +559,7 @@ impl Session {
     /// Ends the work its requests left running or waiting (its session ended).
     pub(super) fn stop_work(&self) {
         self.moves.next();
+        self.measures.next();
         for task in lock(&self.work.tasks).drain(..) {
             task.abort();
         }

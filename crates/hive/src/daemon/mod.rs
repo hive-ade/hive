@@ -10,6 +10,7 @@
 mod agents;
 mod alerting;
 mod app;
+mod archiving;
 #[cfg(unix)]
 mod claim;
 mod code;
@@ -94,6 +95,8 @@ const MOVE_WAIT: Duration = Duration::from_secs(30);
 pub(super) struct Resume {
     pub(super) id: String,
     pub(super) fork: bool,
+    /// Only typed: the user presses Enter (38.13).
+    pub(super) typed: bool,
     pub(super) account: Option<hive_protocol::AccountDir>,
     pub(super) size: (u16, u16),
 }
@@ -213,7 +216,11 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
     .with_power(power)
     .with_usage(usage::Usage::load(paths.usage()))
     .with_snapshots(crate::snapshot::Snapshots::new(paths.snapshots()))
-    .with_radar(crate::conflicts::Radar::new(paths.radar()));
+    .with_radar(crate::conflicts::Radar::new(paths.radar()))
+    .with_archives(crate::archive::Archives::new(paths.archives()));
+    // What a stopped service left half archived goes too, in the background.
+    let archives = state.archives.clone();
+    std::thread::spawn(move || archives.sweep());
     // Snapshots past their age, or of a worktree or repository that is gone (27.2), go now, in
     // the background.
     let snapshots = state.snapshots.clone();
@@ -760,6 +767,9 @@ struct State {
     ending: tokio::sync::Notify,
     /// The worktrees' snapshots at each agent turn (27.2).
     snapshots: Arc<crate::snapshot::Snapshots>,
+    /// The archived worktrees (38.13), and who measures the others.
+    archives: Arc<crate::archive::Archives>,
+    measuring: Mutex<()>,
     /// Held while a `get_moved` is worked out (37.16): one at a time.
     moved_busy: Mutex<()>,
     /// Which worktrees would conflict (37.11).
@@ -829,6 +839,7 @@ impl State {
     ) -> Self {
         // Hive's folder in production (`with_snapshots`), the test's folder in tests.
         let bin_dir_snapshots = bin_dir.join("snapshots");
+        let bin_dir_archives = bin_dir.join("archives");
         let bin_dir_radar = bin_dir.join("radar");
         #[cfg(unix)]
         let restore_file = restore.file.clone();
@@ -930,6 +941,8 @@ impl State {
             uninstalling: Default::default(),
             ending: Default::default(),
             snapshots: Arc::new(crate::snapshot::Snapshots::new(bin_dir_snapshots)),
+            archives: Arc::new(crate::archive::Archives::new(bin_dir_archives)),
+            measuring: Mutex::new(()),
             moved_busy: Mutex::new(()),
             radar: crate::conflicts::Radar::new(bin_dir_radar),
             conflicts: Default::default(),
@@ -969,6 +982,7 @@ impl State {
     fn uninstall(&self, choice: &uninstall::Choice) -> Vec<hive_protocol::UninstallFailure> {
         self.snapshots.leave();
         self.radar.leave();
+        self.archives.leave();
         let plan = self.uninstall_plan(choice);
         (self.places.as_ref()).map_or_else(Vec::new, |places| {
             uninstall::remove(&plan, &places.paths, &uninstall::System)
@@ -978,6 +992,12 @@ impl State {
     /// Keeps the turn snapshots in `snapshots` (27.2).
     fn with_snapshots(mut self, snapshots: crate::snapshot::Snapshots) -> Self {
         self.snapshots = Arc::new(snapshots);
+        self
+    }
+
+    /// Keeps the archived worktrees in `archives` (38.13).
+    fn with_archives(mut self, archives: crate::archive::Archives) -> Self {
+        self.archives = Arc::new(archives);
         self
     }
 
@@ -1961,7 +1981,8 @@ impl State {
         // the security review): the terminal opens in its folder with its account's
         // `CLAUDE_CONFIG_DIR` already, so no folder name is ever typed into the user's shell.
         let fork = if resume.fork { " --fork-session" } else { "" };
-        let line = format!("claude --resume {id}{fork}\r");
+        let enter = if resume.typed { "" } else { "\r" };
+        let line = format!("claude --resume {id}{fork}{enter}");
         // Claude Code resumes only a log in its own account's folder (21.10).
         if dir != found.config_dir {
             let (state, to) = (self.clone(), dir.clone());
@@ -4337,6 +4358,7 @@ mod tests {
         let resume = Resume {
             id: id.into(),
             fork,
+            typed: false,
             account,
             size: (80, 24),
         };

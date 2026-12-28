@@ -255,6 +255,8 @@ pub enum Head<'a> {
     },
     /// A local branch that already exists, as it is.
     Existing(&'a str),
+    /// A commit, on no branch (38.13: an archived worktree that was on none).
+    Detached(&'a str),
 }
 
 /// Creates the worktree `name` for the repository containing `dir` (even from inside a
@@ -281,11 +283,11 @@ pub fn create_on(dir: &Path, name: &str, head: Head) -> io::Result<Created> {
 /// [`create_on`], each step through the worktree's files within `time`.
 fn create_within(dir: &Path, name: &str, head: Head, time: Duration) -> io::Result<Created> {
     validate_name(name)?;
-    let (branch, start) = match head {
-        Head::New { branch, start } => (branch, start),
-        Head::Existing(branch) => (branch, None),
-    };
-    if let Some(base) = start.filter(|base| base.starts_with('-')) {
+    if let Head::New {
+        start: Some(base), ..
+    } = head
+        && base.starts_with('-')
+    {
         return Err(io::Error::other(format!("invalid base branch {base:?}")));
     }
     let root = main_root(dir)?;
@@ -298,54 +300,89 @@ fn create_within(dir: &Path, name: &str, head: Head, time: Duration) -> io::Resu
             )
         })
         .collect();
-    let included = included_files(&root, time)?;
+    notes.extend(add_at(&root, &path, head, time, &|_| Ok(()))?);
+    Ok(Created { path, notes })
+}
+
+/// Makes the worktree `path` (where nothing is) of the repository whose main worktree is `root`
+/// on `head`, with the files `.worktreeinclude` names when it is inside `root`, then lets `fill`
+/// finish it (38.13: an archived worktree's files), each step within `time`. What fails leaves
+/// nothing behind ([`undo`]). Answers what to tell.
+pub fn add_at(
+    root: &Path,
+    path: &Path,
+    head: Head,
+    time: Duration,
+    fill: &dyn Fn(&Path) -> io::Result<()>,
+) -> io::Result<Vec<String>> {
+    let included = match path.starts_with(root) {
+        true => included_files(root, time)?,
+        // They are never copied out of the project.
+        false => Vec::new(),
+    };
     let mut args = vec![OsStr::new("worktree"), OsStr::new("add")];
     match head {
         // `-b` refuses an existing branch.
-        Head::New { .. } => {
+        Head::New { branch, start } => {
             args.extend([OsStr::new("-b"), OsStr::new(branch), path.as_os_str()]);
             args.extend(start.map(OsStr::new));
         }
-        Head::Existing(_) => args.extend([path.as_os_str(), OsStr::new(branch)]),
+        Head::Existing(branch) => args.extend([path.as_os_str(), OsStr::new(branch)]),
+        Head::Detached(commit) => {
+            args.extend([OsStr::new("--detach"), path.as_os_str(), OsStr::new(commit)])
+        }
     }
+    let branch = match head {
+        Head::New { branch, .. } | Head::Existing(branch) => Some(branch),
+        Head::Detached(_) => None,
+    };
     // The commit the branch `-b` makes starts on, when that branch is known not to be there
     // yet: only then is it deleted when the create fails, and only while it is still there (a
     // branch of the user's that `-b` refuses, or one moved since, is never touched).
     let made = match head {
-        Head::New { .. } if !has_branch(&root, branch) => commit_of(&root, start.unwrap_or("HEAD")),
+        Head::New { branch, start } if !has_branch(root, branch) => {
+            commit_of(root, start.unwrap_or("HEAD"))
+        }
         _ => None,
     };
-    if let Err(err) = git::run_within(&root, &args, &[], &[0], OUTPUT_LIMIT, time) {
+    let undone = || match undo(root, path, branch, made.as_deref(), time) {
+        true => "what it had made was undone".to_owned(),
+        false => format!(
+            "what it had made could not all be undone: see {} and the branch {}",
+            path.display(),
+            branch.unwrap_or("(none)")
+        ),
+    };
+    if let Err(err) = git::run_within(root, &args, &[], &[0], OUTPUT_LIMIT, time) {
         if err.kind() != io::ErrorKind::TimedOut {
             return Err(err);
         }
         // Stopped past its time, git leaves what it had made: the branch, and the worktree
         // with what it checked out (locked as "initializing" until its checkout is done).
-        let undone = match undo(&root, &path, branch, made.as_deref(), time) {
-            true => "what it had made was undone".to_owned(),
-            false => format!(
-                "what it had made could not all be undone: see {} and the branch {branch}",
-                path.display()
-            ),
-        };
+        let undone = undone();
         return Err(io::Error::new(
             io::ErrorKind::TimedOut,
             format!("{err} (a hook or a filter of the repository may hang); {undone}"),
         ));
     }
-    match copy_included(&cow::System, &root, &path, &included) {
+    let mut notes = Vec::new();
+    match copy_included(&cow::System, root, path, &included) {
         Ok(0) => {}
         Ok(copied) => notes.push(copied_note(copied)),
         Err(err) => {
-            undo(&root, &path, branch, made.as_deref(), time);
+            undo(root, path, branch, made.as_deref(), time);
             return Err(err);
         }
     }
-    Ok(Created { path, notes })
+    if let Err(err) = fill(path) {
+        let undone = undone();
+        return Err(io::Error::new(err.kind(), format!("{err}; {undone}")));
+    }
+    Ok(notes)
 }
 
 /// The commit `rev` names in the repository at `root`, if git can tell.
-fn commit_of(root: &Path, rev: &str) -> Option<String> {
+pub fn commit_of(root: &Path, rev: &str) -> Option<String> {
     let rev = format!("{rev}^{{commit}}");
     let out = git::output(root, &["rev-parse", "--verify", "--quiet", &rev], &[0]).ok()?;
     Some(String::from_utf8_lossy(&out).trim().to_owned())
@@ -357,16 +394,23 @@ fn commit_of(root: &Path, rev: &str) -> Option<String> {
 /// still there (as `review::discard` deletes one). Each step within its own limit; a step that
 /// fails keeps what follows. Whether it is all undone: nothing is left at `path` (git stopped
 /// before the worktree's `HEAD` named the branch leaves a folder it does not list there).
-fn undo(root: &Path, path: &Path, branch: &str, made: Option<&str>, time: Duration) -> bool {
+fn undo(
+    root: &Path,
+    path: &Path,
+    branch: Option<&str>,
+    made: Option<&str>,
+    time: Duration,
+) -> bool {
     let force = OsStr::new("--force");
     let remove = [OsStr::new("worktree"), OsStr::new("remove"), force, force];
     let remove = [&remove[..], &[path.as_os_str()]].concat();
     let removed = list(root).is_ok_and(|all| {
         let ours = all
             .iter()
-            .any(|wt| wt.path == path && wt.branch.as_deref() == Some(branch));
+            .any(|wt| wt.path == path && wt.branch.as_deref() == branch);
         !ours || git::run_within(root, &remove, &[], &[0], OUTPUT_LIMIT, time).is_ok()
     });
+    let branch = branch.unwrap_or_default();
     let name = format!("refs/heads/{branch}");
     // None to delete when git was stopped before `-b` made it.
     let delete = |made| {
@@ -1354,21 +1398,21 @@ worktree /repo/.claude/worktrees/c\0HEAD 3333\0branch refs/heads/worktree-c\0pru
         );
         let time = Duration::from_secs(30);
         // On another branch than the create's: not its, kept, and so not all undone.
-        assert!(!undo(&root, &path, "worktree-a", None, time));
+        assert!(!undo(&root, &path, Some("worktree-a"), None, time));
         assert!(path.exists());
         assert_eq!(list(&root).unwrap().len(), 2);
         // Its own, and its branch.
-        assert!(undo(&root, &path, "other", Some(&first), time));
+        assert!(undo(&root, &path, Some("other"), Some(&first), time));
         assert!(!path.exists());
         assert!(!has_branch(&root, "other"));
         // A branch moved since is kept.
         run(&root, &["branch", "moved"]);
         commit(&root, "b");
         run(&root, &["branch", "-f", "moved", "HEAD"]);
-        assert!(!undo(&root, &path, "moved", Some(&first), time));
+        assert!(!undo(&root, &path, Some("moved"), Some(&first), time));
         assert!(has_branch(&root, "moved"));
         // A branch `-b` had not made yet: nothing to delete, all undone.
-        assert!(undo(&root, &path, "never-made", Some(&first), time));
+        assert!(undo(&root, &path, Some("never-made"), Some(&first), time));
     }
 
     /// A folder git leaves at the worktree's path without listing it on its branch (stopped
@@ -1383,7 +1427,7 @@ worktree /repo/.claude/worktrees/c\0HEAD 3333\0branch refs/heads/worktree-c\0pru
         assert!(!undo(
             &root,
             &path,
-            "worktree-a",
+            Some("worktree-a"),
             None,
             Duration::from_secs(30)
         ));

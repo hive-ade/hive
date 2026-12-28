@@ -895,6 +895,7 @@ async fn resume(
     });
     let (id, cols, rows) = (id.into(), 80, 24);
     let request = Control::ResumeSession {
+        typed: false,
         id,
         fork,
         account,
@@ -988,6 +989,26 @@ async fn a_session_resumes_through_the_service_as_the_account_it_picks() {
         opened("Default")
     );
     typed(&repo.env, "", "claude --resume q");
+    // Only typed (38.13): the shell gets the line once the user presses Enter.
+    let ask = Control::ResumeSession {
+        typed: true,
+        id: "b".into(),
+        fork: true,
+        account: None,
+        cols: 80,
+        rows: 24,
+    };
+    app.send(9, ask).await;
+    app.output_until(9, "claude --resume b --fork-session")
+        .await;
+    let lines = || {
+        let shells = std::fs::read_dir(repo.env.path("typed")).unwrap();
+        let texts = shells.map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap());
+        texts.filter(|text| text.contains("--resume b")).count()
+    };
+    assert_eq!(lines(), 0);
+    app.input(9, "\r").await;
+    typed(&repo.env, "", "claude --resume b --fork-session");
     // Only a session id is ever typed; and only a session with a log is resumed.
     let refused = |id: &str, message: &str| Control::ResumeSessionFailed {
         id: id.into(),

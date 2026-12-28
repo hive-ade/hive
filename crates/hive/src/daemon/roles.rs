@@ -253,6 +253,15 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::PlanRestore { .. }
         | Control::Restore { .. }
         | Control::UndoRestore { .. }
+        // What the owner put away, and what removes a worktree with its changes (38.13).
+        | Control::PlanArchive { .. }
+        | Control::ArchiveWorktree { .. }
+        | Control::ListArchives
+        | Control::PlanArchiveRestore { .. }
+        | Control::RestoreArchive { .. }
+        | Control::DeleteArchive { .. }
+        | Control::MeasureWorktrees { .. }
+        | Control::StopMeasuring
         // It reads every changed file (37.16): the owner's machine works it out for its owner.
         | Control::GetMoved { .. }
         // What the owner's agents did, and when (37.8).
@@ -470,6 +479,11 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::Shared { .. }
         | Control::UninstallList { .. }
         | Control::Uninstalled { .. }
+        | Control::ArchivePlan { .. }
+        | Control::Archives { .. }
+        | Control::ArchiveRestorePlan { .. }
+        | Control::ArchiveFailed { .. }
+        | Control::WorktreeUse { .. }
         | Control::Error { .. } => Rule::Unexpected,
     }
 }
@@ -587,6 +601,10 @@ tables! {
             // The owner's prompts and notes (36.12).
             | GetResumeCard | ResumeCard | SetNote | Notes | NoteFailed
             | ListTurns | Turns | PlanRestore | RestorePlan | Restore | UndoRestore | Restored
+            // The owner's archived worktrees, and what the others take on disk (38.13).
+            | PlanArchive | ArchivePlan | ArchiveWorktree | ListArchives | Archives
+            | PlanArchiveRestore | ArchiveRestorePlan | RestoreArchive | DeleteArchive
+            | ArchiveFailed | MeasureWorktrees | StopMeasuring | WorktreeUse
             // Asked by the owner alone (37.16).
             | GetMoved | Moved
             // What the owner used (37.10).

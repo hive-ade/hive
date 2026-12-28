@@ -1502,6 +1502,9 @@ pub enum Control {
         fork: bool,
         #[serde(default)]
         account: Option<AccountDir>,
+        /// Only typed (38.13): the user presses Enter.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        typed: bool,
         cols: u16,
         rows: u16,
     },
@@ -1599,6 +1602,94 @@ pub enum Control {
         save: Option<u64>,
         undone: bool,
         error: Option<String>,
+    },
+    /// App → service (38.13), the owner's only: what archiving the worktree `path` would keep and
+    /// what it would not. Nothing is changed. Answered by `ArchivePlan`.
+    PlanArchive {
+        path: String,
+    },
+    /// What an `ArchiveWorktree` of `path` with this `token` keeps: its `changed` uncommitted
+    /// files, its `branch` (`None`: on none) and its last Claude session's `session` name; and
+    /// what is lost (`not_kept`, each with why, and `more` not named; `notes`). `error` when it
+    /// cannot be archived now.
+    ArchivePlan {
+        path: String,
+        changed: u64,
+        branch: Option<String>,
+        session: Option<String>,
+        not_kept: Vec<KeptFile>,
+        more: u64,
+        notes: Vec<String>,
+        token: String,
+        error: Option<String>,
+    },
+    /// App → service (38.13), the owner's only: archive the worktree `path` as the `ArchivePlan`
+    /// with `token` said: its uncommitted work, branch and session are saved and read back, then
+    /// the project's archive script runs and its folder is removed. Refused while a process works
+    /// in it, or when the script fails, unless `force`. Answered by `WorktreeRemoved`, then
+    /// `Archives`, or by `RemoveWorktreeFailed`.
+    ArchiveWorktree {
+        path: String,
+        token: String,
+        force: bool,
+    },
+    /// App → service (38.13), the owner's only: the archived worktrees. Answered by `Archives`.
+    ListArchives,
+    /// Every archived worktree, the latest first; `error` names those that cannot be read.
+    Archives {
+        archives: Vec<Archive>,
+        error: Option<String>,
+    },
+    /// App → service (38.13), the owner's only: how the archive `id` would come back now. Nothing
+    /// is changed. Answered by `ArchiveRestorePlan`.
+    PlanArchiveRestore {
+        id: u64,
+    },
+    /// The archive `id` comes back at `path`, on `branch` (`None`: on none), which are others
+    /// than it had when those are taken: `notes` say so. `resume`: its Claude session, when it
+    /// can go on there. `error` when it cannot come back now.
+    ArchiveRestorePlan {
+        id: u64,
+        path: String,
+        branch: Option<String>,
+        resume: Option<String>,
+        notes: Vec<String>,
+        error: Option<String>,
+    },
+    /// App → service (38.13), the owner's only: make the archived worktree `id` again at `path`
+    /// on `branch`, as its `ArchiveRestorePlan` said; refused when that changed. The archive
+    /// stays. Answered by `WorktreeCreated`, then `Archives`, or by `ArchiveFailed`.
+    RestoreArchive {
+        id: u64,
+        path: String,
+        branch: Option<String>,
+    },
+    /// App → service (38.13), the owner's only: delete the archive `id` for good. Answered by
+    /// `Archives` or `ArchiveFailed`.
+    DeleteArchive {
+        id: u64,
+    },
+    /// The archive `id` was not restored, or not deleted; `message` is shown as is.
+    ArchiveFailed {
+        id: u64,
+        message: String,
+    },
+    /// App → service (38.13), the owner's only: measure the linked worktrees of `project`, one
+    /// after the other. Answered by a `WorktreeUse` for each, until `StopMeasuring`, another
+    /// `MeasureWorktrees` or the connection's end.
+    MeasureWorktrees {
+        project: String,
+    },
+    /// App → service (38.13): no more `WorktreeUse`.
+    StopMeasuring,
+    /// The worktree `path` takes `bytes` on disk (at least, when `partial`: it is too large to
+    /// read whole) and was last used at `last_use_ms`; `idle`: long ago, and nothing runs in it.
+    WorktreeUse {
+        path: String,
+        bytes: u64,
+        partial: bool,
+        last_use_ms: u64,
+        idle: bool,
     },
     /// The last turn of the session `id`: the user's last prompt and Claude's last answer to it
     /// (each cleaned and cut at the service's cap; `None` when its log has none), and the files
@@ -3384,6 +3475,9 @@ pub struct Resume {
     pub fork: bool,
     #[serde(default)]
     pub account: Option<AccountDir>,
+    /// Only typed, never sent: the user presses Enter (38.13).
+    #[serde(default)]
+    pub typed: bool,
     pub cwd: String,
     pub cols: u16,
     pub rows: u16,
@@ -3969,6 +4063,28 @@ pub struct RestoreFile {
 pub struct KeptFile {
     pub path: String,
     pub why: String,
+}
+
+/// An archived worktree (38.13).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Archive {
+    pub id: u64,
+    /// Its project's id (its main worktree's path), followed or not.
+    pub project: String,
+    /// Where it was, and that folder's name.
+    pub path: String,
+    pub name: String,
+    /// `None`: it was on no branch.
+    pub branch: Option<String>,
+    /// The name of its last Claude session.
+    pub session: Option<String>,
+    /// How many files it had uncommitted.
+    pub changed: u64,
+    pub archived_ms: u64,
+    /// When it was last restored: the archive stays until the user deletes it.
+    pub restored_ms: Option<u64>,
+    /// What the archive takes on disk.
+    pub bytes: u64,
 }
 
 /// What a note of the user's is on (36.12).
@@ -6793,6 +6909,7 @@ mod tests {
             account: Some(AccountDir {
                 config_dir: Some("/w".into()),
             }),
+            typed: false,
             cols: 80,
             rows: 24,
         };
@@ -6809,10 +6926,19 @@ mod tests {
             id: "s".into(),
             fork: false,
             account: None,
+            typed: false,
             cols: 80,
             rows: 24,
         };
         assert_eq!(picked, expected);
+        // Only typed (38.13).
+        let typed = r#"{"type":"resume_session","id":"s","fork":false,"account":null,"typed":true,"cols":80,"rows":24}"#;
+        let asked: Control = serde_json::from_str(typed).unwrap();
+        assert!(
+            matches!(asked, Control::ResumeSession { typed: true, .. }),
+            "{asked:?}"
+        );
+        assert_eq!(&Frame::control(3, &asked).payload[..], typed.as_bytes());
         let restore = Control::RestoreSessions {
             sessions: vec![OpenSession {
                 id: "s".into(),
@@ -6956,6 +7082,52 @@ mod tests {
                 },
                 r#"{"type":"restored","path":"/r","files":3,"save":8,"undone":true,"error":null}"#,
             ),
+        ] {
+            let frame = Frame::control(0, &message);
+            assert_eq!(std::str::from_utf8(&frame.payload).unwrap(), json);
+            assert_eq!(frame.to_control().unwrap(), message);
+        }
+    }
+
+    #[test]
+    fn archived_worktrees_round_trip() {
+        for (message, json) in [
+            (
+                Control::PlanArchive { path: "/w".into() },
+                r#"{"type":"plan_archive","path":"/w"}"#,
+            ),
+            (
+                Control::ArchiveWorktree {
+                    path: "/w".into(),
+                    token: "t".into(),
+                    force: true,
+                },
+                r#"{"type":"archive_worktree","path":"/w","token":"t","force":true}"#,
+            ),
+            (Control::ListArchives, r#"{"type":"list_archives"}"#),
+            (
+                Control::PlanArchiveRestore { id: 7 },
+                r#"{"type":"plan_archive_restore","id":7}"#,
+            ),
+            (
+                Control::RestoreArchive {
+                    id: 7,
+                    path: "/w".into(),
+                    branch: None,
+                },
+                r#"{"type":"restore_archive","id":7,"path":"/w","branch":null}"#,
+            ),
+            (
+                Control::DeleteArchive { id: 7 },
+                r#"{"type":"delete_archive","id":7}"#,
+            ),
+            (
+                Control::MeasureWorktrees {
+                    project: "/r".into(),
+                },
+                r#"{"type":"measure_worktrees","project":"/r"}"#,
+            ),
+            (Control::StopMeasuring, r#"{"type":"stop_measuring"}"#),
         ] {
             let frame = Frame::control(0, &message);
             assert_eq!(std::str::from_utf8(&frame.payload).unwrap(), json);

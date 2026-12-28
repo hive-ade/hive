@@ -190,6 +190,11 @@ impl Paths {
         self.data.join("radar")
     }
 
+    /// Where the archived worktrees are kept (38.13).
+    pub fn archives(&self) -> PathBuf {
+        self.data.join("archives")
+    }
+
     /// Where the worktrees' turn snapshots are kept (27.2).
     pub fn snapshots(&self) -> PathBuf {
         self.data.join("snapshots")

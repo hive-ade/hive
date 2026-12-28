@@ -508,6 +508,25 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
     let mut plan = json!({"type": "restore_plan", "kept": [{"path": "a", "why": long}]});
     check(&mut plan).unwrap();
     assert_eq!(plan["kept"][0]["why"], clipped);
+    // What an archive does not keep, how it comes back, and its session (38.13).
+    let mut plan = json!({"type": "archive_plan", "session": long, "notes": [long],
+        "not_kept": [{"path": long, "why": long}]});
+    check(&mut plan).unwrap();
+    let kept = &plan["not_kept"][0];
+    for value in [
+        &plan["session"],
+        &plan["notes"][0],
+        &kept["path"],
+        &kept["why"],
+    ] {
+        assert_eq!(value, &json!(clipped));
+    }
+    let mut archives = json!({"type": "archives", "archives": [{"session": long}]});
+    check(&mut archives).unwrap();
+    assert_eq!(archives["archives"][0]["session"], clipped);
+    let mut back = json!({"type": "archive_restore_plan", "notes": [long]});
+    check(&mut back).unwrap();
+    assert_eq!(back["notes"][0], clipped);
     // A person in presence (29.15): their display name, app and place.
     let mut presence = json!({"type": "presence", "people": [{
         "name": long, "display": long, "app": long, "worktree": long,

@@ -1229,6 +1229,7 @@ async fn a_resume_goes_on_a_terminals_channel_and_a_failure_closes_it() {
     let resume = |id: &str, account| Resume {
         id: id.into(),
         fork: true,
+        typed: true,
         account,
         cwd: "/w".into(),
         cols: 80,
@@ -1244,6 +1245,7 @@ async fn a_resume_goes_on_a_terminals_channel_and_a_failure_closes_it() {
         id: "s".into(),
         fork: true,
         account,
+        typed: true,
         cols: 80,
         rows: 24,
     };
@@ -1544,6 +1546,42 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         save: 7,
     };
     assert_eq!(service.control().await, (0, undo));
+    hive.plan_archive("/r".into()).unwrap();
+    let plan = Control::PlanArchive { path: "/r".into() };
+    assert_eq!(service.control().await, (0, plan));
+    hive.archive_worktree("/r".into(), "t".into(), true)
+        .unwrap();
+    let archive = Control::ArchiveWorktree {
+        path: "/r".into(),
+        token: "t".into(),
+        force: true,
+    };
+    assert_eq!(service.control().await, (0, archive));
+    hive.list_archives().unwrap();
+    assert_eq!(service.control().await, (0, Control::ListArchives));
+    hive.plan_archive_restore(7).unwrap();
+    let plan = Control::PlanArchiveRestore { id: 7 };
+    assert_eq!(service.control().await, (0, plan));
+    hive.restore_archive(7, "/r".into(), Some("b".into()))
+        .unwrap();
+    let restore = Control::RestoreArchive {
+        id: 7,
+        path: "/r".into(),
+        branch: Some("b".into()),
+    };
+    assert_eq!(service.control().await, (0, restore));
+    hive.delete_archive(7).unwrap();
+    assert_eq!(
+        service.control().await,
+        (0, Control::DeleteArchive { id: 7 })
+    );
+    hive.measure_worktrees("/r".into()).unwrap();
+    let measure = Control::MeasureWorktrees {
+        project: "/r".into(),
+    };
+    assert_eq!(service.control().await, (0, measure));
+    hive.stop_measuring().unwrap();
+    assert_eq!(service.control().await, (0, Control::StopMeasuring));
     hive.mark_seen(
         "/r".into(),
         DiffBase::Head,
@@ -2853,6 +2891,16 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     let restored = hive.restore("/r".into(), from, None, "t".into());
     assert_eq!(restored, not_connected);
     assert_eq!(hive.undo_restore("/r".into(), 7), not_connected);
+    assert_eq!(hive.plan_archive("/r".into()), not_connected);
+    let archived = hive.archive_worktree("/r".into(), "t".into(), true);
+    assert_eq!(archived, not_connected);
+    assert_eq!(hive.list_archives(), not_connected);
+    assert_eq!(hive.plan_archive_restore(7), not_connected);
+    let restored = hive.restore_archive(7, "/r".into(), None);
+    assert_eq!(restored, not_connected);
+    assert_eq!(hive.delete_archive(7), not_connected);
+    assert_eq!(hive.measure_worktrees("/r".into()), not_connected);
+    assert_eq!(hive.stop_measuring(), not_connected);
     assert_eq!(
         hive.mark_seen("/r".into(), DiffBase::Head, vec![], true, None),
         not_connected
@@ -3334,6 +3382,14 @@ fn commands_reach_the_managed_hive() {
             plan_restore,
             restore,
             undo_restore,
+            plan_archive,
+            archive_worktree,
+            list_archives,
+            plan_archive_restore,
+            restore_archive,
+            delete_archive,
+            measure_worktrees,
+            stop_measuring,
             mark_seen,
             list_comments,
             add_comment,
@@ -3574,6 +3630,9 @@ fn commands_reach_the_managed_hive() {
     let restore = json!({"path": "/r", "from": {"turn": {"session": "s", "n": 1}}, "file": "a",
         "token": "t"});
     let undo_restore = json!({"path": "/r", "save": 7});
+    let archive = json!({"path": "/r", "token": "t", "force": false});
+    let archived = json!({"id": 7});
+    let restore_archive = json!({"id": 7, "path": "/r", "branch": null});
     let note = json!({"target": {"kind": "session", "id": "s"}, "text": "n"});
     let save = json!({"worktree": "/r", "path": "a", "content": "x", "version": null});
     let create_file = json!({"worktree": "/r", "folder": "", "name": "a"});
@@ -3628,6 +3687,14 @@ fn commands_reach_the_managed_hive() {
         ("plan_restore", &plan_restore),
         ("restore", &restore),
         ("undo_restore", &undo_restore),
+        ("plan_archive", &scripts),
+        ("archive_worktree", &archive),
+        ("list_archives", &json!({})),
+        ("plan_archive_restore", &archived),
+        ("restore_archive", &restore_archive),
+        ("delete_archive", &archived),
+        ("measure_worktrees", &json!({"project": "/r"})),
+        ("stop_measuring", &json!({})),
         ("mark_seen", &mark_seen),
         ("list_comments", &list_comments),
         ("add_comment", &add_comment),
