@@ -263,6 +263,32 @@ fn projects_sessions_commits_and_any_list_are_capped() {
     assert_eq!(check(&mut many), Err(over));
     assert_eq!(check(&mut silences("files", SILENCES + 1)), Ok(()));
     assert_eq!(SILENCES, 1000);
+    // A usage history (37.10): its days, projects, worktrees in all, and models of each row.
+    let usage = |days: usize, projects: Value| json!({"type": "usage_history", "days": vec![json!({}); days], "projects": projects});
+    let row = |worktrees: usize, models: usize| {
+        let models = vec![json!({}); models];
+        let worktree = json!({"models": models});
+        json!({"worktrees": vec![worktree; worktrees], "models": models})
+    };
+    let over = |len: usize, what: &str, most: usize| {
+        Err(format!(
+            "sent {len} {what} in a usage history, over the {most} the app takes"
+        ))
+    };
+    let half = json!([row(500, 9), row(500, 0)]);
+    assert_eq!(check(&mut usage(90, half)), Ok(()));
+    assert_eq!(check(&mut usage(0, json!(vec![row(0, 0); 1000]))), Ok(()));
+    assert_eq!(check(&mut usage(91, json!([]))), over(91, "days", 90));
+    let many = json!(vec![row(0, 0); 1001]);
+    assert_eq!(check(&mut usage(1, many)), over(1001, "projects", 1000));
+    let many = json!([row(500, 0), row(501, 0)]);
+    assert_eq!(check(&mut usage(1, many)), over(1001, "worktrees", 1000));
+    assert_eq!(
+        check(&mut usage(1, json!([row(0, 10)]))),
+        over(10, "models", 9)
+    );
+    let in_a_worktree = json!([{"worktrees": [row(0, 10)]}]);
+    assert_eq!(check(&mut usage(1, in_a_worktree)), over(10, "models", 9));
     // A person's mentions (29.17), in their `items`.
     assert_eq!(check(&mut list("mentions", "items", MENTIONS)), Ok(()));
     let over = format!(
@@ -399,6 +425,17 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
     assert_eq!(card["prompt"], clipped);
     assert_eq!(card["answer"], clipped);
     assert_eq!(card["files"]["paths"][0], clipped);
+    // The usage history's names (37.10).
+    let mut usage = json!({"type": "usage_history", "account": long, "error": long, "projects": [{
+        "name": long, "models": [{"model": long}],
+        "worktrees": [{"name": long, "path": long}]}]});
+    check(&mut usage).unwrap();
+    assert_eq!([&usage["account"], &usage["error"]], [&json!(clipped); 2]);
+    let project = &usage["projects"][0];
+    assert_eq!(project["name"], clipped);
+    assert_eq!(project["models"][0]["model"], clipped);
+    let worktree = json!({"name": clipped, "path": clipped});
+    assert_eq!(project["worktrees"][0], worktree);
     let mut notes = json!({"type": "notes", "items": [{"target": {"kind": "session", "id": "s"},
         "text": long}]});
     check(&mut notes).unwrap();

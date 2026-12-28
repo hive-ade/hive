@@ -114,6 +114,7 @@ sort! {
         | PlanRestore
         | Restore
         | UndoRestore
+        | GetUsageHistory
         | SetNote
         | SearchFiles
         | ListDirs
@@ -320,6 +321,7 @@ sort! {
         | Presence
         | Diagnostics
         | Shared
+        | UsageHistory
         | UninstallList
         | Uninstalled
         | Error;
@@ -335,6 +337,15 @@ fn tree(
 
 fn s(text: &str) -> String {
     text.to_owned()
+}
+
+fn used() -> UsageTokens {
+    UsageTokens {
+        input: 1,
+        output: 2,
+        cache_read: 3,
+        cache_written: 4,
+    }
 }
 
 fn project() -> Project {
@@ -1642,6 +1653,42 @@ fn samples() -> Vec<Control> {
                 state: InstructionsState::Without,
                 error: Some(m()),
             }],
+        },
+        UsageHistory {
+            days: vec![UsageDay {
+                from_ms: 86_400_000,
+                tokens: used(),
+            }],
+            all_accounts: false,
+            account: s("Work"),
+            accounts: 2,
+            projects: vec![UsageProject {
+                id: s("/r"),
+                name: s("r"),
+                tokens: used(),
+                models: vec![UsageModel {
+                    model: Some(s("claude-opus-5-5")),
+                    tokens: used(),
+                }],
+                worktrees: vec![UsageWorktree {
+                    path: s("/r/.claude/worktrees/a"),
+                    name: s("a"),
+                    removed: true,
+                    tokens: used(),
+                    models: vec![UsageModel {
+                        model: None,
+                        tokens: used(),
+                    }],
+                }],
+                others: Some(UsageOthers {
+                    count: 1,
+                    tokens: used(),
+                }),
+            }],
+            since_ms: 1,
+            missing_ms: Some(2),
+            counting: Some(UsageCounting { done: 1, total: 2 }),
+            error: Some(m()),
         },
         UninstallList {
             keep_data: false,

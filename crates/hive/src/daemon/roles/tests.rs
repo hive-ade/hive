@@ -492,6 +492,13 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
         ),
         (Control::UndoRestore { path: w(), save: 1 }, Owner),
         (
+            Control::GetUsageHistory {
+                days: vec![0, 1],
+                all_accounts: true,
+            },
+            Owner,
+        ),
+        (
             Control::SetNote {
                 target: hive_protocol::NoteTarget::Worktree { path: w() },
                 text: "n".into(),
@@ -943,6 +950,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "RestorePlan",
     "Restored",
     "Moved",
+    "UsageHistory",
     "Notes",
     "NoteFailed",
     "SearchResults",
@@ -1224,6 +1232,7 @@ fn a_teammate_is_sent_only_what_its_audience_lets_it_see() {
         "GhIdentity",
         "SessionUsage",
         "UsageAlert",
+        "UsageHistory",
         "Diagnostics",
         "Shared",
         "UninstallList",

@@ -305,12 +305,26 @@ pub fn exit_byte(code: i32) -> u8 {
 /// Replaces `path` in one step, so a terminal never runs a half-written file.
 /// Writes `path` through a temporary file created with `mode` and renamed over it.
 pub(crate) fn write_atomic(path: &Path, contents: &[u8], mode: u32) -> io::Result<()> {
+    write_atomic_with(path, mode, |file| file.write_all(contents))
+}
+
+/// [`write_atomic`] with what `contents` writes, never whole in memory. Refused by it, `path`
+/// stays as it was.
+pub(crate) fn write_atomic_with(
+    path: &Path,
+    mode: u32,
+    contents: impl FnOnce(&mut std::fs::File) -> io::Result<()>,
+) -> io::Result<()> {
     let tmp = path.with_extension("tmp");
     // A leftover could have looser permissions; a new file never shows the contents to others.
     let _ = std::fs::remove_file(&tmp);
     let mut file = crate::mode::create(std::fs::File::options().write(true).create_new(true), mode)
         .open(&tmp)?;
-    file.write_all(contents)?;
+    if let Err(err) = contents(&mut file) {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
     crate::mode::set(&file, mode)?;
     // Closed before it becomes the program: one still open for writing cannot run (ETXTBSY).
     drop(file);

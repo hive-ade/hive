@@ -426,6 +426,12 @@ export interface Transport {
    */
   getResumeCard(id: string, host: string | null): Promise<void>;
   /**
+   * The tokens used on each of `days` (their midnights in ms, then the last one's end) in the
+   * shown host's projects (37.10), of its current space's account or of all; answered by
+   * `usage_history`, more than once while logs are still to be counted. The owner's only.
+   */
+  getUsageHistory(days: number[], allAccounts: boolean): Promise<void>;
+  /**
    * The user's note on a session or a worktree of `host` (null: this Mac's) is now `text`, none
    * when empty (36.12); answered by `notes` or `note_failed`. The owner's only.
    */

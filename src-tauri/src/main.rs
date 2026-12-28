@@ -315,6 +315,7 @@ fn main() {
             commands::get_moved,
             commands::list_session_files,
             commands::get_resume_card,
+            commands::get_usage_history,
             commands::set_note,
             commands::move_session,
             commands::save_file,

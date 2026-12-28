@@ -133,6 +133,7 @@ const HOSTED = [
   "whoWrote",
   "getMoved",
   "listSessionFiles",
+  "getUsageHistory",
   "moveSession",
   "searchFiles",
   "openFile",

@@ -1390,6 +1390,36 @@ pub enum Control {
     RestoreSessions {
         sessions: Vec<OpenSession>,
     },
+    /// App → service (37.10): the tokens Claude Code used in the followed projects, by day,
+    /// project, worktree and model, as its session logs say. `days`: when each day begins where
+    /// the user is (ms since the epoch, ascending, at most [`USAGE_DAYS`]), then when the last
+    /// one ends. The current space's Claude account's, or every account's. Answered by
+    /// `UsageHistory`, again while logs are still being counted. The owner's only.
+    GetUsageHistory {
+        days: Vec<u64>,
+        all_accounts: bool,
+    },
+    /// The tokens of each of the `days` asked, and of each project over them, the most first.
+    UsageHistory {
+        days: Vec<UsageDay>,
+        all_accounts: bool,
+        /// The current space's account: the one counted, unless `all_accounts`.
+        account: String,
+        /// How many Claude accounts there are.
+        accounts: u32,
+        projects: Vec<UsageProject>,
+        /// When what is known begins: what was used before is only what the logs still there at
+        /// the first count said.
+        since_ms: u64,
+        /// Tokens used until then may not be counted (a bound reached, a log gone before it was
+        /// read), when it is in the days asked: the numbers are partial.
+        missing_ms: Option<u64>,
+        /// The logs still being counted: another answer follows. `None`: every one is.
+        counting: Option<UsageCounting>,
+        /// Why some logs are not counted, or the count not kept: the numbers are partial, and
+        /// each is tried again at the next count.
+        error: Option<String>,
+    },
     /// App → service: where Windows sees a listed session's log or working folder, to open or
     /// reveal it. Answered by `SessionLocated`.
     LocateSession {
@@ -3466,6 +3496,81 @@ pub struct Worktree {
     /// Optional, so adding it kept protocol 1 compatible.
     #[serde(default)]
     pub review_of: Option<String>,
+}
+
+/// The most days a `get_usage_history` asks for.
+pub const USAGE_DAYS: usize = 90;
+/// The most worktrees a `usage_history` lists, all its projects' together.
+pub const USAGE_WORKTREES: usize = 1000;
+/// The most models a `usage_history` lists of a project or a worktree, the ones of no name
+/// included.
+pub const USAGE_MODELS: usize = 9;
+
+/// Tokens, as the API counts them (37.10).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageTokens {
+    /// Read without the prompt cache.
+    pub input: u64,
+    pub output: u64,
+    /// Read from the prompt cache.
+    pub cache_read: u64,
+    /// Written to the prompt cache.
+    pub cache_written: u64,
+}
+
+/// A day of a `usage_history`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageDay {
+    /// When it begins, as asked.
+    pub from_ms: u64,
+    pub tokens: UsageTokens,
+}
+
+/// A model's part of a project's or a worktree's tokens; `None`: the models its log does not
+/// name, and those past the most listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageModel {
+    pub model: Option<String>,
+    pub tokens: UsageTokens,
+}
+
+/// A project of a `usage_history`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageProject {
+    pub id: String,
+    pub name: String,
+    pub tokens: UsageTokens,
+    /// The most first.
+    pub models: Vec<UsageModel>,
+    /// The most first.
+    pub worktrees: Vec<UsageWorktree>,
+    /// The worktrees past the most listed.
+    pub others: Option<UsageOthers>,
+}
+
+/// A worktree of a [`UsageProject`]; `removed`: it is gone, its tokens stay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageWorktree {
+    pub path: String,
+    pub name: String,
+    pub removed: bool,
+    pub tokens: UsageTokens,
+    /// The most first.
+    pub models: Vec<UsageModel>,
+}
+
+/// The worktrees of a project not listed one by one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageOthers {
+    pub count: u32,
+    pub tokens: UsageTokens,
+}
+
+/// How far a count of the logs is, in bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageCounting {
+    pub done: u64,
+    pub total: u64,
 }
 
 /// What "Bring changes back" of a review (27.4) would do.
@@ -6547,6 +6652,35 @@ mod tests {
         let session = NoteTarget::Session { id: "s".into() };
         let worktree = NoteTarget::Worktree { path: "/r".into() };
         for (message, json) in [
+            (
+                Control::GetUsageHistory {
+                    days: vec![1, 2],
+                    all_accounts: true,
+                },
+                r#"{"type":"get_usage_history","days":[1,2],"all_accounts":true}"#,
+            ),
+            (
+                Control::UsageHistory {
+                    days: vec![UsageDay {
+                        from_ms: 1,
+                        tokens: UsageTokens {
+                            input: 1,
+                            output: 2,
+                            cache_read: 3,
+                            cache_written: 4,
+                        },
+                    }],
+                    all_accounts: true,
+                    account: "Work".into(),
+                    accounts: 1,
+                    projects: vec![],
+                    since_ms: 5,
+                    missing_ms: Some(6),
+                    counting: Some(UsageCounting { done: 1, total: 2 }),
+                    error: None,
+                },
+                r#"{"type":"usage_history","days":[{"from_ms":1,"tokens":{"input":1,"output":2,"cache_read":3,"cache_written":4}}],"all_accounts":true,"account":"Work","accounts":1,"projects":[],"since_ms":5,"missing_ms":6,"counting":{"done":1,"total":2},"error":null}"#,
+            ),
             (
                 Control::GetResumeCard { id: "s".into() },
                 r#"{"type":"get_resume_card","id":"s"}"#,

@@ -10,7 +10,7 @@
 //! stays where it is and every save is refused until it can be read. Each is said once in the
 //! log, without any of its content.
 
-use std::io::{self, Read};
+use std::io::{self, BufWriter, Read, Write};
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -19,7 +19,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::error::Category;
 
-use crate::wrapper::write_atomic;
+use crate::wrapper::write_atomic_with;
 
 /// A JSON file holding a `T`, of at most `limit` bytes.
 pub struct JsonStore<T> {
@@ -115,7 +115,8 @@ impl<T: Serialize + DeserializeOwned> JsonStore<T> {
 
     /// Saves `value`. Refused, with the reason, when it would be over the cap or the file in
     /// place could not be used when last read (it is never written over); the folder is made
-    /// when missing.
+    /// when missing. Written as it is made, never whole in memory: the buffers a large file
+    /// (37.10's) would take at every save stay with macOS' allocator.
     pub fn write(&self, value: &T) -> io::Result<()> {
         if let Some(blocked) = self.blocked().as_deref() {
             return Err(io::Error::other(format!(
@@ -123,20 +124,20 @@ impl<T: Serialize + DeserializeOwned> JsonStore<T> {
                 self.name()
             )));
         }
-        let json = if self.pretty {
-            serde_json::to_vec_pretty(value)?
-        } else {
-            serde_json::to_vec(value)?
-        };
-        if json.len() as u64 > self.limit {
-            return Err(io::Error::other(format!(
-                "{} would be over {} bytes",
-                self.name(),
-                self.limit
-            )));
-        }
         self.file.parent().map_or(Ok(()), std::fs::create_dir_all)?;
-        write_atomic(&self.file, &json, 0o600)
+        write_atomic_with(&self.file, 0o600, |file| {
+            let mut to = BufWriter::new(Capped {
+                to: file,
+                left: self.limit,
+                over: format!("{} would be over {} bytes", self.name(), self.limit),
+            });
+            if self.pretty {
+                serde_json::to_writer_pretty(&mut to, value)?;
+            } else {
+                serde_json::to_writer(&mut to, value)?;
+            }
+            to.flush()
+        })
     }
 
     /// What the file holds; a file found usable (or missing) lifts an earlier block.
@@ -210,6 +211,28 @@ fn invalid(err: &serde_json::Error) -> String {
         Category::Syntax | Category::Io => "not JSON",
     };
     format!("{what} at line {} column {}", err.line(), err.column())
+}
+
+/// Writes at most `left` bytes to `to`; one more is refused, saying `over`.
+struct Capped<W> {
+    to: W,
+    left: u64,
+    over: String,
+}
+
+impl<W: Write> Write for Capped<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() as u64 > self.left {
+            return Err(io::Error::other(self.over.clone()));
+        }
+        let written = self.to.write(bytes)?;
+        self.left -= written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.to.flush()
+    }
 }
 
 /// Logs a warning about a store's file (stderr, the service's log). Tests read back what their

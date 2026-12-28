@@ -1909,7 +1909,8 @@ button.presence-chip:focus-visible {
 }
 
 /* A dialog's or a setting's fixed choice, every option on show. */
-.field > .segmented {
+.field > .segmented,
+.usage-choices > .segmented {
   height: var(--button-ghost-h);
   margin: 0;
   padding: 0;
@@ -1917,12 +1918,14 @@ button.presence-chip:focus-visible {
   width: fit-content;
 }
 
-.field > .segmented button {
+.field > .segmented button,
+.usage-choices > .segmented button {
   padding: 0 var(--space-5);
   font-size: var(--fs-small);
 }
 
-.field > .segmented button[aria-pressed="true"] {
+.field > .segmented button[aria-pressed="true"],
+.usage-choices > .segmented button[aria-pressed="true"] {
   font-weight: 600;
 }
 
@@ -2963,6 +2966,261 @@ div.media-view {
 .session-usage:hover > .usage-tip,
 .session-usage:focus-visible > .usage-tip {
   display: flex;
+}
+
+/* Usage history (37.10): the choices, one figure a measure (the pressed one is what the bars draw),
+   a bar a day in the frame's ink (no colour: no agent's state), then the projects' table. */
+.dialog.usage {
+  width: 680px;
+}
+
+.dialog.usage[open] > .usage-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.usage-choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.usage-choices > .segmented {
+  max-width: 100%;
+}
+
+/* An account's name has at most 64 characters: whole in the narrowest window. */
+.usage-choices > .segmented button {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-counting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+
+.usage-counting > progress {
+  flex: 1;
+  min-width: 60px;
+  height: 4px;
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--raised);
+}
+
+.usage-counting > progress::-webkit-progress-bar {
+  background: var(--raised);
+}
+
+.usage-counting > progress::-webkit-progress-value {
+  background: var(--text-2);
+}
+
+.usage-figures {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.usage-figures > button {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: var(--border-w-thick) solid transparent;
+  border-radius: var(--radius) var(--radius) 0 0;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  white-space: nowrap;
+}
+
+.usage-figures > button > span:last-child {
+  color: var(--text);
+  font-size: var(--fs-h2);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-figures > button:hover {
+  background: var(--hover);
+}
+
+.usage-figures > button[aria-pressed="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+.usage-readout {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-readout > span {
+  color: var(--text-2);
+}
+
+.usage-readout > .usage-most {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: var(--fs-small);
+}
+
+.usage-bars {
+  height: 96px;
+  display: flex;
+  gap: var(--space-1);
+  margin-top: var(--space-3);
+  border-bottom: var(--border-w) solid var(--border);
+  touch-action: none;
+}
+
+/* A day's whole column answers the pointer. */
+.usage-bars > span {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+}
+
+.usage-bars > span[data-unknown] {
+  background: repeating-linear-gradient(135deg, var(--border) 0 1px, transparent 1px 5px);
+}
+
+.usage-bars > span[data-chosen] {
+  background-color: var(--hover);
+}
+
+.usage-bars i {
+  width: 100%;
+  max-width: 24px;
+  min-height: 2px;
+  margin: 0 auto;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: var(--text-3);
+}
+
+.usage-bars i[data-none] {
+  min-height: 0;
+}
+
+.usage-bars > span[data-chosen] > i {
+  background: var(--text);
+}
+
+.usage-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: var(--space-2);
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+}
+
+.usage-table {
+  width: 100%;
+  border-spacing: 0;
+  table-layout: fixed;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-table :is(th, td) {
+  padding: var(--space-2) 0 var(--space-2) var(--space-4);
+  font-weight: 400;
+  text-align: right;
+}
+
+.usage-table th:first-child {
+  width: 27%;
+  padding-left: 0;
+  text-align: left;
+}
+
+/* The columns' names stay over a long list. */
+.usage-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--pane);
+  white-space: nowrap;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+
+.usage-table thead th {
+  box-shadow: inset 0 calc(-1 * var(--border-w)) var(--border-subtle);
+}
+
+.usage-table tbody + tbody > .usage-project > * {
+  box-shadow: inset 0 var(--border-w) var(--border-subtle);
+}
+
+.usage-project button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+  text-align: left;
+}
+
+.usage-project button > svg {
+  flex: none;
+}
+
+:is(.usage-project button, .usage-worktree th > div) > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-worktree th > div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  padding-left: var(--space-7);
+}
+
+.usage-worktree i {
+  flex: none;
+  color: var(--text-3);
+  font-size: var(--fs-small);
+  font-style: normal;
+}
+
+.usage-table .usage-models td {
+  padding: 0 0 var(--space-3) var(--space-7);
+  text-align: left;
+}
+
+.usage-models ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-3);
+  font-size: var(--fs-small);
+}
+
+.usage-models li {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 /* Connection block (#29): covers the workspace while the service is unusable */

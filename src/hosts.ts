@@ -65,6 +65,8 @@ export const REMOTE_TYPES = [
   // Its own resume cards and notes (36.12), which a teammate is never sent.
   "resume_card",
   "notes",
+  // What its owner used there (37.10), the same.
+  "usage_history",
   "note_failed",
   // Its own turn history and restores (37.13), the same.
   "turns",

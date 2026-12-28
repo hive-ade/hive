@@ -245,6 +245,8 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::ResumeSession { .. }
         // The owner's prompts and notes (36.12).
         | Control::GetResumeCard { .. }
+        // What the owner spent, in every project and space (37.10).
+        | Control::GetUsageHistory { .. }
         | Control::SetNote { .. }
         // The turns' prompts, and what puts the owner's files back (37.13).
         | Control::ListTurns { .. }
@@ -414,6 +416,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::Turns { .. }
         | Control::RestorePlan { .. }
         | Control::Restored { .. }
+        | Control::UsageHistory { .. }
         | Control::Notes { .. }
         | Control::NoteFailed { .. }
         | Control::SearchResults { .. }
@@ -574,6 +577,8 @@ tables! {
             | ListTurns | Turns | PlanRestore | RestorePlan | Restore | UndoRestore | Restored
             // Asked by the owner alone (37.16).
             | GetMoved | Moved
+            // What the owner used (37.10).
+            | GetUsageHistory | UsageHistory
             | SearchFiles | ListDirs | OpenFile | ReadFile | OpenTable | EditTable | SaveFile
             | CreateFile | RenameFile | MoveFile | CreateFolder | DeleteFile | OpenInEditor
             | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing

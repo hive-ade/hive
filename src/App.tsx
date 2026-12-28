@@ -30,6 +30,7 @@ import { TranslocatedDialog } from "./shell/TranslocatedDialog";
 import { TurnHistory } from "./shell/TurnHistory";
 import { UninstallDialog } from "./shell/UninstallDialog";
 import { UpdateWaitingDialog } from "./shell/UpdateSlot";
+import { UsageDialog } from "./shell/UsageDialog";
 import {
   ProjectMenu,
   RemoveMergedDialog,
@@ -81,6 +82,7 @@ export function App() {
         {modal === "note" && !blocked && <NoteDialog />}
         {modal === "turn-history" && !blocked && <TurnHistory />}
         {modal === "restore" && !blocked && <RestoreDialog />}
+        {modal === "usage" && !blocked && <UsageDialog />}
         {modal === "review-worktree" && !blocked && <ReviewWorktreeDialog />}
         {modal === "bring-back" && !blocked && <BringBackDialog />}
         {modal === "discard-review" && !blocked && <DiscardReviewDialog />}

@@ -128,6 +128,8 @@ const OWNERS = [
   // Their prompts and notes (36.12).
   "getMoved",
   "getResumeCard",
+  // What they used (37.10).
+  "getUsageHistory",
   "setNote",
   // The turn history and its restores (37.13).
   "listTurns",

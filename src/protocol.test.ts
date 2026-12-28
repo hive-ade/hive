@@ -289,6 +289,17 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
   session_files: { id: true, files: true, truncated: true },
   resume_card: { id: true, prompt: true, answer: true, files: true },
   notes: { items: true },
+  usage_history: {
+    days: true,
+    all_accounts: true,
+    account: true,
+    accounts: true,
+    projects: true,
+    since_ms: true,
+    missing_ms: true,
+    counting: true,
+    error: true,
+  },
   note_failed: { message: true },
   turns: { path: true, turns: true, saves: true, error: true },
   restore_plan: {

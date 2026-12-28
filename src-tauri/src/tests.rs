@@ -1658,6 +1658,12 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
     hive.get_resume_card("s".into()).unwrap();
     let card = Control::GetResumeCard { id: "s".into() };
     assert_eq!(service.control().await, (0, card));
+    hive.get_usage_history(vec![1, 2], true).unwrap();
+    let usage = Control::GetUsageHistory {
+        days: vec![1, 2],
+        all_accounts: true,
+    };
+    assert_eq!(service.control().await, (0, usage));
     let target = NoteTarget::Worktree { path: "/r".into() };
     hive.set_note(target.clone(), "n".into()).unwrap();
     let text = "n".into();
@@ -3009,6 +3015,7 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     assert_eq!(moved, not_connected);
     assert_eq!(hive.list_session_files("s".into()), not_connected);
     assert_eq!(hive.get_resume_card("s".into()), not_connected);
+    assert_eq!(hive.get_usage_history(vec![1, 2], false), not_connected);
     let target = NoteTarget::Session { id: "s".into() };
     assert_eq!(hive.set_note(target, "n".into()), not_connected);
     assert_eq!(hive.move_session("s".into(), None), not_connected);
@@ -3340,6 +3347,7 @@ fn commands_reach_the_managed_hive() {
             get_moved,
             list_session_files,
             get_resume_card,
+            get_usage_history,
             set_note,
             move_session,
             save_file,
@@ -3529,6 +3537,7 @@ fn commands_reach_the_managed_hive() {
     let dirs = json!({"path": "", "windows": false, "hidden": false});
     let locate = json!({"id": "s", "target": "log"});
     let delete = json!({"id": "s"});
+    let usage_history = json!({"days": [1, 2], "allAccounts": true});
     let who = json!({"worktree": "/r", "path": "a", "line": 2, "side": "base", "base": "head"});
     let move_session = json!({"id": "s", "configDir": "/w"});
     let plan_restore = json!({"path": "/r", "from": {"save": {"id": 7}}, "file": null});
@@ -3627,6 +3636,7 @@ fn commands_reach_the_managed_hive() {
         ("get_moved", &file),
         ("list_session_files", &delete),
         ("get_resume_card", &delete),
+        ("get_usage_history", &usage_history),
         ("set_note", &note),
         ("move_session", &move_session),
         ("save_file", &save),
@@ -3837,6 +3847,7 @@ fn commands_reach_the_managed_hive() {
         ("get_moved", file.clone()),
         ("list_session_files", delete.clone()),
         ("get_resume_card", delete),
+        ("get_usage_history", usage_history),
         ("set_note", note),
         ("move_session", move_session),
         ("save_file", save),
