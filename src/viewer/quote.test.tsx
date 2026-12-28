@@ -93,6 +93,15 @@ test("a text that cannot be pasted safely says why", async () => {
   now.mockReturnValueOnce(at).mockReturnValue(at + 5001);
   expect(answered()).toBe("Cannot send to the agent: the service took too long to answer");
   now.mockRestore();
+  // Another host is shown by now: its agents were not the ones asked for, same folder or not.
+  sendQuote(wt, quote, one);
+  const asked = { type: "quoted", id: ask.mock.lastCall?.[0] ?? 0, paste: "> x\n" } as const;
+  useHive.setState({ host: "gpu-box" });
+  quoteAnswered(asked);
+  expect(useHive.getState().notices.at(-1)?.text).toBe(
+    "Cannot send to the agent: another host is shown now",
+  );
+  useHive.setState({ host: null });
   // The agent ended meanwhile.
   const ends = () => useHive.setState({ agents: { b: agent("b", two) } });
   expect(answered(ends)).toBe("Cannot send to the agent: That agent has ended");

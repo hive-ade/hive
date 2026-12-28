@@ -45,7 +45,10 @@ export function sendQuote(worktree: string, quote: Quote, chosen?: number): void
 /** Pastes `text` for what was asked, showing the agent's terminal; or why it is not pasted. */
 function paste(ask: Asked, text: string): string | null {
   if (performance.now() - ask.at > LATE) return "the service took too long to answer";
-  const target = terminalIn(useHive.getState(), ask.worktree, ask.chosen);
+  const state = useHive.getState();
+  // Two hosts may have the same folder: the agent is one of the host the click was on.
+  if (state.host !== ask.host) return "another host is shown now";
+  const target = terminalIn(state, ask.worktree, ask.chosen);
   if ("why" in target) return target.why;
   showAgentTerminal(target.terminal);
   // Without it, each line of the text would be an Enter.
