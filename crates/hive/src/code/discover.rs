@@ -65,7 +65,8 @@ pub struct Server {
     pub program: PathBuf,
     pub args: Vec<String>,
     /// The settings' entry it was found from (the user's own or a plugin's, 31.2c); `None` for
-    /// a language's plugin ([`Languages`]). A server whose entry is gone from the settings is never started again.
+    /// a language's plugin ([`Languages`]). A server whose entry is gone from the settings is
+    /// never started again.
     pub own: Option<CodeServerSetting>,
 }
 
