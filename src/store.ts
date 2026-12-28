@@ -77,6 +77,7 @@ import type {
   ProjectScripts,
   PromptCache,
   ReferenceFile,
+  Resources,
   ResumeTurn,
   ReviewComment,
   SearchResults,
@@ -495,6 +496,7 @@ export type Modal =
   | "rename-worktree"
   | "note"
   | "timeline"
+  | "resources"
   | "review-worktree"
   | "bring-back"
   | "discard-review"
@@ -527,6 +529,18 @@ export type TimelineView = {
   sent: Timeline | null;
   at: number;
   ended: number | null;
+};
+
+/**
+ * What the CPU and memory dialog shows (37.7): the processes of `host` (null: this Mac's), as last
+ * `sent`, the terminal of `agent` (its key) unfolded; and, by process (`processKey`), those asked
+ * to end: null until the service answers, then why one was not.
+ */
+export type ResourcesView = {
+  host: string | null;
+  agent: string | null;
+  sent: Resources | null;
+  ending: Record<string, string | null>;
 };
 
 /**
@@ -945,6 +959,8 @@ export type HiveState = {
   noteDialog: NoteDialog | null;
   /** The timeline dialog's (37.8); null once it closed, so nothing of it stays. */
   timeline: TimelineView | null;
+  /** The CPU and memory dialog's (37.7), the last one opened; null when none was. */
+  resources: ResourcesView | null;
   /** The resume cards open over their terminals (36.12), by agent (`src/resumeCard.ts`). */
   resumeCards: Record<string, ResumeCard>;
   /** The project a dialog opened for (e.g. the row's "New worktree"). */
@@ -1194,6 +1210,7 @@ export const initialState: HiveState = {
   notes: {},
   noteDialog: null,
   timeline: null,
+  resources: null,
   resumeCards: {},
   modalProject: null,
   settingsSection: null,

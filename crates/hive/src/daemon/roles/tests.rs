@@ -442,6 +442,9 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
         ),
         (Control::ListSessionFiles { id: "s".into() }, Viewer),
         (Control::GetResumeCard { id: "s".into() }, Owner),
+        (Control::WatchResources, Owner),
+        (Control::UnwatchResources, Owner),
+        (Control::EndProcess { pid: 7, started: 8 }, Owner),
         (
             Control::WatchTimeline {
                 id: "s".into(),
@@ -899,6 +902,8 @@ const SERVICE_MESSAGES: &[&str] = &[
     "SessionFiles",
     "ResumeCard",
     "Timeline",
+    "Resources",
+    "ProcessEnded",
     "Notes",
     "NoteFailed",
     "SearchResults",

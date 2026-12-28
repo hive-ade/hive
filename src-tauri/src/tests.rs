@@ -1628,6 +1628,13 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
     assert_eq!(service.control().await, (0, watch));
     hive.unwatch_timeline().unwrap();
     assert_eq!(service.control().await, (0, Control::UnwatchTimeline));
+    hive.watch_resources().unwrap();
+    assert_eq!(service.control().await, (0, Control::WatchResources));
+    hive.unwatch_resources().unwrap();
+    assert_eq!(service.control().await, (0, Control::UnwatchResources));
+    hive.end_process(7, 8).unwrap();
+    let end = Control::EndProcess { pid: 7, started: 8 };
+    assert_eq!(service.control().await, (0, end));
     let target = NoteTarget::Worktree { path: "/r".into() };
     hive.set_note(target.clone(), "n".into()).unwrap();
     let text = "n".into();
@@ -2290,6 +2297,9 @@ async fn a_ui_reloaded_after_a_web_content_crash_keeps_its_terminals() {
         from: 0,
     };
     assert_eq!(service.control().await, (watched, watch));
+    // The CPU and memory dialog is open (37.7).
+    hive.watch_resources().unwrap();
+    assert_eq!(service.control().await, (0, Control::WatchResources));
 
     hive.web_content_terminated();
     let (channel, mut rx) = ui();
@@ -2304,6 +2314,8 @@ async fn a_ui_reloaded_after_a_web_content_crash_keeps_its_terminals() {
     let mut read_only = kept(watched, "/s", Value::Null, Value::Null);
     read_only["watched"] = json!(9);
     assert_eq!(next(&mut rx).await, read_only);
+    // The dead page's dialog is gone: the service measures no more.
+    assert_eq!(service.control().await, (0, Control::UnwatchResources));
     // None closes: the settings, the projects and the live agents come again.
     assert_eq!(service.control().await, (0, Control::GetSettings));
     assert_eq!(service.control().await, (0, Control::ListProjects));
@@ -2952,6 +2964,9 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     assert_eq!(hive.get_resume_card("s".into()), not_connected);
     assert_eq!(hive.watch_timeline("s".into(), None), not_connected);
     assert_eq!(hive.unwatch_timeline(), not_connected);
+    assert_eq!(hive.watch_resources(), not_connected);
+    assert_eq!(hive.unwatch_resources(), not_connected);
+    assert_eq!(hive.end_process(7, 8), not_connected);
     let target = NoteTarget::Session { id: "s".into() };
     assert_eq!(hive.set_note(target, "n".into()), not_connected);
     assert_eq!(hive.move_session("s".into(), None), not_connected);
@@ -3280,6 +3295,9 @@ fn commands_reach_the_managed_hive() {
             get_resume_card,
             watch_timeline,
             unwatch_timeline,
+            watch_resources,
+            unwatch_resources,
+            end_process,
             set_note,
             move_session,
             save_file,
@@ -3555,6 +3573,9 @@ fn commands_reach_the_managed_hive() {
         ("get_resume_card", &delete),
         ("watch_timeline", &json!({"id": "s", "turn": 3})),
         ("unwatch_timeline", &json!({})),
+        ("watch_resources", &json!({})),
+        ("unwatch_resources", &json!({})),
+        ("end_process", &json!({"pid": 7, "started": 8})),
         ("set_note", &note),
         ("move_session", &move_session),
         ("save_file", &save),
@@ -3764,6 +3785,9 @@ fn commands_reach_the_managed_hive() {
         ("get_resume_card", delete),
         ("watch_timeline", json!({"id": "s"})),
         ("unwatch_timeline", json!({})),
+        ("watch_resources", json!({})),
+        ("unwatch_resources", json!({})),
+        ("end_process", json!({"pid": 7, "started": 8})),
         ("set_note", note),
         ("move_session", move_session),
         ("save_file", save),

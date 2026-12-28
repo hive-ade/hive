@@ -2,7 +2,7 @@
 //! (through `libproc`, `proc_pidinfo` and the `KERN_PROCARGS2` sysctl) and native file
 //! paths. Tested on macOS.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, CString, OsStr, OsString, c_char, c_int};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -11,10 +11,10 @@ use std::path::{Path, PathBuf};
 use libproc::bsd_info::BSDInfo;
 use libproc::proc_pid::{PIDInfo, PidInfoFlavor, pidinfo};
 use libproc::processes::{ProcFilter, pids_by_type};
-use nix::unistd::{Pid, getsid};
+use nix::unistd::{Pid, geteuid, getsid};
 
 use crate::git::Resolved;
-use crate::procs::Proc;
+use crate::procs::{Proc, Sample, terminal_key};
 use crate::terminal::conpty;
 
 /// `MAXPATHLEN`.
@@ -111,6 +111,122 @@ pub fn args(pid: i32) -> Option<Vec<String>> {
     procargs(pid, &mut vec![0; ARGS_SIZE]).and_then(parse_args)
 }
 
+/// Every process of this user's, as the resources view reads it (37.7). Another user's (a
+/// `sudo`'s) is hidden by the kernel, but not the terminal it has ([`through_hidden`]).
+pub fn samples() -> Vec<Sample> {
+    let mut buf = Vec::new();
+    let pids = pids_by_type(ProcFilter::All).unwrap_or_default();
+    let (mut samples, mut others) = (Vec::new(), HashMap::new());
+    for pid in pids.into_iter().filter_map(|pid| i32::try_from(pid).ok()) {
+        match sample(pid, &mut buf) {
+            Some(process) => samples.push(process),
+            None => others.extend(hidden(pid).map(|process| (pid, process))),
+        }
+    }
+    through_hidden(&mut samples, &others);
+    samples
+}
+
+/// What the kernel tells of any process, another user's too: its parent, and whether it has a
+/// controlling terminal. `None` for a zombie.
+fn hidden(pid: i32) -> Option<(i32, bool)> {
+    /// `PROC_FLAG_CONTROLT`, which `libc` does not bind.
+    const CONTROLLED: u32 = 0x80;
+    let size = std::mem::size_of::<libc::proc_bsdshortinfo>() as c_int;
+    // SAFETY: a plain C struct of numbers, for which zeros are valid.
+    let mut info: libc::proc_bsdshortinfo = unsafe { std::mem::zeroed() };
+    let out = (&raw mut info).cast();
+    // SAFETY: `out` is a `struct proc_bsdshortinfo`, `size` bytes.
+    let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDT_SHORTBSDINFO, 0, out, size) };
+    let runs = got == size && info.pbsi_status != libc::SZOMB;
+    runs.then_some((info.pbsi_ppid as i32, info.pbsi_flags & CONTROLLED != 0))
+}
+
+/// Gives a terminal to each of `samples` above one that has one, as far as only `others` (the
+/// hidden processes: each one's parent, and whether it has a terminal) are between them: a
+/// terminal app is so above the `login` that runs its shell.
+fn through_hidden(samples: &mut [Sample], others: &HashMap<i32, (i32, bool)>) {
+    let seen = samples.iter().filter(|p| p.terminal).map(|p| p.ppid);
+    let unseen = others.iter().filter(|(_, (_, terminal))| *terminal);
+    let mut next: Vec<i32> = seen.chain(unseen.map(|(_, (ppid, _))| *ppid)).collect();
+    let mut above = HashSet::new();
+    while let Some(pid) = next.pop() {
+        // Each once, so this ends whatever the parents say.
+        if above.insert(pid) {
+            next.extend(others.get(&pid).map(|(ppid, _)| *ppid));
+        }
+    }
+    for process in samples {
+        process.terminal |= above.contains(&process.pid);
+    }
+}
+
+/// The process `pid`; `buf` (sized here) holds its arguments and environment while they are read.
+pub fn sample(pid: i32, buf: &mut Vec<u8>) -> Option<Sample> {
+    use libproc::pid_rusage::{RUsageInfoV2, pidrusage};
+    buf.resize(ARGS_SIZE, 0);
+    // Fails for a zombie too.
+    let info = pidinfo::<BSDInfo>(pid, 0).ok()?;
+    let session = getsid(Some(Pid::from_raw(pid))).ok()?.as_raw();
+    let usage = pidrusage::<RUsageInfoV2>(pid).ok()?;
+    let area = procargs(pid, buf);
+    let args = area.and_then(parse_args).unwrap_or_default();
+    Some(Sample {
+        pid,
+        ppid: info.pbi_ppid as i32,
+        session,
+        // `NODEV`: none.
+        terminal: info.e_tdev != u32::MAX,
+        started: start(&info),
+        cpu: ticks(usage.ri_user_time.saturating_add(usage.ri_system_time)),
+        memory: usage.ri_phys_footprint,
+        name: crate::procs::program(
+            &comm(area, &info.pbi_comm).unwrap_or_default(),
+            area.and_then(exe),
+            &args,
+        ),
+        mine: info.pbi_uid == geteuid().as_raw(),
+        key: area
+            .and_then(parse_env)
+            .and_then(|vars| terminal_key(&vars)),
+    })
+}
+
+/// When the process that is `pid` now started, as its [`sample`] says; nothing else is read.
+pub fn started(pid: i32) -> Option<u64> {
+    pidinfo::<BSDInfo>(pid, 0).ok().map(|info| start(&info))
+}
+
+/// When a process started, in microseconds.
+fn start(info: &BSDInfo) -> u64 {
+    let seconds = info.pbi_start_tvsec.saturating_mul(1_000_000);
+    seconds.saturating_add(info.pbi_start_tvusec)
+}
+
+/// The executable's path in a `KERN_PROCARGS2` answer.
+fn exe(area: &[u8]) -> Option<&Path> {
+    let path = area.get(4..)?.split(|&b| b == 0).next()?;
+    Some(Path::new(OsStr::from_bytes(path)))
+}
+
+/// The time `ticks` of the kernel's clock last: what `proc_pid_rusage` counts CPU time in, no
+/// nanoseconds on Apple Silicon.
+fn ticks(ticks: u64) -> std::time::Duration {
+    #[repr(C)]
+    struct Timebase {
+        numer: u32,
+        denom: u32,
+    }
+    unsafe extern "C" {
+        fn mach_timebase_info(info: *mut Timebase) -> c_int;
+    }
+    let mut base = Timebase { numer: 1, denom: 1 };
+    // SAFETY: `base` is a `struct mach_timebase_info`, alive until the call returns.
+    unsafe { mach_timebase_info(&mut base) };
+    let nanos = u128::from(ticks) * u128::from(base.numer) / u128::from(base.denom.max(1));
+    std::time::Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX))
+}
+
 /// What the `KERN_PROCARGS2` sysctl answers for `pid`, read into `buf`; `None` when it fails
 /// or fills `buf` (an answer cut short keeps its end, not its start).
 fn procargs(pid: i32, buf: &mut [u8]) -> Option<&[u8]> {
@@ -126,17 +242,32 @@ fn procargs(pid: i32, buf: &mut [u8]) -> Option<&[u8]> {
 /// then `argc` NUL-terminated arguments (the environment follows). Empty arguments are left
 /// out, as on Linux (`node` blanks them when it sets its title).
 fn parse_args(area: &[u8]) -> Option<Vec<String>> {
+    let (argc, rest) = after_exe(area)?;
+    Some(texts(rest.split(|&b| b == 0).take(argc)))
+}
+
+/// The environment in a `KERN_PROCARGS2` answer, after its arguments: `NAME=value`s, and the
+/// loader's own strings after them. Empty when the kernel left it out (the system's programs).
+fn parse_env(area: &[u8]) -> Option<Vec<String>> {
+    let (argc, rest) = after_exe(area)?;
+    Some(texts(rest.split(|&b| b == 0).skip(argc)))
+}
+
+/// `argc` and what follows the executable's path in a `KERN_PROCARGS2` answer.
+fn after_exe(area: &[u8]) -> Option<(usize, &[u8])> {
     let (argc, rest) = area.split_first_chunk::<4>()?;
     let argc = usize::try_from(i32::from_ne_bytes(*argc)).ok()?;
     let rest = &rest[rest.iter().position(|&b| b == 0)?..];
     let rest = &rest[rest.iter().position(|&b| b != 0)?..];
-    let words = rest.split(|&b| b == 0).take(argc);
+    Some((argc, rest))
+}
+
+/// The words that are not empty.
+fn texts<'a>(words: impl Iterator<Item = &'a [u8]>) -> Vec<String> {
     let words = words.filter(|word| !word.is_empty());
-    Some(
-        words
-            .map(|w| String::from_utf8_lossy(w).into_owned())
-            .collect(),
-    )
+    words
+        .map(|w| String::from_utf8_lossy(w).into_owned())
+        .collect()
 }
 
 /// `struct vnode_fdinfowithpath`: a `struct proc_fileinfo` (24 bytes) and a
@@ -736,6 +867,118 @@ mod trash {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_process_is_sampled_with_its_cpu_time_memory_and_terminal_key() {
+        use nix::sys::resource::{UsageWho, getrusage};
+        use nix::sys::time::TimeValLike as _;
+        use std::os::unix::process::CommandExt as _;
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("worker");
+        build_fake(&fake);
+        let mut child = std::process::Command::new(&fake)
+            .arg("HIVE_TERMINAL_KEY=an-argument")
+            .env(hive_protocol::TERMINAL_KEY, "k:1")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let pid = child.id() as i32;
+        let mut buf = Vec::new();
+        let found = sample(pid, &mut buf);
+        let begun = started(pid);
+        let _ = child.kill();
+        // A zombie until waited for: no process.
+        let zombie = (0..1000).any(|_| {
+            std::thread::sleep(Duration::from_millis(5));
+            sample(pid, &mut buf).is_none()
+        });
+        let after = (started(pid), hidden(pid));
+        let _ = child.wait();
+        assert!(zombie);
+        let found = found.unwrap();
+        assert_eq!((begun, after), (Some(found.started), (None, None)));
+        assert_eq!(found.ppid, std::process::id() as i32);
+        assert_eq!((found.name.as_str(), found.mine), ("worker", true));
+        assert_eq!(found.key.as_deref(), Some("k:1"));
+        assert!(found.memory > 0);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        let age = now.as_micros() as u64 - found.started;
+        assert!(age < 60_000_000, "{age}");
+        // This process's CPU time is what `getrusage` tells, once it is long enough to compare.
+        let me = std::process::id() as i32;
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(200) {
+            std::hint::spin_loop();
+        }
+        let cpu = sample(me, &mut buf).unwrap().cpu.as_micros() as i64;
+        let told = getrusage(UsageWho::RUSAGE_SELF).unwrap();
+        let told = (told.user_time() + told.system_time()).num_microseconds();
+        assert!(cpu > told / 2 && cpu < told * 2, "{cpu} {told}");
+        assert!(samples().iter().any(|p| p.pid == me));
+    }
+
+    #[tokio::test]
+    async fn a_terminal_is_told_of_any_process_the_hidden_ones_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("worker");
+        build_fake(&fake);
+        let (_pty, pts) = pty_process::open().unwrap();
+        let mut child = pty_process::Command::new(&fake).spawn(pts).unwrap();
+        let pid = child.id().unwrap() as i32;
+        let told = (hidden(pid), sample(pid, &mut Vec::new()));
+        child.kill().await.unwrap();
+        assert_eq!(told.0, Some((std::process::id() as i32, true)));
+        assert!(told.1.unwrap().terminal);
+        // The system's first, which is root's: its full answer is refused.
+        assert_eq!(sample(1, &mut Vec::new()), None);
+        assert_eq!(hidden(1), Some((0, false)));
+        assert_eq!(hidden(999_999), None);
+    }
+
+    #[test]
+    fn a_terminal_under_hidden_processes_is_known_above_them() {
+        let above = |seen: &[(i32, i32, bool)], others: &[(i32, (i32, bool))]| {
+            let sample = |&(pid, ppid, terminal): &(i32, i32, bool)| Sample {
+                pid,
+                ppid,
+                session: pid,
+                terminal,
+                started: 1,
+                cpu: std::time::Duration::ZERO,
+                memory: 1,
+                name: "x".into(),
+                mine: true,
+                key: None,
+            };
+            let mut samples: Vec<Sample> = seen.iter().map(sample).collect();
+            through_hidden(&mut samples, &others.iter().copied().collect());
+            let with = samples.iter().filter(|p| p.terminal);
+            with.map(|p| p.pid).collect::<Vec<_>>()
+        };
+        // A terminal app's server, `login` and its shell; and a server beside it.
+        let seen = [(10, 1, false), (12, 11, true), (20, 1, false)];
+        assert_eq!(above(&seen, &[(11, (10, true))]), [10, 12]);
+        assert_eq!(above(&seen, &[(11, (10, false))]), [10, 12]);
+        // Only hidden ones, one under the other; the first alone has a terminal, or none has.
+        let seen = [(10, 1, false), (20, 1, false)];
+        assert_eq!(above(&seen, &[(11, (10, false)), (12, (11, true))]), [10]);
+        assert_eq!(above(&seen, &[(11, (10, false))]), [0; 0]);
+        // Parents that go round.
+        assert_eq!(above(&seen, &[(11, (12, true)), (12, (11, true))]), [0; 0]);
+    }
+
+    #[test]
+    fn the_environment_follows_the_arguments() {
+        let words = b"/b/node\0\0node\0a.js\0A=1\0\0B=2\0";
+        let area = area(2, words);
+        assert_eq!(exe(&area), Some(Path::new("/b/node")));
+        assert_eq!(parse_env(&area).unwrap(), ["A=1", "B=2"]);
+        assert_eq!(parse_env(b"abc"), None);
+        assert_eq!(exe(b"abc"), None);
+    }
 
     #[test]
     fn a_process_footprint_is_its_memory() {

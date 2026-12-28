@@ -4,6 +4,7 @@ import { useShortcut } from "../keymap";
 import { PLACE_NUMBERS } from "../persist";
 import type { AgentMark } from "../protocol";
 import { markAgent, REMIND_CHOICES, reminderTime, rests } from "../remind";
+import { openResources } from "../resources";
 import { everyHost, mayOwn, openAgentMenu, openTimeline, useHive } from "../store";
 import { ContextMenu } from "./WorktreeMenu";
 
@@ -119,7 +120,7 @@ export function AgentMenu() {
     const terminal = menu && everyHost(s).agents[menu.agent]?.terminal;
     return s.tabs.some((t) => t.id === terminal);
   });
-  // What it did is the owner's, never a teammate's to see (37.8).
+  // What it did (37.8) and the owner's processes (37.7) are never a teammate's to see.
   const owned = useHive((s) => !!menu && mayOwn({ host: agentHost(menu.agent), links: s.links }));
   if (!menu || !runs) return null;
   return (
@@ -154,6 +155,16 @@ export function AgentMenu() {
             }}
           >
             Timeline…
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              closeMenu();
+              openResources(agentHost(menu.agent), menu.agent);
+            }}
+          >
+            CPU and memory…
           </button>
         </>
       )}

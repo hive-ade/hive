@@ -67,6 +67,9 @@ export const REMOTE_TYPES = [
   "notes",
   "note_failed",
   "timeline",
+  // What its terminals take of it (37.7), the owner's alone too.
+  "resources",
+  "process_ended",
   "files",
   "changes",
   "comments",

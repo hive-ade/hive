@@ -54,6 +54,7 @@ import { createMockGit } from "./mockGit";
 import grammarsFixture from "./mockGrammars.json";
 import { MOCK_EXAMPLE, mockPlugins } from "./mockPlugins";
 import { createMockPulls } from "./mockPulls";
+import { mockResources } from "./mockResources";
 import { mockResume } from "./mockResume";
 import { refusedRule, ruleProblems } from "./mockRules";
 import { createMockRuns } from "./mockRuns";
@@ -1610,6 +1611,21 @@ export function createMockTransport(
       [...terminals.values()].some((t) => t.agent === target.id);
     return known ? null : `no session ${target.id} in the followed projects`;
   });
+  // What the open terminals take of the machine (37.7).
+  const resources = mockResources(later, () =>
+    [...terminals].map(([id, { cwd, agent }]) => {
+      const titleOf = (agent: string) => {
+        const sent = titles.get(agent);
+        return sent?.type === "agent_title" ? sent.title : null;
+      };
+      return {
+        id,
+        cwd,
+        worktree: place(cwd),
+        agent: agent === null ? null : { id: agent, title: titleOf(agent) },
+      };
+    }),
+  );
   /** Sends the current space's sessions, as the service does when asked or when they change. */
   /** The account of the space of the project holding `cwd` (22.5); one no account has is the default one. */
   const spaceAccountOf = (cwd: string) => {
@@ -2836,6 +2852,7 @@ export function createMockTransport(
     getResumeCard: resume.transport.getResumeCard,
     setNote: resume.transport.setNote,
     ...timeline,
+    ...resources,
     async moveSession(id, config_dir) {
       const found = sessions.find((x) => x.id === id);
       const running = [...terminals.values()].some((t) => t.agent === id);

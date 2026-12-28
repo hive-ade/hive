@@ -399,6 +399,10 @@ export type ServiceMessage =
   | { type: "note_failed"; message: string }
   // What an agent did in its turns (37.8), while the dialog that asked for it is open.
   | { type: "timeline"; id: string; timeline: Timeline }
+  // What the terminals take of the machine (37.7), sent while the dialog asks for it; and a
+  // process that was ended, or why it was not.
+  | ({ type: "resources" } & Resources)
+  | { type: "process_ended"; pid: number; started: number; error: string | null }
   | { type: "file_saved"; worktree: string; path: string; version: string }
   | { type: "save_failed"; worktree: string; path: string; error: SaveError; message: string }
   | { type: "file_created"; worktree: string; path: string }
@@ -1088,6 +1092,47 @@ export type Timeline = {
   earlier: boolean;
   /** The turn asked for; null when there is none, or it is no longer kept. */
   shown: TurnLanes | null;
+};
+/** One process in `resources` (37.7); `pid` and `started` name it. */
+export type ProcessUse = {
+  pid: number;
+  started: number;
+  /** Its program, and the script an interpreter runs; never its arguments. */
+  name: string;
+  /** In thousandths of one core; null until it was read twice. */
+  cpu: number | null;
+  /** In bytes. */
+  memory: number;
+};
+/** An open terminal in `resources` (37.7), its sums and its busiest processes. */
+export type TerminalUse = {
+  id: number;
+  cwd: string;
+  worktree: string | null;
+  /** The teammate who opened it; null: the user. */
+  opener: string | null;
+  agent: { id: string; title: string | null } | null;
+  cpu: number | null;
+  memory: number;
+  processes: ProcessUse[];
+  more: number;
+};
+/** A process a closed terminal left behind (37.7), and the first ones it started, by name. */
+export type LeftProcess = ProcessUse & {
+  cwd: string | null;
+  worktree: string | null;
+  below: string[];
+  below_more: number;
+};
+/** What each terminal's processes use, and those closed terminals left behind (37.7). */
+export type Resources = {
+  /** False on native Windows, which reads none. */
+  available: boolean;
+  /** macOS's physical footprint, or Linux's resident memory. */
+  memory: "footprint" | "resident";
+  terminals: TerminalUse[];
+  left: LeftProcess[];
+  left_more: number;
 };
 
 /** A session's last turn (36.12), each part null when its service has none. */

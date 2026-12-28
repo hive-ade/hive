@@ -6046,6 +6046,126 @@ input[type="checkbox"]:focus-visible {
   flex-direction: column;
 }
 
+/* CPU and memory (37.7): rows of a name and its numbers, a hairline between terminals. Its body
+   scrolls as a form's does; it is no form. */
+.dialog.resources[open] > .dialog-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* Only there to see what has the focus: its children are the body's. */
+.resources-body {
+  display: contents;
+}
+
+.resources-body > * {
+  flex-shrink: 0;
+}
+
+.dialog .resources-body > * + * {
+  margin-top: var(--space-4);
+}
+
+.dialog .resources-body > h3 {
+  margin: var(--space-8) 0 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+
+.resources-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.resources-table :is(th, td) {
+  padding: var(--space-2) 0 var(--space-2) var(--space-4);
+  font-weight: 400;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.resources-table :is(th, td):first-child {
+  padding-left: 0;
+  text-align: left;
+}
+
+.resources-table thead th {
+  width: 80px;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+
+.resources-table thead th:first-child {
+  width: auto;
+}
+
+.resources-table tbody {
+  border-top: var(--border-w) solid var(--border-subtle);
+}
+
+/* Not known yet: words, not a number. */
+.resources-table td[data-measuring] {
+  color: var(--text-2);
+}
+
+.terminal-use button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 40px;
+  padding: 0 var(--space-2);
+  color: inherit;
+  text-align: left;
+  border-radius: var(--radius);
+}
+
+.terminal-use button > :is(svg, .state-icon) {
+  flex: none;
+}
+
+.terminal-use button:hover {
+  background: var(--hover);
+}
+
+.terminal-use-name,
+.process-place {
+  min-width: 0;
+  display: block;
+}
+
+.terminal-use-name > *,
+.process-name,
+.process-place {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resources-table small {
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+
+.process-use,
+.process-name {
+  font-size: var(--fs-small);
+}
+
+/* Under its terminal's name, past the chevron. */
+.terminal-use ~ .process-use :is(th, td):first-child {
+  padding-left: var(--space-8);
+}
+
+.resources-table td.field-error {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* Notices (10.3): toasts in the bottom-right corner, above the status bar, as menus look. */
 .toasts {
   position: fixed;

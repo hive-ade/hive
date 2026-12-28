@@ -246,6 +246,10 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::WatchTimeline { .. }
         | Control::UnwatchTimeline
         | Control::SetNote { .. }
+        // The owner's processes (37.7): a teammate neither sees nor ends them.
+        | Control::WatchResources
+        | Control::UnwatchResources
+        | Control::EndProcess { .. }
         | Control::ListDirs { .. }
         | Control::OpenInEditor { .. }
         | Control::GetSettings
@@ -404,6 +408,8 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::SessionFiles { .. }
         | Control::ResumeCard { .. }
         | Control::Timeline { .. }
+        | Control::Resources { .. }
+        | Control::ProcessEnded { .. }
         | Control::Notes { .. }
         | Control::NoteFailed { .. }
         | Control::SearchResults { .. }
@@ -562,6 +568,8 @@ tables! {
             | GetResumeCard | ResumeCard | SetNote | Notes | NoteFailed
             // What the owner's agents did, and when (37.8).
             | WatchTimeline | UnwatchTimeline | Timeline
+            // The owner's processes (37.7).
+            | WatchResources | UnwatchResources | Resources | EndProcess | ProcessEnded
             | SearchFiles | ListDirs | OpenFile | ReadFile | OpenTable | EditTable | SaveFile
             | CreateFile | RenameFile | MoveFile | CreateFolder | DeleteFile | OpenInEditor
             | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing

@@ -20,6 +20,7 @@ mod paths;
 mod plugins;
 mod presence;
 mod reminding;
+mod resources;
 mod roles;
 mod session;
 #[cfg(unix)]
@@ -527,13 +528,15 @@ async fn wait_deletes(deleting: &(dyn Fn() -> bool + Sync), wait: Duration) {
     }
 }
 
-/// The tasks of the files panels' watches still running as the service ends (a session still
-/// connected, e.g. at a SIGTERM), taken from their sessions, to stop.
+/// The tasks of the files panels' watches, and those reading processes (37.7), still running as
+/// the service ends (a session still connected, e.g. at a SIGTERM), taken from their sessions, to
+/// stop.
 async fn watches_left(state: &State) -> Vec<tokio::task::JoinHandle<()>> {
     let mut tasks = Vec::new();
     for session in state.apps.all() {
         let watching = session.watching.lock().await.take();
         tasks.extend(watching.map(|watching| watching.task));
+        tasks.extend(session.take_resources());
     }
     tasks
 }
@@ -605,6 +608,10 @@ struct State {
     /// Where the sessions list reads which `claude` runs: this machine's processes, else (tests)
     /// a `/proc`-shaped folder, never the real process table.
     procs_dir: Option<PathBuf>,
+    /// Reads the processes the resources view shows (37.7; none on native Windows, D17.0), and
+    /// which are its terminals'.
+    table: Option<Arc<dyn procs::Table>>,
+    terminal_keys: crate::resources::Keys,
     /// The terminals in the shared scope (29.14a, [`State::rescope`]).
     in_scope: std::sync::Mutex<HashSet<u32>>,
     /// Tells the service's life that a session ended (set by [`serve`]).
@@ -810,6 +817,10 @@ impl State {
         let program = program.unwrap_or_default();
         let (plugin_hosts, plugins_off) =
             crate::plugins::host::Hosts::new(crate::plugins::host::Config::new(program));
+        #[cfg(unix)]
+        let table: Option<Arc<dyn procs::Table>> = Some(Arc::new(procs::SystemTable));
+        #[cfg(windows)]
+        let table: Option<Arc<dyn procs::Table>> = None;
         let settings_themes = settings.file().with_file_name("themes");
         let settings_plugins = crate::plugins::dir(settings.file());
         // The user's own layout from the start, before the plugins are read (31.2e).
@@ -827,6 +838,8 @@ impl State {
             holds: Default::default(),
             in_scope: Default::default(),
             procs_dir: None,
+            terminal_keys: self::resources::keys(table.as_deref(), &bin_dir),
+            table,
             life: Default::default(),
             terminals: Mutex::new(HashMap::new()),
             inputs: Default::default(),
@@ -3027,6 +3040,11 @@ fn test_state_with(dir: &Path, power: Option<Box<dyn power::Power>>) -> Arc<Stat
     let procs = dir.join("procs");
     let _ = std::fs::create_dir_all(&procs);
     state.procs_dir = Some(procs);
+    // No process, and none signalled: a test that needs some gives its own.
+    #[cfg(unix)]
+    {
+        state.table = Some(Arc::new(resources::tests::Fake::default()));
+    }
     Arc::new(state)
 }
 

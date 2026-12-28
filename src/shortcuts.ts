@@ -14,6 +14,7 @@ import {
 import { PLACE_NUMBERS } from "./persist";
 import { closeViewTab, runPluginCommand } from "./pluginViews";
 import type { Agent, PluginInfo } from "./protocol";
+import { openResources } from "./resources";
 import { cardAgent, toggleCard } from "./resumeCard";
 import { closeFile, goToUnseen, unseenAhead } from "./shell/RightPanel";
 import { findInTerminal } from "./shell/TerminalSearch";
@@ -234,6 +235,8 @@ const NEEDS: Partial<Record<string, (s: HiveState) => boolean>> = {
   // So what it did (37.8).
   timeline: (s) => cardAgent(s) !== null,
   "next-unseen-file": unseenAhead,
+  // The owner's processes, never a teammate's to see (37.7).
+  resources: mayOwn,
 };
 
 /** Whether the command `c` may run now, in its context and the user's role. */
@@ -280,6 +283,7 @@ const RUNS: Record<string, () => void> = {
     if (agent) openTimeline(agent.id);
   },
   "next-unseen-file": goToUnseen,
+  resources: () => openResources(useHive.getState().host),
   "toggle-markdown": () => setRendered(!renderedShown(useHive.getState())),
   "close-tab": closeActiveTab,
   "pin-tab": pinShownTab,

@@ -1091,6 +1091,57 @@
     }
   },
   {
+    "type": "resources",
+    "available": true,
+    "memory": "footprint",
+    "terminals": [
+      {
+        "id": 1,
+        "cwd": "/r",
+        "worktree": "/r",
+        "opener": "Bob",
+        "agent": {
+          "id": "s",
+          "title": "t"
+        },
+        "cpu": 1500,
+        "memory": 9,
+        "processes": [
+          {
+            "pid": 7,
+            "started": 8,
+            "name": "claude",
+            "cpu": 1500,
+            "memory": 9
+          }
+        ],
+        "more": 0
+      }
+    ],
+    "left": [
+      {
+        "pid": 9,
+        "started": 8,
+        "name": "node vite",
+        "cpu": 0,
+        "memory": 9,
+        "cwd": "/r",
+        "worktree": "/r",
+        "below": [
+          "esbuild"
+        ],
+        "below_more": 0
+      }
+    ],
+    "left_more": 0
+  },
+  {
+    "type": "process_ended",
+    "pid": 9,
+    "started": 8,
+    "error": "e"
+  },
+  {
     "type": "notes",
     "items": [
       {

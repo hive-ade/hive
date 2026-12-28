@@ -269,6 +269,8 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
   line_author: { worktree: true, path: true, line: true, side: true, origin: true },
   session_files: { id: true, files: true, truncated: true },
   resume_card: { id: true, prompt: true, answer: true, files: true },
+  resources: { available: true, memory: true, terminals: true, left: true, left_more: true },
+  process_ended: { pid: true, started: true, error: true },
   notes: { items: true },
   note_failed: { message: true },
   timeline: { id: true, timeline: true },

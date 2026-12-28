@@ -848,3 +848,22 @@ test("the timeline's command opens it for the agent of the terminal shown (37.8)
   act(() => command.run());
   expect(useHive.getState()).toMatchObject({ modal: "timeline", timeline: { agent: "s" } });
 });
+
+test("CPU and memory opens on the shown host, the user's own only (37.7)", () => {
+  const command = COMMANDS.find((c) => c.id === "resources") as (typeof COMMANDS)[number];
+  const holds = () => commandHolds(command, useHive.getState());
+  expect(holds()).toBe(true);
+  command.run();
+  expect(useHive.getState()).toMatchObject({
+    modal: "resources",
+    resources: { host: null, agent: null },
+  });
+  const you = { name: "bob", display: "Bob", role: "collaborator" as const };
+  const links = { gpu: { state: "connected", since: 0, owner: "alice", you } as const };
+  useHive.setState({ host: "gpu", links });
+  expect(holds()).toBe(false);
+  useHive.setState({ links: { gpu: { state: "connected", since: 0 } } });
+  expect(holds()).toBe(true);
+  command.run();
+  expect(useHive.getState().resources?.host).toBe("gpu");
+});

@@ -39,12 +39,13 @@ for (const theme of ["one-dark", "one-light"]) {
     // F8 goes past it: the most urgent one pending is api's, which failed.
     await page.keyboard.press("F8");
     await expect(row(page, 3)).toHaveAttribute("data-selected", "true");
-    // Cancelled, by the menu's last item but "Timeline…" (37.8).
+    // Cancelled, by the menu's last item but "Timeline…" (37.8) and "CPU and memory…" (37.7).
     await row(page, 1).getByRole("button").click({ button: "right" });
     await expect(item(page, "Keep pending")).toBeFocused();
     await expect(menu(page)).toContainText("Cancel remindertomorrow at 09:00");
     await expectNoAxeViolations(page, [".context-menu"]);
     await page.screenshot({ path: `target/e2e/remind-menu-${theme}.png` });
+    await page.keyboard.press("ArrowUp");
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("Enter");

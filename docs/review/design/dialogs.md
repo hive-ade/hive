@@ -151,3 +151,14 @@ rows, keys, segments, search, foot and messages stay.
   washed out, most in Hive Light; at 0 and 20 % the window looks as if it could still be used. Its
   surface being the panes' own, the dialogs' shadow (`--elevation-dialog`) sets it apart.
 - **Messages** are still drawn in it, above its foot, where their buttons work.
+
+## 11. CPU and memory (37.7)
+
+A dialog of this pass's shell, 600 px wide: one table of the open terminals, each unfolding to its
+processes, and one of what closed terminals left behind, the numbers in tabular figures at the right.
+
+- **At 1440 × 900:** [dark](dialogs/resources-dark.webp), [light](dialogs/resources-light.webp).
+- **At 640 × 500** the body scrolls between the title and the foot
+  ([dark](dialogs/resources-640x500-dark.webp), [light](dialogs/resources-640x500-light.webp)).
+- **End** asks first, on Cancel, over the dialog that stays where it was
+  ([dark](dialogs/resources-end-dark.webp), [light](dialogs/resources-end-light.webp)).

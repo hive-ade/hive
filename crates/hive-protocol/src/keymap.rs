@@ -51,6 +51,7 @@ pub const COMMAND_IDS: &[&str] = &[
     "resume-card",
     "timeline",
     "next-unseen-file",
+    "resources",
     "toggle-markdown",
     "close-tab",
     "pin-tab",

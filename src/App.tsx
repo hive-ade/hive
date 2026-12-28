@@ -13,6 +13,7 @@ import { NoteDialog } from "./shell/NoteDialog";
 import { Palette } from "./shell/Palette";
 import { PluginInstallDialog } from "./shell/PluginInstallDialog";
 import { PushDialog } from "./shell/PushDialog";
+import { ResourcesDialog } from "./shell/ResourcesDialog";
 import { BringBackDialog, DiscardReviewDialog, ReviewWorktreeDialog } from "./shell/ReviewDialogs";
 import { RightPanel } from "./shell/RightPanel";
 import { RunWorkflowDialog } from "./shell/RunWorkflowDialog";
@@ -79,6 +80,7 @@ export function App() {
         {modal === "rename-worktree" && !blocked && <RenameWorktreeDialog />}
         {modal === "note" && !blocked && <NoteDialog />}
         {modal === "timeline" && !blocked && <TimelineDialog />}
+        {under === "resources" && !blocked && <ResourcesDialog />}
         {modal === "review-worktree" && !blocked && <ReviewWorktreeDialog />}
         {modal === "bring-back" && !blocked && <BringBackDialog />}
         {modal === "discard-review" && !blocked && <DiscardReviewDialog />}

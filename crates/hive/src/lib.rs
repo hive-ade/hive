@@ -56,6 +56,7 @@ pub mod provenance;
 pub mod query;
 pub mod registry;
 pub mod reminders;
+pub mod resources;
 pub mod resume_card;
 pub mod review;
 pub mod ring;

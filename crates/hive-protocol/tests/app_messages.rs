@@ -109,6 +109,9 @@ sort! {
         | GetResumeCard
         | WatchTimeline
         | UnwatchTimeline
+        | WatchResources
+        | UnwatchResources
+        | EndProcess
         | SetNote
         | SearchFiles
         | ListDirs
@@ -262,6 +265,8 @@ sort! {
         | SessionFiles
         | ResumeCard
         | Timeline
+        | Resources
+        | ProcessEnded
         | Notes
         | NoteFailed
         | SearchResults
@@ -1061,6 +1066,49 @@ fn samples() -> Vec<Control> {
                     }],
                 }),
             },
+        },
+        Resources {
+            available: true,
+            memory: MemoryKind::Footprint,
+            terminals: vec![TerminalUse {
+                id: 1,
+                cwd: s("/r"),
+                worktree: Some(s("/r")),
+                opener: Some(s("Bob")),
+                agent: Some(TerminalAgent {
+                    id: s("s"),
+                    title: Some(s("t")),
+                }),
+                cpu: Some(1500),
+                memory: 9,
+                processes: vec![ProcessUse {
+                    pid: 7,
+                    started: 8,
+                    name: s("claude"),
+                    cpu: Some(1500),
+                    memory: 9,
+                }],
+                more: 0,
+            }],
+            left: vec![LeftProcess {
+                process: ProcessUse {
+                    pid: 9,
+                    started: 8,
+                    name: s("node vite"),
+                    cpu: Some(0),
+                    memory: 9,
+                },
+                cwd: Some(s("/r")),
+                worktree: Some(s("/r")),
+                below: vec![s("esbuild")],
+                below_more: 0,
+            }],
+            left_more: 0,
+        },
+        ProcessEnded {
+            pid: 9,
+            started: 8,
+            error: Some(s("e")),
         },
         Notes {
             items: vec![Note {
