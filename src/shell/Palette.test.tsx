@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeAll, expect, mock, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Profiler } from "react";
 import { asMac } from "../../test/mac";
@@ -93,6 +93,7 @@ test("lists every command with its keys but itself, then agents and worktrees", 
         .filter((c) => !c.id.includes("-place-"))
         .map((c) => c.label),
       "Remove merged worktrees…",
+      "Archived worktrees…",
       "Remove project…",
       // One per view of the rail (25.3), with no shortcut.
       "Show Files",
@@ -176,6 +177,24 @@ test("the mouse picks and runs a row; a click outside closes", () => {
   fireEvent.click(screen.getByRole("dialog", { name: "Command palette" }));
   expect(useHive.getState().modal).toBeNull();
   expect(dialog.isConnected).toBe(false);
+});
+
+test("a linked worktree is archived from the palette, not the main one nor a review (38.13)", () => {
+  spyOn(transport, "planArchive").mockResolvedValue();
+  render(<App />);
+  const [main, login] = shop.worktrees;
+  const review = { ...login, id: "/review", path: "/review", review_of: main.path };
+  act(() => apply({ type: "projects", projects: [{ ...shop, worktrees: [main, login, review] }] }));
+  const command = (selection: string) => {
+    act(() => useHive.setState({ selection }));
+    return paletteCommands(useHive.getState()).find((c) => c.label === "Archive worktree…");
+  };
+  expect([command(main.id), command(review.id)]).toEqual([undefined, undefined]);
+  const archive = command(login.id);
+  expect(archive?.detail).toBe(login.name);
+  act(() => archive?.run());
+  expect(useHive.getState().archiving.asked?.path).toBe(login.path);
+  mock.restore();
 });
 
 test("removing the current project from the palette asks first", () => {

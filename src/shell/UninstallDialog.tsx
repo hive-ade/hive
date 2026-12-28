@@ -101,6 +101,11 @@ export function UninstallDialog() {
               </section>
             ))
           )}
+          {current?.items.some((i) => i.path.endsWith("/archives")) && (
+            <p className="field-warning">
+              Your archived worktrees go too: restore first the ones you still need.
+            </p>
+          )}
           <label className="checkbox">
             <input
               type="checkbox"

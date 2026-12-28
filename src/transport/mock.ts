@@ -49,6 +49,7 @@ import type {
 import { DEFAULT_SETTINGS, NO_SCRIPTS, scriptsOf } from "../store";
 import type { Tray } from "../tray";
 import type { Transport } from ".";
+import { mockArchives } from "./mockArchives";
 import { createMockCode, MOCK_LIBRARY, MOCK_LIBRARY_TEXT, wholeWords } from "./mockCode";
 import { createMockGit } from "./mockGit";
 import grammarsFixture from "./mockGrammars.json";
@@ -522,6 +523,7 @@ export function mockUninstall(keepData: boolean, accounts: boolean): UninstallLi
     : [
         { path: `${home}/.hive/settings.json`, kind: "data" },
         { path: `${home}/.hive/spaces.json`, kind: "data" },
+        { path: `${home}/.hive/archives`, kind: "data" },
         { path: `${home}/Library/WebKit/com.lucas.hive`, kind: "data" },
         ...(accounts
           ? MOCK_ACCOUNT_FOLDERS.map((path) => ({ path, kind: "account" as const }))
@@ -1653,6 +1655,9 @@ export function createMockTransport(
         `git worktree remove ${path} failed: fatal: '${path}' contains modified or untracked files, use --force to delete it`,
       );
     }
+    goneAt(path);
+  };
+  const goneAt = (path: string) => {
     const project = holder(path) as Project;
     const worktrees = project.worktrees
       .filter((w) => w.path !== path)
@@ -1676,6 +1681,31 @@ export function createMockTransport(
       sessions.some((x) => x.id === target.id) ||
       [...terminals.values()].some((t) => t.agent === target.id);
     return known ? null : `no session ${target.id} in the followed projects`;
+  });
+  // The archived worktrees (38.13).
+  const archives = mockArchives(later, {
+    refused: (path) =>
+      linkedRefusal(path) ??
+      (worktreeAt(path)?.review_of
+        ? "This is a review: bring back its changes or discard it"
+        : null),
+    inUse,
+    worktree: (path) => worktreeAt(path),
+    project: find,
+    owner: (path) => holder(path)?.id ?? "",
+    session: (path) => sessions.find((x) => x.worktree === path),
+    remove: (path) => {
+      endHeldIn(path);
+      goneAt(path);
+      // What ran there ended with it.
+      sessions = sessions.map((x) => (x.worktree === path ? { ...x, running: false } : x));
+    },
+    add: (id, made) => {
+      const project = find(id) as Project;
+      const updated = { ...project, worktrees: [...project.worktrees, made] };
+      projects[projects.indexOf(project)] = updated;
+      later({ type: "worktree_created", project: updated, path: made.path, notes: [] });
+    },
   });
   // What the open terminals take of the machine (37.7).
   const resources = mockResources(later, () =>
@@ -2684,6 +2714,7 @@ export function createMockTransport(
     async removeWorktree(path, force) {
       removeWorktreeAt(path, force);
     },
+    ...archives,
     // As `hive::review` (27.4): a review on `review-<name>`, its commits `MOCK_REVIEW_COMMITS`;
     // a fast-forward into a linked worktree's branch, a merge commit into the main one's.
     async createReview(path) {
@@ -3158,7 +3189,7 @@ export function createMockTransport(
     },
     // As the service resumes a session (32.8q): the account it picks, the log moved there, the
     // terminal opened and its resume command typed; or why not, on the terminal's channel.
-    async resumeSession({ id, fork, account }, cols, rows, onData) {
+    async resumeSession({ id, fork, typed, account }, cols, rows, onData) {
       const found = sessions.find((x) => x.id === id);
       const running = [...terminals.values()].some((t) => t.agent === id) || !!found?.running;
       const refused = !found
@@ -3185,7 +3216,7 @@ export function createMockTransport(
       // Only `claude` and the id: the terminal opens in its folder, as that account.
       const line = `claude --resume ${id}${fork ? " --fork-session" : ""}`;
       // After its prompt, as a shell reads what was typed before it started.
-      setTimeout(() => void this.writeTerminal(channel, `${line}\r`), 0);
+      setTimeout(() => void this.writeTerminal(channel, typed ? line : `${line}\r`), 0);
       return channel;
     },
     async attachTerminal(id, onData) {

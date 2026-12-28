@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useShownViews } from "./pluginViews";
 import { AddProjectDialog } from "./shell/AddProjectDialog";
 import { AgentMenu } from "./shell/AgentMenu";
+import { ArchiveDialog, ArchivesDialog, RestoreArchiveDialog } from "./shell/ArchiveDialogs";
 import { CloseAppDialog, confirmClose } from "./shell/CloseAppDialog";
 import { ConfirmDialog } from "./shell/ConfirmDialog";
 import { ConflictsDialog } from "./shell/Conflicts";
@@ -85,6 +86,9 @@ export function App() {
         {modal === "note" && !blocked && <NoteDialog />}
         {modal === "turn-history" && !blocked && <TurnHistory />}
         {modal === "restore" && !blocked && <RestoreDialog />}
+        {modal === "archive-worktree" && !blocked && <ArchiveDialog />}
+        {modal === "archives" && !blocked && <ArchivesDialog />}
+        {modal === "restore-archive" && !blocked && <RestoreArchiveDialog />}
         {modal === "usage" && !blocked && <UsageDialog />}
         {modal === "timeline" && !blocked && <TimelineDialog />}
         {under === "resources" && !blocked && <ResourcesDialog />}

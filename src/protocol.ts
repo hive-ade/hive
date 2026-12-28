@@ -408,6 +408,12 @@ export type ServiceMessage =
   | ({ type: "turns" } & Turns)
   | ({ type: "restore_plan" } & RestorePlan)
   | ({ type: "restored" } & Restored)
+  // The archived worktrees (38.13), and what a project's others take on disk while asked.
+  | ({ type: "archive_plan" } & ArchivePlan)
+  | ({ type: "archives" } & Archives)
+  | ({ type: "archive_restore_plan" } & ArchiveRestorePlan)
+  | { type: "archive_failed"; id: number; message: string }
+  | ({ type: "worktree_use" } & WorktreeUse)
   // What an agent did in its turns (37.8), while the dialog that asked for it is open.
   | { type: "timeline"; id: string; timeline: Timeline }
   // What the terminals take of the machine (37.7), sent while the dialog asks for it; and a
@@ -1279,6 +1285,68 @@ export type Restored = {
   save: number | null;
   undone: boolean;
   error: string | null;
+};
+
+/**
+ * What archiving the worktree at `path` keeps (`changed` uncommitted files, its branch, null on
+ * none, and its last Claude session's name) and what is lost (`not_kept`, each with why, `more` not
+ * named, and `notes`); `error` when it cannot be archived now (38.13).
+ */
+export type ArchivePlan = {
+  path: string;
+  changed: number;
+  branch: string | null;
+  session: string | null;
+  not_kept: { path: string; why: string }[];
+  more: number;
+  notes: string[];
+  /** Names this plan to `archive_worktree`, which does nothing once what is lost changed. */
+  token: string;
+  error: string | null;
+};
+
+/** An archived worktree (38.13): it stays until the user deletes it, also once restored. */
+export type Archive = {
+  id: number;
+  /** Its project's id, followed or not. */
+  project: string;
+  path: string;
+  name: string;
+  branch: string | null;
+  session: string | null;
+  changed: number;
+  archived_ms: number;
+  restored_ms: number | null;
+  /** What the archive takes on disk. */
+  bytes: number;
+};
+
+/** Every archived worktree, the latest first; `error` names those that cannot be read. */
+export type Archives = { archives: Archive[]; error: string | null };
+
+/**
+ * How the archive `id` comes back now: `notes` say what is not as it was, `resume` is its Claude
+ * session when it can go on there, `error` why it cannot come back (38.13).
+ */
+export type ArchiveRestorePlan = {
+  id: number;
+  path: string;
+  branch: string | null;
+  resume: string | null;
+  notes: string[];
+  error: string | null;
+};
+
+/**
+ * What the worktree at `path` takes on disk (at least, when `partial`), when it was last used, and
+ * whether that was long ago with nothing running in it (38.13).
+ */
+export type WorktreeUse = {
+  path: string;
+  bytes: number;
+  partial: boolean;
+  last_use_ms: number;
+  idle: boolean;
 };
 
 /** A file a session changed (27.5): `path` relative to `worktree`, `first_line` to open it at. */
