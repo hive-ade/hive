@@ -128,3 +128,21 @@ test("the banner reloads the disk's text or keeps mine over it", () => {
   // Nothing to resolve.
   expect(resolve(kept, false)).toBe(kept);
 });
+
+test("a text kept over without a look at it was not shown, until the buffer is the disk's (37.12)", () => {
+  const b = fromDisk(typed(opened(), "mine\n"), answer("agent\n"));
+  const kept = resolve(b, true);
+  expect([kept.version, kept.shown]).toEqual(["v:agent\n", "v:one\n"]);
+  // Compared with ("View diff"), it was; so was the one reloaded.
+  expect(resolve(b, true, true).shown).toBeUndefined();
+  expect(resolve(b, false).shown).toBeUndefined();
+  // The same text again changes nothing; another one kept over is no more shown than the first.
+  expect(fromDisk(kept, answer("agent\n")).shown).toBe("v:one\n");
+  const again = resolve(fromDisk(kept, answer("agent 2\n")), true);
+  expect([again.version, again.shown]).toEqual(["v:agent 2\n", "v:one\n"]);
+  // The buffer's text on disk, by a save or an agent, is what is shown.
+  expect(fromDisk(kept, answer("mine\n")).shown).toBeUndefined();
+  expect(saved(startSave(kept) as EditBuffer, "v:mine\n").shown).toBeUndefined();
+  // Deleted: the banner says all there is.
+  expect(resolve(fromDisk(kept, answer(null)), true).shown).toBeUndefined();
+});

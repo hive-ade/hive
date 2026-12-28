@@ -45,12 +45,14 @@ export function usageLines(
   return lines;
 }
 
-/** A token count, short: "950", "84k", "1.2M". */
+/** A token count, short: "950", "84k", "1.2M", "1.2B". */
 export function tokens(n: number): string {
   if (n < 1000) return `${n}`;
   // Below what would round to "1000k".
   if (n < 999_500) return `${Math.round(n / 1000)}k`;
-  return `${(n / 1_000_000).toFixed(1)}M`;
+  // Below what would round to "1000.0M".
+  if (n < 999_950_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  return `${(n / 1_000_000_000).toFixed(1)}B`;
 }
 
 /**

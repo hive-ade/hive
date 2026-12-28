@@ -5,13 +5,13 @@ import { asMac } from "../../test/mac";
 import { pluginInfo } from "../../test/plugins";
 import { detachAfterAll } from "../../test/transport";
 import { App } from "../App";
-import type { CodeSymbol, Project } from "../protocol";
+import type { ChangedFile, CodeSymbol, Project } from "../protocol";
 import { apply } from "../reduce";
 import { COMMANDS } from "../shortcuts";
 import { codeKey, DEFAULT_SETTINGS, initialState, NO_SCRIPTS, openModal, useHive } from "../store";
 import { closeTerminal } from "../terminals";
 import { transport } from "../transport";
-import { agentStatus, MOCK_FOLDER, MOCK_GROUP, MOCK_REPOS } from "../transport/mock";
+import { agentStatus, MOCK_FOLDER, MOCK_GROUP, MOCK_NOISE, MOCK_REPOS } from "../transport/mock";
 import { mockThemes } from "../transport/mockThemes";
 import { keepCodeSync } from "../viewer/codeSync";
 import { createViewer } from "../viewer/editor";
@@ -86,7 +86,9 @@ test("lists every command with its keys but itself, then agents and worktrees", 
       // No tab shown: nothing to pin (29.2); none closed: none to reopen (36.20).
       // No agent shown nor in a place: none of the places' (36.16).
       ...COMMANDS.filter(
-        (c) => !["palette", "pin-tab", "undo-close"].includes(c.id) && c.context === "any",
+        (c) =>
+          !["palette", "next-unseen-file", "pin-tab", "undo-close"].includes(c.id) &&
+          c.context === "any",
       )
         .filter((c) => !c.id.includes("-place-"))
         .map((c) => c.label),
@@ -102,6 +104,7 @@ test("lists every command with its keys but itself, then agents and worktrees", 
       "Show Actions",
       "Show Sessions",
       // Themes (30.5): no theme of yours shown, nothing to edit.
+      "Usage history…",
       "Theme: Select…",
       "Theme: Open folder",
       "Plugins: Check for updates",
@@ -191,6 +194,7 @@ test("a folder project is removed from the palette as a project, with no worktre
   expect(labels).toContain("Remove project…");
   expect(labels).not.toContain("Remove group…");
   expect(labels).not.toContain("Remove merged worktrees…");
+  expect(labels).not.toContain("Turn history…");
   // Only the two views a folder has (25.3).
   expect(labels.filter((l) => /^Show \w+$/.test(l))).toEqual(["Show Files", "Show Sessions"]);
 });
@@ -407,6 +411,16 @@ test("agents show their name, state and worktree; Enter goes to the agent", () =
   });
 });
 
+test("the turn history of the shown worktree opens, without a shortcut (37.13)", () => {
+  open();
+  act(() => useHive.setState({ selection: fixLogin.id }));
+  const command = paletteCommands(useHive.getState()).find((c) => c.label === "Turn history…");
+  expect([command?.detail, command?.keys]).toEqual([fixLogin.name, undefined]);
+  act(() => command?.run());
+  const { modal, modalWorktree } = useHive.getState();
+  expect([modal, modalWorktree]).toEqual(["turn-history", fixLogin.path]);
+});
+
 test("Send open comments shows once the shown worktree has some and an agent", () => {
   open();
   const comment = {
@@ -518,6 +532,48 @@ test("Who wrote this line? asks about the cursor's line of the editor shown (27.
   sent.mockRestore();
   untrack();
   viewer.destroy();
+});
+
+test("each group of the reading order with an unseen file is marked at once (37.14)", () => {
+  const marked = spyOn(transport, "markSeen").mockResolvedValue();
+  render(<App />);
+  act(() => apply({ type: "projects", projects: [shop, api] }));
+  act(() => useHive.setState({ selection: fixLogin.id }));
+  const labels = () =>
+    paletteCommands(useHive.getState()).filter((c) => c.label.startsWith("Mark the group"));
+  const next = () =>
+    paletteCommands(useHive.getState()).find((c) => c.label === "Next unseen file");
+  expect(labels()).toEqual([]);
+  expect(next()).toBeUndefined();
+  const seen = { ...(MOCK_NOISE[0] as ChangedFile), seen: "seen" as const };
+  const listed = { base: "branch", branch: "main", base_error: null, error: null } as const;
+  const files = [seen, ...MOCK_NOISE.slice(1)];
+  const totals = { added: 0, removed: 0 };
+  act(() => apply({ type: "changes", path: fixLogin.path, ...listed, ...totals, files }));
+  expect(labels().map((c) => [c.label, c.detail])).toEqual([
+    ["Mark the group as seen: Code", "fix-login"],
+    ["Mark the group as seen: Tests", "fix-login"],
+    ["Mark the group as seen: Docs and settings", "fix-login"],
+    ["Mark the group as seen: Generated", "fix-login"],
+    ["Mark the group as seen: Renamed only", "fix-login"],
+  ]);
+  labels()[3]?.run();
+  expect(marked.mock.calls).toEqual([[fixLogin.path, "branch", ["src/api/client.ts"], true]]);
+  // Seen whole, it is unmarked the same way.
+  const lockSeen = files.filter((f) => f.class !== "generated" || f === seen);
+  act(() => apply({ type: "changes", path: fixLogin.path, ...listed, ...totals, files: lockSeen }));
+  expect(labels()[3]?.label).toBe("Mark the group as not seen: Generated");
+  labels()[3]?.run();
+  expect(marked).toHaveBeenLastCalledWith(fixLogin.path, "branch", [seen.path], false);
+  // No default keys; Settings → Keyboard binds some.
+  expect(next()?.keys).toBeUndefined();
+  act(() => next()?.run());
+  expect(useHive.getState().openFile?.path).toBe("src/checkout/CheckoutSummary.tsx");
+  // By path there are no groups.
+  act(() => useHive.setState({ fileOrder: "path" }));
+  expect(labels()).toEqual([]);
+  expect(next()).toBeDefined();
+  marked.mockRestore();
 });
 
 test("Mark all as seen marks the shown worktree's changed files while one is unseen (27.1)", () => {
@@ -845,4 +901,17 @@ test("@ says why there are no symbols: no file in the editor, no server, none, t
   expect(said()).toBe("Only the first 5,000 symbols are listed");
   expect(groups()).toEqual([["Symbols in a.ts", ["Cart"]]]);
   forget();
+});
+
+test("Usage history… opens the owner's usage; a teammate is not offered it (37.10)", () => {
+  open();
+  type("Usage history");
+  key("Enter");
+  expect(useHive.getState().modal).toBe("usage");
+  act(() => {
+    openModal("palette");
+    apply({ type: "host_link", host: "h", owner: "alice", state: "connected" });
+    useHive.setState({ host: "h" });
+  });
+  expect(groups()[0]?.[1]).not.toContain("Usage history…");
 });

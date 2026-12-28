@@ -10,8 +10,9 @@
 #                               any branch: /release checks main's HEAD); exit 1 if one is missing
 #   scripts/ci.sh dispatch <workflow file> [<input>=<value>…]  a manual run of a workflow on this
 #                               branch's pushed tip (e.g. release.yml's dry run, which stops at
-#                               ci-green unless ci and macos are green there; or the weekly
-#                               mutants of one file, mutants-full.yml files=crates/hive/src/registry.rs)
+#                               ci-green unless ci and macos are green there; this branch's own
+#                               mutants, mutants-new.yml [base=<rev>], which no merge waits for; or
+#                               the weekly run's of one file, mutants-full.yml files=crates/hive/src/registry.rs)
 #   scripts/ci.sh runs [<rev>]  every run of a commit (default HEAD, any branch)
 #   scripts/ci.sh logs <run-id> the failed steps' logs (empty for a reusable workflow's jobs,
 #                               "mutants / …": gh 2.46; use `jobs` then `log`)
@@ -19,7 +20,8 @@
 #                               gives only once it ends)
 #   scripts/ci.sh jobs <run-id> the run's minutes, then each job's id, result, start, minutes, name
 #   scripts/ci.sh log <job-id>  one job's full log (e.g. the mutants gather counts)
-#   scripts/ci.sh survivors     the open weekly mutation testing issue, if any, with its comments
+#   scripts/ci.sh survivors     the open mutation testing issue, if any, with its comments: what the
+#                               runs after each merge and the weekly ones found
 set -eu
 branch=$(git rev-parse --abbrev-ref HEAD)
 case "${1:-}:$branch" in
@@ -136,7 +138,8 @@ case "${1:-}" in
   log) gh api --allow-escape-sequences "repos/{owner}/{repo}/actions/jobs/${2:?job id}/logs" ;;
   survivors)
     # The issue mutants-full.yml keeps open until every mutant was tested with none surviving: one
-    # comment per run: how much it tested, whether it was complete, its survivors.
+    # comment per run: how much it tested, whether it was complete, its survivors. The runs of
+    # mutants-new.yml (what is new on `main`) that were not clean comment there too.
     n=$(gh issue list --state open --search 'in:title "Weekly mutation testing: surviving mutants"' \
       --json number -q '.[0].number // empty')
     # --json: gh 2.46's plain view asks for the retired Projects (classic) and fails.

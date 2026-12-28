@@ -1,8 +1,8 @@
 # Every mutant of the workspace, a slice a week on `main` (TODO 7.1; weekly, not nightly: the human,
 # 2026-11-27; in slices since all of them no longer fit GitHub's 6 hours a job, TODO 36.21). Does
-# not block anything: it covers the blind spot of the per-branch `--in-diff` run (a change can leave
-# code outside its diff untested), and of the macOS and Windows files, whose branch runs test only
-# their diff (macos.yml, windows.yml) and which are tested whole every week.
+# not block anything: it covers the blind spot of the run after each merge (mutants-new.yml: a change
+# can leave code outside its diff untested), and the macOS and Windows files, tested whole every week
+# (the Windows ones only here).
 # scripts/weekly_mutants.py chooses the week's files, the longest untested first, and reports the
 # run: survivors, or a run that did not test all it was to, open a GitHub issue or comment on the one
 # still open, which closes only once clean runs in a row have tested every file. The run succeeds
@@ -79,8 +79,11 @@ jobs:
       files: ${{ needs.choose.outputs.files }}
       max-shards: ${{ fromJSON(needs.choose.outputs.shards || '1') }}
 
-  # Every mutant of the macOS files, as macos.yml's `test` sets them up (one run per crate,
-  # `[profile.mutants]` and nextest passed since `--no-config` drops `.cargo/mutants.toml`). In two
+  # Every mutant of the macOS files, one run per crate: a run's unmutated baseline tests every
+  # package it mutates. `--no-config`: `.cargo/mutants.toml` excludes these files for Linux, so its
+  # `[profile.mutants]` and nextest are passed here. The baseline has no time limit; each mutant's is
+  # cargo-mutants' own, sized from it, at least 120 s (`--minimum-test-timeout`; a fixed `--timeout`
+  # also limited the baseline, which `hive`'s suite outgrew, 18.18). In two
   # shards: whole, it had grown from 116 to 289 of a job's 360 minutes in three weeks (2026-12-19).
   macos:
     needs: choose
@@ -129,7 +132,7 @@ jobs:
           path: out
           retention-days: 7
 
-  # Every mutant of the Windows files, as windows.yml's `test` sets them up.
+  # Every mutant of the Windows files, with the macOS ones' options.
   windows:
     needs: choose
     if: needs.choose.outputs.windows == 'true'

@@ -1,7 +1,7 @@
 //! Staging, committing and pushing from the Changes panel (27.6) through the service, against a
 //! bare repository beside the project standing for GitHub (never a real remote).
 
-use hive_protocol::{Control, GitAction, PushAt, Role, SpaceEnv};
+use hive_protocol::{Control, GitAction, Hunk, HunkAction, HunkAsk, PushAt, Role, SpaceEnv};
 
 use crate::common::{Conn, stop};
 use crate::worktree::Repo;
@@ -13,7 +13,11 @@ async fn answer(app: &mut Conn, request: Control) -> Control {
         let (_, message) = app.control().await;
         if matches!(
             message,
-            Control::GitDone { .. } | Control::GitFailed { .. } | Control::PushTarget { .. }
+            Control::GitDone { .. }
+                | Control::GitFailed { .. }
+                | Control::PushTarget { .. }
+                | Control::FileHunks { .. }
+                | Control::Restored { .. }
         ) {
             return message;
         }
@@ -228,6 +232,130 @@ async fn a_change_is_committed_as_the_space_and_pushed_never_forced() {
         message: "\"-x.yml\" is not a workflow of this repository".into(),
     };
     assert_eq!(app.control().await.1, refused);
+    drop(app);
+    stop(daemon);
+}
+
+/// What `request` answers of a file's hunks: its version, its index, the hunks, the note and why
+/// nothing was done.
+type Hunks = (
+    Option<String>,
+    String,
+    Vec<Hunk>,
+    Option<String>,
+    Option<String>,
+);
+
+async fn hunks(app: &mut Conn, request: Control) -> Hunks {
+    let Control::FileHunks {
+        path,
+        version,
+        index,
+        hunks,
+        note,
+        failed,
+        ..
+    } = answer(app, request).await
+    else {
+        panic!("expected the hunks")
+    };
+    assert_eq!(path, "a.txt");
+    (version, index, hunks, note, failed)
+}
+
+#[tokio::test]
+async fn a_hunk_is_staged_from_the_file_as_it_was_shown() {
+    let repo = Repo::new();
+    repo.write("a.txt", "1\n2\n3\n4\n5\n");
+    repo.git(&["add", "a.txt"]);
+    repo.git(&["commit", "-q", "-m", "a"]);
+    let daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    let root = repo.root.display().to_string();
+    app.send(0, Control::AddProject { path: root.clone() })
+        .await;
+    assert!(matches!(
+        app.control().await.1,
+        Control::ProjectAdded { .. }
+    ));
+    repo.write("a.txt", "one\n2\n3\n4\nfive");
+    let list = |worktree: &str| Control::ListHunks {
+        worktree: worktree.into(),
+        path: "a.txt".into(),
+    };
+    let (version, index, listed, note, failed) = hunks(&mut app, list(&root)).await;
+    let lines: Vec<_> = listed.iter().map(|h| (h.id, h.line, h.staged)).collect();
+    assert_eq!(lines, [(0, 1, false), (1, 5, false)]);
+    assert_eq!((note, failed), (None, None));
+    let ask = HunkAsk {
+        action: HunkAction::Stage,
+        id: 1,
+        version,
+        index,
+    };
+    let stage = Control::ApplyHunk {
+        worktree: root.clone(),
+        path: "a.txt".into(),
+        ask,
+    };
+    let (_, _, listed, _, failed) = hunks(&mut app, stage.clone()).await;
+    let lines: Vec<_> = listed.iter().map(|h| (h.id, h.line, h.staged)).collect();
+    assert_eq!(lines, [(0, 1, false), (1, 5, true)]);
+    assert_eq!(failed, None);
+    assert_eq!(repo.git(&["show", ":a.txt"]), "1\n2\n3\n4\nfive");
+    // Asked again of what was shown before: refused, with the hunks as they are.
+    let (_, _, again, _, failed) = hunks(&mut app, stage).await;
+    assert_eq!(again, listed);
+    assert_eq!(failed.as_deref(), Some(hive::hunks::MOVED));
+    // Discarded, then put back.
+    let (version, index, ..) = hunks(&mut app, list(&root)).await;
+    let discard = Control::ApplyHunk {
+        worktree: root.clone(),
+        path: "a.txt".into(),
+        ask: HunkAsk {
+            action: HunkAction::Discard,
+            id: 0,
+            version,
+            index,
+        },
+    };
+    let Control::FileHunks { save, failed, .. } = answer(&mut app, discard).await else {
+        panic!("expected the hunks")
+    };
+    assert_eq!(failed, None);
+    assert_eq!(
+        std::fs::read_to_string(repo.root.join("a.txt")).unwrap(),
+        "1\n2\n3\n4\nfive"
+    );
+    let undo = Control::UndoRestore {
+        path: root.clone(),
+        save: save.unwrap(),
+    };
+    let undone = answer(&mut app, undo).await;
+    assert!(
+        matches!(
+            &undone,
+            Control::Restored {
+                files: 1,
+                undone: true,
+                error: None,
+                ..
+            }
+        ),
+        "{undone:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.root.join("a.txt")).unwrap(),
+        "one\n2\n3\n4\nfive"
+    );
+    // Not a worktree of a followed project.
+    let (version, index, none, note, failed) = hunks(&mut app, list("/nowhere")).await;
+    assert_eq!(
+        (version, index, none.len(), failed),
+        (None, String::new(), 0, None)
+    );
+    let why = "/nowhere is not a worktree of a followed project";
+    assert_eq!(note.as_deref(), Some(why));
     drop(app);
     stop(daemon);
 }

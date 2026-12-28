@@ -200,7 +200,9 @@ const COLORS: Record<CodeSeverity, string> = {
 };
 
 const look = EditorView.theme({
-  ".cm-diagnosticGutter .cm-gutterElement": { width: "8px", padding: "0 2px" },
+  // The gutter's width, not its elements' (37.19): as the change markers' (gutterMarkers.ts).
+  ".cm-diagnosticGutter": { width: "8px" },
+  ".cm-diagnosticGutter .cm-gutterElement": { padding: "0 2px" },
   ".cm-diagnostic-dot": {
     display: "inline-block",
     width: "6px",

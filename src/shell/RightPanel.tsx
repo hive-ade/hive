@@ -31,24 +31,32 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { rememberFile } from "../closed";
 import { stageFiles } from "../git";
+import { drawnHunks, hunksAwaited } from "../hunks";
 import { useKeymap, withKeys } from "../keymap";
 import { inSlot } from "../layout";
+import { movedNote, movedSaid } from "../moved";
 import { LIMITS } from "../persist";
 import { inUse, isPluginView, viewId } from "../pluginViews";
 import type {
   ChangedFile,
   Changes,
   DiffBase,
+  FileClass,
   FileStatus,
   FileText,
+  MovedBlock,
+  PastTurn,
   PluginInfo,
   Project,
+  ReviewComment,
   SearchMatch,
   SeenBy,
   SeenMark,
   TableText,
   Worktree,
 } from "../protocol";
+import { grouped, groupKey, leftToRead, seenByIn, toRead, treeKey } from "../reading";
+import { askRestore, openTurnHistory, restoreFrom, turnAt, turnTime } from "../restore";
 import {
   baseKey,
   diffBase,
@@ -61,6 +69,7 @@ import {
   isWorkbook,
   keepFile,
   mayChange,
+  mayOwn,
   type OpenFile,
   onRemote,
   openFileMenu,
@@ -73,8 +82,10 @@ import {
   setOpenFile,
   setRendered,
   setRightPanel,
+  setSinceSeen,
   setTableShown,
   showPanelView,
+  sinceSeenShown,
   tableShown,
   useHive,
   withCollapsed,
@@ -84,7 +95,7 @@ import { dropFile, fileTabState, paneState } from "../tabs";
 import { transport } from "../transport";
 import { Select, type SelectOption } from "../ui/Select";
 import { useBlockEdit } from "../viewer/blockEdit";
-import { isDirty, isFor } from "../viewer/buffer";
+import { type EditBuffer, isDirty, isFor } from "../viewer/buffer";
 import { CodeStatusLine } from "../viewer/CodeStatus";
 import { CodeView, notice } from "../viewer/CodeView";
 import { BufferNotes, EditView, saveOpenFile } from "../viewer/EditView";
@@ -100,6 +111,7 @@ import { CommitBox } from "./CommitBox";
 import { CommitPicker } from "./CommitPicker";
 import { askDiscard } from "./ConfirmDialog";
 import { askDelete } from "./FileMenu";
+import { HunkNotes } from "./HunkNotes";
 import {
   BranchIcon,
   ChevronIcon,
@@ -157,7 +169,23 @@ export type FileRow =
       /** Ignored as a whole: shown dimmed, its contents listed only while it is open. */
       ignored?: true;
     }
-  | { kind: "file"; key: string; name: string; depth: number; file: TreeFile };
+  | { kind: "file"; key: string; name: string; depth: number; file: TreeFile }
+  | GroupRow;
+
+/** A group's row in the Diff's reading order (37.14), over its files' own tree. */
+type GroupRow = {
+  kind: "group";
+  key: string;
+  name: string;
+  depth: 0;
+  open: boolean;
+  /** Its files listed: with "Unseen only", those. */
+  files: ChangedFile[];
+  added: number;
+  removed: number;
+  /** The comments not resolved on its files (27.3). */
+  comments: number;
+};
 
 /**
  * A folder of the tree: its folders by name (sorted), its files, the strongest status inside
@@ -253,18 +281,21 @@ export function fileTree(
 /**
  * The visible rows of `root` (from `fileTree`), folders before files. A folder starts collapsed
  * and is open only when `collapsed["<tree>:<worktree>/<path>"]` is false: each tree (Files,
- * Diff) opens its own folders.
+ * Diff) opens its own folders, and so does each `group` of the Diff's reading order (its key's
+ * `//` is in no path).
  */
 export function fileRows(
   worktree: string,
   root: Folder,
   collapsed: Record<string, boolean>,
   tree: "files" | "changes" = "files",
+  group?: FileClass,
 ): FileRow[] {
   const rows: FileRow[] = [];
+  const at = treeKey(worktree, tree, group);
   const walk = (folder: Folder, prefix: string, depth: number) => {
     for (const [name, inner] of folder.folders) {
-      const key = `${tree}:${worktree}/${prefix}${name}`;
+      const key = `${at}/${prefix}${name}`;
       const open = collapsed[key] === false;
       const path = `${prefix}${name}`;
       const { status, added, removed, ignored } = inner;
@@ -285,13 +316,116 @@ export function fileRows(
   return rows;
 }
 
+/** The groups of the Diff's reading order (37.14), each with its files as a tree. */
+const readingTrees = (files: ChangedFile[]) =>
+  grouped(files).map((group) => ({ ...group, root: fileTree(group.files) }));
+
+/** The visible rows of the reading order's `groups`: each group's own, and its tree while open. */
+export function readingRows(
+  worktree: string,
+  groups: ReturnType<typeof readingTrees>,
+  collapsed: Record<string, boolean>,
+  comments: ReviewComment[],
+): FileRow[] {
+  const open = comments.filter((c) => !c.resolved).map((c) => c.file);
+  return groups.flatMap(({ id, label, noise, files, root }) => {
+    const key = groupKey(worktree, id);
+    const paths = new Set(files.map((f) => f.path));
+    const row: GroupRow = {
+      kind: "group",
+      key,
+      name: label,
+      depth: 0,
+      open: !(collapsed[key] ?? noise),
+      files,
+      added: root.added,
+      removed: root.removed,
+      comments: open.filter((path) => paths.has(path)).length,
+    };
+    return row.open ? [row, ...fileRows(worktree, root, collapsed, "changes", id)] : [row];
+  });
+}
+
+/** The files below `folder` as its tree shows them, folders first. */
+const filesBelow = (folder: Folder): TreeFile[] => [
+  ...folder.folders.flatMap(([, inner]) => filesBelow(inner)),
+  ...folder.files,
+];
+
+/** Whether "Next unseen file" (37.14) has one to go to in the shown worktree. */
+export function unseenAhead(s: HiveState): boolean {
+  const changes = s.changes[panelWorktree(s)?.worktree.path ?? ""];
+  return !!changes && leftToRead(changes, s.fileOrder);
+}
+
+/** Shows `path`'s row in the Diff of `worktree`: its group's (`id`) and folders open. */
+function showRow(worktree: string, path: string, id?: FileClass): void {
+  const folders = path.split("/").slice(0, -1);
+  const above = folders.map((_, i) => folders.slice(0, i + 1).join("/"));
+  const keys = above.map((folder) => `${treeKey(worktree, "changes", id)}/${folder}`);
+  if (id) keys.push(groupKey(worktree, id));
+  useHive.setState((now) => ({
+    collapsed: withCollapsed(now.collapsed, Object.fromEntries(keys.map((key) => [key, false]))),
+    movedRow: { worktree, path, diff: true },
+  }));
+}
+
+/**
+ * Goes to the other end of `block`, lines of a diff of `worktree` that moved (37.16): the diff of
+ * its file with the base, the one that marks them, at the line where they are, or were, there.
+ */
+export function goToMoved(worktree: string, block: MovedBlock): void {
+  const { path, line } = block.other;
+  const s = useHive.getState();
+  const file = s.changes[worktree]?.files.find((f) => f.path === path);
+  // A row "Unseen only" hides is not shown later, once it is turned off.
+  if (file && !(s.unseenOnly && file.seen === "seen")) {
+    const group = s.fileOrder === "path" ? undefined : grouped([file])[0]?.id;
+    showRow(worktree, path, group);
+  }
+  leaveFile({ worktree, path });
+  const side = block.side === "base" ? "worktree" : "base";
+  const since = sinceSeenShown(useHive.getState());
+  setSinceSeen(false);
+  setRendered(false);
+  setTableShown(false);
+  // Unsaved edits keep it a text being edited, which has no line of the base.
+  const text = useHive.getState().editing && side === "base";
+  const what = text ? "edits" : since ? "whole" : null;
+  useHive.setState({
+    gotoLine: text ? null : { worktree, path, line, moved: side },
+    movedSaid: what && { worktree, path, what },
+  });
+}
+
+/**
+ * "Next unseen file" (37.14): opens the diff of the next file to read not seen yet, in the order
+ * the Diff lists them, after the file shown (from the start again past the last one), and shows
+ * its row there.
+ */
+export function goToUnseen(): void {
+  const s = useHive.getState();
+  const worktree = panelWorktree(s)?.worktree.path ?? "";
+  const files = toRead(s.changes[worktree]?.files ?? [], s.fileOrder);
+  const trees =
+    s.fileOrder === "path" ? [{ id: undefined, root: fileTree(files) }] : readingTrees(files);
+  const inOrder = trees.flatMap(({ id, root }) => filesBelow(root).map((file) => ({ id, file })));
+  const shown = s.fileShown && s.openFile?.worktree === worktree ? s.openFile.path : null;
+  const at = inOrder.findIndex(({ file }) => file.path === shown) + 1;
+  const next = [...inOrder.slice(at), ...inOrder.slice(0, at)].find((f) => f.file.seen !== "seen");
+  if (!next) return;
+  const { path } = next.file;
+  showRow(worktree, path, next.id);
+  leaveFile({ worktree, path });
+}
+
 /**
  * What the tree's menu acts on for `row`: new files go in the folder, or the file's folder, or
- * the root (no row: the tree's background); a folder or a file still on disk can be renamed
- * (a folder is its own `folder`).
+ * the root (no row: the tree's background, or a group's); a folder or a file still on disk can
+ * be renamed (a folder is its own `folder`).
  */
 export function fileTarget(worktree: string, row: FileRow | undefined): FileTarget {
-  if (!row) return { worktree, folder: "", path: null };
+  if (!row || row.kind === "group") return { worktree, folder: "", path: null };
   if (row.kind === "folder") return { worktree, folder: row.path, path: row.path };
   const folder = row.key.slice(0, Math.max(row.key.lastIndexOf("/"), 0));
   return { worktree, folder, path: row.file.status === "deleted" ? null : row.key };
@@ -306,7 +440,8 @@ function openTreeMenu(worktree: string, row: FileRow | undefined, at?: Element |
     const pointer = event.clientX || event.clientY;
     const x = pointer ? event.clientX : box.left;
     const y = pointer ? event.clientY : box.bottom;
-    openFileMenu({ ...fileTarget(worktree, row), x, y });
+    const file = row?.kind === "file" ? { file: row.key } : {};
+    openFileMenu({ ...fileTarget(worktree, row), ...file, x, y });
   };
 }
 
@@ -865,11 +1000,20 @@ function ContentResults({ worktree, query }: { worktree: string; query: string }
   );
 }
 
-/** The base menu's item that opens the commit picker (27.2). */
+/** The base menu's items that open the commit picker (27.2) and the turn history (37.13). */
 const PICK_COMMIT = "pick-commit";
+const TURN_HISTORY = "turn-history";
 
-/** The base menu's items for `changes`, `asked` being the base picked (9.11, 27.2). */
-export function baseOptions(changes: Changes, asked: DiffBase): SelectOption[] {
+/**
+ * The base menu's items for `changes`, `asked` being the base picked (9.11, 27.2): with the turn
+ * history (37.13) when it is the `owner`'s, `turn` being the one of it compared with.
+ */
+export function baseOptions(
+  changes: Changes,
+  asked: DiffBase,
+  owner = false,
+  turn?: PastTurn,
+): SelectOption[] {
   const branch = changes.branch;
   const failed = baseKey(asked) !== baseKey(changes.base);
   const options: SelectOption[] = [
@@ -895,9 +1039,20 @@ export function baseOptions(changes: Changes, asked: DiffBase): SelectOption[] {
     });
   }
   const base = changes.base;
+  if (typeof base === "object" && "past_turn" in base) {
+    options.push({
+      value: baseKey(base),
+      label: turn ? `Since ${turnTime(turn.started_ms)}, ${turn.title}` : "Since an earlier turn",
+      title: turn?.prompt ?? "Compare with the worktree when that turn started",
+    });
+  }
   if (typeof base === "object" && "commit" in base) {
     const id = base.commit.id;
     options.push({ value: baseKey(base), label: id.slice(0, 7), title: `Compare with ${id}` });
+  }
+  if (owner) {
+    const title = "Compare with an earlier turn, or restore what a restore replaced";
+    options.push({ value: TURN_HISTORY, label: "Turn history…", title });
   }
   options.push({ value: PICK_COMMIT, label: "A commit…", title: "Compare with a commit you pick" });
   return options;
@@ -911,9 +1066,17 @@ export function baseOptions(changes: Changes, asked: DiffBase): SelectOption[] {
  */
 function BaseMenu({ changes }: { changes: Changes }) {
   const asked = useHive((s) => diffBase(s, changes.path));
+  const owner = useHive(mayOwn);
+  const turn = useHive((s) => turnAt(s, changes.path, changes.base));
   const [picking, setPicking] = useState(false);
+  // A turn picked in an earlier run: the history names it.
+  const unnamed = owner && !turn && typeof changes.base === "object" && "past_turn" in changes.base;
+  useEffect(() => {
+    if (unnamed) void transport.listTurns(changes.path);
+  }, [unnamed, changes.path]);
   const pick = (value: string) => {
     if (value === PICK_COMMIT) setPicking(true);
+    else if (value === TURN_HISTORY) openTurnHistory(changes.path);
     else if (value === "head" || value === "branch") setDiffBase(changes.path, value);
     else setDiffBase(changes.path, { turn: { session: value.slice("turn:".length) } });
   };
@@ -923,7 +1086,7 @@ function BaseMenu({ changes }: { changes: Changes }) {
         className="diff-base"
         aria-label="Compare with"
         value={baseKey(changes.base)}
-        options={baseOptions(changes, asked)}
+        options={baseOptions(changes, asked, owner, turn)}
         onChange={pick}
       />
       {picking && <CommitPicker path={changes.path} onClose={() => setPicking(false)} />}
@@ -931,9 +1094,23 @@ function BaseMenu({ changes }: { changes: Changes }) {
   );
 }
 
-/** Asks the service to mark `paths` of `changes` as seen, or not (27.1). */
-export function markSeen(changes: Changes, paths: string[], seen: boolean): void {
-  void transport.markSeen(changes.path, changes.base, paths, seen);
+/**
+ * Asks the service to mark `paths` of `changes` as seen, or not (27.1): as they are on disk now,
+ * or, for a file on view, only as it was `shown` (37.12, {@link shownVersion}).
+ */
+export function markSeen(changes: Changes, paths: string[], seen: boolean, shown?: string): void {
+  const at = shown === undefined ? [] : [shown];
+  void transport.markSeen(changes.path, changes.base, paths, seen, ...at);
+}
+
+/**
+ * The version of the text on view (37.12): its buffer's (after "Keep mine", not one never looked
+ * at), or the last answer's; empty for a file shown as gone. Undefined when none is shown (not read yet, too large to be).
+ */
+export function shownVersion(text: FileText | null, edit: EditBuffer | null): string | undefined {
+  if (edit) return (edit.shown === undefined ? edit.version : edit.shown) ?? "";
+  if (!text || text.error || (text.too_large && text.version === null)) return undefined;
+  return text.version ?? "";
 }
 
 /** The files of `changes` not marked seen, changed since seen included (27.1). */
@@ -941,15 +1118,20 @@ export const unseenFiles = (changes: Changes) => changes.files.filter((f) => f.s
 
 /**
  * "N files changed +a −d" and the base toggle, or why the service could not list them; under
- * it the "Unseen only" filter and "k of N seen" (27.1), the count at the right end over the
- * rows' eye buttons it counts (28.20).
+ * it the "Unseen only" filter, the reading order (37.14) and "k of N seen" (27.1), the count at
+ * the right end over the rows' eye buttons it counts (28.20).
  */
 function Summary({ worktree }: { worktree: string }) {
   const changes = useHive((s) => s.changes[worktree]);
   const unseenOnly = useHive((s) => s.unseenOnly);
+  const order = useHive((s) => s.fileOrder);
+  const own = useHive(mayOwn);
   if (!changes) return null;
   const n = changes.files.length;
-  const seen = n - unseenFiles(changes).length;
+  const read = toRead(changes.files, order);
+  const seen = read.filter((f) => f.seen === "seen").length;
+  const reading = order === "reading";
+  const from = own ? restoreFrom(changes.base) : null;
   return (
     <>
       <div className="files-summary">
@@ -972,10 +1154,36 @@ function Summary({ worktree }: { worktree: string }) {
           >
             Unseen only
           </button>
-          <span className="files-seen-count">
-            {`${seen} of ${n} seen`}
-            <SeenIcon seen />
-          </span>
+          {from && (
+            <button
+              type="button"
+              className="ghost text"
+              title="Put the worktree's files back as they were when this turn started"
+              onClick={() => askRestore(worktree, from)}
+            >
+              Restore…
+            </button>
+          )}
+          <button
+            type="button"
+            className="ghost text"
+            aria-pressed={reading}
+            title={
+              reading
+                ? "Code, tests, docs and settings, then generated and renamed files, folded: list by path instead"
+                : "Listed by path: list code first, then tests, docs and settings, and fold the rest"
+            }
+            onClick={() => useHive.setState({ fileOrder: reading ? "path" : "reading" })}
+          >
+            Reading order
+          </button>
+          {/* Nothing to count while every file is folded as nothing to read. */}
+          {read.length > 0 && (
+            <span className="files-seen-count">
+              {`${seen} of ${read.length} seen`}
+              <SeenIcon seen />
+            </span>
+          )}
         </div>
       )}
       {changes.error && <p className="panel-error">{changes.error}</p>}
@@ -994,28 +1202,39 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
   const listing = useHive((s) => (s.worktreeFiles?.path === worktree ? s.worktreeFiles : null));
   const all = changedOnly ? null : listing;
   // Only this tree's folders: another tree's or the sidebar's opening one walks nothing (19.17).
-  const prefix = `${changedOnly ? "changes" : "files"}:${worktree}/`;
+  const prefixes = changedOnly
+    ? [`changes:${worktree}/`, `group:${worktree}/`]
+    : [`files:${worktree}/`];
   const collapsed = useHive(
     useShallow((s) =>
-      Object.fromEntries(Object.entries(s.collapsed).filter(([key]) => key.startsWith(prefix))),
+      Object.fromEntries(
+        Object.entries(s.collapsed).filter(([key]) => prefixes.some((p) => key.startsWith(p))),
+      ),
     ),
   );
   const open = useHive((s) => (s.openFile?.worktree === worktree ? s.openFile.path : null));
   const newFolders = useHive((s) => (changedOnly ? undefined : s.newFolders[worktree]));
   // The Diff view's "Unseen only" (27.1).
   const unseenOnly = useHive((s) => changedOnly && s.unseenOnly);
+  // The Diff view's reading order (37.14), its groups saying the comments on their files.
+  const reading = useHive((s) => changedOnly && s.fileOrder === "reading");
+  const comments = useHive((s) => (reading ? s.comments[worktree] : undefined)) ?? NO_COMMENTS;
   const root = useMemo(() => {
     const changed = changes ? (unseenOnly ? unseenFiles(changes) : changes.files) : [];
+    if (reading) return readingTrees(changed);
     return fileTree(
       all ? allFiles(all.files, changed, all.ignored) : changed,
       newFolders,
       all?.ignored,
     );
-  }, [all, changes, newFolders, unseenOnly]);
+  }, [all, changes, newFolders, unseenOnly, reading]);
   // Only opening or closing a folder walks the tree again, not moving in it or dragging (9.23).
   const rows = useMemo(
-    () => fileRows(worktree, root, collapsed, changedOnly ? "changes" : "files"),
-    [worktree, root, collapsed, changedOnly],
+    () =>
+      Array.isArray(root)
+        ? readingRows(worktree, root, collapsed, comments)
+        : fileRows(worktree, root, collapsed, changedOnly ? "changes" : "files"),
+    [worktree, root, collapsed, changedOnly, comments],
   );
   // Its active row and scroll, as this view of this worktree was left (28.19).
   const host = useHive((s) => s.host);
@@ -1042,11 +1261,11 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
   const at = Math.min(active, rows.length - 1);
   // The Diff tab opens a file as its diff; the Files tab as editable text (#31).
   const pick = (row: FileRow) =>
-    row.kind === "folder"
-      ? useHive.setState((s) => ({
+    row.kind === "file"
+      ? leaveFile({ worktree, path: row.key }, !changedOnly)
+      : useHive.setState((s) => ({
           collapsed: withCollapsed(s.collapsed, { [row.key]: row.open }),
-        }))
-      : leaveFile({ worktree, path: row.key }, !changedOnly);
+        }));
   // The Diff tree's boxes stage a file or unstage it (27.6): what is left to commit only, and
   // never a Viewer's (29.13c).
   const stageable = (row: FileRow | undefined) =>
@@ -1057,9 +1276,10 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
     return file !== null;
   };
   const drag = useFileDrag(worktree, rows);
-  // The entry just renamed or moved becomes the active row once the listing shows it.
+  // The entry just renamed or moved, or the file just gone to (37.14), becomes the active row once
+  // the listing shows it.
   const moved = useHive((s) =>
-    !changedOnly && s.movedRow?.worktree === worktree ? s.movedRow.path : null,
+    s.movedRow?.worktree === worktree && !!s.movedRow.diff === changedOnly ? s.movedRow.path : null,
   );
   const movedAt =
     moved === null ? -1 : rows.findIndex((r) => (r.kind === "folder" ? r.path : r.key) === moved);
@@ -1083,7 +1303,7 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
     } else if (event.key === "Enter" || event.key === " ") {
       pick(row);
     } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-      if (row.kind === "folder" && row.open === (event.key === "ArrowLeft")) pick(row);
+      if (row.kind !== "file" && row.open === (event.key === "ArrowLeft")) pick(row);
     } else if (event.key === "Delete" || (isMac() && event.metaKey && event.key === "Backspace")) {
       // A Viewer of a joined Hive deletes nothing (29.13c).
       if (change) askDelete(fileTarget(worktree, row));
@@ -1101,8 +1321,12 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
       {...(changedOnly ? {} : drag.handlers)}
     >
       {/* The Diff's summary already says "No changes" (or git's reason): said once. */}
-      {changedOnly && changes && changes.files.length > 0 && rows.length === 0 && (
+      {unseenOnly && changes && changes.files.length > 0 && rows.length === 0 && (
         <div className="hint">Every changed file is seen.</div>
+      )}
+      {/* What is left is folded: nothing in it to read (37.14). */}
+      {unseenOnly && reading && changes && rows.length > 0 && !leftToRead(changes, "reading") && (
+        <div className="hint">Every file to read is seen.</div>
       )}
       {/* Only once the listing is here: a folder project never gets changes to go by. */}
       {all && rows.length === 0 && <div className="hint">No files in this worktree.</div>}
@@ -1120,10 +1344,10 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
           if (index < 0) return;
           setActive(index);
           const row = rows[index] as FileRow;
-          // A row's eye button (27.1, 28.20) marks its file, or unmarks it, and opens nothing.
+          // A row's eye button (27.1, 28.20) marks its file, or unmarks it, and opens nothing; a
+          // group's marks what of it is not seen, or unmarks it all, in one request (37.14).
           if (onSeenMark(e)) {
-            if (changes && row.kind === "file")
-              markSeen(changes, [row.key], row.file.seen !== "seen");
+            if (changes) markRow(changes, row);
           } else if ((e.target as Element).closest("[data-stage]")) toggleStage(row);
           else pick(row);
         }}
@@ -1162,6 +1386,7 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
               movable={change && !changedOnly}
               stageable={change && changedOnly}
               seenMark={changedOnly}
+              level={rowLevel(row, reading)}
             />
           );
         })}
@@ -1170,11 +1395,29 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
   );
 }
 
+const NO_COMMENTS: ReviewComment[] = [];
+
+/** Marks the file or the files of `row` seen, or, when they all are, not seen. */
+function markRow(changes: Changes, row: FileRow): void {
+  const files = row.kind === "group" ? row.files : row.kind === "file" ? [row.file] : [];
+  const unseen = files.filter((f) => f.seen !== "seen");
+  const some = unseen.length > 0;
+  markSeen(
+    changes,
+    (some ? unseen : files).map((f) => f.path),
+    some,
+  );
+}
+
 /** Which row of the tree an event happened on; -1 for the tree itself. */
 function indexAt(e: { target: EventTarget }): number {
   const at = (e.target as Element).closest("[data-index]")?.getAttribute("data-index");
   return at == null ? -1 : Number(at);
 }
+
+/** A row's level in the tree as a screen reader says it: a group's tree is below its row. */
+const rowLevel = (row: FileRow, grouped: boolean) =>
+  row.kind === "group" ? 1 : row.depth + (grouped ? 2 : 1);
 
 /** Whether an event happened on a row's eye button (27.1, 28.20). */
 const onSeenMark = (e: { target: EventTarget }) => !!(e.target as Element).closest(".seen-mark");
@@ -1203,6 +1446,44 @@ function SeenMarkButton({ file }: { file: { path: string; seen?: SeenMark } }) {
         aria-pressed={seen}
         aria-label={`Seen: ${file.path}`}
         title={seenTitle(file.seen)}
+        tabIndex={-1}
+      >
+        <SeenIcon seen={seen} />
+      </button>
+    </>
+  );
+}
+
+/**
+ * A group's row in the Diff's reading order (37.14): its heading, how many files it has and,
+ * while folded, the comments and the lines in it, so nothing is hidden without a word; its eye
+ * at the rows' eyes, pressed once every file of it is seen.
+ */
+function GroupContent({ row }: { row: GroupRow }) {
+  const seen = row.files.every((f) => f.seen === "seen");
+  const files = `${row.files.length} ${row.files.length === 1 ? "file" : "files"}`;
+  const comments = `${row.comments} ${row.comments === 1 ? "comment" : "comments"}`;
+  return (
+    <>
+      <ChevronIcon open={row.open} />
+      <span className="name">{row.name}</span>
+      <span className="panel-count" role="img" aria-label={files} title={files}>
+        {row.files.length}
+      </span>
+      <span className="group-space" />
+      {!row.open && row.comments > 0 && (
+        <span className="group-comments" role="img" aria-label={comments} title={comments}>
+          <ChatTextIcon size={14} aria-hidden="true" />
+          {row.comments}
+        </span>
+      )}
+      {!row.open && <Counts added={row.added} removed={row.removed} />}
+      <button
+        type="button"
+        className="seen-mark"
+        aria-pressed={seen}
+        aria-label={`Seen: the group ${row.name}`}
+        title={seen ? "Mark the group as not seen" : "Mark the group as seen"}
         tabIndex={-1}
       >
         <SeenIcon seen={seen} />
@@ -1256,6 +1537,7 @@ const TreeRow = memo(function TreeRow(props: {
   stageable: boolean;
   /** A file row's eye button at its right end (the Diff view, 27.1, 28.20). */
   seenMark: boolean;
+  level: number;
 }) {
   const { row, index } = props;
   const staged = row.kind === "file" ? row.file.staged : null;
@@ -1285,27 +1567,38 @@ const TreeRow = memo(function TreeRow(props: {
       }}
     />
   );
-  const status = row.kind === "folder" ? row.status : row.file.status;
+  const group = row.kind === "group";
+  const status = group ? null : row.kind === "folder" ? row.status : row.file.status;
+  const ignored = group ? false : row.kind === "folder" ? row.ignored : row.file.ignored;
   return (
     <div
       id={`${props.id}-${index}`}
       role="treeitem"
       tabIndex={-1}
-      aria-expanded={row.kind === "folder" ? row.open : undefined}
+      aria-level={props.level}
+      aria-expanded={row.kind === "file" ? undefined : row.open}
       aria-selected={props.selected}
       className="file-row"
       data-active={props.active}
+      data-group={group || undefined}
       data-status={status ? STATUS[status].letter : undefined}
       data-deleted={status === "deleted"}
-      data-ignored={(row.kind === "folder" ? row.ignored : row.file.ignored) ?? false}
+      data-ignored={ignored ?? false}
       data-index={index}
       data-file-drop={props.dropTarget}
       data-staging={props.stageable || undefined}
       draggable={props.movable && (row.kind === "folder" || status !== "deleted")}
       title={row.kind === "file" ? row.key : undefined}
-      style={{ transform: `translateY(${props.start}px)`, "--depth": row.depth } as CSSProperties}
+      style={
+        {
+          transform: `translateY(${props.start}px)`,
+          "--depth": row.depth,
+        } as CSSProperties
+      }
     >
-      {row.kind === "folder" ? (
+      {row.kind === "group" ? (
+        <GroupContent row={row} />
+      ) : row.kind === "folder" ? (
         <>
           {props.stageable && space}
           <ChevronIcon open={row.open} />
@@ -1460,9 +1753,33 @@ export function closeFile(f: OpenFile): void {
   else close();
 }
 
+/**
+ * Whether the open file's diff can be "Since I saw it" (37.12): it changed since it was marked
+ * seen, the service has its text of then, and it is its diff that shows. Once on, it is until it
+ * is left, though that text goes meanwhile.
+ */
+export function sinceSeenOffered(s: HiveState): boolean {
+  const { openFile, file } = s;
+  if (!openFile || s.editing || renderedShown(s) || tableShown(s)) return false;
+  const text = file && isFor(file, openFile) ? file : null;
+  if (text && (notice(text) || (text.media && !isPage(text.media)))) return false;
+  const changed = s.changes[openFile.worktree]?.files.find((f) => f.path === openFile.path);
+  return !!changed && (!!changed.since_seen || sinceSeenShown(s));
+}
+
 /** What `read` reads as the pane of file `own` (25.1), or the store's for the open file. */
 const usePane = <T,>(own: OpenFile | undefined, read: (s: HiveState) => T) =>
   useHive((s) => read(own ? paneState(s, own) : s));
+
+/** "Since I saw it" (37.12): what its button does, and what the diff under it is compared with. */
+const SINCE_SEEN_TITLE = "Show only what changed since you marked this file as seen";
+const SINCE_SEEN_HINT = "Compared with the file as it was when you marked it as seen.";
+const SINCE_SEEN_GONE =
+  "The file as you saw it is no longer kept: this is the whole diff. Mark it as seen to start again.";
+
+/** Why the header's "Seen" stayed off (37.12). */
+const NOT_MARKED =
+  "This file changed after it was shown, so it was not marked as seen. Mark it once you have read it as it is now.";
 
 /** A file's body until the service answers (motion.md: loading is a line of text, at once). */
 const LOADING = <div className="hint file-why">Loading…</div>;
@@ -1525,6 +1842,16 @@ export function FileView(props: {
   const table = usePane(own, (s) =>
     s.table?.worktree === worktree && s.table.path === openFile?.path ? s.table : null,
   );
+  const sinceOffered = usePane(own, sinceSeenOffered);
+  const since = usePane(own, sinceSeenShown) && sinceOffered;
+  const hunks = usePane(own, drawnHunks);
+  const awaited = usePane(own, hunksAwaited);
+  const notMarked = usePane(
+    own,
+    (s) => !!s.openFiles.find((t) => s.openFile && isFor(t, s.openFile))?.notMarked,
+  );
+  const movedLines = usePane(own, movedNote);
+  const wentTo = usePane(own, movedSaid);
   const live = useHive((s) => !own || (!!s.openFile && isFor(own, s.openFile)));
   // The focus in a pair (25.1): a tab clicked in the bar brings it here, from the other pane.
   const focused = useHive((s) => !!pane && live && s.fileShown);
@@ -1568,7 +1895,25 @@ export function FileView(props: {
             {openFile.path}
           </bdi>
         </span>
-        {file && <Counts added={file.added} removed={file.removed} />}
+        {/* They count the diff with the base, not "Since I saw it" (37.12). */}
+        {file && (!since || text?.since_seen === false) && (
+          <Counts added={file.added} removed={file.removed} />
+        )}
+        {sinceOffered && (
+          <button
+            type="button"
+            className="ghost text"
+            aria-pressed={since}
+            title={since ? "Show the whole diff again" : SINCE_SEEN_TITLE}
+            onClick={() => {
+              setSinceSeen(!since);
+              // Its button goes too when the text is gone: the focus goes to the file (35.1).
+              if (!file?.since_seen) focusFile(section.current as HTMLElement);
+            }}
+          >
+            Since I saw it
+          </button>
+        )}
         {edit && change && (
           <button
             type="button"
@@ -1670,7 +2015,7 @@ export function FileView(props: {
         >
           <TerminalIcon />
         </SendButton>
-        {file && <HeaderSeenBox worktree={worktree} file={file} />}
+        {file && <HeaderSeenBox worktree={worktree} file={file} shown={shownVersion(text, edit)} />}
       </div>
       <CommentInput worktree={worktree} path={openFile.path} />
       {/* The editable file's language server (30.2a). */}
@@ -1697,6 +2042,16 @@ export function FileView(props: {
           </button>
         </div>
       )}
+      {/* Always there, so a screen reader hears what comes into it (37.12). */}
+      <div className="file-said" role="status">
+        {file && notMarked && <div>{NOT_MARKED}</div>}
+        {since && text?.since_seen !== undefined && (
+          <div>{text.since_seen ? SINCE_SEEN_HINT : SINCE_SEEN_GONE}</div>
+        )}
+        {/* Going to a moved block's other end, and how they were looked for (37.16). */}
+        {wentTo && <div>{wentTo}</div>}
+        {movedLines && <div>{movedLines}</div>}
+      </div>
       <div className="file-view-body">
         {edit && (asTable || (rendered && !page)) && <BufferNotes edit={edit} />}
         {asTable ? (
@@ -1748,7 +2103,15 @@ export function FileView(props: {
             ) : (
               !file && <div className="hint">No changes in this file.</div>
             )}
-            <CodeView key={`${worktree}\n${openFile.path}`} text={text} diff={!!file} />
+            <HunkNotes file={own} />
+            <CodeView
+              key={`${worktree}\n${openFile.path}`}
+              text={text}
+              diff={!!file}
+              hunks={hunks}
+              awaited={awaited}
+              onMoved={goToMoved}
+            />
           </>
         ) : (
           LOADING
@@ -1764,12 +2127,14 @@ export const seenByLabel = (seen: SeenBy, total: number) =>
 
 /** The other people's counts of seen files (29.17), a chip each: their initial. */
 function SeenByChips({ changes }: { changes: Changes }) {
-  const seenBy = changes.seen_by ?? [];
+  const order = useHive((s) => s.fileOrder);
+  const seenBy = seenByIn(changes.seen_by ?? [], order);
   if (seenBy.length === 0) return null;
+  const total = toRead(changes.files, order).length;
   return (
     <span className="seen-by">
       {seenBy.map((seen) => {
-        const label = seenByLabel(seen, changes.files.length);
+        const label = seenByLabel(seen, total);
         return (
           <span key={seen.name} className="seen-chip" role="img" aria-label={label} title={label}>
             {seen.name.charAt(0).toUpperCase()}
@@ -1782,15 +2147,20 @@ function SeenByChips({ changes }: { changes: Changes }) {
 
 /**
  * The diff header's seen box (27.1), at its right end, for a file among the changes, after the
- * other people's counts (29.17).
+ * other people's counts (29.17). It marks the file as it is `shown` (37.12).
  */
-function HeaderSeenBox({ worktree, file }: { worktree: string; file: ChangedFile }) {
+function HeaderSeenBox(props: { worktree: string; file: ChangedFile; shown?: string }) {
+  const { worktree, file, shown } = props;
   const changes = useHive((s) => s.changes[worktree]) as Changes;
   const id = useId();
   return (
     <span className="seen-label">
       <SeenByChips changes={changes} />
-      <SeenBox file={file} id={id} onChange={(seen) => markSeen(changes, [file.path], seen)} />
+      <SeenBox
+        file={file}
+        id={id}
+        onChange={(seen) => markSeen(changes, [file.path], seen, seen ? shown : undefined)}
+      />
       <label htmlFor={id}>Seen</label>
     </span>
   );

@@ -22,9 +22,9 @@ use hive_protocol::plugin::view::ShownView;
 use hive_protocol::plugin::{PluginFrom, PluginPermission};
 use hive_protocol::{
     AccountDir, AgentMark, AgentState, CodeChange, Control, DiffBase, Frame, FrameCodec,
-    FrameError, FrameType, GhAccount, LineSide, NoteTarget, PullAction, PullForm, PushAt, Resume,
-    Role, RunAction, SessionTarget, Settings, Silence, SpaceEnv, TableEdit, WorkflowValue,
-    MAX_PAYLOAD, PROTOCOL_VERSION, READ_LIMIT,
+    FrameError, FrameType, GhAccount, HunkAsk, LineSide, NoteTarget, PullAction, PullForm, PushAt,
+    RestoreFrom, Resume, Role, RunAction, SessionTarget, Settings, Silence, SpaceEnv, TableEdit,
+    WorkflowValue, MAX_PAYLOAD, PROTOCOL_VERSION, READ_LIMIT,
 };
 use serde_json::{json, Value};
 use tauri::http::Response;
@@ -972,6 +972,9 @@ struct Link {
     /// The terminals this link had when its service welcomed it (kept across a drop): each one
     /// the service's `terminals_kept` does not list ended with the old connection (26.17).
     unconfirmed: HashSet<u32>,
+    /// The page asked for `resources` (37.7) and has not said it closed them: one that crashed
+    /// or was reloaded never does.
+    watching: bool,
     /// The remote host this link reaches (26.17); `None` for the local service. Its messages
     /// to the UI carry it as `host`.
     host: Option<String>,
@@ -1188,6 +1191,23 @@ impl Link {
         Ok(id)
     }
 
+    /// Has the service send its `resources` (37.7), or no more.
+    fn watch_resources(&mut self, watch: bool) -> Result<(), String> {
+        let ask = [Control::UnwatchResources, Control::WatchResources];
+        self.send(0, &ask[usize::from(watch)])?;
+        self.watching = watch;
+        Ok(())
+    }
+
+    /// A new page shows no resources: the service stops measuring for the one before it, which
+    /// can no longer say so.
+    fn forget_resources(&mut self) {
+        if self.watching {
+            // Not connected: nothing measures.
+            let _ = self.watch_resources(false);
+        }
+    }
+
     /// Replays the connection to a reloaded UI: `welcome`, each terminal kept through a
     /// WebContent crash (`terminal_kept`), then the settings, projects and states again.
     fn replay(&mut self) {
@@ -1195,6 +1215,7 @@ impl Link {
             return;
         };
         self.to_ui(welcome);
+        self.forget_resources();
         self.replay_terminals();
         let _ = self.send(0, &Control::GetSettings);
         let _ = self.send(0, &Control::ListProjects);
@@ -2442,6 +2463,21 @@ impl Host {
         self.link().send(0, &stage)
     }
 
+    /// The answer arrives as `file_hunks` (37.15).
+    pub fn list_hunks(&self, worktree: String, path: String) -> Result<(), String> {
+        self.link().send(0, &Control::ListHunks { worktree, path })
+    }
+
+    /// The answer arrives as `file_hunks`.
+    pub fn apply_hunk(&self, worktree: String, path: String, ask: HunkAsk) -> Result<(), String> {
+        let apply = Control::ApplyHunk {
+            worktree,
+            path,
+            ask,
+        };
+        self.link().send(0, &apply)
+    }
+
     /// The answer arrives as `git_done` or `git_failed`.
     pub fn commit(&self, worktree: String, message: String) -> Result<(), String> {
         self.link().send(0, &Control::Commit { worktree, message })
@@ -2467,19 +2503,59 @@ impl Host {
         self.link().send(0, &Control::ListCommits { path })
     }
 
-    /// Marks files seen in the diff, or not (27.1); the answer arrives as `changes`.
+    /// The turn history of a worktree (37.13). The answer arrives as `turns`.
+    pub fn list_turns(&self, path: String) -> Result<(), String> {
+        self.link().send(0, &Control::ListTurns { path })
+    }
+
+    /// What a restore would change (37.13). The answer arrives as `restore_plan`.
+    pub fn plan_restore(
+        &self,
+        path: String,
+        from: RestoreFrom,
+        file: Option<String>,
+    ) -> Result<(), String> {
+        let plan = Control::PlanRestore { path, from, file };
+        self.link().send(0, &plan)
+    }
+
+    /// Restores as the plan with `token` said (37.13). The answer arrives as `restored`.
+    pub fn restore(
+        &self,
+        path: String,
+        from: RestoreFrom,
+        file: Option<String>,
+        token: String,
+    ) -> Result<(), String> {
+        let restore = Control::Restore {
+            path,
+            from,
+            file,
+            token,
+        };
+        self.link().send(0, &restore)
+    }
+
+    /// Puts back what a restore replaced (37.13). The answer arrives as `restored`.
+    pub fn undo_restore(&self, path: String, save: u64) -> Result<(), String> {
+        self.link().send(0, &Control::UndoRestore { path, save })
+    }
+
+    /// Marks files seen in the diff, or not (27.1), at the version `shown` if given (37.12); the answer arrives as `changes`.
     pub fn mark_seen(
         &self,
         path: String,
         base: DiffBase,
         files: Vec<String>,
         seen: bool,
+        shown: Option<String>,
     ) -> Result<(), String> {
         let mark = Control::MarkSeen {
             path,
             base,
             files,
             seen,
+            shown,
         };
         self.link().send(0, &mark)
     }
@@ -2583,6 +2659,16 @@ impl Host {
         self.link().send(0, &ask)
     }
 
+    /// The lines of a file's diff that moved (37.16). The answer arrives as `moved`.
+    pub fn get_moved(&self, worktree: String, path: String, base: DiffBase) -> Result<(), String> {
+        let ask = Control::GetMoved {
+            worktree,
+            path,
+            base,
+        };
+        self.link().send(0, &ask)
+    }
+
     /// The files a session changed (27.5). The answer arrives as `session_files`.
     pub fn list_session_files(&self, id: String) -> Result<(), String> {
         self.link().send(0, &Control::ListSessionFiles { id })
@@ -2591,6 +2677,41 @@ impl Host {
     /// A session's last turn (36.12). The answer arrives as `resume_card`.
     pub fn get_resume_card(&self, id: String) -> Result<(), String> {
         self.link().send(0, &Control::GetResumeCard { id })
+    }
+
+    /// The tokens used on each of `days` (their midnights, then the last one's end), by project,
+    /// worktree and model (37.10); of the current space's account, or of every one. The answers
+    /// arrive as `usage_history`, one after the other while logs are still to be counted.
+    pub fn get_usage_history(&self, days: Vec<u64>, all_accounts: bool) -> Result<(), String> {
+        self.link()
+            .send(0, &Control::GetUsageHistory { days, all_accounts })
+    }
+
+    /// The timeline of the agent `id` (37.8), its turn `turn` shown, or the newest: `timeline`
+    /// arrives now and whenever it changes, until [`Host::unwatch_timeline`] or the connection's
+    /// end.
+    pub fn watch_timeline(&self, id: String, turn: Option<u64>) -> Result<(), String> {
+        self.link().send(0, &Control::WatchTimeline { id, turn })
+    }
+
+    pub fn unwatch_timeline(&self) -> Result<(), String> {
+        self.link().send(0, &Control::UnwatchTimeline)
+    }
+
+    /// What the terminals take of the machine (37.7): `resources` arrives now and then, until
+    /// [`Hive::unwatch_resources`] or the connection's end.
+    pub fn watch_resources(&self) -> Result<(), String> {
+        self.link().watch_resources(true)
+    }
+
+    pub fn unwatch_resources(&self) -> Result<(), String> {
+        self.link().watch_resources(false)
+    }
+
+    /// Ends a process a closed terminal left behind (37.7), which the service checks again. The
+    /// answer arrives as `process_ended`.
+    pub fn end_process(&self, pid: u32, started: u64) -> Result<(), String> {
+        self.link().send(0, &Control::EndProcess { pid, started })
     }
 
     /// The user's note on a session or a worktree (36.12). The answer arrives as `notes` or
@@ -2813,11 +2934,18 @@ impl Host {
     }
 
     /// The answer arrives as `file`.
-    pub fn open_file(&self, worktree: String, path: String, base: DiffBase) -> Result<(), String> {
+    pub fn open_file(
+        &self,
+        worktree: String,
+        path: String,
+        base: DiffBase,
+        since_seen: bool,
+    ) -> Result<(), String> {
         let open = Control::OpenFile {
             worktree,
             path,
             base,
+            since_seen,
         };
         self.link().send(0, &open)
     }
@@ -3671,6 +3799,7 @@ const REMOTE_TO_UI: &[&str] = &[
     "agent_title",
     "agent_state",
     "background_finished",
+    "rule_alert",
     "agent_usage",
     "agent_cache",
     "subagent_worktrees",
@@ -3700,15 +3829,29 @@ const REMOTE_TO_UI: &[&str] = &[
     "brought_back",
     "bring_back_failed",
     "worktree_status",
+    // Its worktrees that would conflict (37.11), which a teammate is never sent.
+    "conflicts",
     "sessions",
     "session_deleted",
     "delete_session_failed",
     "line_author",
+    "moved",
     "session_files",
     // The host's own resume cards and notes (36.12), which a teammate is never sent.
     "resume_card",
+    // The host's own turn history and restores (37.13), the same.
+    "turns",
+    "restore_plan",
+    "restored",
+    // What the host's owner used there (37.10), the same.
+    "usage_history",
+    // What its agents did, and when (37.8), the owner's alone too.
+    "timeline",
     "notes",
     "note_failed",
+    // What its terminals take of it (37.7), the owner's alone too.
+    "resources",
+    "process_ended",
     "files",
     "changes",
     "comments",
@@ -3752,6 +3895,7 @@ const REMOTE_TO_UI: &[&str] = &[
     "push_target",
     "git_done",
     "git_failed",
+    "file_hunks",
     "gh_accounts",
     "gh_identity",
     "gh_identity_failed",
@@ -4309,6 +4453,17 @@ pub mod commands {
     }
 
     #[tauri::command]
+    pub fn get_moved(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        worktree: String,
+        path: String,
+        base: DiffBase,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.get_moved(worktree, path, base)
+    }
+
+    #[tauri::command]
     pub fn list_session_files(
         hive: State<'_, Hive>,
         host: Option<String>,
@@ -4324,6 +4479,52 @@ pub mod commands {
         id: String,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.get_resume_card(id)
+    }
+
+    #[tauri::command]
+    pub fn get_usage_history(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        days: Vec<u64>,
+        all_accounts: bool,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?
+            .get_usage_history(days, all_accounts)
+    }
+
+    #[tauri::command]
+    pub fn watch_timeline(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: String,
+        turn: Option<u64>,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.watch_timeline(id, turn)
+    }
+
+    #[tauri::command]
+    pub fn unwatch_timeline(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
+        hive.on(host.as_deref())?.unwatch_timeline()
+    }
+
+    #[tauri::command]
+    pub fn watch_resources(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
+        hive.on(host.as_deref())?.watch_resources()
+    }
+
+    #[tauri::command]
+    pub fn unwatch_resources(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
+        hive.on(host.as_deref())?.unwatch_resources()
+    }
+
+    #[tauri::command]
+    pub fn end_process(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        pid: u32,
+        started: u64,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.end_process(pid, started)
     }
 
     #[tauri::command]
@@ -4603,6 +4804,48 @@ pub mod commands {
     }
 
     #[tauri::command]
+    pub fn list_turns(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        path: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.list_turns(path)
+    }
+
+    #[tauri::command]
+    pub fn plan_restore(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        path: String,
+        from: RestoreFrom,
+        file: Option<String>,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.plan_restore(path, from, file)
+    }
+
+    #[tauri::command]
+    pub fn restore(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        path: String,
+        from: RestoreFrom,
+        file: Option<String>,
+        token: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.restore(path, from, file, token)
+    }
+
+    #[tauri::command]
+    pub fn undo_restore(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        path: String,
+        save: u64,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.undo_restore(path, save)
+    }
+
+    #[tauri::command]
     pub fn mark_seen(
         hive: State<'_, Hive>,
         host: Option<String>,
@@ -4610,8 +4853,10 @@ pub mod commands {
         base: DiffBase,
         files: Vec<String>,
         seen: bool,
+        shown: Option<String>,
     ) -> Result<(), String> {
-        hive.on(host.as_deref())?.mark_seen(path, base, files, seen)
+        hive.on(host.as_deref())?
+            .mark_seen(path, base, files, seen, shown)
     }
 
     #[tauri::command]
@@ -4714,8 +4959,10 @@ pub mod commands {
         worktree: String,
         path: String,
         base: DiffBase,
+        since_seen: bool,
     ) -> Result<(), String> {
-        hive.on(host.as_deref())?.open_file(worktree, path, base)
+        hive.on(host.as_deref())?
+            .open_file(worktree, path, base, since_seen)
     }
 
     #[tauri::command]
@@ -5065,6 +5312,27 @@ pub mod commands {
     ) -> Result<(), String> {
         hive.on(host.as_deref())?
             .stage_files(worktree, paths, staged)
+    }
+
+    #[tauri::command]
+    pub fn list_hunks(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        worktree: String,
+        path: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.list_hunks(worktree, path)
+    }
+
+    #[tauri::command]
+    pub fn apply_hunk(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        worktree: String,
+        path: String,
+        ask: HunkAsk,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.apply_hunk(worktree, path, ask)
     }
 
     #[tauri::command]

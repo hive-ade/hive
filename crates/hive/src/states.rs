@@ -7,13 +7,15 @@ use std::time::{Duration, Instant};
 
 use hive_protocol::{
     AgentEvent, AgentState, Alert, BackgroundAlert, Control, EventKind, ListedAgent, Notification,
-    PromptCache, StopReason, SubagentState,
+    PromptCache, StopReason, Stuck, SubagentState,
 };
 use serde_json::Value;
 
 use crate::bursts::{Cause, Group};
 use crate::reminders::{Mark, Marks, Who};
+use crate::rules::{Rule, Seen, Watch};
 use crate::running::{Running, effort_after};
+use crate::spans::{At, Outcome, Spans};
 
 /// The apps an agent remembers having seen it (29.16): past it, the oldest is forgotten.
 pub const SEEN_MOST: usize = 64;
@@ -143,6 +145,15 @@ pub struct Agent {
     since_ms: u64,
     /// Its and its subagents' background commands (28.8).
     background: crate::background::Commands,
+    /// What it and its subagents did, and when (37.6).
+    spans: Spans,
+    /// How long one command may run before it looks stuck (the `agents.long_command_mins`
+    /// setting), as [`Agent::look_stuck`] was last told.
+    long_command: Duration,
+    /// Those that look stuck: the agent itself (key `None`), its subagents.
+    stuck: HashMap<Option<String>, Stuck>,
+    /// What it did that the user's own alert rules look back at (37.9).
+    rules: Watch,
     /// A moment and its wall clock time: wall times are counted from here with the monotonic
     /// clock, so the caller's clocks are the only ones used. Set again by [`Agent::clock`].
     origin: (Instant, u64),
@@ -185,6 +196,10 @@ impl Agent {
             compacting: None,
             since_ms: wall_ms,
             background: Default::default(),
+            spans: Spans::default(),
+            long_command: Duration::MAX,
+            stuck: HashMap::new(),
+            rules: Watch::default(),
             origin: (now, wall_ms),
         }
     }
@@ -376,6 +391,8 @@ impl Agent {
         let message = self.changed(id, now, false, |agent| {
             agent.last_event = now;
             agent.follow_background(event, sent_ns, now);
+            let ms = agent.wall(now);
+            agent.spans.follow(event, At { sent_ns, ms, now });
             if let EventKind::WorktreeRemoved { path: Some(path) } = &event.kind {
                 let gone = agent
                     .subagents
@@ -494,6 +511,8 @@ impl Agent {
                         since_ms: 0,
                         model: None,
                         effort: None,
+                        // Said by `status`.
+                        stuck: None,
                     };
                     runs(&mut new, event);
                     agent.subagents.push(new);
@@ -688,6 +707,99 @@ impl Agent {
         self.background.expire(now).then(|| self.message(id))
     }
 
+    /// What the agent and its subagents did, and when (37.6).
+    pub fn spans(&self) -> &Spans {
+        &self.spans
+    }
+
+    pub fn spans_mut(&mut self) -> &mut Spans {
+        &mut self.spans
+    }
+
+    /// Those that look stuck, as the last message says (37.6): the agent itself (key `None`), its
+    /// subagents by id.
+    pub fn stuck(&self) -> &HashMap<Option<String>, Stuck> {
+        &self.stuck
+    }
+
+    /// Looks again at which of them look stuck, one command being long after `long`; the new
+    /// message when that changed.
+    pub fn look_stuck(&mut self, id: &str, long: Duration, now: Instant) -> Option<Control> {
+        self.long_command = long;
+        if self.stuck_now(now) == self.stuck {
+            return None;
+        }
+        self.changed(id, now, false, |_| {})
+    }
+
+    /// Its session began before Hive saw it (37.9): the context it has is no news.
+    pub fn resumed(&mut self) {
+        self.rules.resumed = true;
+    }
+
+    /// It takes the place of `known`, the same session's (37.9): a start said again is not a way
+    /// round the time between a rule's alerts.
+    pub fn again(&mut self, known: &mut Self) {
+        self.rules = std::mem::take(&mut known.rules).again();
+    }
+
+    /// The user's own alert `rules` (37.9) that alert for `event`, applied already.
+    pub fn rules_met(&mut self, rules: &[Rule], event: &AgentEvent, now: Instant) -> Vec<Rule> {
+        let who = event.subagent.as_ref().map(|sub| sub.id.as_str());
+        let subagent = self.subagents.iter().find(|s| Some(s.id.as_str()) == who);
+        let theirs = subagent.and_then(|sub| sub.worktree.clone());
+        let own = self.worktree.as_ref().or(self.cwd.as_ref()).cloned();
+        let folders: Vec<String> = theirs.into_iter().chain(own).collect();
+        let seen = Seen {
+            event,
+            folders: &folders,
+            began: self.spans.began(who, &event.raw),
+        };
+        let met = self.rules.event(rules, seen, now);
+        let subagents = &self.subagents;
+        self.rules
+            .keep(&|id| subagents.iter().any(|sub| sub.id == id));
+        met
+    }
+
+    /// The `rules` that alert for its context, for what looks stuck, or for what came too soon
+    /// after their last alert: looked at every tick (37.9).
+    pub fn rules_look(&mut self, rules: &[Rule], now: Instant) -> Vec<Rule> {
+        let used = self.usage.listed();
+        let context = used.map(|used| (used.context_tokens, used.context_limit));
+        let subagents = self.subagents.iter().map(|s| (Some(&s.id), s.state));
+        let all = std::iter::once((None, self.state)).chain(subagents);
+        let dialogs = all.filter(|(_, state)| dialog(*state));
+        let dialogs = dialogs.map(|(who, _)| who.cloned()).collect();
+        self.rules.look(rules, context, &self.stuck, &dialogs, now)
+    }
+
+    /// The agent and its subagents that look stuck, among those shown working: one on a dialog,
+    /// or waiting for you, says so instead.
+    fn stuck_now(&self, now: Instant) -> HashMap<Option<String>, Stuck> {
+        let subagents = self.subagents.iter().map(|s| (Some(&s.id), s.state));
+        let all = std::iter::once((None, self.state)).chain(subagents);
+        all.filter(|(_, state)| *state == AgentState::Working)
+            .filter_map(|(who, _)| {
+                let who = who.cloned();
+                let stuck = self.spans.stuck(who.as_deref(), self.long_command, now)?;
+                Some((who, stuck))
+            })
+            .collect()
+    }
+
+    /// The dialogs open now, for the record of what the agent did.
+    fn follow_dialogs(&mut self, now: Instant) {
+        let ms = self.wall(now);
+        let subagents = self.subagents.iter();
+        let subagents = subagents.map(|s| (Some(s.id.as_str()), s.state));
+        let dialogs: Vec<_> = std::iter::once((None, self.state))
+            .chain(subagents)
+            .filter(|(_, state)| dialog(*state))
+            .collect();
+        self.spans.waits(&dialogs, ms, now);
+    }
+
     /// Keeps each waiting subagent's launches that are still in `live` (`background_tasks`),
     /// working; one with none left leaves.
     fn prune(&mut self, live: &[Value]) {
@@ -759,7 +871,8 @@ impl Agent {
             return None;
         }
         self.changed(id, now, false, |agent| {
-            agent.settle(|state| state == AgentState::Working)
+            let silent = Outcome::Unfinished;
+            agent.settle(silent, now, |state| state == AgentState::Working)
         })
     }
 
@@ -768,7 +881,8 @@ impl Agent {
     /// caused it, so nothing alerts).
     pub fn interrupt(&mut self, id: &str, now: Instant) -> Option<Control> {
         self.changed(id, now, true, |agent| {
-            agent.settle(|state| state == AgentState::Working || dialog(state))
+            let hit = |state| state == AgentState::Working || dialog(state);
+            agent.settle(Outcome::Interrupted, now, hit)
         })
     }
 
@@ -789,16 +903,18 @@ impl Agent {
     }
 
     /// The agent and its subagents (not those waiting on a background task) in a state `hit`
-    /// accepts wait for you; the tool call they were on is over.
-    fn settle(&mut self, hit: impl Fn(AgentState) -> bool) {
+    /// accepts wait for you; the turn and the tool call they were on are over, with `outcome`.
+    fn settle(&mut self, outcome: Outcome, now: Instant, hit: impl Fn(AgentState) -> bool) {
+        let ms = self.wall(now);
         let waiting = &self.waiting;
         let subagents = self.subagents.iter_mut();
         let subagents = subagents
             .filter(|s| !waiting.contains(&s.id))
-            .map(|s| (&mut s.state, &mut s.activity));
-        let own = (&mut self.state, &mut self.activity);
-        for (state, activity) in std::iter::once(own).chain(subagents) {
+            .map(|s| (Some(s.id.as_str()), &mut s.state, &mut s.activity));
+        let own = (None, &mut self.state, &mut self.activity);
+        for (who, state, activity) in std::iter::once(own).chain(subagents) {
             if hit(*state) {
+                self.spans.cut(who, outcome, ms, now);
                 *state = AgentState::WaitingYou;
                 *activity = None;
             }
@@ -852,6 +968,11 @@ impl Agent {
 
     fn status(&self, id: &str, alert: Option<Alert>) -> Control {
         let state = self.displayed();
+        let stuck = |who: Option<String>| self.stuck.get(&who).cloned();
+        let subagents = self.subagents.iter().map(|sub| SubagentState {
+            stuck: stuck(Some(sub.id.clone())),
+            ..sub.clone()
+        });
         let asked = self.asked(state);
         Control::AgentState {
             id: id.to_owned(),
@@ -862,7 +983,7 @@ impl Agent {
             alert,
             // Out of view only: an agent in the focused window's view is seen as it changes.
             notify: alert.is_some() && !self.watched,
-            subagents: self.subagents.clone(),
+            subagents: subagents.collect(),
             activity: self.activity.clone(),
             asks: asked.map(|asked| asked.text.clone()),
             asks_since_ms: asked.map(|asked| asked.since_ms),
@@ -874,12 +995,20 @@ impl Agent {
             quiet: false,
             stop: None,
             failed: self.stop().is_some(),
+            stuck: stuck(None),
         }
     }
 
     /// The worktrees its live subagents work in as their own.
     fn own_worktrees(&self) -> impl Iterator<Item = &String> {
         self.subagents.iter().filter_map(|s| s.worktree.as_ref())
+    }
+
+    /// It, or one of its subagents, may be writing files in the worktree `worktree` (37.13): it
+    /// is in a turn, and one of them works there.
+    pub(crate) fn works_in(&self, worktree: &str) -> bool {
+        let mut own = self.own_worktrees().chain(&self.worktree);
+        self.displayed().writes() && own.any(|w| w == worktree)
     }
 
     /// A subagent is still in its turn (13.3), so a turn of the agent that ends now has not
@@ -931,6 +1060,8 @@ impl Agent {
             .collect();
         update(self);
         self.forget_answered();
+        self.follow_dialogs(now);
+        self.stuck = self.stuck_now(now);
         // A turn that ended after it, whose prompt came late, is no stop either.
         let rests = matches!(self.state, AgentState::Error | AgentState::WaitingYou);
         self.stopped = self.stopped.take().filter(|_| rests && !self.turn_ended);
@@ -1164,6 +1295,95 @@ mod tests {
         let mut agent = Agent::new(1, now, 0);
         agent.feed("s", event, now);
         shown(&agent).0
+    }
+
+    /// 37.9: a pattern with a folder is read from the worktree of whoever does it.
+    #[test]
+    fn an_alert_rule_reads_paths_from_the_agents_folder_or_its_subagents() {
+        let now = Instant::now();
+        let rules = hive_protocol::AlertRules(json!([
+            {"name": "Src", "when": "file", "pattern": "src/a"},
+            {"name": "Failing", "when": "failures", "count": 2},
+        ]));
+        let rules = crate::rules::active(&rules, None);
+        // The worktrees of `/r` are its folders of one letter; elsewhere there is none.
+        let place = |cwd: &str| {
+            let name = cwd.strip_prefix("/r/")?;
+            (name.len() == 1).then(|| cwd.to_owned())
+        };
+        let mut agent = Agent::new(1, now, 0);
+        let mut secs = 0;
+        // Each later than the last, so no alert holds the next back.
+        let mut met = |agent: &mut Agent, name: &str, who, extra: serde_json::Value| {
+            secs += 100;
+            let now = now + Duration::from_secs(secs);
+            let event = hook(name, who, extra);
+            agent.apply("s", &event, secs, now, &place);
+            let met = agent.rules_met(&rules, &event, now).into_iter();
+            met.map(|rule| rule.name).collect::<Vec<_>>()
+        };
+        let read = |cwd: &str, path: &str| json!({"cwd": cwd, "tool_name": "Read", "tool_input": {"file_path": path}});
+        let none: [&str; 0] = [];
+        let pre = "PreToolUse";
+        // In no worktree: its folder.
+        agent.cwd = Some("/else".into());
+        let away = read("/else", "/else/src/a");
+        assert_eq!(met(&mut agent, pre, None, away), ["Src"]);
+        agent.worktree = Some("/r/x".into());
+        let own = read("/r/x", "/r/x/src/a");
+        assert_eq!(met(&mut agent, pre, None, own), ["Src"]);
+        let other = read("/r/x", "/r/y/src/a");
+        assert_eq!(met(&mut agent, pre, None, other), none);
+        // A subagent in a worktree of its own: there, and in the agent's.
+        met(
+            &mut agent,
+            "SubagentStart",
+            Some("a"),
+            json!({"cwd": "/r/y"}),
+        );
+        for (path, want) in [("y", true), ("x", true), ("z", false)] {
+            let call = read("/r/y", &format!("/r/{path}/src/a"));
+            let found = !met(&mut agent, pre, Some("a"), call).is_empty();
+            assert_eq!(found, want, "{path}");
+        }
+        // The failures of one that is gone go with it: the same id counts from none again.
+        let failed = "PostToolUseFailure";
+        let bash = || json!({"cwd": "/r/y", "tool_name": "Bash"});
+        assert_eq!(met(&mut agent, failed, Some("a"), bash()), none);
+        met(&mut agent, "SubagentStop", Some("a"), json!({}));
+        assert!(agent.subagents.is_empty());
+        met(&mut agent, "SubagentStart", Some("a"), json!({}));
+        assert_eq!(met(&mut agent, failed, Some("a"), bash()), none);
+        assert_eq!(met(&mut agent, failed, Some("a"), bash()), ["Failing"]);
+    }
+
+    /// 37.9: a permission dialog hides the sign and does not end what is stuck, whoever shows it.
+    #[test]
+    fn a_stuck_rule_does_not_tell_again_after_a_dialog() {
+        let start = Instant::now();
+        let rules = hive_protocol::AlertRules(json!([{"name": "Stuck", "when": "stuck"}]));
+        let rules = crate::rules::active(&rules, None);
+        for who in [None, Some("a")] {
+            let mut agent = Agent::new(1, start, 0);
+            let mut told = Vec::new();
+            let mut send = |agent: &mut Agent, name: &str, secs: u64, extra| {
+                let now = start + Duration::from_secs(secs);
+                agent.apply("s", &hook(name, who, extra), secs, now, &|_| None);
+                agent.look_stuck("s", Duration::from_secs(1200), now);
+                let met = agent.rules_look(&rules, now).len();
+                told.push((agent.stuck.len(), met));
+            };
+            if who.is_some() {
+                send(&mut agent, "SubagentStart", 0, json!({}));
+            }
+            let same = |id: u64| json!({"tool_name": "Bash", "tool_use_id": id.to_string(), "tool_input": {"command": "make"}});
+            for id in 1..=5 {
+                send(&mut agent, "PreToolUse", id, same(id));
+            }
+            send(&mut agent, "PermissionRequest", 70, same(5));
+            send(&mut agent, "PostToolUse", 71, same(5));
+            assert_eq!(told[told.len() - 3..], [(1, 1), (0, 0), (1, 0)], "{who:?}");
+        }
     }
 
     #[test]
@@ -1653,6 +1873,134 @@ mod tests {
         assert!(agent.asks.is_empty());
     }
 
+    /// Whether the message says the agent, then its first subagent, looks stuck.
+    fn stuck(sent: &Control) -> [Option<Stuck>; 2] {
+        let subagents: Vec<SubagentState> = field(sent, "subagents").unwrap();
+        let first = subagents.into_iter().next();
+        [field(sent, "stuck"), first.and_then(|sub| sub.stuck)]
+    }
+
+    /// Feeds the start of the same command `times` times, by the agent or a subagent.
+    fn again(agent: &mut Agent, sub: Option<&str>, times: usize, now: Instant) -> Control {
+        let call = json!({"tool_name": "Bash", "tool_input": {"command": "make"}});
+        let call = hook("PreToolUse", sub, call);
+        for _ in 0..times {
+            agent.feed("s", &call, now);
+        }
+        agent.message("s")
+    }
+
+    #[test]
+    fn an_agent_that_repeats_itself_looks_stuck_until_it_stops_doing_so() {
+        let start = Instant::now();
+        let mut agent = Agent::new(1, start, 0);
+        assert_eq!(stuck(&again(&mut agent, None, 4, start))[0], None);
+        let (tool, times, secs) = ("Bash".to_owned(), 5, 180);
+        let sign = Some(Stuck::Repeating { tool, times, secs });
+        let sent = again(&mut agent, None, 1, start);
+        assert_eq!(stuck(&sent)[0], sign);
+        // It only informs: nothing pending, nothing alerts.
+        assert_eq!(agent.stuck().get(&None), sign.as_ref());
+        assert_eq!(agent.stuck().len(), 1);
+        assert_eq!(field(&sent, "pending"), Some(false));
+        assert_eq!(field::<Alert>(&sent, "alert"), None);
+        assert!(!field::<bool>(&sent, "notify").unwrap());
+        // On a dialog it says that instead, and again once back at work.
+        let asks = agent.feed("s", &asking_for(None, "make"), start).unwrap();
+        assert_eq!(stuck(&asks)[0], None);
+        let back = hook("PreToolUse", None, json!({"tool_name": "Read"}));
+        let sent = agent.feed("s", &back, start).unwrap();
+        assert_eq!(stuck(&sent)[0], sign);
+        // Time alone clears it, in one message.
+        let long = Duration::from_secs(1200);
+        let second = Duration::from_secs(1);
+        assert_eq!(agent.look_stuck("s", long, start + 179 * second), None);
+        let sent = agent.look_stuck("s", long, start + 180 * second).unwrap();
+        assert_eq!(stuck(&sent), [None, None]);
+        assert_eq!(agent.look_stuck("s", long, start + 181 * second), None);
+    }
+
+    #[test]
+    fn a_subagent_looks_stuck_apart_from_its_agent_and_never_in_hive_agents() {
+        let start = Instant::now();
+        let mut agent = Agent::new(1, start, 0);
+        again(&mut agent, None, 4, start);
+        let sent = again(&mut agent, Some("a"), 5, start);
+        let [own, subs] = stuck(&sent);
+        assert_eq!(own, None);
+        assert!(matches!(subs, Some(Stuck::Repeating { times: 5, .. })));
+        assert_eq!(agent.listed("s").subagents[0].stuck, None);
+        // It leaves with its sign.
+        let gone = agent.feed("s", &hook("SubagentStop", Some("a"), json!({})), start);
+        assert_eq!(stuck(&gone.unwrap()), [None, None]);
+    }
+
+    #[test]
+    fn a_long_command_shows_by_time_alone_and_goes_with_its_turn() {
+        let start = Instant::now();
+        let minute = Duration::from_secs(60);
+        let mut agent = Agent::new(1, start, 1000);
+        again(&mut agent, None, 1, start + minute);
+        // Unknown until the daemon says how long is long.
+        again(&mut agent, None, 0, start + 1000 * minute);
+        let long = 20 * minute;
+        assert_eq!(agent.look_stuck("s", long, start + 20 * minute), None);
+        let sent = agent.look_stuck("s", long, start + 21 * minute).unwrap();
+        let (tool, since_ms) = ("Bash".to_owned(), 61_000);
+        assert_eq!(stuck(&sent)[0], Some(Stuck::Long { tool, since_ms }));
+        assert_eq!(field::<Alert>(&sent, "alert"), None);
+        // A longer time set clears it, a shorter one brings it back.
+        let sent = agent.look_stuck("s", 60 * minute, start + 22 * minute);
+        assert_eq!(stuck(&sent.unwrap())[0], None);
+        assert!(agent.look_stuck("s", long, start + 22 * minute).is_some());
+        let sent = agent.interrupt("s", start + 23 * minute).unwrap();
+        assert_eq!(stuck(&sent)[0], None);
+        assert_eq!(agent.look_stuck("s", long, start + 60 * minute), None);
+    }
+
+    #[test]
+    fn the_record_follows_the_dialogs_and_how_a_turn_was_cut() {
+        use crate::spans::{Span, What};
+        let start = Instant::now();
+        let second = Duration::from_secs(1);
+        let mut agent = Agent::new(1, start, 0);
+        again(&mut agent, None, 1, start);
+        agent.feed("s", &permission(None, "make"), start + second);
+        agent.feed("s", &permission(Some("a"), "make"), start + 2 * second);
+        let ends = |agent: &Agent, who: Option<&str>| -> Vec<_> {
+            let secs = |span: &Span| span.end.map(|end| (end.at.ms / 1000, end.outcome));
+            let of = agent.spans().of(who);
+            of.map(|span| (span.what.clone(), span.start.ms / 1000, secs(span)))
+                .filter(|(what, ..)| !matches!(what, What::Call(_)))
+                .collect()
+        };
+        let waits = What::Waiting(WaitingPermission);
+        let turn = |name: Option<&str>| What::Turn {
+            name: name.map(str::to_owned),
+            prompted: false,
+        };
+        let own = [(turn(None), 0, None), (waits.clone(), 1, None)];
+        assert_eq!(ends(&agent, None), own);
+        // The subagent's dialog alone: nothing began a turn of its own.
+        assert_eq!(ends(&agent, Some("a")), [(waits.clone(), 2, None)]);
+        agent.interrupt("s", start + 5 * second);
+        let cut = Some((5, Outcome::Interrupted));
+        let given_up = Some((5, Outcome::Unfinished));
+        let own = [(turn(None), 0, cut), (waits.clone(), 1, given_up)];
+        assert_eq!(ends(&agent, None), own);
+        assert_eq!(ends(&agent, Some("a")), [(waits, 2, given_up)]);
+        // Silence gives up on the turn, until it speaks again.
+        again(&mut agent, None, 1, start + 6 * second);
+        agent.reconcile("s", SILENCE, start, start + 20 * second);
+        let last = |agent: &Agent| ends(agent, None).pop().unwrap();
+        let silent = Some((20, Outcome::Unfinished));
+        assert_eq!(last(&agent), (turn(None), 6, silent));
+        again(&mut agent, None, 1, start + 21 * second);
+        assert_eq!(last(&agent), (turn(None), 6, None));
+        // Two turns, three calls and the wait: it began no third turn.
+        assert_eq!(agent.spans().of(None).count(), 6);
+    }
+
     #[test]
     fn what_is_asked_is_not_in_what_hive_agents_prints() {
         let now = Instant::now();
@@ -1847,6 +2195,7 @@ mod tests {
                 quiet: false,
                 stop: None,
                 failed: false,
+                stuck: None,
             })
         );
     }
@@ -1978,6 +2327,21 @@ mod tests {
             subagent_worktrees(agents.iter(), terminals.iter()),
             ["/r/b"]
         );
+    }
+
+    #[test]
+    fn an_agent_works_where_it_or_a_subagent_is_only_while_in_a_turn() {
+        let now = Instant::now();
+        let mut agent = Agent::working(1, now);
+        assert!(!agent.works_in("/r"));
+        agent.worktree = Some("/r".into());
+        let start = hook("SubagentStart", Some("a"), json!({"cwd": "/r/a"}));
+        agent.apply("s", &start, 0, now, &|cwd| Some(cwd.to_owned()));
+        let works = |agent: &Agent| ["/r", "/r/a", "/x"].map(|w| agent.works_in(w));
+        assert_eq!(works(&agent), [true, true, false]);
+        agent.feed("s", &hook("SubagentStop", Some("a"), json!({})), now);
+        agent.feed("s", &hook("Stop", None, json!({})), now);
+        assert_eq!(works(&agent), [false, false, false]);
     }
 
     fn tool(name: &str, agent: Option<&str>, description: &str) -> AgentEvent {
@@ -2131,6 +2495,7 @@ mod tests {
                     since_ms: 0,
                     model: None,
                     effort: None,
+                    stuck: None,
                 }],
                 activity: None,
                 asks: None,
@@ -2142,6 +2507,7 @@ mod tests {
                 quiet: false,
                 stop: None,
                 failed: false,
+                stuck: None,
             })
         );
         agent.feed("s", &hook("SubagentStart", Some("b"), json!({})), now);
@@ -2482,6 +2848,7 @@ mod tests {
                 quiet: false,
                 stop: None,
                 failed: false,
+                stuck: None,
             }
         );
         assert_eq!(listed, expected);

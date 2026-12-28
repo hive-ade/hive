@@ -42,6 +42,7 @@ pub mod answer {
     use hive_protocol::{Control, DiffBase, Media, SaveError};
 
     use crate::projects::{self, Projects};
+    use crate::seen::Seen;
     use crate::snapshot::Snapshots;
     use crate::{changes, procs, search};
 
@@ -73,19 +74,31 @@ pub mod answer {
     /// A folder project's file (23.1) has no base: its folder is in no repository.
     /// An image or a PDF on disk (24.2, 24.3) also gets its `media`, with the worktree's token.
     /// At an agent's turn (27.2), the base side is read from its snapshot; one that cannot be
-    /// read (no longer whole) falls back to `HEAD`, as the list does.
+    /// read (no longer whole) falls back to `HEAD`, as the list does. With `seen` (37.12), the
+    /// base side is the text the owner marked seen, when it is kept (the answer's `since_seen`).
     pub fn open(
         projects: &Projects,
         snapshots: &Snapshots,
         worktree: String,
         path: String,
         base: &DiffBase,
+        seen: Option<&Seen>,
     ) -> Control {
         let tree = projects.tree(&worktree);
+        // Asked, and whether it is told.
+        let mut since = seen.map(|_| false);
         let read = match &tree {
             Ok((dir, Some(_))) => super::read_plain(dir, &path),
-            _ => changes::against(&projects.list(), snapshots, &worktree, base)
-                .and_then(|against| super::read_at(&against, &path)),
+            _ => {
+                changes::against(&projects.list(), snapshots, &worktree, base).and_then(|against| {
+                    let text = seen.and_then(|seen| seen.text(&worktree, &against, &path));
+                    since = since.map(|_| text.is_some());
+                    match text {
+                        Some(text) => super::read_from(&against.dir, &path, text),
+                        None => super::read_at(&against, &path),
+                    }
+                })
+            }
         };
         let media = tree.ok().and_then(|(dir, _)| super::media(&dir, &path));
         let media = media.map(|(mime, version)| Media {
@@ -93,7 +106,7 @@ pub mod answer {
             token: projects.token(&worktree),
             version,
         });
-        super::message(worktree, path, read, media)
+        super::message(worktree, path, read, media, since)
     }
 
     /// `read_file`: the `file_range` answer, and the bytes for its data frame unless it failed.
@@ -264,6 +277,26 @@ pub fn read_at(against: &changes::Against, path: &str) -> io::Result<(Side, Side
     }
 }
 
+/// Whether the file `path` of the worktree at `dir` is on disk as it was shown (37.12), at the
+/// `version` told then, empty when it was gone; `is` is asked about its bytes then (`None`: gone).
+pub fn is_shown(
+    dir: &Path,
+    path: &str,
+    version: &str,
+    is: impl FnOnce(Option<&[u8]>) -> bool,
+) -> bool {
+    match relative(path).and_then(|rel| on_disk(dir, rel)) {
+        Ok(Side::Bytes(bytes)) => self::version(&bytes) == version && is(Some(&bytes)),
+        Ok(Side::Missing) => version.is_empty() && is(None),
+        _ => false,
+    }
+}
+
+/// [`read`] with `base` as the base side: the text marked seen (37.12).
+fn read_from(dir: &Path, path: &str, base: Vec<u8>) -> io::Result<(Side, Side)> {
+    Ok((on_disk(dir, relative(path)?)?, Side::Bytes(base)))
+}
+
 /// [`read`] with the base side at an agent's turn `since` (27.2): from its snapshot, under the
 /// old path for a rename since then. An object the snapshot no longer has is an error.
 pub fn read_since(dir: &Path, path: &str, since: &Since) -> io::Result<(Side, Side)> {
@@ -414,7 +447,7 @@ impl PlainFiles {
 const READ: nix::fcntl::OFlag = nix::fcntl::OFlag::O_RDONLY.union(nix::fcntl::OFlag::O_CLOEXEC);
 /// A folder, never through a link (`O_NOFOLLOW`).
 #[cfg(unix)]
-const FOLDER: nix::fcntl::OFlag = READ
+pub(crate) const FOLDER: nix::fcntl::OFlag = READ
     .union(nix::fcntl::OFlag::O_NOFOLLOW)
     .union(nix::fcntl::OFlag::O_DIRECTORY);
 
@@ -435,6 +468,11 @@ impl PlainFiles {
         }
         let open = Vec::new();
         Ok(Self { root: fd, open })
+    }
+
+    /// The folder `root` itself, opened without following a link.
+    pub(crate) fn into_root(self) -> std::os::fd::OwnedFd {
+        self.root
     }
 
     /// `folders` from `root`, the ones the last file shares kept, and `name` in the last, all
@@ -1285,7 +1323,11 @@ pub fn parse_ls_tree(out: &[u8]) -> Option<(String, u64)> {
 /// Where a rename to `path` since `commit` came from, as the Changes panel lists it; against
 /// `HEAD`, a staged rename. Read again on every `changes` while the file is open, so read as the
 /// Changes listing is: the repository's filter drivers off, nothing fetched (R32.5.8).
-fn renamed_from(dir: &Path, path: &str, commit: Option<&str>) -> io::Result<Option<String>> {
+pub(crate) fn renamed_from(
+    dir: &Path,
+    path: &str,
+    commit: Option<&str>,
+) -> io::Result<Option<String>> {
     let off = git::FiltersOff::of(dir)?;
     let entries = match commit {
         Some(commit) => changes::committed(dir, commit, &off)?,
@@ -1452,7 +1494,7 @@ pub fn read_range(dir: &Path, path: &str, offset: u64, len: u32) -> io::Result<R
 }
 
 /// Text, or `Err` for binary: a NUL in the first 8000 bytes (as git) or not UTF-8.
-fn text(side: &Side) -> Result<Option<String>, ()> {
+pub(crate) fn text(side: &Side) -> Result<Option<String>, ()> {
     match side {
         Side::Bytes(bytes) if bytes[..bytes.len().min(BINARY_PROBE)].contains(&0) => Err(()),
         Side::Bytes(bytes) => String::from_utf8(bytes.clone()).map(Some).map_err(drop),
@@ -1461,14 +1503,15 @@ fn text(side: &Side) -> Result<Option<String>, ()> {
 }
 
 /// The `file` answer for `path`. When the texts would not fit in one frame, they are left out
-/// as too large.
+/// as too large. `since`: whether its base side is the text marked seen (37.12), when asked.
 pub fn message(
     worktree: String,
     path: String,
     read: io::Result<(Side, Side)>,
     media: Option<Media>,
+    since: Option<bool>,
 ) -> Control {
-    answer(worktree, path, read, media, false)
+    answer(worktree, path, read, media, (false, since))
 }
 
 /// [`message`]; `external` (30.3, Q5): a file outside every worktree, read-only, so with no
@@ -1478,7 +1521,7 @@ fn answer(
     path: String,
     read: io::Result<(Side, Side)>,
     media: Option<Media>,
-    external: bool,
+    (external, since_seen): (bool, Option<bool>),
 ) -> Control {
     let (disk, head, error) = match read {
         Ok((Side::Missing, Side::Missing)) => {
@@ -1490,6 +1533,10 @@ fn answer(
     };
     let version = match &disk {
         Side::Bytes(bytes) => Some(version(bytes)),
+        _ => None,
+    };
+    let base_version = match &head {
+        Side::Bytes(bytes) => Some(self::version(bytes)),
         _ => None,
     };
     let mut too_large = disk == Side::TooLarge || head == Side::TooLarge;
@@ -1510,6 +1557,8 @@ fn answer(
         error: error.clone(),
         media: media.clone(),
         external,
+        base_version: base_version.clone(),
+        since_seen,
     };
     let reply = file(texts(!too_large), too_large);
     if serde_json::to_vec(&reply).map_or(0, |json| json.len()) <= MAX_PAYLOAD {
@@ -1535,7 +1584,7 @@ pub fn read_external(path: &Path) -> io::Result<Side> {
 /// it, read-only (`external`, no version to save against).
 pub fn external(worktree: String, path: String, read: io::Result<Side>) -> Control {
     let read = read.map(|disk| (disk, Side::Missing));
-    answer(worktree, path, read, None, true)
+    answer(worktree, path, read, None, (true, None))
 }
 
 #[cfg(test)]
@@ -1577,11 +1626,13 @@ mod tests {
             error: None,
             media: None,
             external: false,
+            base_version: base.map(|base| version(base.as_bytes())),
+            since_seen: None,
         }
     }
 
     fn answer(read: io::Result<(Side, Side)>) -> Control {
-        message("/w".into(), "a".into(), read, None)
+        message("/w".into(), "a".into(), read, None, None)
     }
 
     /// The answer's fields by name.

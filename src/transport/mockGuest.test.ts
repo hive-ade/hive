@@ -299,6 +299,21 @@ test("alice's comment names this user: their mention comes at each join and is r
   expect(got.filter((m) => m.type === "mentions")).toEqual([]);
 });
 
+test("a restore is undone on the host it was made on; not on another's Hive (37.13)", async () => {
+  const { transport, got } = await joined("collaborator");
+  got.length = 0;
+  for (const host of [ALICE, MOCK_HOST, null]) await transport.undoRestore("/nope", 1, host);
+  await settle();
+  const answers = got.filter((m) => m.type === "restored" || m.type === "not_allowed");
+  expect(answers.map((m) => [m.host ?? null, m.type]).sort()).toEqual(
+    [
+      [ALICE, "not_allowed"],
+      [MOCK_HOST, "restored"],
+      [null, "restored"],
+    ].sort(),
+  );
+});
+
 test("an agent is kept pending on the host it runs on (36.9)", async () => {
   const { transport, got } = await joined("viewer");
   got.length = 0;
@@ -332,15 +347,35 @@ test("what this app is alerted for reaches alice's Hive, or the remote's, for ev
   expect(refusals(got)).toEqual([]);
 });
 
-test("alice's prompts and notes are hers: a teammate's request is refused (36.12)", async () => {
+test("what moved in alice's changes is hers to ask: a teammate's request is refused (37.16)", async () => {
+  const { transport, got } = await joined("collaborator");
+  got.length = 0;
+  await transport.getMoved("/home/alice/projects/shop", "a.ts", "head");
+  await settle();
+  expect(refusals(got)).toEqual([[ALICE, "get_moved"]]);
+  expect(got.filter((m) => m.type === "moved")).toEqual([]);
+});
+
+test("alice's prompts, notes and processes are hers: a teammate's request is refused (36.12)", async () => {
   const { transport, got } = await joined("collaborator");
   got.length = 0;
   await transport.getResumeCard("s", ALICE);
   await transport.setNote({ kind: "session", id: "s" }, "x", ALICE);
+  await transport.watchTimeline("s", null, ALICE);
+  await transport.unwatchTimeline(ALICE);
+  await transport.watchResources(ALICE);
+  await transport.unwatchResources(ALICE);
+  await transport.endProcess(7, 8, ALICE);
   await settle();
   expect(refusals(got)).toEqual([
     [ALICE, "get_resume_card"],
     [ALICE, "set_note"],
+    [ALICE, "watch_timeline"],
+    [ALICE, "unwatch_timeline"],
+    [ALICE, "watch_resources"],
+    [ALICE, "unwatch_resources"],
+    [ALICE, "end_process"],
   ]);
-  expect(got.filter((m) => m.type === "resume_card" || m.type === "notes")).toEqual([]);
+  const hers = ["resume_card", "notes", "timeline", "resources", "process_ended"];
+  expect(got.filter((m) => hers.includes(m.type))).toEqual([]);
 });

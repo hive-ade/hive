@@ -9,8 +9,10 @@ use std::time::Instant;
 use hive_protocol::{AgentEvent, Control, EventKind, OpenSession, StatuslineSession};
 
 use super::State;
+use crate::adapter::first_line;
 use crate::power;
 use crate::projects;
+use crate::resume_card::own_tag;
 use crate::sessions;
 use crate::snapshot;
 use crate::states::{self, Agent};
@@ -113,8 +115,13 @@ impl State {
         for finished in agent.finished(id) {
             self.agent_out(agent, &finished, None);
         }
+        // After the state it acts in (37.9).
+        for rule in agent.rules_met(&self.settings.alert_rules(), event, now) {
+            self.rule_alert(id, agent, rule, now);
+        }
         if event.subagent.is_none() {
-            self.turn_snapshot(id, agent.worktree.as_deref(), &event.kind);
+            let place = agent.worktree.as_deref();
+            self.prompted_snapshot(id, place, &event.kind, prompt_line(event));
         }
         // The transcript got a message: its usage is read on the next tick (at most once a
         // second).
@@ -132,6 +139,7 @@ impl State {
         }
         self.plugin_agent_changed(id, agent, Some(before));
         if event.subagent.is_none() && matches!(event.kind, EventKind::SessionEnded { .. }) {
+            self.send_timelines(&agents, crate::hook::now_ms());
             agents.remove(id);
             self.forget_marks(id);
             let id = id.clone();
@@ -140,16 +148,18 @@ impl State {
         self.owned_changed(&agents).await;
     }
 
-    /// The agent `id`'s own `kind` of event for its turn snapshots (27.2): a prompt takes one of
-    /// `worktree` (a repository's, not a folder project's), an edit before it is done makes it
-    /// late, its end drops its snapshots. Git runs on a blocking thread, never on the hook's path;
+    /// The agent `id`'s own `kind` of event for its turn snapshots (27.2): a prompt, whose first
+    /// line is `prompt`, takes one of `worktree` (a repository's, not a folder project's), an edit
+    /// before it is done makes it late, its end leaves its turns to the history (37.13). Git runs on a blocking thread, never on the
+    /// hook's path;
     /// the watched worktree's changes are sent again once it is done. Returns the task doing it,
     /// when there is one.
-    fn turn_snapshot(
+    fn prompted_snapshot(
         self: &Arc<Self>,
         id: &str,
         worktree: Option<&str>,
         kind: &EventKind,
+        prompt: Option<String>,
     ) -> Option<tokio::task::JoinHandle<()>> {
         let (state, snapshots, id) = (self.clone(), self.snapshots.clone(), id.to_owned());
         match (kind, worktree) {
@@ -162,7 +172,7 @@ impl State {
                         // A folder project's folder (23.1) is in no repository: git refuses it.
                         let dir = blocking.projects.worktree(&worktree)?;
                         snapshots
-                            .take(&dir, &worktree, &id, started)
+                            .take_prompted(&dir, &worktree, &id, started, prompt)
                             .map(|_| worktree)
                     });
                     let taken = taken.await.map_err(io::Error::other);
@@ -172,18 +182,33 @@ impl State {
                     }
                 }))
             }
-            (EventKind::ToolFinished { tool: Some(tool) }, _)
+            (EventKind::ToolFinished { tool: Some(tool) }, worktree)
                 if snapshot::EDITS.contains(&tool.as_str()) =>
             {
                 snapshots.edited(&id);
+                // Compared with the others again (37.11).
+                worktree.inspect(|worktree| self.radar.touched(worktree));
                 None
             }
             (EventKind::SessionEnded { .. }, _) => Some(tokio::spawn(async move {
-                let _ = tokio::task::spawn_blocking(move || snapshots.end(&id)).await;
+                let _ =
+                    tokio::task::spawn_blocking(move || snapshots.end(&id, crate::hook::now_ms()))
+                        .await;
                 state.rewatch(None).await;
             })),
             _ => None,
         }
+    }
+
+    /// [`State::prompted_snapshot`] without a prompt's text.
+    #[cfg(test)]
+    fn turn_snapshot(
+        self: &Arc<Self>,
+        id: &str,
+        worktree: Option<&str>,
+        kind: &EventKind,
+    ) -> Option<tokio::task::JoinHandle<()>> {
+        self.prompted_snapshot(id, worktree, kind, None)
     }
 
     /// Places and announces the agent while holding the agents lock, so a `SessionEnd` or the
@@ -215,6 +240,13 @@ impl State {
         agent.claude_dir = claude_dir;
         // A resumed session's (36.9).
         agent.restore(self.reminders.of(&id));
+        if let Some(known) = agents.get_mut(&id) {
+            agent.again(known);
+        }
+        let source = event.raw.get("source").and_then(serde_json::Value::as_str);
+        if !matches!(source, Some("startup" | "clear")) {
+            agent.resumed();
+        }
         let state = agent.message(&id);
         self.to_app(channel, &agent.detected(&id)).await;
         self.agent_out(&agent, &state, None);
@@ -289,7 +321,7 @@ impl State {
     }
 
     /// Sent to a newly connected app right after `Welcome`, and to a reloaded UI (`Resync`):
-    /// every live agent and its state.
+    /// every live agent and its state, then the worktrees that would conflict (37.11).
     pub(super) async fn snapshot(&self) {
         let agents = self.agents.lock().await;
         for (id, agent) in agents.iter() {
@@ -301,6 +333,7 @@ impl State {
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
         self.owned_changed(&agents).await;
+        self.tell_conflicts().await;
     }
 
     /// Tells the live agent `id`, its state (without an alert), its title, its usage and its
@@ -389,9 +422,35 @@ impl State {
                 self.agent_changed(agent, &message);
             }
         }
+        self.look_stuck(&mut agents, now);
+        self.look_rules(&mut agents, now);
         self.expire_background(&mut agents, now).await;
         self.remind(&mut agents, clock.1);
+        self.send_timelines(&agents, clock.1);
         self.power_changed(&agents);
+    }
+
+    /// Bounds the agents' records and sends the new state of each agent that looks stuck, or no
+    /// longer does, only because time went by (37.6): a long call sends no event.
+    fn look_stuck(&self, agents: &mut HashMap<String, Agent>, now: Instant) {
+        crate::spans::trim(agents.values_mut().map(Agent::spans_mut));
+        let long = self.settings.long_command();
+        for (id, agent) in agents.iter_mut() {
+            if let Some(message) = agent.look_stuck(id, long, now) {
+                self.agent_out(agent, &message, None);
+            }
+        }
+    }
+
+    /// Alerts of the agents whose context, or a sign that they look stuck, meets one of the user's
+    /// own rules (37.9).
+    fn look_rules(&self, agents: &mut HashMap<String, Agent>, now: Instant) {
+        let rules = self.settings.alert_rules();
+        for (id, agent) in agents.iter_mut() {
+            for rule in agent.rules_look(&rules, now) {
+                self.rule_alert(id, agent, rule, now);
+            }
+        }
     }
 
     /// Drops the background commands that ended 10 s or more before `now` (28.8), sending each
@@ -411,6 +470,16 @@ fn agent_id(event: &AgentEvent) -> Option<String> {
         None => event.session_id.clone(),
         Some(_) => None,
     }
+}
+
+/// The first line of the prompt `event` submits, as the turn history shows it (37.13): cleaned
+/// and cut; `None` for what Claude Code writes itself (a finished background task).
+fn prompt_line(event: &AgentEvent) -> Option<String> {
+    if !matches!(event.kind, EventKind::PromptSubmitted) {
+        return None;
+    }
+    let prompt = event.raw.get("prompt")?.as_str()?;
+    (!own_tag(prompt)).then(|| first_line(prompt))?
 }
 
 #[cfg(test)]
@@ -438,6 +507,17 @@ mod tests {
             let turn = state.snapshots.take(&repo, &id, session, 1).unwrap();
             assert_eq!(turn.late, session == "edit", "{session}");
         }
+        // Only an edit in a worktree has the radar compare it again (37.11).
+        let woken = async || {
+            let wait = std::time::Duration::from_millis(20);
+            tokio::time::timeout(wait, state.radar.woken())
+                .await
+                .is_ok()
+        };
+        state.turn_snapshot("read", Some(&id), &tool("Read"));
+        assert!(!woken().await);
+        state.turn_snapshot("edit", Some(&id), &tool("Edit"));
+        assert!(woken().await);
         // An agent's title names its turns; one without a title is not named.
         let mut agents = state.agents.lock().await;
         let mut titled = Agent::new(1, Instant::now(), 0);
@@ -518,6 +598,68 @@ mod tests {
         let agents = state.agents.lock().await;
         assert_eq!(agents["s"].background_count(), 0);
         assert!(!agents["w"].works());
+    }
+
+    #[test]
+    fn a_turn_keeps_the_first_line_of_the_users_prompt_alone() {
+        use crate::adapter::{Adapter, ClaudeCode};
+        let line = |event: &str, payload: serde_json::Value| {
+            prompt_line(&ClaudeCode.translate(event, Some("1".into()), payload))
+        };
+        let prompt = |text: &str| line("UserPromptSubmit", serde_json::json!({"prompt": text}));
+        assert_eq!(prompt("Fix\u{202e} it\u{7}").as_deref(), Some("Fix it"));
+        assert_eq!(prompt("\nFix\nmore").as_deref(), Some("Fix…"));
+        assert_eq!(prompt(" \n "), None);
+        assert_eq!(prompt("<task-notification>done</task-notification>"), None);
+        assert_eq!(
+            line("UserPromptSubmit", serde_json::json!({"prompt": 1})),
+            None
+        );
+        assert_eq!(line("Stop", serde_json::json!({"prompt": "x"})), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_command_longer_than_the_setting_looks_stuck_on_the_tick_that_finds_it() {
+        use crate::adapter::{Adapter, ClaudeCode};
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(dir.path());
+        let mut settings = Settings::default();
+        settings.agents.long_command_mins = 5;
+        state.settings.set(settings).unwrap();
+        let start = Instant::now();
+        let call = serde_json::json!({"session_id": "s", "tool_name": "Bash"});
+        let call = ClaudeCode.translate("PreToolUse", Some("1".into()), call);
+        let mut agent = Agent::new(1, start, 0);
+        agent.apply("s", &call, 1, start, &|_| None);
+        state.agents.lock().await.insert("s".into(), agent);
+        let none = HashMap::new();
+        let mut looks = Vec::new();
+        for secs in [299, 300] {
+            let now = start + std::time::Duration::from_secs(secs);
+            state.tick_agents(&none, now).await;
+            let message = state.agents.lock().await["s"].message("s");
+            looks.push(matches!(
+                message,
+                Control::AgentState { stuck: Some(_), .. }
+            ));
+        }
+        assert_eq!(looks, [false, true]);
+        // Past the most records, the quietest agents' are emptied, and their signs with them.
+        let mut agents = state.agents.lock().await;
+        for n in 0..crate::spans::RECORDS {
+            let mut later = Agent::new(1, start, 0);
+            let now = start + std::time::Duration::from_secs(1);
+            later.apply("s", &call, 1, now, &|_| None);
+            agents.insert(n.to_string(), later);
+        }
+        drop(agents);
+        let now = start + std::time::Duration::from_secs(300);
+        state.tick_agents(&none, now).await;
+        let agents = state.agents.lock().await;
+        assert_eq!(agents["s"].spans().iter().count(), 0);
+        assert_eq!(agents["0"].spans().iter().count(), 2);
+        let message = agents["s"].message("s");
+        assert!(matches!(message, Control::AgentState { stuck: None, .. }));
     }
 
     #[tokio::test(flavor = "multi_thread")]

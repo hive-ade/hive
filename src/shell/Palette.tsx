@@ -3,10 +3,13 @@ import { useShallow } from "zustand/react/shallow";
 import { isPlaceCommand, placeCommands, placeOf, recentAgents, whereabouts } from "../agentPlaces";
 import { undoable } from "../closed";
 import { follow } from "../following";
+import { drawnHunks, hunkCommands } from "../hunks";
 import { shortcutText } from "../keymap";
 import { people, placeText, shownName } from "../presence";
-import { type AgentState, pluginLabel } from "../protocol";
+import { type AgentState, type Changes, pluginLabel } from "../protocol";
 import { whoWrote } from "../provenance";
+import { grouped } from "../reading";
+import { openTurnHistory } from "../restore";
 import { runScript, worktreeScripts } from "../scripts";
 import { commandHolds, commandsOf, currentProject, goToAgent, jumpToAgent } from "../shortcuts";
 import {
@@ -21,6 +24,8 @@ import {
   select,
   setPanelView,
   setRightPanel,
+  setSinceSeen,
+  sinceSeenShown,
   spaceProjects,
   treeAgents,
   useHive,
@@ -37,9 +42,17 @@ import { cursorAsk } from "../viewer/lineAuthor";
 import { commentsTarget, openComments, sendOpenComments } from "../viewer/review";
 import { isMac } from "../window";
 import { askRemoveProject } from "./ConfirmDialog";
+import { showConflicts } from "./Conflicts";
 import { BranchIcon } from "./icons";
 import { checkUpdates } from "./PluginsSettings";
-import { leaveFile, markSeen, panelViews, SEARCH_DELAY_MS, unseenFiles } from "./RightPanel";
+import {
+  leaveFile,
+  markSeen,
+  panelViews,
+  SEARCH_DELAY_MS,
+  sinceSeenOffered,
+  unseenFiles,
+} from "./RightPanel";
 import { openSettings, saveSettings } from "./SettingsDialog";
 import { STATE_LABEL, StateCell } from "./StateCell";
 
@@ -136,6 +149,22 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
         run: () => showOpenFailure(runScript(worktree.path, script)),
       });
     }
+    // Its turns, to compare with or restore (37.13): the owner's; a plain folder has none.
+    if (own && !place.project.folder) {
+      extra.push({
+        label: "Turn history…",
+        detail: worktree.name,
+        run: () => openTurnHistory(worktree.path),
+      });
+    }
+    // What it would conflict with (37.11), as its mark in the sidebar opens it.
+    if (s.conflicts[worktree.path]) {
+      extra.push({
+        label: "Show conflicts",
+        detail: worktree.name,
+        run: () => showConflicts(worktree.path),
+      });
+    }
     // Its changes not seen yet (27.1), all marked at once: by any role, as themselves (29.17).
     const changes = s.changes[worktree.path];
     if (changes && unseenFiles(changes).length > 0) {
@@ -144,6 +173,18 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
         label: "Mark all as seen",
         detail: worktree.name,
         run: () => markSeen(changes, paths, true),
+      });
+    }
+    // One group of the reading order (37.14), in one request: the keyboard's way to its eye,
+    // which unmarks a group seen whole.
+    for (const group of changes && s.fileOrder === "reading" ? grouped(changes.files) : []) {
+      const unseen = group.files.filter((f) => f.seen !== "seen");
+      const some = unseen.length > 0;
+      const paths = (some ? unseen : group.files).map((f) => f.path);
+      extra.push({
+        label: `Mark the group as ${some ? "seen" : "not seen"}: ${group.label}`,
+        detail: worktree.name,
+        run: () => markSeen(changes as Changes, paths, some),
       });
     }
   }
@@ -156,6 +197,23 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
         setRightPanel("files");
       },
     });
+  }
+  // The open file's diff since it was marked seen, or whole again (37.12), as its header's button.
+  if (s.fileShown && sinceSeenOffered(s)) {
+    const since = sinceSeenShown(s);
+    extra.push({
+      label: since
+        ? "Since I saw it: show the whole diff"
+        : "Since I saw it: show only what changed",
+      detail: s.openFile?.path,
+      run: () => setSinceSeen(!since),
+    });
+  }
+  // The change at the cursor of the diff shown (37.15), as its buttons.
+  const hunks = s.fileShown ? drawnHunks(s) : null;
+  const at = hunks && cursorAsk(hunks);
+  for (const command of hunkCommands(hunks, at?.line ?? 1, !!s.undoRestore?.undoing)) {
+    extra.push({ ...command, detail: hunks?.path });
   }
   const open = openComments(s);
   if (!("why" in commentsTarget(s, open.worktree, open.comments))) {
@@ -170,6 +228,8 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
       run: () => whoWrote(line),
     });
   }
+  // What the owner used in these projects (37.10), theirs alone.
+  if (own) extra.push({ label: "Usage history…", run: () => openModal("usage") });
   // Themes (30.5, §8): the list, and the files only where this Mac's paths open.
   extra.push({ label: "Theme: Select…", run: () => openModal("themes") });
   const theme = shownTheme(s);

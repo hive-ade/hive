@@ -305,7 +305,7 @@ fn a_session_keeps_its_own_view_lists_and_visibility() {
     assert_eq!(owner.watched(), 0);
     owner.watch(7);
     assert_eq!(owner.watched(), 7);
-    assert!(owner.visible.load(Ordering::Relaxed));
+    assert!(*owner.visible.borrow());
     *owner.listed() = Some(Control::ListSessions);
     *owner.scripted() = Some(Control::ListSessions);
     assert_eq!(*owner.listed(), Some(Control::ListSessions));
@@ -435,9 +435,9 @@ fn a_teammate_gets_its_terminals_worktrees_projects_and_sessions_its_way() {
         message(json!({
             "type": "changes", "path": path, "base": "head", "branch": null, "base_error": null,
             "files": [{"path": "a", "status": "modified", "old_path": null, "added": 1,
-                       "removed": 0, "staged": null, "seen": seen}],
+                       "removed": 0, "staged": null, "seen": seen, "since_seen": true}],
             "added": 1, "removed": 0, "error": null, "turns": [],
-            "seen_by": [{"name": "alice", "count": 1}]
+            "seen_by": [{"name": "alice", "count": 1}], "not_marked": "a"
         }))
     };
     let unseen = message(json!({
@@ -590,7 +590,11 @@ async fn a_teammates_work_is_bounded_held_by_its_tasks_and_stopped_with_it() {
     let (owner, _queued) = session(None, None);
     assert!(owner.begin());
     let running = owner.spawn(async {});
+    // But none of its `get_moved`s is waited for any more (37.16).
+    let asked = owner.moves.next();
+    assert!(owner.moves.latest(asked));
     owner.stop_work();
+    assert!(!owner.moves.latest(asked));
     running.await.unwrap();
 }
 

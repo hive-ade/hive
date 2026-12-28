@@ -4,6 +4,8 @@ import type {
   AccountInstructions,
   AgentMark,
   AgentState,
+  AlertRule,
+  ChangedFile,
   Dirs,
   Project,
   ReviewComment,
@@ -28,6 +30,7 @@ import {
   MOCK_CHANGES,
   MOCK_CLAUDE_DIR,
   MOCK_COMMITS,
+  MOCK_CONFLICTS,
   MOCK_DIAGNOSTICS,
   MOCK_FILES,
   MOCK_FOLDER,
@@ -38,6 +41,7 @@ import {
   MOCK_INPUT,
   MOCK_ISSUES,
   MOCK_NAME_RULE,
+  MOCK_NOISE,
   MOCK_OWN_WORKTREE,
   MOCK_REPO_SCRIPTS,
   MOCK_REPOS,
@@ -59,6 +63,7 @@ import {
 import { MOCK_EXAMPLE, mockPlugins } from "./mockPlugins";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 import { HIVE_DARK, mockThemes, ONE_DARK } from "./mockThemes";
+import { MOCK_HISTORY } from "./mockTurns";
 import { DOWNLOAD_STEP_MS } from "./mockUpdate";
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -642,6 +647,21 @@ test("a scenario fails the connection instead", async () => {
   }
 });
 
+test("conflicts: shop's worktrees would conflict, each side telling of the other", async () => {
+  const messages: ServiceMessage[] = [];
+  await createMockTransport("conflicts").connect((m) => messages.push(m));
+  await tick();
+  expect(messages.filter((m) => m.type === "conflicts")).toEqual([MOCK_CONFLICTS]);
+  const shop = MOCK_REPOS[0];
+  expect(MOCK_CONFLICTS.project).toBe(shop?.id as string);
+  const paths = shop?.worktrees.map((w) => w.path);
+  expect(MOCK_CONFLICTS.worktrees.map((w) => w.path)).toEqual(paths?.slice(1) as string[]);
+  expect(MOCK_CONFLICTS.worktrees[0]?.with.map((w) => w.worktree)).toEqual([
+    paths?.[0],
+    paths?.[2],
+  ] as string[]);
+});
+
 test("states: shop also lists the worktree a subagent owns", async () => {
   const messages: ServiceMessage[] = [];
   await createMockTransport("states").connect((m) => messages.push(m));
@@ -656,6 +676,24 @@ test("states: shop also lists the worktree a subagent owns", async () => {
   expect(messages.at(-2)).toEqual(owned as ServiceMessage);
   // Other scenarios keep the fake repositories as they are.
   expect(MOCK_REPOS[0].worktrees.map((w) => w.id)).not.toContain(MOCK_OWN_WORKTREE);
+});
+
+test("noise: feat-checkout changes files of every class, the other worktrees as ever (37.14)", async () => {
+  const listed = async (scenario: string) => {
+    const messages: ServiceMessage[] = [];
+    const transport = createMockTransport(scenario);
+    await transport.connect((m) => messages.push(m));
+    const [, fixLogin, checkout] = MOCK_REPOS[0].worktrees;
+    for (const w of [checkout, fixLogin]) await transport.listChanges(w?.path ?? "", "head");
+    await tick();
+    return messages.flatMap((m) => (m.type === "changes" ? [m.files.map((f) => f.class)] : []));
+  };
+  const [noisy, other] = await listed("noise");
+  expect(noisy).toEqual(MOCK_NOISE.map((f) => f.class));
+  expect(new Set(noisy)).toEqual(new Set(["generated", "docs", undefined, "renamed", "tests"]));
+  const [usual, same] = await listed("");
+  expect(usual).toEqual([undefined, undefined]);
+  expect(other).toEqual(same as NonNullable<typeof same>);
 });
 
 test("projects are added from the fake repositories only", async () => {
@@ -830,6 +868,35 @@ test("an agent is kept pending, reminded of and left alone again, as the service
   expect(messages.at(-1)).toEqual({ type: "error", message: "That agent is no longer running" });
 });
 
+test("what the open terminals use names each one's worktree and its agent, by its title once it has one (37.7)", async () => {
+  const messages: ServiceMessage[] = [];
+  const transport = createMockTransport();
+  await transport.connect((m) => messages.push(m));
+  await transport.listProjects();
+  await tick();
+  const repo = MOCK_REPOS[0]?.path ?? "";
+  const plain = await transport.openTerminal("/tmp", 80, 24, () => {});
+  const id = await transport.openTerminal(repo, 80, 24, () => {});
+  await transport.writeTerminal(id, "claude\r");
+  await tick();
+  /** Each terminal of a new sample: where it is and its agent. */
+  const measured = async () => {
+    await transport.watchResources(null);
+    await tick();
+    await transport.unwatchResources(null);
+    const last = messages.filter((m) => m.type === "resources").at(-1);
+    return last?.terminals.map((t) => [t.id, t.cwd, t.worktree, t.agent]);
+  };
+  const agent = `mock-session-${id}`;
+  expect(await measured()).toEqual([
+    [id, repo, repo, { id: agent, title: null }],
+    [plain, "/tmp", null, null],
+  ]);
+  await transport.writeTerminal(id, "title fix the login\r");
+  await tick();
+  expect((await measured())?.[0]?.[3]).toEqual({ id: agent, title: "fix the login" });
+});
+
 test("agents stopped by one reason are one group, the first alone alerting (36.11)", async () => {
   const { transport, messages } = await connected();
   const stop = async (reason: string) => {
@@ -901,6 +968,65 @@ test("a silenced space's agents alert quietly, but one asking for an action (36.
     type: "space_failed",
     message: "That space is no longer there",
   });
+});
+
+test("a typed stand-in makes an agent look stuck until its next state (37.6)", async () => {
+  const { transport, messages, id } = await opened();
+  // Not an agent's terminal yet: nothing.
+  await transport.writeTerminal(id, "stuck long 40\r");
+  await transport.writeTerminal(id, "claude\r");
+  const said = async (line: string) => {
+    await transport.writeTerminal(id, `${line}\r`);
+    await tick();
+    const states = messages.flatMap((m) => (m.type === "agent_state" ? [m] : []));
+    return states.at(-1);
+  };
+  const again = { kind: "repeating", tool: "Bash", times: 5, secs: 180 } as const;
+  expect(await said("stuck repeating 5")).toMatchObject({ stuck: again, alert: null });
+  const long = (await said("stuck long 40"))?.stuck;
+  if (long?.kind !== "long") throw new Error("not long");
+  expect(Math.round((Date.now() - long.since_ms) / 60_000)).toBe(40);
+  for (const line of ["stuck", "stuck long", "stuck odd 3", "hello"]) {
+    expect((await said(line))?.stuck).toBeUndefined();
+  }
+});
+
+test("a typed stand-in has an agent meet an alert rule, told as the rule asks (37.9)", async () => {
+  const { transport, messages, id } = await opened();
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  settings.agents.alert_rules = [{ name: "My rule", when: "stuck", tone: true, notify: true }];
+  await transport.setSettings(settings);
+  // Not an agent's terminal yet: nothing.
+  await transport.writeTerminal(id, "rule My rule\r");
+  await transport.writeTerminal(id, "claude\r");
+  await transport.writeTerminal(id, "rule My rule\r");
+  await transport.writeTerminal(id, "rule Other\r");
+  await tick();
+  const alerts = messages.flatMap((m) =>
+    m.type === "rule_alert" ? [[m.channel, m.rule, m.tone, m.notify]] : [],
+  );
+  expect(alerts).toEqual([
+    [id, "My rule", true, true],
+    [id, "Other", false, false],
+  ]);
+});
+
+test("a wrong alert rule is refused, and one already there is told with the settings (37.9)", async () => {
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  const bad = { name: "Bad", when: "file" } as unknown as AlertRule;
+  settings.agents.alert_rules = [bad];
+  const messages: ServiceMessage[] = [];
+  const transport = createMockTransport(null, null, { settings });
+  await transport.connect((m) => messages.push(m));
+  await tick();
+  const problems = ["agents.alert_rules[0]: needs a `pattern`"];
+  expect(messages).toContainEqual({ type: "settings", settings, problems });
+  const next = structuredClone(settings);
+  next.agents.alert_rules.push({ name: "bad", when: "command", text: "" });
+  await transport.setSettings(next);
+  await tick();
+  const message = "The alert rule needs a `text`";
+  expect(messages.at(-1)).toEqual({ type: "settings_failed", message });
 });
 
 test("typed stand-ins start and end an agent's background commands (28.8)", async () => {
@@ -1561,6 +1687,41 @@ test("changes since an agent's turn or a commit, the commits, and a file at a tu
   expect(messages.map(sides)).toEqual([true, false, false]);
 });
 
+test("an earlier turn's changes, and a restore refused while an agent works there (37.13)", async () => {
+  const { transport, messages } = await connected();
+  const refactor = MOCK_REPOS[1].worktrees[1].path;
+  const last = async (request: () => Promise<unknown>) => {
+    messages.length = 0;
+    await request();
+    await tick();
+    return messages.at(-1);
+  };
+  const { session, n } = MOCK_HISTORY[2];
+  const base = { past_turn: { session, n } };
+  expect(await last(() => transport.listChanges(refactor, base))).toMatchObject({
+    base,
+    base_error: null,
+    files: [{ path: "src/middleware/auth.ts" }],
+  });
+  const gone = { past_turn: { session, n: 99 } };
+  expect(await last(() => transport.listChanges(refactor, gone))).toMatchObject({
+    base: "head",
+    base_error: "This turn's snapshot is no longer kept",
+  });
+  const from = { turn: { session, n } };
+  const plan = (path: string) => last(() => transport.planRestore(path, from, null));
+  expect(await plan("/nope")).toMatchObject({
+    error: "/nope is not a worktree of a followed project",
+  });
+  expect(await plan(refactor)).toMatchObject({ error: null, files: [{ change: "write" }] });
+  const terminal = await transport.openTerminal(refactor, 80, 24, () => {});
+  await transport.writeTerminal(terminal, "claude\rstate working\r");
+  expect(await plan(refactor)).toMatchObject({
+    error: "An agent works in this worktree: wait until its turn ends",
+    files: [],
+  });
+});
+
 test("changes of a followed worktree with their totals, or why not", async () => {
   const { transport, messages } = await connected();
   const [shop, api, dotfiles] = MOCK_REPOS;
@@ -1637,6 +1798,57 @@ test("files marked seen stay seen until written again, per base (27.1)", async (
   await transport.markSeen(refactor, "branch", ["assets/logo.png"], false);
   await tick();
   expect(seen().filter(([, mark]) => mark)).toEqual([["package.json", "changed"]]);
+});
+
+test("a file written since it was seen is offered its text of then (37.12)", async () => {
+  const { transport, messages } = await connected();
+  const refactor = (MOCK_REPOS[1] as Project).worktrees[1]?.path as string;
+  const last = <T extends string>(type: T) => messages.filter((m) => m.type === type).at(-1);
+  await transport.openFile(refactor, "package.json", "branch", true);
+  await transport.markSeen(refactor, "branch", ["package.json"], true);
+  await tick();
+  // Never seen: its base, said not to be what was asked.
+  expect(last("file")).toMatchObject({ since_seen: false });
+  const before = last("file") as { content: string };
+  const id = await transport.openTerminal(refactor, 80, 24, () => {});
+  await transport.writeTerminal(id, "write package.json edited\r");
+  await transport.listChanges(refactor, "branch");
+  await transport.openFile(refactor, "package.json", "branch", true);
+  await tick();
+  const { files } = last("changes") as { files: { path: string }[] };
+  expect(files.find((f) => f.path === "package.json")).toMatchObject({
+    seen: "changed",
+    since_seen: true,
+  });
+  expect(last("file")).toMatchObject({ base: before.content, since_seen: true });
+  await transport.openFile(refactor, "package.json", "branch");
+  await tick();
+  expect(last("file")).not.toHaveProperty("since_seen");
+});
+
+test("a file is marked only as it was shown (37.12)", async () => {
+  const { transport, messages } = await connected();
+  const refactor = MOCK_REPOS[1].worktrees[1].path;
+  const last = (type: string) => messages.filter((m) => m.type === type).at(-1);
+  const seen = () => {
+    const { files } = last("changes") as unknown as { files: ChangedFile[] };
+    return files.find((f) => f.path === "package.json")?.seen;
+  };
+  const mark = async (seen: boolean, shown: string) => {
+    await transport.markSeen(refactor, "branch", ["package.json"], seen, shown);
+    await tick();
+  };
+  await transport.openFile(refactor, "package.json", "branch");
+  await tick();
+  const { version } = last("file") as unknown as { version: string };
+  await mark(true, "older");
+  expect(last("changes")).toMatchObject({ not_marked: "package.json" });
+  expect(seen()).toBeUndefined();
+  await mark(true, version);
+  expect(last("changes")).not.toHaveProperty("not_marked");
+  expect(seen()).toBe("seen");
+  await mark(false, "older");
+  expect(seen()).toBeUndefined();
 });
 
 test("a teammate's count of seen files comes with a listing that has changes (29.17)", async () => {

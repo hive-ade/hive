@@ -119,6 +119,7 @@ async fn ignored_entries_show_and_an_open_ignored_folder_is_listed_and_watched()
         worktree: root.clone(),
         path: ".env".into(),
         base: DiffBase::Head,
+        since_seen: false,
     };
     conn.send(0, open).await;
     let version = match conn.control().await.1 {

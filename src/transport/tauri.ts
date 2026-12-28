@@ -97,6 +97,8 @@ export const tauriTransport: Transport = {
   runWorkflow: (project, workflow, branch, inputs) =>
     hosted("run_workflow", { project, workflow, branch, inputs }),
   stageFiles: (worktree, paths, staged) => hosted("stage_files", { worktree, paths, staged }),
+  listHunks: (worktree, path) => hosted("list_hunks", { worktree, path }),
+  applyHunk: (worktree, path, ask) => hosted("apply_hunk", { worktree, path, ask }),
   commit: (worktree, message) => hosted("commit", { worktree, message }),
   getPushTarget: (worktree) => hosted("get_push_target", { worktree }),
   push: (worktree, branch, at) => hosted("push", { worktree, branch, at }),
@@ -126,7 +128,12 @@ export const tauriTransport: Transport = {
   },
   listChanges: (path, base) => hosted("list_changes", { path, base }),
   listCommits: (path) => hosted("list_commits", { path }),
-  markSeen: (path, base, files, seen) => hosted("mark_seen", { path, base, files, seen }),
+  listTurns: (path) => hosted("list_turns", { path }),
+  planRestore: (path, from, file) => hosted("plan_restore", { path, from, file }),
+  restore: (path, from, file, token) => hosted("restore", { path, from, file, token }),
+  undoRestore: (path, save, host) => send("undo_restore", { path, save, host: host ?? undefined }),
+  markSeen: (path, base, files, seen, shown) =>
+    hosted("mark_seen", { path, base, files, seen, shown }),
   listComments: (path) => hosted("list_comments", { path }),
   addComment: (path, file, from, to, body) => hosted("add_comment", { path, file, from, to, body }),
   resolveComment: (path, id, resolved) => hosted("resolve_comment", { path, id, resolved }),
@@ -141,12 +148,21 @@ export const tauriTransport: Transport = {
   deleteSession: (id) => hosted("delete_session", { id }),
   whoWrote: (worktree, path, line, side, base) =>
     hosted("who_wrote", { worktree, path, line, side, base }),
+  getMoved: (worktree, path, base) => hosted("get_moved", { worktree, path, base }),
   listSessionFiles: (id) => hosted("list_session_files", { id }),
+  getUsageHistory: (days, allAccounts) => hosted("get_usage_history", { days, allAccounts }),
   getResumeCard: (id, host) => send("get_resume_card", { id, host: host ?? undefined }),
+  watchTimeline: (id, turn, host) => send("watch_timeline", { id, turn, host: host ?? undefined }),
+  unwatchTimeline: (host) => send("unwatch_timeline", { host: host ?? undefined }),
+  watchResources: (host) => send("watch_resources", { host: host ?? undefined }),
+  unwatchResources: (host) => send("unwatch_resources", { host: host ?? undefined }),
+  endProcess: (pid, started, host) =>
+    send("end_process", { pid, started, host: host ?? undefined }),
   setNote: (target, text, host) => send("set_note", { target, text, host: host ?? undefined }),
   moveSession: (id, configDir) => hosted("move_session", { id, configDir }),
   searchFiles: (worktree, query) => hosted("search_files", { worktree, query }),
-  openFile: (worktree, path, base) => hosted("open_file", { worktree, path, base }),
+  openFile: (worktree, path, base, sinceSeen = false) =>
+    hosted("open_file", { worktree, path, base, sinceSeen }),
   openTable: (worktree, path) => hosted("open_table", { worktree, path }),
   editTable: (worktree, path, content, edit) =>
     hosted("edit_table", { worktree, path, content, edit }),

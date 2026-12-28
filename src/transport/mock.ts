@@ -11,6 +11,7 @@ import type {
   CommitInfo,
   DiffBase,
   Dirs,
+  FileClass,
   FileMedia,
   FileStatus,
   FileText,
@@ -37,6 +38,7 @@ import type {
   SpaceEnv,
   Stop,
   StopReason,
+  Stuck,
   Subagent,
   TableEdit,
   TableText,
@@ -50,13 +52,20 @@ import type { Transport } from ".";
 import { createMockCode, MOCK_LIBRARY, MOCK_LIBRARY_TEXT, wholeWords } from "./mockCode";
 import { createMockGit } from "./mockGit";
 import grammarsFixture from "./mockGrammars.json";
+import { createMockHunks } from "./mockHunks";
+import { MOCK_MOVED, movedBlocks, movedTexts } from "./mockMoved";
 import { MOCK_EXAMPLE, mockPlugins } from "./mockPlugins";
 import { createMockPulls } from "./mockPulls";
+import { mockResources } from "./mockResources";
 import { mockResume } from "./mockResume";
+import { refusedRule, ruleProblems } from "./mockRules";
 import { createMockRuns } from "./mockRuns";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 import { mockThemes } from "./mockThemes";
+import { mockTimeline } from "./mockTimeline";
+import { MOCK_HISTORY, mockTurns } from "./mockTurns";
 import { midTurn, mockUpdates } from "./mockUpdate";
+import { mockUsage } from "./mockUsage";
 import { mockViews } from "./mockViews";
 import { loadReplay, type ReplayEvent } from "./replay";
 
@@ -281,6 +290,8 @@ const change = (
   added: number | null,
   removed: number | null,
   old_path: string | null = null,
+  // The real rules live in Rust (`hive::class`, 37.14).
+  kind: FileClass = "code",
 ): ChangedFile => ({
   path,
   status,
@@ -289,6 +300,7 @@ const change = (
   removed,
   // What `git add` and `git mv` staged (27.6): new and renamed files.
   staged: status === "added" || status === "renamed" ? "yes" : "no",
+  ...(kind !== "code" && { class: kind }),
 });
 
 /** What differs from HEAD in the fake worktrees, by path (after the prototype's screen 1g). */
@@ -302,16 +314,71 @@ export const MOCK_CHANGES: Record<string, ChangedFile[]> = {
     change("src/checkout/shipping.ts", "untracked", 42, 0),
   ],
   "/home/user/projects/api": [
-    change("docs/api.md", "modified", 4, 2),
+    change("docs/api.md", "modified", 4, 2, null, "docs"),
     change("src/routes/orders.ts", "modified", 18, 5),
-    change("test/routes/orders.test.ts", "added", 22, 0),
+    change("test/routes/orders.test.ts", "added", 22, 0, null, "tests"),
   ],
   "/home/user/projects/api/.claude/worktrees/refactor-auth": [
     change("assets/logo.png", "modified", null, null),
-    change("package.json", "modified", 1, 1),
+    change("package.json", "modified", 1, 1, null, "docs"),
     change("src/auth/token.ts", "renamed", 2, 1, "src/auth/jwt-token.ts"),
     change("src/legacy/jwt.ts", "deleted", 0, 30),
     change("src/middleware/auth.ts", "modified", 21, 17),
+  ],
+};
+
+/** feat-checkout's changes with `?mock=noise`: a file or more of each class (37.14). */
+export const MOCK_NOISE: ChangedFile[] = [
+  change("bun.lock", "modified", 412, 380, null, "generated"),
+  change("docs/checkout.md", "modified", 12, 3, null, "docs"),
+  change("package.json", "modified", 2, 1, null, "docs"),
+  change("src/api/client.ts", "modified", 96, 14, null, "generated"),
+  change("src/checkout/CheckoutSummary.tsx", "modified", 6, 2),
+  change("src/checkout/money.ts", "renamed", 0, 0, "src/money.ts", "renamed"),
+  change("src/checkout/shipping.test.ts", "added", 30, 0, null, "tests"),
+  change("src/checkout/shipping.ts", "untracked", 42, 0),
+];
+const SHOP_PATH = "/home/user/projects/shop";
+const inShop = (name: string) => `${SHOP_PATH}/.claude/worktrees/${name}`;
+
+/**
+ * What `?mock=conflicts` says of shop (37.11): fix-login would conflict with the main branch and
+ * with feat-checkout, which was not compared with one more; both changed a large lockfile; the
+ * main branch changed since.
+ */
+export const MOCK_CONFLICTS: Extract<ServiceMessage, { type: "conflicts" }> = {
+  type: "conflicts",
+  project: SHOP_PATH,
+  worktrees: [
+    {
+      path: inShop("fix-login"),
+      with: [
+        { worktree: SHOP_PATH, name: "main", files: ["src/auth/constants.ts"], old: true },
+        {
+          worktree: inShop("feat-checkout"),
+          name: "feat-checkout",
+          files: ["src/auth/constants.ts", "src/auth/session.ts"],
+        },
+      ],
+      large: [
+        {
+          worktree: inShop("feat-checkout"),
+          name: "feat-checkout",
+          files: ["package-lock.json"],
+        },
+      ],
+    },
+    {
+      path: inShop("feat-checkout"),
+      with: [
+        {
+          worktree: inShop("fix-login"),
+          name: "fix-login",
+          files: ["src/auth/constants.ts", "src/auth/session.ts"],
+        },
+      ],
+      unchecked: [{ why: "size", others: 1 }],
+    },
   ],
 };
 
@@ -819,6 +886,7 @@ const NO_BRANCH = "No branch to compare with: this is the main worktree, or it i
 /** The service's reasons a turn or a commit base falls back to HEAD (27.2). */
 const NO_TURN = "No snapshot of this agent's last turn in this worktree";
 const NO_COMMIT = "This commit is not in the repository";
+const NOT_KEPT = "This turn's snapshot is no longer kept";
 
 /** The agents with a snapshot of their last turn in every fake worktree (27.2), latest first. */
 export const MOCK_TURNS: TurnBase[] = [
@@ -846,7 +914,7 @@ export const MOCK_COMMITS: CommitInfo[] = [
   on_branch: on_branch as boolean,
 }));
 
-/** What changed in a fake worktree since an agent's last turn: its last changed file. */
+/** What changed in a fake worktree since a turn: its last changed file. */
 const sinceTurn = (all: Record<string, ChangedFile[]>, path: string) => (all[path] ?? []).slice(-1);
 
 /**
@@ -869,16 +937,19 @@ function changes(
   const main = project.worktrees.find((w) => w.main);
   const branch = main && main.path !== path ? main.branch : null;
   const turn = typeof asked === "object" && "turn" in asked ? asked.turn.session : null;
+  const past = typeof asked === "object" && "past_turn" in asked ? asked.past_turn : null;
   const commit = typeof asked === "object" && "commit" in asked ? asked.commit.id : null;
   const why =
     asked === "branch" && !branch
       ? NO_BRANCH
       : turn !== null && !MOCK_TURNS.some((t) => t.session === turn)
         ? NO_TURN
-        : commit !== null && !MOCK_COMMITS.some((c) => c.id === commit)
-          ? NO_COMMIT
-          : null;
-  const files = turn !== null && !why ? sinceTurn(all, path) : (all[path] ?? []);
+        : past && !MOCK_HISTORY.some((t) => t.session === past.session && t.n === past.n)
+          ? NOT_KEPT
+          : commit !== null && !MOCK_COMMITS.some((c) => c.id === commit)
+            ? NO_COMMIT
+            : null;
+  const files = (turn !== null || past) && !why ? sinceTurn(all, path) : (all[path] ?? []);
   return {
     type: "changes",
     path,
@@ -1531,9 +1602,27 @@ export function createMockTransport(
   const runs = createMockRuns(later);
   /** The fake worktrees' changes as staging and commits leave them (27.6), and each one's base. */
   const changed = structuredClone(MOCK_CHANGES);
+  if (scenario === "noise") {
+    changed["/home/user/projects/shop/.claude/worktrees/feat-checkout"] =
+      structuredClone(MOCK_NOISE);
+  }
+  if (scenario === "moved") Object.assign(changed, structuredClone(MOCK_MOVED));
   const bases = new Map<string, DiffBase>();
   const resend = (path: string) => later(markedChanges(path, bases.get(path) ?? "head"));
   const git = createMockGit(later, holder, changed, resend, runs);
+  // The restores of the turn history (37.13) and a discard (37.15), refused while an agent works
+  // there.
+  const noRestore = (path: string) => {
+    if (!holder(path)) return `${path} is not a worktree of a followed project`;
+    const agents = [...terminals.values()].filter((t) => inside(t, path)).map((t) => t.agent);
+    const states = agents.flatMap((id) => lastStates.get(id ?? "")?.state ?? []);
+    return midTurn(states) > 0 ? "An agent works in this worktree: wait until its turn ends" : null;
+  };
+  const hunks = createMockHunks(later, (w, path) => fileAt(w, path), changed, resend, {
+    why: noRestore,
+    write: (w, path, text) => written.set(`${w}/${path}`, text),
+  });
+  const turns = mockTurns(later, changed, (path) => sinceTurn(changed, path), resend, noRestore);
   // As `Projects::linked`: only a linked worktree of a followed project.
   const linkedRefusal = (path: string) => {
     if (!holder(path)) return `${path} is not a worktree of a followed project`;
@@ -1575,6 +1664,8 @@ export function createMockTransport(
   };
   let sessions = MOCK_SESSIONS;
   // Notes on what the fake service follows or runs (36.12).
+  const usage = mockUsage(later);
+  const timeline = mockTimeline(later);
   const resume = mockResume(later, (target) => {
     if (target.kind === "worktree") {
       return worktreeAt(target.path)
@@ -1586,6 +1677,21 @@ export function createMockTransport(
       [...terminals.values()].some((t) => t.agent === target.id);
     return known ? null : `no session ${target.id} in the followed projects`;
   });
+  // What the open terminals take of the machine (37.7).
+  const resources = mockResources(later, () =>
+    [...terminals].map(([id, { cwd, agent }]) => {
+      const titleOf = (agent: string) => {
+        const sent = titles.get(agent);
+        return sent?.type === "agent_title" ? sent.title : null;
+      };
+      return {
+        id,
+        cwd,
+        worktree: place(cwd),
+        agent: agent === null ? null : { id: agent, title: titleOf(agent) },
+      };
+    }),
+  );
   /** Sends the current space's sessions, as the service does when asked or when they change. */
   /** The account of the space of the project holding `cwd` (22.5); one no account has is the default one. */
   const spaceAccountOf = (cwd: string) => {
@@ -1632,11 +1738,14 @@ export function createMockTransport(
   );
   /** Their commands as the keymap names them, `<plugin>.<id>`. */
   const pluginCommands = pluginsInUse.flatMap((p) => p.commands.map((c) => `${p.id}.${c.id}`));
-  /** The settings with the keymap's problems, as the service sends them (28.7). */
+  /** The settings with the keymap's problems (28.7) and the alert rules' (37.9), as sent. */
   const settingsMessage = (): ServiceMessage => ({
     type: "settings",
     settings,
-    problems: keymapProblems(settings.keymap, platform(), pluginCommands),
+    problems: [
+      ...keymapProblems(settings.keymap, platform(), pluginCommands),
+      ...ruleProblems(settings.agents.alert_rules),
+    ],
   });
   /** Its themes folder (30.5): the built-ins, a fine theme and a broken one. */
   const themes = mockThemes();
@@ -1743,12 +1852,15 @@ export function createMockTransport(
     // An update waiting for the agents mid-turn looks again (33.17).
     setTimeout(updates.changed, 0);
   };
-  /** The agent's state again, its background commands changed (no alert). */
-  const resendState = (id: string) => {
+  /** The agent's state again, its background commands changed or it looks `stuck` (no alert). */
+  const resendState = (id: string, stuck?: Stuck) => {
     const state = states.get(id) ?? "idle";
     const background = backgrounds.get(id) ?? [];
     const listed = background.length ? { background } : {};
-    later({ type: "agent_state", id, ...agentStatus(state), subagents: [], ...listed });
+    // A stuck agent is doing something, longer than its row is wide.
+    const activity = "Run every test of the workspace again, then build it";
+    const sign = stuck ? { stuck, activity, since_ms: Date.now() } : {};
+    later({ type: "agent_state", id, ...agentStatus(state), subagents: [], ...listed, ...sign });
   };
   /**
    * Stand-ins for an agent's background commands (28.8), typed in its terminal: `bg-start <id>
@@ -1837,6 +1949,8 @@ export function createMockTransport(
   // A stand-in for `hive::seen` (27.1): by `<worktree>\n<base>`, each marked file's text when
   // marked (its diff's identity here); a file written since is changed since seen.
   const seenMarks = new Map<string, Map<string, string>>();
+  // Their texts then (`hive::seen_texts`, 37.12), by the same keys and the file.
+  const seenTexts = new Map<string, string | null>();
   const textOf = (worktree: string, path: string) => written.get(`${worktree}/${path}`) ?? "";
   const markedChanges = (path: string, asked: DiffBase) => {
     const listed = changes(projects, path, asked, changed);
@@ -1844,7 +1958,9 @@ export function createMockTransport(
     const files = listed.files.map((f): ChangedFile => {
       const mark = marks.get(f.path);
       if (mark === undefined) return f;
-      return { ...f, seen: mark === textOf(path, f.path) ? "seen" : "changed" };
+      if (mark === textOf(path, f.path)) return { ...f, seen: "seen" };
+      const kept = seenTexts.get(`${path}\n${listed.base}\n${f.path}`) != null;
+      return { ...f, seen: "changed", ...(kept && { since_seen: true }) };
     });
     const seenBy = MOCK_SEEN_BY[path];
     return { ...listed, files, ...(seenBy && listed.files.length > 0 && { seen_by: seenBy }) };
@@ -1891,13 +2007,24 @@ export function createMockTransport(
   };
   // Texts saved, or written by `write`, by `<worktree>/<path>`.
   const written = new Map<string, string>();
-  const fileAt = (worktree: string, path: string) =>
-    file(
+  /** The texts of `?mock=moved`'s changes (37.16), theirs alone. */
+  const movedAt = (worktree: string, path: string) =>
+    scenario === "moved" && worktree in MOCK_MOVED ? movedTexts(path) : null;
+  const fileAt = (worktree: string, path: string): FileText => {
+    const read = file(
       projects.flatMap((p) => p.worktrees.map((w) => w.path)),
       worktree,
       path,
       written,
     );
+    const moved = movedAt(worktree, path);
+    if (!moved) return read;
+    const content = written.get(`${worktree}/${path}`) ?? moved.content;
+    return { ...read, base: moved.base, content, version: content && mockVersion(content) };
+  };
+  /** `answer` with its base's version, as the service names it (37.16). */
+  const withBaseVersion = (answer: FileText): FileText =>
+    answer.base === null ? answer : { ...answer, base_version: mockVersion(answer.base) };
   /** `symbol`'s whole words in the worktree's fake files (30.3), or why it has none. */
   const referencesIn = (worktree: string, symbol: string) => {
     const shown = worktreeAt(worktree);
@@ -1980,6 +2107,7 @@ export function createMockTransport(
       for (const m of mockStates()) later(m);
       later({ type: "subagent_worktrees", worktrees: [MOCK_OWN_WORKTREE] });
     }
+    if (scenario === "conflicts") later(MOCK_CONFLICTS);
     if (scenario === "shared") later({ type: "terminals", terminals: sharedHere(projects) });
     sendUsage(true);
   };
@@ -2142,6 +2270,11 @@ export function createMockTransport(
       const missing = changed.map((k) => next.appearance[k]).find((id) => !themes.has(id));
       if (missing && missing !== "system") {
         later({ type: "settings_failed", message: `No theme ${missing} in ~/.hive/themes` });
+        return;
+      }
+      const refused = refusedRule(next.agents.alert_rules, settings.agents.alert_rules);
+      if (refused) {
+        later({ type: "settings_failed", message: refused });
         return;
       }
       // As the service: an account a space uses is not removed (22.5), and an empty default
@@ -2659,13 +2792,23 @@ export function createMockTransport(
       bases.set(path, base);
       later(markedChanges(path, base));
     },
-    async markSeen(path, base, paths, seen) {
+    async markSeen(path, base, paths, seen, shown) {
       const listed = changes(projects, path, base, changed);
+      // Changed since it was shown: not marked, and said (37.12).
+      const at = (f: ChangedFile) => fileAt(path, f.path).version ?? "";
+      const moved =
+        seen && shown !== undefined
+          ? listed.files.find((f) => paths.includes(f.path) && at(f) !== shown)
+          : undefined;
+      if (moved) {
+        return void later({ ...markedChanges(path, base), not_marked: moved.path });
+      }
       const key = `${path}\n${listed.base}`;
       const marks = seenMarks.get(key) ?? new Map<string, string>();
       for (const f of listed.files.filter((f) => paths.includes(f.path))) {
         if (seen) marks.set(f.path, textOf(path, f.path));
         else marks.delete(f.path);
+        seenTexts.set(`${key}\n${f.path}`, fileAt(path, f.path).content);
       }
       seenMarks.set(key, marks);
       later(markedChanges(path, base));
@@ -2746,7 +2889,18 @@ export function createMockTransport(
       const commits = followed ? MOCK_COMMITS : [];
       later({ type: "commits", path, commits, truncated: false, error });
     },
-    stageFiles: git.stageFiles,
+    listTurns: turns.listTurns,
+    planRestore: turns.planRestore,
+    restore: turns.restore,
+    undoRestore: async (path, save) => {
+      if (!hunks.undo(path, save)) await turns.undoRestore(path, save);
+    },
+    async stageFiles(worktree, paths, staged) {
+      hunks.forget(worktree, paths);
+      await git.stageFiles(worktree, paths, staged);
+    },
+    listHunks: hunks.listHunks,
+    applyHunk: hunks.applyHunk,
     commit: git.commit,
     getPushTarget: git.getPushTarget,
     push: git.push,
@@ -2781,11 +2935,37 @@ export function createMockTransport(
       const origin = mockAuthor(sessions, worktree, path, line, side);
       later({ type: "line_author", worktree, path, line, side, origin });
     },
+    async getMoved(worktree, path, base) {
+      const { version, base_version = null } = withBaseVersion(fileAt(worktree, path));
+      const blocks = movedAt(worktree, path) ? movedBlocks(path) : [];
+      later({
+        type: "moved",
+        worktree,
+        path,
+        base,
+        version,
+        base_version,
+        blocks,
+        too_large: 0,
+        error: null,
+      });
+    },
     async listSessionFiles(id) {
       later({ type: "session_files", id, files: mockSessionFiles(id), truncated: false });
     },
+    async getUsageHistory(days, allAccounts) {
+      const { accounts, default_name } = settings.claude;
+      const dir = spaces.find((space) => space.id === current)?.env.claude_account;
+      usage(days, allAccounts, {
+        projects,
+        account: accounts.find((a) => a.config_dir === dir)?.name ?? default_name,
+        accounts: accounts.length + 1,
+      });
+    },
     getResumeCard: resume.transport.getResumeCard,
     setNote: resume.transport.setNote,
+    ...timeline,
+    ...resources,
     async moveSession(id, config_dir) {
       const found = sessions.find((x) => x.id === id);
       const running = [...terminals.values()].some((t) => t.agent === id);
@@ -2814,7 +2994,7 @@ export function createMockTransport(
       );
       later({ type: "search_results", ...answer, matches, error: null });
     },
-    async openFile(worktree, path, base) {
+    async openFile(worktree, path, base, sinceSeen) {
       // A definition's file outside the worktree (30.3, Q5): read-only, only once one named it.
       if (path.startsWith("/")) {
         const named = code.named.has(path);
@@ -2828,10 +3008,14 @@ export function createMockTransport(
       const folder = holder(worktree)?.folder;
       const read = fileAt(worktree, path);
       // Since an agent's turn, a file it did not change is as it was then (27.2).
-      const turn = typeof base === "object" && "turn" in base;
+      const turn = typeof base === "object" && ("turn" in base || "past_turn" in base);
       const same = turn && !sinceTurn(changed, worktree).some((f) => f.path === path);
       const at = folder ? { base: null } : same ? { base: read.content } : {};
-      later({ type: "file", ...read, ...at });
+      // Its text when it was marked seen (37.12), while it is kept.
+      const marked = seenTexts.get(`${worktree}\n${base}\n${path}`);
+      const since = marked == null ? { since_seen: false } : { base: marked, since_seen: true };
+      const answer = withBaseVersion({ ...read, ...at, ...(sinceSeen && since) });
+      later({ type: "file", ...answer });
     },
     async openTable(worktree, path) {
       later({ type: "table", ...table(fileAt(worktree, path)) });
@@ -3112,6 +3296,22 @@ export function createMockTransport(
           setState(terminal.agent, next, null, asks.join(" "));
         }
         if (terminal.agent && line.startsWith("bg-")) backgroundMarks(id, terminal.agent, line);
+        // `stuck repeating <times>` and `stuck long <minutes>` make it look stuck (37.6), until it is
+        // sent another state.
+        const [, kind, count] = line.match(/^stuck (repeating|long) (\d+)$/) ?? [];
+        if (terminal.agent && kind) {
+          const since_ms = Date.now() - Number(count) * 60_000;
+          const long = { kind: "long" as const, tool: "Bash", since_ms };
+          const again = { kind: "repeating" as const, tool: "Bash", secs: 180 };
+          resendState(terminal.agent, kind === "long" ? long : { ...again, times: Number(count) });
+        }
+        // `rule <name>` has it meet an alert rule of that name (37.9), told as that rule asks.
+        if (terminal.agent && line.startsWith("rule ")) {
+          const rule = line.slice(5);
+          const { tone = false, notify = false } =
+            settings.agents.alert_rules.find((r) => r.name === rule) ?? {};
+          later({ type: "rule_alert", channel: id, id: terminal.agent, rule, tone, notify });
+        }
         // `title <name>` names its session, as Claude Code's own title would (`agent_title`).
         if (terminal.agent && line.startsWith("title ")) {
           later({ type: "agent_title", channel: id, id: terminal.agent, title: line.slice(6) });

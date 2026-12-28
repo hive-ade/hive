@@ -469,6 +469,9 @@ impl State {
                 Err(message) => Err(message),
                 Ok(id) => {
                     let size = (cols, rows);
+                    // What it leaves behind once closed is known by it (37.7).
+                    let key = self.terminal_keys.of(id);
+                    env.extend(key.map(|key| (hive_protocol::TERMINAL_KEY, key)));
                     terminal::spawn(id, cwd, size, &self.bin_dir, &env, shell).map(
                         |(mut terminal, input, pty, child)| {
                             terminal.claude_dir = claude_dir;
@@ -720,6 +723,7 @@ async fn pump(
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&channel);
         let mut agents = state.agents.lock().await;
+        state.send_timelines(&agents, crate::hook::now_ms());
         for (id, _) in agents.extract_if(|_, a| a.channel == channel) {
             state.forget_marks(&id);
             state.to_app(channel, &Control::AgentRemoved { id }).await;

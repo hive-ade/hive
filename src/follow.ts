@@ -1,5 +1,7 @@
 // Keep the service following what the files panel shows: the worktree it lists and the open file.
 
+import { hunksOff } from "./hunks";
+import { movedShown } from "./moved";
 import { NOWHERE, viewAt } from "./presence";
 import type { ViewAt } from "./protocol";
 import {
@@ -14,6 +16,7 @@ import {
   panelWorktree,
   setSaveAfterAsks,
   setTableSentFrom,
+  sinceSeenShown,
   type TableAsk,
   tableShown,
   terminalShown,
@@ -63,10 +66,14 @@ export function followPanel(transport: Transport): () => void {
  * Tells the service which terminal is in view (none while a file is shown), whether the window
  * has the focus and whether it is visible, whenever one changes and after a new `welcome`: the
  * service decides that an agent waiting for you there was already seen (hive.md item 5, 15.6),
- * and pauses its health check while the window is hidden (D18.11). Returns the unsubscribe.
+ * and pauses its health check while the window is hidden (D18.11). The host the CPU and memory
+ * dialog last opened on (37.7), when it is another one, hears the visibility too: its service
+ * reads no processes for a hidden window. Returns the unsubscribe.
  */
 export function followView(transport: Transport): () => void {
   let sent: unknown[] = [];
+  /** What the dialog's host was last told, by its link; null when it was told nothing. */
+  let measured: string | null = null;
   /** The host last told where this app is, until it is told this app left it. */
   let placed: string | null | undefined;
   const sync = (s: HiveState) => {
@@ -89,6 +96,15 @@ export function followView(transport: Transport): () => void {
     if (placed !== undefined && placed !== s.host) {
       void transport.setView(null, false, s.visible, NOWHERE, placed);
       placed = undefined;
+    }
+    // Kept up after the dialog closes: a host left hidden would stay paused.
+    const other = s.resources && s.resources.host !== s.host ? s.resources : null;
+    const link = other?.host != null ? s.links[other.host] : null;
+    const linked = other && (other.host === null || link?.state === "connected");
+    const told = linked ? `${hostKey(other.host)}:${link?.since}:${s.visible}` : null;
+    if (told !== measured) {
+      measured = told;
+      if (linked) void transport.setView(null, false, s.visible, NOWHERE, other.host);
     }
     if (s.connection.status !== "connected" || view.every((v, i) => v === sent[i])) return;
     sent = [...view];
@@ -124,25 +140,26 @@ export function followAlertFor(transport: Transport): () => void {
 /**
  * Keeps the open file's text current: asks the service for it when it opens, whenever a new
  * list of its worktree's changes arrives (the file may have changed with it) or its base
- * changes, after a new `welcome`, and when a save found a newer version on disk. Returns the
+ * changes, when "Since I saw it" is turned on or off (37.12), after a new `welcome`, and when a save found a newer version on disk. Returns the
  * unsubscribe.
  */
 export function followOpenFile(transport: Transport): () => void {
-  const reasons = (s: HiveState, open: OpenFile | null, recheck: number) => {
+  const reasons = (s: HiveState, open: OpenFile | null, recheck: number, since: boolean) => {
     const base = open && baseKey(diffBase(s, open.worktree));
     // A folder project's folder has no changes (23.1): each new listing of it stands in.
     const folder = open && s.projects?.[open.worktree]?.folder;
     const changes = open && (folder ? s.worktreeFiles : s.changesSeen[open.worktree]);
-    return [open && fileKey(open), changes, base, s.connection, recheck];
+    return [open && fileKey(open), changes, base, s.connection, recheck, since];
   };
   const ask = (open: OpenFile | null, seen: unknown[], before: unknown[]) => {
     if (seen.every((reason, i) => reason === before[i])) return before;
-    if (open)
-      void transport.openFile(
-        open.worktree,
-        open.path,
-        diffBase(useHive.getState(), open.worktree),
-      );
+    if (!open) return seen;
+    const { worktree, path } = open;
+    const s = useHive.getState();
+    // Its text when it was marked seen (37.12): under the base the list was made against.
+    const marked = seen.at(-1) ? s.changes[worktree]?.base : undefined;
+    if (marked) void transport.openFile(worktree, path, marked, true);
+    else void transport.openFile(worktree, path, diffBase(s, worktree));
     return seen;
   };
   let asked: unknown[] = [];
@@ -151,9 +168,76 @@ export function followOpenFile(transport: Transport): () => void {
   const sync = (s: HiveState) => {
     const connected = s.connection.status === "connected";
     const open = connected ? s.openFile : null;
-    asked = ask(open, reasons(s, open, s.edit?.recheck ?? 0), asked);
+    asked = ask(open, reasons(s, open, s.edit?.recheck ?? 0, sinceSeenShown(s)), asked);
     const aside = connected ? asideFile(s) : null;
-    askedAside = ask(aside, reasons(s, aside, aside?.edit?.recheck ?? 0), askedAside);
+    const since = !!aside && sinceSeenShown(paneState(s, aside));
+    askedAside = ask(aside, reasons(s, aside, aside?.edit?.recheck ?? 0, since), askedAside);
+  };
+  sync(useHive.getState());
+  return useHive.subscribe(sync);
+}
+
+/**
+ * Keeps the hunks of the diffs shown current (37.15): asks for them when a diff that can have some
+ * shows, with each new list of its worktree's changes (the index may have changed with it), with
+ * each new text, and after a new `welcome`. Returns the unsubscribe.
+ */
+export function followHunks(transport: Transport): () => void {
+  const ask = (pane: HiveState | null, before: unknown[]) => {
+    const connected = pane?.connection.status === "connected";
+    const open = connected && hunksOff(pane) === null ? pane.openFile : null;
+    if (!pane || !open) return [];
+    const seen = [fileKey(open), pane.changesSeen[open.worktree], pane.file, pane.connection];
+    if (seen.every((reason, i) => reason === before[i])) return before;
+    void transport.listHunks(open.worktree, open.path);
+    return seen;
+  };
+  let asked: unknown[] = [];
+  // A pair's other file (25.1).
+  let askedAside: unknown[] = [];
+  const sync = (s: HiveState) => {
+    asked = ask(s, asked);
+    const aside = asideFile(s);
+    askedAside = ask(aside && paneState(s, aside), askedAside);
+  };
+  sync(useHive.getState());
+  return useHive.subscribe(sync);
+}
+
+/**
+ * Asks which lines moved (37.16) in the diffs shown, the open file's and a pair's other one: once
+ * a diff's texts are there, so it never waits for this, and again when they, the worktree's
+ * changes, its base or the connection change. One at a time a host, so a worktree being written
+ * never piles them up. Returns the unsubscribe.
+ */
+export function followMoved(transport: Transport): () => void {
+  let asked = new Map<string, unknown[]>();
+  /** What the last one was asked on; an answer changes `moved`. */
+  let waiting: unknown[] = [];
+  const sync = (s: HiveState) => {
+    const flight = [s.connection, s.host, s.moved];
+    if (flight.every((v, i) => v === waiting[i])) return;
+    const aside = asideFile(s);
+    const panes = s.connection.status === "connected" ? [s, aside && paneState(s, aside)] : [];
+    const texts = panes.flatMap((pane) => (pane && movedShown(pane)) ?? []);
+    const wants = new Map(
+      texts.map((text) => {
+        const { worktree, version, base_version } = text;
+        const base = baseKey(diffBase(s, worktree));
+        const reasons = [version, base_version, s.changesSeen[worktree], base, s.connection];
+        return [fileKey(text), reasons];
+      }),
+    );
+    const next = texts.find((text) => {
+      const [now, before] = [wants.get(fileKey(text)), asked.get(fileKey(text))];
+      return !now?.every((reason, i) => reason === before?.[i]);
+    });
+    asked = new Map([...asked].filter(([key]) => wants.has(key)));
+    if (!next) return;
+    const key = fileKey(next);
+    asked.set(key, wants.get(key) as unknown[]);
+    waiting = flight;
+    void transport.getMoved(next.worktree, next.path, diffBase(s, next.worktree));
   };
   sync(useHive.getState());
   return useHive.subscribe(sync);

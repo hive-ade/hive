@@ -541,6 +541,35 @@ test("a background command's end is an inbox item; only a failure has a tone and
   ]);
 });
 
+test("an agent that met a rule is a bell row, with what the service says of it (37.9)", () => {
+  const rule = { type: "rule_alert", channel: 7, id: "s", rule: "My rule" } as const;
+  apply({ type: "agent_detected", channel: 7, id: "s", project: null, worktree: null, cwd: null });
+  const messages: HostMessage[] = [
+    { ...rule, tone: false, notify: false },
+    { ...rule, tone: true, notify: false },
+    { ...rule, tone: false, notify: true, id: "gpu s", host: "gpu" },
+  ];
+  useHive.setState({ agentTitles: { s: "fix login" } });
+  const heard = messages.map((m, i) => {
+    notify(m, useHive.getState(), clock + i * 2 * TONE_GAP_MS, 1000 + i);
+    return [tones, shown.length];
+  });
+  expect(heard).toEqual([
+    [0, 0],
+    [1, 0],
+    [1, 1],
+  ]);
+  const { inbox } = useHive.getState();
+  expect(inbox.map(({ id: _, ...item }) => item)).toEqual([
+    { ruled: "gpu s", at: 1002, text: "Claude matched “My rule”", space: "gpu", host: "gpu" },
+    { ruled: "s", at: 1001, text: "fix login matched “My rule”", space: undefined },
+    { ruled: "s", at: 1000, text: "fix login matched “My rule”", space: undefined },
+  ]);
+  expect(shown).toEqual([{ title: "Claude matched “My rule”", body: "gpu", agent: "gpu s" }]);
+  // It waits for nothing.
+  expect(unseenPending(useHive.getState())).toBe(0);
+});
+
 test("a background command's OS notification never shows its command line", () => {
   useHive.setState({ tabs: [{ id: 7, cwd: "/home/u/api" }] });
   const secret = "curl -H 'Authorization: Bearer x' https://e";

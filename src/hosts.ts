@@ -27,6 +27,7 @@ export const REMOTE_TYPES = [
   "agent_title",
   "agent_state",
   "background_finished",
+  "rule_alert",
   "agent_usage",
   "agent_cache",
   "subagent_worktrees",
@@ -56,15 +57,28 @@ export const REMOTE_TYPES = [
   "brought_back",
   "bring_back_failed",
   "worktree_status",
+  // Its worktrees that would conflict (37.11), which a teammate is never sent.
+  "conflicts",
   "sessions",
   "session_deleted",
   "delete_session_failed",
   "line_author",
+  "moved",
   "session_files",
   // Its own resume cards and notes (36.12), which a teammate is never sent.
   "resume_card",
   "notes",
+  // What its owner used there (37.10), the same.
+  "usage_history",
   "note_failed",
+  // Its own turn history and restores (37.13), the same.
+  "turns",
+  "restore_plan",
+  "restored",
+  "timeline",
+  // What its terminals take of it (37.7), the owner's alone too.
+  "resources",
+  "process_ended",
   "files",
   "changes",
   "comments",
@@ -110,6 +124,7 @@ export const REMOTE_TYPES = [
   "push_target",
   "git_done",
   "git_failed",
+  "file_hunks",
   "gh_accounts",
   "gh_identity",
   "gh_identity_failed",
@@ -151,9 +166,11 @@ const AGENT_TYPES: readonly ServiceMessage["type"][] = [
   "agent_removed",
   "agent_title",
   "agent_state",
+  "rule_alert",
   "agent_usage",
   "resume_card",
   "agent_cache",
+  "timeline",
 ];
 
 /**

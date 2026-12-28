@@ -150,13 +150,15 @@ with open(here / "log", "a") as log:
     log.write(" ".join(args) + "\\n")
 if "--body-file" in args:
     shutil.copy(args[args.index("--body-file") + 1], here / "body")
-if args[0] in ("run", "api") and not (here / ("runs.json" if args[0] == "run" else "artifacts.json")).exists():
-    sys.exit("gh: HTTP 502")
+def answer(name):
+    if not (here / name).exists():
+        sys.exit("gh: HTTP 502")
+    sys.stdout.write((here / name).read_text())
 if args[:2] == ["run", "list"]:
-    sys.stdout.write((here / "runs.json").read_text())
+    answer({"mutants-full.yml": "runs.json", "mutants-new.yml": "new-runs.json"}[args[3]])
 elif args[0] == "api" and "?" in args[1]:
-    assert "name=weekly-tested&" in args[1]
-    sys.stdout.write((here / "artifacts.json").read_text())
+    name = re.search(r"[?]name=([a-z-]+)&", args[1])[1]
+    answer({"weekly-tested": "artifacts.json", "mutants-new-state": "new-artifacts.json"}[name])
 elif args[0] == "api":
     number = re.fullmatch(r"repos/o/r/actions/artifacts/([0-9]+)/zip", args[1])[1]
     sys.stdout.buffer.write((here / f"{number}.zip").read_bytes())
@@ -180,6 +182,7 @@ class Commands(unittest.TestCase):
         self.list({"src/a.rs": 10, "src/b.rs": 10, "src/c.rs": 2000, "src/d.rs": 2000})
         self.open(11)
         self.runs()
+        self.new_run()
 
     def list(self, files):
         lines = [f"{f}:{n}:5: replace f -> bool with true\n" for f in files for n in range(files[f])]
@@ -205,11 +208,20 @@ class Commands(unittest.TestCase):
         (self.dir / "runs.json").write_text(json.dumps(runs[::-1] + extra.get("runs", [])))
         (self.dir / "artifacts.json").write_text(json.dumps({"artifacts": artifacts}))
 
-    def keep(self, number, kept):
+    def new_run(self, number=None, survivors={}):
+        """The latest run of mutants-new.yml, if any, and the state it left."""
+        shown = {"databaseId": number, "status": "completed", "conclusion": "failure", "event": "push"}
+        artifact = {"id": 5000, "expired": False, "workflow_run": {"id": number}}
+        self.keep(5000, {"base": OTHER, "files": {}, "survivors": survivors}, "mutants-new-state")
+        (self.dir / "new-runs.json").write_text(json.dumps([shown] if number else []))
+        kept = {"artifacts": [artifact] if number else []}
+        (self.dir / "new-artifacts.json").write_text(json.dumps(kept))
+
+    def keep(self, number, kept, name="weekly-tested"):
         out = io.BytesIO()
         with zipfile.ZipFile(out, "w") as archive:
             text = kept if isinstance(kept, str) else json.dumps(kept)
-            archive.writestr("weekly-tested.json", text)
+            archive.writestr(f"{name}.json", text)
         (self.dir / f"{number}.zip").write_bytes(out.getvalue())
 
     def call(self, *args, **env):
@@ -421,6 +433,38 @@ class Commands(unittest.TestCase):
         self.runs((None, "success"), (self.REST, "success"))
         self.report()
         self.assert_issue("comment", "close")
+
+    def test_a_file_with_a_newer_survivor_on_main_is_still_to_be_tested(self):
+        # This run is 99; the one before, which tested src/c.rs, 90 (mutants-new.yml, TODO 37.23).
+        self.whole()
+        self.runs((self.REST, "success"))
+        for number, survivors, done in (
+            (95, {"src/c.rs": 95}, ("comment",)),
+            (95, {"src/c.rs": 89, "src/a.rs": 95, "src/gone.rs": 95}, ("comment", "close")),
+            (120, {"src/a.rs": 120}, ("comment",)),
+        ):
+            self.new_run(number, survivors)
+            self.assertEqual(self.report(), 0)
+            self.assert_issue(*done)
+            self.assertEqual("1 of 3 files still to be tested" in self.text, done == ("comment",))
+
+    def test_unreadable_runs_of_main_close_nothing(self):
+        self.whole()
+        self.runs((self.REST, "success"))
+        (self.dir / "new-runs.json").unlink()
+        self.assertEqual(self.report(), 0)
+        self.assert_issue("comment")
+        self.assertIn("Rotation: not known", self.text)
+
+    def test_a_list_too_long_for_an_issue_is_cut_there_only(self):
+        self.whole()
+        missed = "".join(f"src/a.rs:{n}:5: replace f -> bool with true\n" for n in range(2000))
+        (self.work / "mutants.out/shards/mutants-shard-0/missed.txt").write_text(missed)
+        self.assertEqual(self.report("failure"), 1)
+        self.assertIn("src/a.rs:1999:5", self.text)
+        body = (self.dir / "body").read_text()
+        self.assertLess(len(body), 65_536)
+        self.assertIn("**Cut here**", body)
 
     def test_an_unreadable_history_closes_nothing(self):
         self.whole()

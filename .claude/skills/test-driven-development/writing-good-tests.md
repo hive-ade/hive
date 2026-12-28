@@ -166,8 +166,8 @@ should fail for each realistic mutation:
 - Missing validation for zero, empty, nil, unauthorized, or malformed input
 
 A mutation nothing catches marks the behavior as unprotected — or the
-test as tautological. In Hive the mutants gate (`cargo mutants --in-diff`,
-sharded in CI) runs this check for real on every Rust change: a missed
+test as tautological. In Hive `cargo mutants` runs this check for real on every Rust
+change, on CI after the merge (`mutants-new.yml`): a missed
 mutant is a missing test, never a reason to skip the mutant (`CLAUDE.md`
 rule 6).
 

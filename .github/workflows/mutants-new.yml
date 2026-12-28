@@ -1,0 +1,192 @@
+# The mutants of what is new on `main`, tested after the merge (TODO 37.23). They block no merge and
+# no release: a version may ship with a missing test, found here later, and each survivor becomes a
+# task (the human, 2026-12-28; before, they were in ci.yml and macos.yml, up to 8 h on every push).
+# scripts/new_mutants.py keeps the last commit tested to the end and starts from there, so no commit
+# is skipped whatever became of the runs before; survivors, timeouts and an incomplete run go to the
+# weekly run's issue (`scripts/ci.sh survivors`). The run succeeds only when it was clean.
+# On a task branch, by hand: `scripts/ci.sh dispatch mutants-new.yml` tests its own mutants and only
+# says what it found, in the run's summary.
+name: mutants-new
+
+on:
+  # Every push, without a `paths` filter: GitHub reads only the first 300 files of a diff for it, and a
+  # stage's merge has more. A push with no new mutant ends in minutes.
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base:
+        description: >-
+          Test what is new since this commit, and only say what was found. Empty: on `main`, what is
+          not tested yet; on a branch, since it left `main`.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# One run at a time, never cut by a newer push: its hours of work would be lost. GitHub keeps one run
+# waiting, the newest, and cancels the others, whose commits are in the newest's diff.
+concurrency:
+  group: mutants-new-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # What is new: the diff, and how many mutants each of its files has.
+  choose:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      state: ${{ steps.choose.outputs.state }}
+      asked: ${{ steps.choose.outputs.asked }}
+      linux: ${{ steps.choose.outputs.linux }}
+      macos: ${{ steps.choose.outputs.macos }}
+      macos-n: ${{ steps.choose.outputs.macos-n }}
+      macos-shards: ${{ steps.choose.outputs.macos-shards }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: stable
+      # Its download tried once more when it fails (setup only, never a test).
+      - id: tools
+        continue-on-error: true
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-mutants@27.1.0
+      - if: steps.tools.outcome == 'failure'
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-mutants@27.1.0
+      # The Windows files' mutants run weekly only (mutants-full.yml): that platform is frozen (D17.0).
+      - id: choose
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BASE: ${{ inputs.base }}
+        run: |
+          scripts/new_mutants.py diff diff.patch > "$RUNNER_TEMP/chosen"
+          cargo mutants --list --in-diff diff.patch > "$RUNNER_TEMP/linux"
+          cargo mutants --no-config --list -f crates/hive/src/macos.rs -f src-tauri/src/macos.rs --in-diff diff.patch > "$RUNNER_TEMP/macos"
+          scripts/new_mutants.py choose "$RUNNER_TEMP/linux" "$RUNNER_TEMP/macos" >> "$RUNNER_TEMP/chosen"
+          tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/chosen"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: mutants-diff
+          path: diff.patch
+          retention-days: 7
+          overwrite: true
+
+  # 40 mutants a shard, 75 min at 110 s each and far from GitHub's 6 h; five at a time, with the
+  # macOS one below, so a branch's CI (about 15 jobs) finds the other runners of the 20 free.
+  mutants:
+    needs: choose
+    if: needs.choose.outputs.linux == 'true'
+    uses: ./.github/workflows/mutants.yml
+    with:
+      in-diff: true
+      per-shard: 40
+      max-shards: 240
+      max-parallel: 5
+
+  # The macOS files' new mutants, with mutants-full.yml's options, one shard at a time: the plan has
+  # five macOS runners, and macos.yml takes two.
+  macos:
+    needs: choose
+    if: needs.choose.outputs.macos == 'true'
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        k: ${{ fromJSON(needs.choose.outputs.macos-shards || '[0]') }}
+    env:
+      CARGO_TERM_COLOR: always
+      SHARD: ${{ matrix.k }}/${{ needs.choose.outputs.macos-n }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: stable
+      # Its download tried once more when it fails (setup only, never a test).
+      - id: tools
+        continue-on-error: true
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-mutants@27.1.0,cargo-nextest@0.9.152
+      - if: steps.tools.outcome == 'failure'
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-mutants@27.1.0,cargo-nextest@0.9.152
+      # Saved on `main` only; a branch restores `main`'s (TODO 32.8a).
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        # Pinned: a newer bun counts comment-only lines as uncovered.
+        with:
+          bun-version-file: .bun-version
+      - run: brew install fish
+      - run: bun install --frozen-lockfile && bun run build
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: mutants-diff
+      # `-o` creates only its last folder. A crate with no new mutant in this shard runs nothing.
+      - run: mkdir -p out/hive out/app
+      - run: cargo mutants --no-config --profile mutants --test-tool nextest -f crates/hive/src/macos.rs --in-diff diff.patch -j 2 --minimum-test-timeout 120 --shard "$SHARD" --sharding slice -o out/hive
+      - if: ${{ !cancelled() }}
+        run: cargo mutants --no-config --profile mutants --test-tool nextest -f src-tauri/src/macos.rs --in-diff diff.patch -j 2 --minimum-test-timeout 120 --shard "$SHARD" --sharding slice -o out/app
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: mutants-macos-${{ matrix.k }}
+          path: out
+          retention-days: 7
+          overwrite: true
+
+  # What the run proved, one cut short too (`always()`). Not of a run cancelled before `choose`
+  # ended (one a newer push took the place of): it tested nothing, and the next one covers it.
+  report:
+    needs: [choose, mutants, macos]
+    if: always() && (needs.choose.result == 'success' || needs.choose.result == 'failure')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          pattern: mutants-shard-*
+          path: ran/linux
+        continue-on-error: true
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          pattern: mutants-macos-*
+          path: ran/macos
+        continue-on-error: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          BASE: ${{ inputs.base }}
+          STATE: ${{ needs.choose.outputs.state }}
+          ASKED: ${{ needs.choose.outputs.asked }}
+          MUTANTS_RESULT: ${{ needs.mutants.result }}
+          MACOS_RESULT: ${{ needs.macos.result }}
+        run: scripts/new_mutants.py report
+      # What the next run starts from: the longest GitHub keeps an artifact. A run by hand, or one
+      # whose `choose` failed, writes none.
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: mutants-new-state
+          path: mutants-new-state.json
+          retention-days: 90
+          if-no-files-found: ignore
+          overwrite: true

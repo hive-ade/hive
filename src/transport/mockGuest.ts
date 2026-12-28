@@ -98,6 +98,8 @@ const OWNERS = [
   "listClaudeLogins",
   "listWorkflows",
   "getPushTarget",
+  "listHunks",
+  "applyHunk",
   "listDirs",
   "locateSession",
   "listGhAccounts",
@@ -124,8 +126,23 @@ const OWNERS = [
   // Its terminal opens as an account the service picks (32.8q), an owner's choice (§3).
   "resumeSession",
   // Their prompts and notes (36.12).
+  "getMoved",
   "getResumeCard",
+  // What they used (37.10).
+  "getUsageHistory",
   "setNote",
+  // The turn history and its restores (37.13).
+  "listTurns",
+  "planRestore",
+  "restore",
+  "undoRestore",
+  // What their agents did (37.8).
+  "watchTimeline",
+  "unwatchTimeline",
+  // Their processes (37.7).
+  "watchResources",
+  "unwatchResources",
+  "endProcess",
 ] as const satisfies readonly (keyof Transport)[];
 
 /** A request's type on the wire, from its method's name: `saveFile` is `save_file`. */

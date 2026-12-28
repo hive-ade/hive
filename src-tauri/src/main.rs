@@ -13,6 +13,9 @@ use tauri::Manager;
 // Wiring only (excluded from coverage, see COVERAGE_EXCLUSIONS.md): builder, plugins, state and
 // command registration. Commands and any logic live in lib.rs, which is tested.
 fn main() {
+    // Opened from a Hive terminal (37.7), what it runs is no process of that terminal's. Here,
+    // before any thread.
+    std::env::remove_var(hive_protocol::TERMINAL_KEY);
     // A panic goes to stderr, which `setup` sends to the app's log (D18.6).
     #[cfg(target_os = "macos")]
     std::panic::set_hook(hive_lib::log::hook(|text| eprint!("{text}")));
@@ -274,6 +277,10 @@ fn main() {
             commands::set_view,
             commands::list_changes,
             commands::list_commits,
+            commands::list_turns,
+            commands::plan_restore,
+            commands::restore,
+            commands::undo_restore,
             commands::mark_seen,
             commands::list_comments,
             commands::add_comment,
@@ -308,8 +315,15 @@ fn main() {
             commands::locate_session,
             commands::delete_session,
             commands::who_wrote,
+            commands::get_moved,
             commands::list_session_files,
             commands::get_resume_card,
+            commands::get_usage_history,
+            commands::watch_timeline,
+            commands::unwatch_timeline,
+            commands::watch_resources,
+            commands::unwatch_resources,
+            commands::end_process,
             commands::set_note,
             commands::move_session,
             commands::save_file,
@@ -353,6 +367,8 @@ fn main() {
             commands::list_workflows,
             commands::run_workflow,
             commands::stage_files,
+            commands::list_hunks,
+            commands::apply_hunk,
             commands::commit,
             commands::get_push_target,
             commands::push,

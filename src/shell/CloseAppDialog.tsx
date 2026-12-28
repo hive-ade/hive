@@ -6,6 +6,7 @@ import { transport } from "../transport";
 import { CANCEL, Dialog } from "../ui/Dialog";
 import { type EditBuffer, isDirty, isFor } from "../viewer/buffer";
 import { closeWindow } from "../window";
+import { saveNow } from "./SettingsDialog";
 
 const AT_RISK = new Set<AgentState>([
   "working",
@@ -98,13 +99,17 @@ export function followUnsaved(
 /**
  * The close guard: asks when agents would end with the app, or run on a remote host (26.18),
  * unless the `confirm_close` setting is off; and when open files have unsaved edits (33.18),
- * whatever the setting, which is about the agents. True keeps the window open.
+ * whatever the setting, which is about the agents. True keeps the window open; else what was just
+ * typed in Settings is sent first (37.21), as Settings does itself when the question takes its place.
  */
 export function confirmClose(): boolean {
   const s = useHive.getState();
   const agents = agentsAtRisk(s).length > 0 || remoteAgents(s).length > 0;
   const asks = (s.settings.agents.confirm_close && agents) || unsavedFiles(s).length > 0;
-  if (!asks) return false;
+  if (!asks) {
+    saveNow();
+    return false;
+  }
   openModal("close-app");
   return true;
 }
@@ -119,6 +124,8 @@ async function quit(ending: string[]): Promise<void> {
     // Every goodbye at once: the app side waits once for all of them.
     await transport.byeHosts(hosts.map((host) => [host, ending.includes(host)])).catch(() => {});
   }
+  // What Settings had typed when the question took its place may wait for an answer still (37.21).
+  saveNow();
   closeWindow();
 }
 
@@ -133,6 +140,8 @@ export function requestQuit(): void {
 /** Installs the downloaded update now (4.19); the app restarts, or says why it could not. */
 export function installUpdate(): void {
   openModal(null);
+  // As `quit`: the restart hears no answer.
+  saveNow();
   const slot = (phase: "ready" | "restarting") =>
     useHive.setState((s) => ({ update: s.update && { phase, version: s.update.version } }));
   slot("restarting");

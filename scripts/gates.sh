@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # CI is the authoritative gate run (.github/workflows/ci.yml and macos.yml, TODO 5.11): a task
 # merges only with green CI on its branch tip. This script is for optional local use, on Linux or
-# macOS (TODO 17.2). On Linux, llvm-cov and the diff mutants run as ci.yml / mutants.yml do. On
-# macOS (Darwin), llvm-cov uses macos.yml's exclusion regex instead of ci.yml's (macos.rs is counted),
-# the mutants of macos.rs run as macos.yml does, and the diff mutants cannot test Linux-only `cfg`
-# code (it is not compiled there): CI's mutants.yml on Linux stays the authority for those.
+# macOS (TODO 17.2). On Linux, llvm-cov runs as ci.yml does. On macOS (Darwin), it uses macos.yml's
+# exclusion regex instead of ci.yml's (macos.rs is counted). The mutants are no gate (the human,
+# 2026-12-28): CI tests them after the merge (mutants-new.yml), and here they are for a diff small
+# enough to be quick; on macOS they cannot test Linux-only `cfg` code (it is not compiled there).
 # Runs every Rust quality gate from CLAUDE.md, prints one line per gate, exits non-zero when any
 # gate failed. As CI, the test suite runs once (llvm-cov, plus the doctests) and builds once for
 # `--locked` (clippy).
@@ -48,13 +48,13 @@ if [ "${MUTANTS:-1}" = 1 ]; then
   # The mutant trees must live outside the repository (worktree tests would otherwise find this
   # repo by walking up).
   mkdir -p /var/tmp/hive-mutants
-  # As mutants.yml: the diff since the branch left `main` (its merge base), so commits that reached
+  # The diff since the branch left `main` (its merge base), so commits that reached
   # `main` meanwhile are not mutated.
   git diff "${BASE:-$(git merge-base main HEAD)}" -- '*.rs' > "$out/diff.patch"
   # Same setup as CI (.cargo/mutants.toml: nextest, `mutants` profile; needs cargo-nextest) in
   # one shard, with the baseline run here: it sets the automatic test timeout.
   mutants mutants --in-diff "$out/diff.patch"
-  # As macos.yml: `--no-config`, since `.cargo/mutants.toml` excludes this file for Linux.
+  # As mutants-full.yml's `macos`: `--no-config`, since `.cargo/mutants.toml` excludes this file for Linux.
   if [ "$os" = Darwin ]; then
     mutants mutants-macos --no-config -f crates/hive/src/macos.rs --minimum-test-timeout 120
     mutants mutants-macos-app --no-config -f src-tauri/src/macos.rs --minimum-test-timeout 120

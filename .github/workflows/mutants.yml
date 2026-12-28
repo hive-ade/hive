@@ -1,38 +1,43 @@
 # Mutation testing split into shards sized by the number of mutants (TODO 7.1), so the wall-clock
-# time stays close to constant whatever the size of the change. Called by ci.yml (the diff's
-# mutants, blocks the merge) and mutants-full.yml (some files' every week). Every mutant
-# asked for is tested: no sampling, no --iterate. `.cargo/mutants.toml` holds the shared configuration.
+# time stays close to constant whatever the size of the change. Called by mutants-new.yml (a diff's,
+# after the merge) and mutants-full.yml (some files' every week); no gate calls it (the human,
+# 2026-12-28). Every mutant asked for is tested: no sampling, no --iterate. `.cargo/mutants.toml`
+# holds the shared configuration.
 name: mutants
 
 on:
   workflow_call:
     inputs:
       in-diff:
-        description: Only the mutants of the branch's diff (false = the whole workspace).
+        description: >-
+          Only the mutants of `diff.patch`, in the run's artifact `mutants-diff`, and in runs of
+          neighbours, so a lost shard leaves few files unfinished (false = `files`, dealt out).
         type: boolean
         required: true
-      base:
-        description: Diff base (default the merge base with origin/main; nothing runs on main).
-        type: string
-        default: ""
       files:
         description: >-
           Only the mutants of these files, one path a line (the week's; default every file).
           Not with `in-diff`.
         type: string
         default: ""
+      per-shard:
+        description: About one shard per this many mutants, up to `max-shards`.
+        type: number
+        default: 25
       max-shards:
         description: >-
-          At most this many shards: 20 is the free plan's concurrent-job limit; a caller running
-          other jobs alongside passes less, or the last shards wait for a free runner.
+          At most this many shards, each taking more mutants beyond it; GitHub allows 256.
+        type: number
+        default: 20
+      max-parallel:
+        description: >-
+          At most this many shards at a time: 20 is the free plan's concurrent-job limit; a caller
+          running beside a branch's CI passes less, or that CI waits for a free runner.
         type: number
         default: 20
 
 env:
   CARGO_TERM_COLOR: always
-  # About one shard per 25 mutants, at most `max-shards`.
-  MUTANTS_PER_SHARD: 25
-  MAX_SHARDS: ${{ inputs.max-shards }}
 
 jobs:
   plan:
@@ -42,8 +47,6 @@ jobs:
       shards: ${{ steps.plan.outputs.shards }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: stable
@@ -57,43 +60,31 @@ jobs:
         uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-mutants@27.1.0
-      # A task branch: the mutants of its own diff since it left `main` (merge base, so commits
-      # that landed on `main` meanwhile are not counted). On `main` itself nothing runs: every
-      # commit arrives by fast-forward from a task branch whose run already tested its mutants.
+      - if: inputs.in-diff
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: mutants-diff
       - id: plan
         env:
           IN_DIFF: ${{ inputs.in-diff }}
-          BASE: ${{ inputs.base }}
           FILES: ${{ inputs.files }}
+          PER_SHARD: ${{ inputs.per-shard }}
+          MAX_SHARDS: ${{ inputs.max-shards }}
         run: |
           args=()
           while IFS= read -r file; do
             if [ -n "$file" ]; then args+=(-f "$file"); fi
           done <<< "$FILES"
-          if [ "$IN_DIFF" = true ]; then
-            if [ -z "$BASE" ] && [ "$GITHUB_REF" = refs/heads/main ]; then
-              echo "on main: nothing to test"; echo "n=0" >> "$GITHUB_OUTPUT"; exit 0
-            fi
-            git diff "${BASE:-$(git merge-base origin/main HEAD)}" -- '*.rs' > diff.patch
-            args=(--in-diff diff.patch)
-          fi
-          count=$(cargo mutants --list "${args[@]}" | wc -l)
-          n=$(( (count + MUTANTS_PER_SHARD - 1) / MUTANTS_PER_SHARD ))
-          n=$(( n > MAX_SHARDS ? MAX_SHARDS : n ))
-          echo "$count mutants in $n shards"
-          echo "n=$n" >> "$GITHUB_OUTPUT"
-          echo "shards=$(jq -nc "[range($n)]")" >> "$GITHUB_OUTPUT"
-      - if: inputs.in-diff && steps.plan.outputs.n != '0'
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: mutants-diff
-          path: diff.patch
-          retention-days: 7
+          if [ "$IN_DIFF" = true ]; then args=(--in-diff diff.patch); fi
+          # Not piped: a listing that fails must stop the run, not count as no mutants.
+          cargo mutants --list "${args[@]}" > "$RUNNER_TEMP/list"
+          scripts/new_mutants.py shards "$RUNNER_TEMP/list" "$PER_SHARD" "$MAX_SHARDS" > "$RUNNER_TEMP/plan"
+          tee -a "$GITHUB_OUTPUT" < "$RUNNER_TEMP/plan"
 
   # The shards skip cargo-mutants' baseline (`--baseline=skip`); this job is that baseline, once:
   # it proves the unmutated suite passes with the shards' exact setup and times it for their
   # test timeout (5x the suite, at least 20 s: cargo-mutants' own automatic rule). Its build
-  # cache (`mutants`, shared with the shards and `warm`) is saved on `main` only (mutants-full).
+  # cache (`mutants`, shared with the shards, which wait for it) is saved on `main` only.
   # No mold: rustc links with its own LLD on x86_64 Linux (Rust 1.90), so a faster `ld` changed
   # nothing, and `setup-mold`'s download failed shards (TODO 32.8a).
   baseline:
@@ -117,36 +108,17 @@ jobs:
           echo "suite: ${secs}s"
           echo "timeout=$(( secs * 5 > 20 ? secs * 5 : 20 ))" >> "$GITHUB_OUTPUT"
 
-  # On `main` nothing is tested (`plan`), so this builds the mutants profile, without running a
-  # test, and saves its cache: a branch's baseline and shards start warm (TODO 32.8a). Only when
-  # the cache missed (a new Cargo.lock, toolchain or config): an exact hit has nothing new to
-  # save. A newer push to `main` cancels it (ci.yml's `concurrency`); that push misses as well, so
-  # it builds and saves instead.
-  warm:
-    needs: plan
-    if: needs.plan.outputs.n == '0' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      - id: setup
-        uses: ./.github/actions/setup-rust
-        with:
-          tools: cargo-nextest@0.9.152
-          cache-key: mutants
-      - if: steps.setup.outputs.cache-hit != 'true'
-        run: cargo nextest run --workspace --cargo-profile mutants --no-run
-
   shard:
     needs: [plan, baseline]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: ${{ inputs.max-parallel }}
       matrix:
         k: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      # One cache for every shard (they build the same tree), written on `main` by `warm` (or
-      # the weekly baseline).
+      # One cache for every shard (they build the same tree), written on `main` by `baseline`.
       - uses: ./.github/actions/setup-rust
         with:
           tools: cargo-mutants@27.1.0,cargo-nextest@0.9.152
@@ -163,6 +135,7 @@ jobs:
           IN_DIFF: ${{ inputs.in-diff }}
           FILES: ${{ inputs.files }}
           SHARD: ${{ matrix.k }}/${{ needs.plan.outputs.n }}
+          SHARDING: ${{ inputs.in-diff && 'slice' || 'round-robin' }}
           TIMEOUT: ${{ needs.baseline.outputs.timeout }}
         run: |
           args=()
@@ -171,13 +144,14 @@ jobs:
           done <<< "$FILES"
           if [ "$IN_DIFF" = true ]; then args=(--in-diff diff.patch); fi
           cargo mutants --in-place --baseline=skip --timeout "$TIMEOUT" \
-            --shard "$SHARD" --sharding round-robin "${args[@]}"
+            --shard "$SHARD" --sharding "$SHARDING" "${args[@]}"
       - if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: mutants-shard-${{ matrix.k }}
           path: mutants.out
           retention-days: 7
+          overwrite: true  # `gh run rerun --failed` tests a failed shard again
 
   # One verdict and one artifact (`mutants-out`) for every shard.
   gather:
@@ -206,6 +180,7 @@ jobs:
           name: mutants-out
           path: mutants.out
           retention-days: 7
+          overwrite: true
       - env:
           SHARDS: ${{ needs.shard.result }}
           SHARDS_EXPECTED: ${{ needs.plan.outputs.n }}

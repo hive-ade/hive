@@ -8,6 +8,8 @@
 #     both (D18.1)
 #   - weekly_mutants.py, with tests of its own: each week's files as the code grows, what a run that
 #     did not end reports, and when the issue closes (TODO 36.21)
+#   - new_mutants.py, the same: from which commit the mutants of what is new on `main` start, their
+#     shards and report; and that no gate's workflow runs a mutant (TODO 37.23)
 #   - memwatch.sh reads the available memory, stops a process (by pid, with its group when it
 #     leads one) below its threshold, leaves it alone above, and never touches another run
 #   - energy.sh: its argument checks, and finding Hive's processes in and parsing canned `ps` and
@@ -314,6 +316,12 @@ o=$(ci "$three" "3" watch)
 check "ci.sh watch: a red windows does not count" 'has "$o" "exit=0"'
 o=$(ci "$three" "3" watch --all)
 check "ci.sh watch --all: a red windows fails" 'has "$o" "FAILED u/3 .*" "exit=1"'
+# The mutants of what is new on `main` hold up neither a merge nor a release (TODO 37.23).
+o=$(ci "$three
+mutants-new 4 u/4" "4" watch; ci "$three
+mutants-new 4 u/4" "4" green)
+check "ci.sh watch and green: red mutants do not count" \
+  '[ "$(grep -c "^exit=0$" <<< "$o")" = 2 ] && ! has "$o" ".*u/4.*"'
 # A missing macos run: the wait is bounded (30 tries, CI_SH_WAIT=0 here), then it fails.
 o=$(ci "ci 1 u/1" "" watch)
 check "ci.sh watch: a missing macos run fails, after a bounded wait" \
@@ -344,6 +352,21 @@ check "ci.sh green: no ci run fails" 'has "$o" "no green ci run for task/1.0-tes
 o=$(python3 scripts/test_weekly_mutants.py 2>&1)
 check "weekly mutants: scripts/test_weekly_mutants.py" 'has "$o" "OK"'
 has "$o" OK || echo "$o"
+
+# --- new_mutants.py -----------------------------------------------------------------------------
+o=$(python3 scripts/test_new_mutants.py 2>&1)
+check "new mutants: scripts/test_new_mutants.py" 'has "$o" "OK"'
+has "$o" OK || echo "$o"
+# What a merge or a release waits for runs no mutant (the human, 2026-12-28); what is new on `main`
+# and the week's files do.
+flows=$repo/.github/workflows
+runs_mutants() { grep -qE '^[^#]*(cargo mutants|workflows/mutants)' "$flows/$1.yml"; }
+for flow in ci macos windows release; do
+  check "workflows: $flow runs no mutant" "! runs_mutants $flow"
+done
+for flow in mutants-new mutants-full; do
+  check "workflows: $flow runs them" "runs_mutants $flow"
+done
 
 # --- energy.sh ----------------------------------------------------------------------------------
 for bad_args in "" "0" "abc" "5 6" "-1" "100000"; do

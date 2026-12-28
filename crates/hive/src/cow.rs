@@ -113,8 +113,128 @@ fn ficlone(src: &File, out: &File) -> io::Result<()> {
         .map_err(io::Error::from)
 }
 
+/// Gives the new file `to` the extended attributes of the open file `from`, those that it may
+/// have where it is (Linux keeps a file's access control list in one). An attribute refused
+/// stops nothing: the bytes are what matters.
+#[cfg(target_os = "linux")]
+pub fn copy_attributes(from: &File, to: &File) {
+    use nix::libc;
+    use std::os::fd::AsRawFd;
+    let (from, to) = (from.as_raw_fd(), to.as_raw_fd());
+    // SAFETY (all three): both descriptors are open until this returns, a name is
+    // NUL-terminated, and each buffer lives until the call returns and is as long as it says.
+    let names = filled(|at, len| unsafe { libc::flistxattr(from, at.cast(), len) });
+    for name in names.unwrap_or_default().split_inclusive(|&b| b == 0) {
+        let name = name.as_ptr().cast();
+        let value = filled(|at, len| unsafe { libc::fgetxattr(from, name, at.cast(), len) });
+        // One that cannot be read is left out: an empty one would say something else.
+        let _ = value.map(|value| unsafe {
+            libc::fsetxattr(to, name, value.as_ptr().cast(), value.len(), 0)
+        });
+    }
+}
+
+/// What `read` writes into a buffer of the size it first asks for; `None` when it fails, or when
+/// there is more by then.
+#[cfg(any(target_os = "linux", test))]
+fn filled(read: impl Fn(*mut u8, usize) -> isize) -> Option<Vec<u8>> {
+    let mut bytes = vec![0; usize::try_from(read(std::ptr::null_mut(), 0)).ok()?];
+    let len = usize::try_from(read(bytes.as_mut_ptr(), bytes.len())).ok()?;
+    if len > bytes.len() {
+        return None;
+    }
+    bytes.truncate(len);
+    Some(bytes)
+}
+
+/// `fcopyfile`, in `hive::macos` with the rest of the macOS-only code.
+#[cfg(target_os = "macos")]
+pub use crate::macos::copy_attributes;
+
+#[cfg(unix)]
+#[cfg(test)]
+pub(crate) mod attributes {
+    use nix::libc;
+    use std::ffi::CStr;
+    use std::fs::File;
+    use std::os::fd::AsRawFd;
+    use std::path::Path;
+
+    /// Gives the file at `path` the extended attribute `name`.
+    pub fn set(path: &Path, name: &CStr, value: &[u8]) {
+        let file = File::open(path).unwrap();
+        let (fd, name, at, len) = (file.as_raw_fd(), name.as_ptr(), value.as_ptr(), value.len());
+        // SAFETY: the file is open and the name and the value live until the call returns.
+        #[cfg(target_os = "macos")]
+        let done = unsafe { libc::fsetxattr(fd, name, at.cast(), len, 0, 0) };
+        // SAFETY: as above.
+        #[cfg(target_os = "linux")]
+        let done = unsafe { libc::fsetxattr(fd, name, at.cast(), len, 0) };
+        assert_eq!(done, 0);
+    }
+
+    /// The value of the extended attribute `name` of the file at `path`, if it has it.
+    pub fn get(path: &Path, name: &CStr) -> Option<Vec<u8>> {
+        let file = File::open(path).unwrap();
+        let mut value = vec![0; 100];
+        let (fd, name, at) = (file.as_raw_fd(), name.as_ptr(), value.as_mut_ptr());
+        // SAFETY: the file is open and the buffer is as long as said, until the call returns.
+        #[cfg(target_os = "macos")]
+        let len = unsafe { libc::fgetxattr(fd, name, at.cast(), 100, 0, 0) };
+        // SAFETY: as above.
+        #[cfg(target_os = "linux")]
+        let len = unsafe { libc::fgetxattr(fd, name, at.cast(), 100) };
+        value.truncate(usize::try_from(len).ok()?);
+        Some(value)
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_attribute_that_cannot_be_read_whole_is_none_at_all() {
+        // What each of the two calls says: the size, then what was read.
+        let read = |size: isize, read: isize| {
+            filled(|at, len| {
+                if at.is_null() {
+                    return size;
+                }
+                for i in 0..len {
+                    // SAFETY: the buffer is as long as said.
+                    unsafe { at.add(i).write(b'a') };
+                }
+                read
+            })
+        };
+        assert_eq!(read(2, 2), Some(b"aa".to_vec()));
+        assert_eq!(read(2, 1), Some(b"a".to_vec()));
+        assert_eq!(read(2, 0), Some(Vec::new()));
+        assert_eq!(read(0, 0), Some(Vec::new()));
+        assert_eq!(read(-1, 0), None);
+        assert_eq!(read(2, -1), None);
+        assert_eq!(read(2, 3), None);
+        assert_eq!(read(0, 3), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_files_extended_attributes_are_copied_to_another() {
+        let tmp = tempfile::tempdir().unwrap();
+        let [from, to] = ["from", "to"].map(|name| tmp.path().join(name));
+        fs::write(&from, "1").unwrap();
+        fs::write(&to, "2").unwrap();
+        attributes::set(&from, c"user.a", b"one");
+        attributes::set(&from, c"user.b", b"");
+        attributes::set(&to, c"user.a", b"old");
+        let files = [&from, &to].map(|path| File::open(path).unwrap());
+        copy_attributes(&files[0], &files[1]);
+        let of = |name| attributes::get(&to, name);
+        assert_eq!(of(c"user.a").as_deref(), Some(&b"one"[..]));
+        assert_eq!(of(c"user.b").as_deref(), Some(&b""[..]));
+        assert_eq!(of(c"user.c"), None);
+        assert_eq!(fs::read_to_string(&to).unwrap(), "2");
+    }
+
     use super::*;
     use std::cell::RefCell;
     use std::fs;

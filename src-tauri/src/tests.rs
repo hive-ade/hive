@@ -1514,13 +1514,50 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
     hive.list_commits("/r".into()).unwrap();
     let commits = Control::ListCommits { path: "/r".into() };
     assert_eq!(service.control().await, (0, commits));
-    hive.mark_seen("/r".into(), DiffBase::Head, vec!["a".into()], false)
+    hive.list_turns("/r".into()).unwrap();
+    let turns = Control::ListTurns { path: "/r".into() };
+    assert_eq!(service.control().await, (0, turns));
+    let from = RestoreFrom::Turn {
+        session: "s".into(),
+        n: Some(2),
+    };
+    hive.plan_restore("/r".into(), from.clone(), Some("a".into()))
         .unwrap();
+    let plan = Control::PlanRestore {
+        path: "/r".into(),
+        from: from.clone(),
+        file: Some("a".into()),
+    };
+    assert_eq!(service.control().await, (0, plan));
+    hive.restore("/r".into(), from.clone(), None, "t".into())
+        .unwrap();
+    let restore = Control::Restore {
+        path: "/r".into(),
+        from,
+        file: None,
+        token: "t".into(),
+    };
+    assert_eq!(service.control().await, (0, restore));
+    hive.undo_restore("/r".into(), 7).unwrap();
+    let undo = Control::UndoRestore {
+        path: "/r".into(),
+        save: 7,
+    };
+    assert_eq!(service.control().await, (0, undo));
+    hive.mark_seen(
+        "/r".into(),
+        DiffBase::Head,
+        vec!["a".into()],
+        true,
+        Some("1-a".into()),
+    )
+    .unwrap();
     let mark = Control::MarkSeen {
         path: "/r".into(),
         base: DiffBase::Head,
         files: vec!["a".into()],
-        seen: false,
+        seen: true,
+        shown: Some("1-a".into()),
     };
     assert_eq!(service.control().await, (0, mark));
     hive.list_comments("/r".into()).unwrap();
@@ -1607,12 +1644,41 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         base: DiffBase::Branch,
     };
     assert_eq!(service.control().await, (0, who));
+    hive.get_moved("/r".into(), "a.rs".into(), DiffBase::Branch)
+        .unwrap();
+    let moved = Control::GetMoved {
+        worktree: "/r".into(),
+        path: "a.rs".into(),
+        base: DiffBase::Branch,
+    };
+    assert_eq!(service.control().await, (0, moved));
     hive.list_session_files("s".into()).unwrap();
     let files = Control::ListSessionFiles { id: "s".into() };
     assert_eq!(service.control().await, (0, files));
     hive.get_resume_card("s".into()).unwrap();
     let card = Control::GetResumeCard { id: "s".into() };
     assert_eq!(service.control().await, (0, card));
+    hive.get_usage_history(vec![1, 2], true).unwrap();
+    let usage = Control::GetUsageHistory {
+        days: vec![1, 2],
+        all_accounts: true,
+    };
+    assert_eq!(service.control().await, (0, usage));
+    hive.watch_timeline("s".into(), Some(3)).unwrap();
+    let watch = Control::WatchTimeline {
+        id: "s".into(),
+        turn: Some(3),
+    };
+    assert_eq!(service.control().await, (0, watch));
+    hive.unwatch_timeline().unwrap();
+    assert_eq!(service.control().await, (0, Control::UnwatchTimeline));
+    hive.watch_resources().unwrap();
+    assert_eq!(service.control().await, (0, Control::WatchResources));
+    hive.unwatch_resources().unwrap();
+    assert_eq!(service.control().await, (0, Control::UnwatchResources));
+    hive.end_process(7, 8).unwrap();
+    let end = Control::EndProcess { pid: 7, started: 8 };
+    assert_eq!(service.control().await, (0, end));
     let target = NoteTarget::Worktree { path: "/r".into() };
     hive.set_note(target.clone(), "n".into()).unwrap();
     let text = "n".into();
@@ -1759,14 +1825,17 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         hidden: true,
     };
     assert_eq!(service.control().await, (0, dirs));
-    hive.open_file("/r".into(), "a".into(), DiffBase::Head)
-        .unwrap();
-    let open = Control::OpenFile {
-        worktree: "/r".into(),
-        path: "a".into(),
-        base: DiffBase::Head,
-    };
-    assert_eq!(service.control().await, (0, open));
+    for since_seen in [false, true] {
+        hive.open_file("/r".into(), "a".into(), DiffBase::Head, since_seen)
+            .unwrap();
+        let open = Control::OpenFile {
+            worktree: "/r".into(),
+            path: "a".into(),
+            base: DiffBase::Head,
+            since_seen,
+        };
+        assert_eq!(service.control().await, (0, open));
+    }
     hive.open_table("/r".into(), "a.csv".into()).unwrap();
     let table = Control::OpenTable {
         worktree: "/r".into(),
@@ -1984,6 +2053,26 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         staged: false,
     };
     assert_eq!(service.control().await, (0, stage));
+    hive.list_hunks("/r/w".into(), "a".into()).unwrap();
+    let list = Control::ListHunks {
+        worktree: "/r/w".into(),
+        path: "a".into(),
+    };
+    assert_eq!(service.control().await, (0, list));
+    let ask = HunkAsk {
+        action: hive_protocol::HunkAction::Unstage,
+        id: 1,
+        version: Some("v".into()),
+        index: "i".into(),
+    };
+    hive.apply_hunk("/r/w".into(), "a".into(), ask.clone())
+        .unwrap();
+    let apply = Control::ApplyHunk {
+        worktree: "/r/w".into(),
+        path: "a".into(),
+        ask,
+    };
+    assert_eq!(service.control().await, (0, apply));
     hive.commit("/r/w".into(), "m".into()).unwrap();
     let commit = Control::Commit {
         worktree: "/r/w".into(),
@@ -2272,6 +2361,9 @@ async fn a_ui_reloaded_after_a_web_content_crash_keeps_its_terminals() {
         from: 0,
     };
     assert_eq!(service.control().await, (watched, watch));
+    // The CPU and memory dialog is open (37.7).
+    hive.watch_resources().unwrap();
+    assert_eq!(service.control().await, (0, Control::WatchResources));
 
     hive.web_content_terminated();
     let (channel, mut rx) = ui();
@@ -2286,6 +2378,8 @@ async fn a_ui_reloaded_after_a_web_content_crash_keeps_its_terminals() {
     let mut read_only = kept(watched, "/s", Value::Null, Value::Null);
     read_only["watched"] = json!(9);
     assert_eq!(next(&mut rx).await, read_only);
+    // The dead page's dialog is gone: the service measures no more.
+    assert_eq!(service.control().await, (0, Control::UnwatchResources));
     // None closes: the settings, the projects and the live agents come again.
     assert_eq!(service.control().await, (0, Control::GetSettings));
     assert_eq!(service.control().await, (0, Control::ListProjects));
@@ -2752,8 +2846,15 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
         not_connected
     );
     assert_eq!(hive.list_commits("/r".into()), not_connected);
+    assert_eq!(hive.list_turns("/r".into()), not_connected);
+    let from = RestoreFrom::Save { id: 7 };
+    let planned = hive.plan_restore("/r".into(), from.clone(), None);
+    assert_eq!(planned, not_connected);
+    let restored = hive.restore("/r".into(), from, None, "t".into());
+    assert_eq!(restored, not_connected);
+    assert_eq!(hive.undo_restore("/r".into(), 7), not_connected);
     assert_eq!(
-        hive.mark_seen("/r".into(), DiffBase::Head, vec![], true),
+        hive.mark_seen("/r".into(), DiffBase::Head, vec![], true, None),
         not_connected
     );
     assert_eq!(hive.list_comments("/r".into()), not_connected);
@@ -2770,7 +2871,7 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     assert_eq!(hive.silence_space("w".into(), None), not_connected);
     assert_eq!(hive.list_scripts("/r".into()), not_connected);
     assert_eq!(
-        hive.open_file("/r".into(), "a".into(), DiffBase::Head),
+        hive.open_file("/r".into(), "a".into(), DiffBase::Head, false),
         not_connected
     );
     assert_eq!(hive.open_table("/r".into(), "a".into()), not_connected);
@@ -2930,8 +3031,16 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
         DiffBase::Head,
     );
     assert_eq!(who, not_connected);
+    let moved = hive.get_moved("/r".into(), "a".into(), DiffBase::Head);
+    assert_eq!(moved, not_connected);
     assert_eq!(hive.list_session_files("s".into()), not_connected);
     assert_eq!(hive.get_resume_card("s".into()), not_connected);
+    assert_eq!(hive.get_usage_history(vec![1, 2], false), not_connected);
+    assert_eq!(hive.watch_timeline("s".into(), None), not_connected);
+    assert_eq!(hive.unwatch_timeline(), not_connected);
+    assert_eq!(hive.watch_resources(), not_connected);
+    assert_eq!(hive.unwatch_resources(), not_connected);
+    assert_eq!(hive.end_process(7, 8), not_connected);
     let target = NoteTarget::Session { id: "s".into() };
     assert_eq!(hive.set_note(target, "n".into()), not_connected);
     assert_eq!(hive.move_session("s".into(), None), not_connected);
@@ -3221,6 +3330,10 @@ fn commands_reach_the_managed_hive() {
             set_view,
             list_changes,
             list_commits,
+            list_turns,
+            plan_restore,
+            restore,
+            undo_restore,
             mark_seen,
             list_comments,
             add_comment,
@@ -3256,8 +3369,15 @@ fn commands_reach_the_managed_hive() {
             locate_session,
             delete_session,
             who_wrote,
+            get_moved,
             list_session_files,
             get_resume_card,
+            get_usage_history,
+            watch_timeline,
+            unwatch_timeline,
+            watch_resources,
+            unwatch_resources,
+            end_process,
             set_note,
             move_session,
             save_file,
@@ -3299,6 +3419,8 @@ fn commands_reach_the_managed_hive() {
             list_workflows,
             run_workflow,
             stage_files,
+            list_hunks,
+            apply_hunk,
             commit,
             get_push_target,
             push,
@@ -3419,7 +3541,7 @@ fn commands_reach_the_managed_hive() {
     let mark_agent = json!({"id": "s", "mark": {"kind": "remind", "at_ms": 9}});
     let silence = json!({"id": "w", "silence": {"until_ms": null, "except_actions": true}});
     let scripts = json!({"path": "/r"});
-    let file = json!({"worktree": "/r", "path": "a", "base": "head"});
+    let file = json!({"worktree": "/r", "path": "a", "base": "head", "sinceSeen": true});
     let table = json!({"worktree": "/r", "path": "a.csv"});
     let edit_table = json!({
         "worktree": "/r",
@@ -3445,8 +3567,13 @@ fn commands_reach_the_managed_hive() {
     let dirs = json!({"path": "", "windows": false, "hidden": false});
     let locate = json!({"id": "s", "target": "log"});
     let delete = json!({"id": "s"});
+    let usage_history = json!({"days": [1, 2], "allAccounts": true});
     let who = json!({"worktree": "/r", "path": "a", "line": 2, "side": "base", "base": "head"});
     let move_session = json!({"id": "s", "configDir": "/w"});
+    let plan_restore = json!({"path": "/r", "from": {"save": {"id": 7}}, "file": null});
+    let restore = json!({"path": "/r", "from": {"turn": {"session": "s", "n": 1}}, "file": "a",
+        "token": "t"});
+    let undo_restore = json!({"path": "/r", "save": 7});
     let note = json!({"target": {"kind": "session", "id": "s"}, "text": "n"});
     let save = json!({"worktree": "/r", "path": "a", "content": "x", "version": null});
     let create_file = json!({"worktree": "/r", "folder": "", "name": "a"});
@@ -3473,6 +3600,9 @@ fn commands_reach_the_managed_hive() {
     let list_workflows = json!({"project": "/r", "worktree": "/r/w"});
     let run_workflow = json!({"project": "/r", "workflow": "ci.yml", "branch": "b", "inputs": [{"name": "n", "value": "v"}]});
     let stage_files = json!({"worktree": "/r/w", "paths": ["a"], "staged": true});
+    let list_hunks = json!({"worktree": "/r/w", "path": "a"});
+    let ask = json!({"action": "stage", "id": 1, "version": "v", "index": "i"});
+    let apply_hunk = json!({"worktree": "/r/w", "path": "a", "ask": ask});
     let commit = json!({"worktree": "/r/w", "message": "m"});
     let worktree = json!({"worktree": "/r/w"});
     let at = json!({"remote": "origin", "merge": "refs/heads/b"});
@@ -3494,6 +3624,10 @@ fn commands_reach_the_managed_hive() {
         ("set_view", &view),
         ("list_changes", &changes),
         ("list_commits", &scripts),
+        ("list_turns", &scripts),
+        ("plan_restore", &plan_restore),
+        ("restore", &restore),
+        ("undo_restore", &undo_restore),
         ("mark_seen", &mark_seen),
         ("list_comments", &list_comments),
         ("add_comment", &add_comment),
@@ -3529,8 +3663,15 @@ fn commands_reach_the_managed_hive() {
         ("locate_session", &locate),
         ("delete_session", &delete),
         ("who_wrote", &who),
+        ("get_moved", &file),
         ("list_session_files", &delete),
         ("get_resume_card", &delete),
+        ("get_usage_history", &usage_history),
+        ("watch_timeline", &json!({"id": "s", "turn": 3})),
+        ("unwatch_timeline", &json!({})),
+        ("watch_resources", &json!({})),
+        ("unwatch_resources", &json!({})),
+        ("end_process", &json!({"pid": 7, "started": 8})),
         ("set_note", &note),
         ("move_session", &move_session),
         ("save_file", &save),
@@ -3580,6 +3721,8 @@ fn commands_reach_the_managed_hive() {
         ("list_workflows", &list_workflows),
         ("run_workflow", &run_workflow),
         ("stage_files", &stage_files),
+        ("list_hunks", &list_hunks),
+        ("apply_hunk", &apply_hunk),
         ("commit", &commit),
         ("get_push_target", &worktree),
         ("push", &push),
@@ -3736,8 +3879,15 @@ fn commands_reach_the_managed_hive() {
         ("locate_session", locate),
         ("delete_session", delete.clone()),
         ("who_wrote", who),
+        ("get_moved", file.clone()),
         ("list_session_files", delete.clone()),
         ("get_resume_card", delete),
+        ("get_usage_history", usage_history),
+        ("watch_timeline", json!({"id": "s"})),
+        ("unwatch_timeline", json!({})),
+        ("watch_resources", json!({})),
+        ("unwatch_resources", json!({})),
+        ("end_process", json!({"pid": 7, "started": 8})),
         ("set_note", note),
         ("move_session", move_session),
         ("save_file", save),
@@ -3768,6 +3918,8 @@ fn commands_reach_the_managed_hive() {
         ("list_workflows", list_workflows),
         ("run_workflow", run_workflow),
         ("stage_files", stage_files),
+        ("list_hunks", list_hunks),
+        ("apply_hunk", apply_hunk),
         ("commit", commit),
         ("get_push_target", worktree.clone()),
         ("push", push),
@@ -6782,6 +6934,8 @@ async fn a_file_url_is_read_from_the_service_in_ranges() {
             version: "4-1".into(),
         }),
         external: false,
+        base_version: None,
+        since_seen: None,
     };
     service.send(0, file).await;
     let shown = next(&mut rx).await;

@@ -23,6 +23,14 @@ pub struct SeenBy {
     /// Their login name.
     pub name: String,
     pub count: u32,
+    /// How many of `count` hold nothing to read ([`crate::FileClass::is_noise`], 37.14). Left
+    /// out when none.
+    #[serde(default, skip_serializing_if = "no_noise")]
+    pub noise: u32,
+}
+
+fn no_noise(noise: &u32) -> bool {
+    *noise == 0
 }
 
 /// One terminal of a shared service (29.14a, spike §5), as `terminals` lists it: every app
@@ -218,11 +226,13 @@ mod tests {
 
     #[test]
     fn seen_by_round_trips() {
-        let seen = SeenBy {
+        let seen = |noise| SeenBy {
             name: "bob".into(),
             count: 4,
+            noise,
         };
-        round_trip(&seen, r#"{"name":"bob","count":4}"#);
+        round_trip(&seen(0), r#"{"name":"bob","count":4}"#);
+        round_trip(&seen(1), r#"{"name":"bob","count":4,"noise":1}"#);
     }
 
     #[test]

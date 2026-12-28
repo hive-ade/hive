@@ -3,6 +3,7 @@ import type { Extension } from "@codemirror/state";
 import { type BlockInfo, BlockType, type EditorView, ViewPlugin } from "@codemirror/view";
 import type { LineSide } from "../protocol";
 import { type LineAsk, type OpenFile, useHive } from "../store";
+import { labelledLines, MovedLabel } from "./moved";
 
 // "Who wrote this line?" (27.5) in the editor: a right click on a line number opens Hive's
 // small menu (the text keeps its native menu, #53), and the palette asks about the cursor's
@@ -25,9 +26,11 @@ function placeAtHeight(
   const block = view.lineBlockAtHeight(height);
   const parts: readonly BlockInfo[] = Array.isArray(block.type) ? block.type : [block];
   const part = parts.find((b) => height >= b.top && height < b.bottom) ?? parts[parts.length - 1];
-  if (part.type === BlockType.Text) {
+  // The label over a block that moved here (37.16) is its first line's.
+  if (part.type === BlockType.Text || part.widget instanceof MovedLabel) {
     const line = view.state.doc.lineAt(part.from).number;
-    return { at: { line, side: "worktree" }, bottom: part.bottom };
+    const { bottom } = part.type === BlockType.Text ? part : block;
+    return { at: { line, side: "worktree" }, bottom };
   }
   if (!oldSide || part.type !== BlockType.WidgetBefore) return null;
   const chunk = getChunks(view.state)?.chunks.find((c) => c.fromB === part.from && c.fromA < c.toA);
@@ -35,11 +38,15 @@ function placeAtHeight(
   const original = getOriginalDoc(view.state);
   const first = original.lineAt(chunk.fromA).number;
   const count = original.lineAt(Math.max(chunk.fromA, chunk.endA)).number - first + 1;
-  const under = Math.floor(((height - part.top) / part.height) * count);
-  const offset = Math.min(Math.max(under, 0), count - 1);
+  // Each line is a row, and so is the label over a block that moved away (37.16), its first line's.
+  const labelled = labelledLines(view.state);
+  const rows: number[] = [];
+  for (let n = first; n < first + count; n++) rows.push(...(labelled.has(n) ? [n, n] : [n]));
+  const under = Math.floor(((height - part.top) / part.height) * rows.length);
+  const line = rows[Math.min(Math.max(under, 0), rows.length - 1)] as number;
   return {
-    at: { line: first + offset, side: "base" },
-    bottom: part.top + ((offset + 1) / count) * part.height,
+    at: { line, side: "base" },
+    bottom: part.top + ((rows.lastIndexOf(line) + 1) / rows.length) * part.height,
   };
 }
 
@@ -55,14 +62,14 @@ export function lineAtHeight(
 /**
  * The line number menu for file `f`'s view: a right click in the gutter opens it at the
  * pointer, on the line there; anywhere else the native menu stays. On the view's wrapper:
- * CodeMirror's own handlers hear its text only, not the gutter.
+ * CodeMirror's own handlers hear its text only, not the gutter. `oldSide` is asked at each click.
  */
-export function lineMenu(f: OpenFile, oldSide: boolean): Extension {
+export function lineMenu(f: OpenFile, oldSide: () => boolean): Extension {
   return ViewPlugin.define((view) => {
     const open = (event: MouseEvent) => {
       const target = event.target as Element;
       if (!target.closest(".cm-gutters")) return;
-      const place = placeAtHeight(view, event.clientY - view.documentTop, oldSide);
+      const place = placeAtHeight(view, event.clientY - view.documentTop, oldSide());
       if (!place) return;
       event.preventDefault();
       // Under the line asked about (35.1): the answer opens there and never covers that line.

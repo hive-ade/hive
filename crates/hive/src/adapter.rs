@@ -143,7 +143,7 @@ fn asks(kind: &EventKind, payload: &Value) -> Option<String> {
 
 /// The first line of `text` with something to show, made fit to ([`clip`]); it ends in "…" when
 /// it is cut, or when another such line follows it.
-fn first_line(text: &str) -> Option<String> {
+pub(crate) fn first_line(text: &str) -> Option<String> {
     let mut lines = text.lines();
     let mut first = (lines.by_ref())
         .map(|line| clipped(line.chars().map(spaced), MAX_ASKS))

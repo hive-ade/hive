@@ -23,6 +23,11 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// Largest payload accepted in either direction.
 pub const MAX_PAYLOAD: usize = 4_194_304; // 4 MiB
 
+/// The variable a terminal's processes inherit, that names the terminal (37.7,
+/// `hive::resources`). The app and the service drop it from their own environment as they start
+/// (a Hive opened from a Hive terminal), so nothing else they run has it.
+pub const TERMINAL_KEY: &str = "HIVE_TERMINAL_KEY";
+
 const HEADER_LEN: usize = 9;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -497,6 +502,10 @@ pub enum Control {
         /// Omitted when it is not.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         failed: bool,
+        /// The agent itself looks stuck (37.6): a quiet sign that only informs, so it changes no
+        /// `pending` and no `alert`. Omitted when it does not.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stuck: Option<Stuck>,
     },
     /// Service → app (28.8): one of the agent's background commands (`agent`, its session
     /// id; `id`, the task id) ended, once per command: an inbox item. `alert` is the service's
@@ -521,6 +530,17 @@ pub enum Control {
         /// Omitted when it is not.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         quiet: bool,
+    },
+    /// Service → app (37.9): the agent `id` met one of the user's own alert rules
+    /// (`agents.alert_rules`), named `rule`: a bell row, with the tone when `tone` and an OS
+    /// notification when `notify`, as the rule asks, less what a silenced space, the agent in view
+    /// or too many at once hold back. Never what matched. To the owner's apps only, on the agent's
+    /// terminal channel.
+    RuleAlert {
+        id: String,
+        rule: String,
+        tone: bool,
+        notify: bool,
     },
     /// The worktrees a live subagent works in as its own (#22) and no agent runs in: the
     /// sidebar shows each only under its subagent, not in its project's list. Sent when the
@@ -898,6 +918,38 @@ pub enum Control {
         paths: Vec<String>,
         staged: bool,
     },
+    /// App → service (37.15): the changes of the file `path` of `worktree` that can be staged
+    /// or unstaged one by one, against `HEAD`. Answered by `FileHunks`. The owner's alone.
+    ListHunks {
+        worktree: String,
+        path: String,
+    },
+    /// App → service (37.15): stages, unstages or discards one hunk of the last `FileHunks`;
+    /// refused when the file, the index or `HEAD` moved since, and a discard as a `Restore` is
+    /// too. Answered by `FileHunks`, as they are then. The owner's alone.
+    ApplyHunk {
+        worktree: String,
+        path: String,
+        ask: HunkAsk,
+    },
+    /// The hunks of a file (37.15), in the order of their lines on disk.
+    FileHunks {
+        worktree: String,
+        path: String,
+        /// `File`'s token of the bytes on disk they were made from; `None` when it is gone.
+        version: Option<String>,
+        /// An opaque token of the index, `HEAD` and what `git add` would store they were made
+        /// from.
+        index: String,
+        hunks: Vec<Hunk>,
+        /// Why there are none, or what they leave out: only the whole file can be staged for it.
+        note: Option<String>,
+        /// Why the `ApplyHunk` this answers did nothing.
+        failed: Option<String>,
+        /// A discard changed the file, though it may have stopped (`failed`): what puts it back
+        /// (`UndoRestore`).
+        save: Option<u64>,
+    },
     /// App → service: commits what is staged in `worktree` with `message` (`git commit`, the
     /// space's git identity, the repository's hooks). Answered by `GitDone` or `GitFailed`.
     Commit {
@@ -1140,6 +1192,14 @@ pub enum Control {
         path: String,
         status: Option<WorktreeStatus>,
     },
+    /// Service → app: which worktrees of `project` would conflict if merged (37.11), replacing
+    /// what was sent for it: when that changes, and after the app's `Welcome`. A worktree with
+    /// nothing to say is left out; an empty list says nothing was found, never that every pair
+    /// was compared. The owner's apps only.
+    Conflicts {
+        project: String,
+        worktrees: Vec<WorktreeConflicts>,
+    },
     /// App → service, sent when it changes: the terminal shown (none while a file, or
     /// nothing, is), whether the app window has the focus and whether it is visible at all. An
     /// agent waiting for you in that terminal while the window has the focus was seen, so it is
@@ -1202,6 +1262,12 @@ pub enum Control {
         base: DiffBase,
         files: Vec<String>,
         seen: bool,
+        /// The `version` `File` told when the one file of `files` was shown (more are refused),
+        /// empty when it was gone (37.12): one that changed since is not marked, and `Changes`
+        /// names it (`not_marked`). `None`: the files are marked as they are on disk. Left out
+        /// when `None`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shown: Option<String>,
     },
     /// Every file that differs from the base (committed since it, staged, unstaged and
     /// untracked), sorted by path, with the line totals of all of them.
@@ -1230,6 +1296,10 @@ pub enum Control {
         /// out when empty.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         seen_by: Vec<multiplayer::SeenBy>,
+        /// The file a `MarkSeen` with `shown` asked for and did not mark: it changed since it was
+        /// shown (37.12). Left out otherwise.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        not_marked: Option<String>,
     },
     /// App → service: the commits of a worktree of a followed project to compare with (27.2),
     /// answered by `Commits`.
@@ -1348,6 +1418,36 @@ pub enum Control {
     RestoreSessions {
         sessions: Vec<OpenSession>,
     },
+    /// App → service (37.10): the tokens Claude Code used in the followed projects, by day,
+    /// project, worktree and model, as its session logs say. `days`: when each day begins where
+    /// the user is (ms since the epoch, ascending, at most [`USAGE_DAYS`]), then when the last
+    /// one ends. The current space's Claude account's, or every account's. Answered by
+    /// `UsageHistory`, again while logs are still being counted. The owner's only.
+    GetUsageHistory {
+        days: Vec<u64>,
+        all_accounts: bool,
+    },
+    /// The tokens of each of the `days` asked, and of each project over them, the most first.
+    UsageHistory {
+        days: Vec<UsageDay>,
+        all_accounts: bool,
+        /// The current space's account: the one counted, unless `all_accounts`.
+        account: String,
+        /// How many Claude accounts there are.
+        accounts: u32,
+        projects: Vec<UsageProject>,
+        /// When what is known begins: what was used before is only what the logs still there at
+        /// the first count said.
+        since_ms: u64,
+        /// Tokens used until then may not be counted (a bound reached, a log gone before it was
+        /// read), when it is in the days asked: the numbers are partial.
+        missing_ms: Option<u64>,
+        /// The logs still being counted: another answer follows. `None`: every one is.
+        counting: Option<UsageCounting>,
+        /// Why some logs are not counted, or the count not kept: the numbers are partial, and
+        /// each is tried again at the next count.
+        error: Option<String>,
+    },
     /// App → service: where Windows sees a listed session's log or working folder, to open or
     /// reveal it. Answered by `SessionLocated`.
     LocateSession {
@@ -1443,6 +1543,63 @@ pub enum Control {
     GetResumeCard {
         id: String,
     },
+    /// App → service (37.13), the owner's only: the turns kept of the worktree `path` of a followed
+    /// project and what its last restores replaced, answered by `Turns`.
+    ListTurns {
+        path: String,
+    },
+    /// The turns whose snapshot is kept of the worktree `path`, the latest first, and the files
+    /// its last restores replaced (each can come back), the latest first; `error` when they
+    /// cannot be told.
+    Turns {
+        path: String,
+        turns: Vec<PastTurn>,
+        saves: Vec<SavedFiles>,
+        error: Option<String>,
+    },
+    /// App → service (37.13), the owner's only: what restoring the worktree `path`, or its one
+    /// file `file`, to `from` would change. Nothing is changed. Answered by `RestorePlan`.
+    PlanRestore {
+        path: String,
+        from: RestoreFrom,
+        file: Option<String>,
+    },
+    /// What a `Restore` with this `token` changes (`files`) and what it leaves as it is though it
+    /// differs (`kept`, each with why); `error` when it cannot be done now (an agent works there,
+    /// a merge is in progress), then with no files.
+    RestorePlan {
+        path: String,
+        from: RestoreFrom,
+        file: Option<String>,
+        files: Vec<RestoreFile>,
+        kept: Vec<KeptFile>,
+        token: String,
+        error: Option<String>,
+    },
+    /// App → service (37.13), the owner's only: restore as the `RestorePlan` with `token` said,
+    /// once the files it replaces are saved; refused when anything it lists changed since.
+    /// Answered by `Restored`.
+    Restore {
+        path: String,
+        from: RestoreFrom,
+        file: Option<String>,
+        token: String,
+    },
+    /// App → service (37.13), the owner's only: put back the files the restore `save` of the
+    /// worktree `path` replaced, unless one of them changed since. Answered by `Restored`.
+    UndoRestore {
+        path: String,
+        save: u64,
+    },
+    /// A restore, or the undo of one (`undone`), ended: `files` changed; `save` puts them back
+    /// (`UndoRestore`), also when it stopped half way (`error`); `None` when nothing changed.
+    Restored {
+        path: String,
+        files: u64,
+        save: Option<u64>,
+        undone: bool,
+        error: Option<String>,
+    },
     /// The last turn of the session `id`: the user's last prompt and Claude's last answer to it
     /// (each cleaned and cut at the service's cap; `None` when its log has none), and the files
     /// that turn changed (`None` when no snapshot was taken at its prompt).
@@ -1451,6 +1608,21 @@ pub enum Control {
         prompt: Option<String>,
         answer: Option<String>,
         files: Option<TurnFiles>,
+    },
+    /// App → service (37.8), the owner's only: the timeline of the agent `id`, showing its turn
+    /// `turn` (`TimelineTurn.n`), or the newest one, whichever that is, when `None`. Answered by
+    /// `Timeline` now, and again when it changed, at most once a second, until
+    /// `UnwatchTimeline`, another `WatchTimeline` or the connection's end.
+    WatchTimeline {
+        id: String,
+        turn: Option<u64>,
+    },
+    /// App → service (37.8): no more `Timeline`.
+    UnwatchTimeline,
+    /// What the agent `id` did in its turns, and when (37.8). Never a teammate's.
+    Timeline {
+        id: String,
+        timeline: Timeline,
     },
     /// App → service (36.12), the owner's only: the user's note on a session or a worktree is now
     /// `text`, one plain line cut at the service's cap; an empty one deletes it. Answered by
@@ -1467,6 +1639,36 @@ pub enum Control {
     /// No note was saved, and why (shown as is).
     NoteFailed {
         message: String,
+    },
+    /// App → service (37.7), the owner's only: sends `Resources` now and every two seconds, until
+    /// `UnwatchResources` or the connection's end. Processes are read only meanwhile.
+    WatchResources,
+    /// App → service (37.7): no more `Resources`.
+    UnwatchResources,
+    /// What each open terminal's processes take of the machine (37.7), the busiest first, and
+    /// the processes that closed terminals left behind. Never a teammate's.
+    Resources {
+        /// False where the service cannot read them (native Windows): the lists are empty, and
+        /// it is sent once.
+        available: bool,
+        memory: MemoryKind,
+        terminals: Vec<TerminalUse>,
+        left: Vec<LeftProcess>,
+        /// How many more were left behind than sent.
+        left_more: u32,
+    },
+    /// App → service (37.7), the owner's only: ends one process of `Resources`' `left`, which must
+    /// still be the same one (`pid` and `started`) and still left behind. Answered by
+    /// `ProcessEnded`.
+    EndProcess {
+        pid: u32,
+        started: u64,
+    },
+    /// The process is gone, or, with an `error`, was not ended, and why (shown as is).
+    ProcessEnded {
+        pid: u32,
+        started: u64,
+        error: Option<String>,
     },
     /// App → service: the lines of a followed worktree's files holding `query` (fixed string,
     /// any case; ignored and binary files skipped), answered by `SearchResults`.
@@ -1515,11 +1717,15 @@ pub enum Control {
     },
     /// App → service: one file of a worktree of a followed project for the viewer and diff
     /// (#31), answered by `File`. `path` is relative to the worktree and must stay inside it.
-    /// Its base is the one `ListChanges` compares with for `base`.
+    /// Its base is the one `ListChanges` compares with for `base`; with `since_seen` (37.12),
+    /// the text it was marked seen with against that base, when the service still has it.
     OpenFile {
         worktree: String,
         path: String,
         base: DiffBase,
+        /// Left out when false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        since_seen: bool,
     },
     /// A file's text on disk and at its base; both `None` when binary or too large.
     File {
@@ -1547,6 +1753,37 @@ pub enum Control {
         /// `path` is absolute; shown read-only, never edited or saved.
         #[serde(default)]
         external: bool,
+        /// The answer to an `OpenFile` with `since_seen` (37.12): `base` is the text it was
+        /// marked seen with; false when that text is no longer there, and `base` is the diff's
+        /// base. Left out when it was not asked.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since_seen: Option<bool>,
+        /// As `version`, for the bytes at the base: what a `Moved` answer is about. Left out when
+        /// there are none, or too many.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base_version: Option<String>,
+    },
+    /// App → service (37.16), the owner's only: which lines of the diff of `path` against `base`
+    /// left one place of the worktree's changes and arrived at another. Answered by `Moved`.
+    GetMoved {
+        worktree: String,
+        path: String,
+        base: DiffBase,
+    },
+    /// The blocks that moved from or to `path`, by their line. `base` is the one asked for;
+    /// `version` and `base_version` are the texts they are in, as `File`'s: an answer about
+    /// another base or other texts is not shown. `error` says why
+    /// none was looked for (too much changed, or git failed); `too_large`, how many changed files
+    /// were left out for their size, over what the diff shows.
+    Moved {
+        worktree: String,
+        path: String,
+        base: DiffBase,
+        version: Option<String>,
+        base_version: Option<String>,
+        blocks: Vec<MovedBlock>,
+        too_large: u32,
+        error: Option<String>,
     },
     /// App → service: `len` bytes (at most [`READ_LIMIT`]) from `offset` of the file `path`
     /// of the worktree `token` names ([`Media::token`]), for the app's `hive-file:` scheme
@@ -1950,7 +2187,8 @@ pub enum Control {
     /// The service's settings (`~/.hive/settings.json`): sent to the app right
     /// after `Welcome`, and in answer to `GetSettings` and to a saved `SetSettings`.
     /// `problems`: one line per problem of a setting that is ignored but never refuses the
-    /// file (the keymap's, [`keymap::check`]); empty when none.
+    /// file: the keymap's (`keymap…`, [`keymap::check`]), then the alert rules'
+    /// (`agents.alert_rules…`, 37.9); empty when none.
     Settings {
         settings: Settings,
         #[serde(default)]
@@ -2800,19 +3038,40 @@ impl Default for NotificationSettings {
 pub struct AgentSettings {
     /// Seconds without terminal output after which a working agent waits for you, 2 to 60.
     pub silence_secs: u32,
+    /// Minutes in the same command after which an agent looks stuck (37.6), 5 to 240.
+    pub long_command_mins: u32,
     /// Closing the app asks first while agents run.
     pub confirm_close: bool,
     /// The service keeps the computer from sleeping while idle as long as an agent works or
     /// has subagents at work (17.17; macOS only).
     pub keep_awake: bool,
+    /// The user's own alert rules (37.9); none by default.
+    pub alert_rules: AlertRules,
+}
+
+/// The settings' `agents.alert_rules` (37.9): a list of rules, each `{name, on, when, tone,
+/// notify}` and what its `when` needs: `pattern` (`file`), `text` (`command`), `percent`
+/// (`context`), `count` (`failures`), nothing (`stuck`). Kept as any JSON value, so a rule written
+/// wrong by hand never makes the settings file invalid: `Settings.problems` lists it, and it stays
+/// in the file as written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AlertRules(pub serde_json::Value);
+
+impl Default for AlertRules {
+    fn default() -> Self {
+        Self(serde_json::Value::Array(Vec::new()))
+    }
 }
 
 impl Default for AgentSettings {
     fn default() -> Self {
         Self {
             silence_secs: 5,
+            long_command_mins: 20,
             confirm_close: true,
             keep_awake: true,
+            alert_rules: AlertRules::default(),
         }
     }
 }
@@ -3148,6 +3407,48 @@ pub enum GitAction {
     Push,
 }
 
+/// What an `ApplyHunk` (37.15) does with a hunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HunkAction {
+    /// Into the index, as `git add` would store it.
+    Stage,
+    /// Out of the index, back to what `HEAD` has there.
+    Unstage,
+    /// Off the disk, back to what the index has there; what was there is kept first.
+    Discard,
+}
+
+/// What to do with one hunk, as an `ApplyHunk` asks it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HunkAsk {
+    pub action: HunkAction,
+    pub id: u32,
+    /// The `version` and `index` of the `FileHunks` that told the hunk.
+    pub version: Option<String>,
+    pub index: String,
+}
+
+/// One change of a file (37.15): unstaged, between the index and the disk, or staged, between
+/// `HEAD` and the index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hunk {
+    /// Its name in this `FileHunks`.
+    pub id: u32,
+    /// The line on disk (1-based) it starts at; for one that only removes lines, the line they
+    /// were before, one past the last at the file's end.
+    pub line: u32,
+    /// Its lines added and removed.
+    pub added: u32,
+    pub removed: u32,
+    pub staged: bool,
+    /// The whole file: a new or a deleted one.
+    pub whole: bool,
+    /// Too much changed to tell the changes apart: all from the first one to the last, with the
+    /// unchanged lines between. It is not discarded.
+    pub coarse: bool,
+}
+
 /// A changed file's part in the index (27.6): what the next commit takes of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -3292,6 +3593,81 @@ pub struct Worktree {
     pub review_of: Option<String>,
 }
 
+/// The most days a `get_usage_history` asks for.
+pub const USAGE_DAYS: usize = 90;
+/// The most worktrees a `usage_history` lists, all its projects' together.
+pub const USAGE_WORKTREES: usize = 1000;
+/// The most models a `usage_history` lists of a project or a worktree, the ones of no name
+/// included.
+pub const USAGE_MODELS: usize = 9;
+
+/// Tokens, as the API counts them (37.10).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageTokens {
+    /// Read without the prompt cache.
+    pub input: u64,
+    pub output: u64,
+    /// Read from the prompt cache.
+    pub cache_read: u64,
+    /// Written to the prompt cache.
+    pub cache_written: u64,
+}
+
+/// A day of a `usage_history`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageDay {
+    /// When it begins, as asked.
+    pub from_ms: u64,
+    pub tokens: UsageTokens,
+}
+
+/// A model's part of a project's or a worktree's tokens; `None`: the models its log does not
+/// name, and those past the most listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageModel {
+    pub model: Option<String>,
+    pub tokens: UsageTokens,
+}
+
+/// A project of a `usage_history`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageProject {
+    pub id: String,
+    pub name: String,
+    pub tokens: UsageTokens,
+    /// The most first.
+    pub models: Vec<UsageModel>,
+    /// The most first.
+    pub worktrees: Vec<UsageWorktree>,
+    /// The worktrees past the most listed.
+    pub others: Option<UsageOthers>,
+}
+
+/// A worktree of a [`UsageProject`]; `removed`: it is gone, its tokens stay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageWorktree {
+    pub path: String,
+    pub name: String,
+    pub removed: bool,
+    pub tokens: UsageTokens,
+    /// The most first.
+    pub models: Vec<UsageModel>,
+}
+
+/// The worktrees of a project not listed one by one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageOthers {
+    pub count: u32,
+    pub tokens: UsageTokens,
+}
+
+/// How far a count of the logs is, in bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageCounting {
+    pub done: u64,
+    pub total: u64,
+}
+
 /// What "Bring changes back" of a review (27.4) would do.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewPlan {
@@ -3342,6 +3718,75 @@ pub struct WorktreeStatus {
     pub last_commit_ms: u64,
 }
 
+/// What merging a worktree with the others of its repository would conflict with (37.11). Hive
+/// never merges anything (#12).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeConflicts {
+    /// The worktree's path.
+    pub path: String,
+    /// The main branch first, then the other worktrees in their project's order.
+    pub with: Vec<ConflictWith>,
+    /// The files it and another both changed that are too large to compare: they may conflict, and
+    /// are not to be told as if they did. Omitted when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub large: Vec<ConflictWith>,
+    /// The others it was not compared with, by reason: never to be shown as free of conflicts.
+    /// Omitted when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unchecked: Vec<Unchecked>,
+}
+
+/// How many worktrees one was not compared with, and why ([`WorktreeConflicts`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unchecked {
+    pub why: NotCompared,
+    pub others: u64,
+}
+
+/// Why two worktrees were not compared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotCompared {
+    /// The host's git is older than 2.38, whose merges need a worktree.
+    Git,
+    /// What they changed is too large, or needs too much memory of git's.
+    Size,
+    /// Too many files, commits or worktrees.
+    Many,
+    /// Their histories cross: there is no one commit they left each other at.
+    History,
+    /// Git failed, or took too long.
+    Failed,
+    /// Their turn has not come yet, or not since one of them changed.
+    Waiting,
+}
+
+/// One side of a [`WorktreeConflicts`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConflictWith {
+    /// The other worktree's path; `None` for a main branch no worktree is on (a jj trunk).
+    pub worktree: Option<String>,
+    /// The other worktree's name, or the main branch's.
+    pub name: String,
+    /// The files that would conflict, sorted, as `changes` names files; may be empty (a
+    /// conflict about a folder's rename names no file).
+    pub files: Vec<String>,
+    /// How many more there are than `files` lists. Omitted when none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub more: u64,
+    /// Those of `files` that this worktree does not have: git names a file as the merge would,
+    /// where the other renamed it. Omitted when none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub absent: Vec<String>,
+    /// One of the two changed since: they are to be compared again. Omitted when not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub old: bool,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 /// A Claude Code session of a followed project, from its log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
@@ -3386,12 +3831,144 @@ pub struct Session {
     pub files_changed: u64,
 }
 
+/// What the `memory` of a process is in `Resources` (37.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryKind {
+    /// macOS's physical footprint, as Activity Monitor shows it.
+    Footprint,
+    /// Linux's resident memory: what processes share is counted in each of them.
+    Resident,
+}
+
+/// One process in `Resources` (37.7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessUse {
+    pub pid: u32,
+    /// When it started, in the system's own unit: with `pid`, it names one process.
+    pub started: u64,
+    /// Its program, and the script an interpreter runs ("node vite"); never its arguments.
+    pub name: String,
+    /// The CPU it used since the last `Resources`, in thousandths of one core (a process on
+    /// several cores passes 1000); `None` until it was read twice.
+    pub cpu: Option<u32>,
+    /// In bytes, as `Resources.memory` says.
+    pub memory: u64,
+}
+
+/// An open terminal in `Resources` (37.7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalUse {
+    /// Its `HIVE_TERMINAL_ID`.
+    pub id: u32,
+    pub cwd: String,
+    /// The worktree it opened in.
+    pub worktree: Option<String>,
+    /// The name of the teammate who opened it; `None` for the owner's own.
+    pub opener: Option<String>,
+    pub agent: Option<TerminalAgent>,
+    /// The sums of all its processes, `more` too.
+    pub cpu: Option<u32>,
+    pub memory: u64,
+    /// The busiest first, at most the service's cap.
+    pub processes: Vec<ProcessUse>,
+    /// How many more it has.
+    pub more: u32,
+}
+
+/// The agent of a terminal in `Resources` (37.7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TerminalAgent {
+    pub id: String,
+    pub title: Option<String>,
+}
+
+/// A process that a closed terminal left behind (37.7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftProcess {
+    #[serde(flatten)]
+    pub process: ProcessUse,
+    /// The folder it runs in, and the followed worktree holding it.
+    pub cwd: Option<String>,
+    pub worktree: Option<String>,
+    /// The names of the first processes it started, or that those started: they may stop with it.
+    pub below: Vec<String>,
+    /// How many more there are.
+    pub below_more: u32,
+}
+
 /// The files a session's last turn changed (36.12): the first of them by path, and how many in all.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnFiles {
     /// Relative to the session's worktree, at most the service's cap.
     pub paths: Vec<String>,
     pub total: u64,
+}
+
+/// A turn whose snapshot is kept (37.13): what [`DiffBase::PastTurn`] compares with and
+/// [`RestoreFrom::Turn`] restores.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PastTurn {
+    pub session: String,
+    /// The turn's number in its session.
+    pub n: u64,
+    /// The agent's title, or the start of its session id.
+    pub title: String,
+    /// The first line of its prompt, cleaned and cut at the service's cap; `None` when it was
+    /// not told.
+    pub prompt: Option<String>,
+    pub started_ms: u64,
+    /// As [`TurnBase::late`].
+    pub late: bool,
+    /// The files changed in the worktree between its start and the next turn's (now, for the
+    /// latest); `None` when that cannot be told.
+    pub files: Option<TurnFiles>,
+}
+
+/// The files one restore replaced, kept so it can be undone (37.13).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedFiles {
+    pub id: u64,
+    pub made_ms: u64,
+    /// It was the undo of another restore.
+    pub undo: bool,
+    pub files: TurnFiles,
+}
+
+/// What a restore puts a worktree's files back to (37.13).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestoreFrom {
+    /// As they were when turn `n` of `session` started; its last turn without `n`.
+    Turn { session: String, n: Option<u64> },
+    /// As they were before the restore that saved them.
+    Save { id: u64 },
+}
+
+/// What a restore does to a file (37.13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RestoreChange {
+    /// It is there, and gets its older content.
+    Write,
+    /// It was not there then: deleted.
+    Delete,
+    /// It is not there now: brought back.
+    BringBack,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreFile {
+    /// Relative to the worktree.
+    pub path: String,
+    pub change: RestoreChange,
+}
+
+/// A file a restore leaves as it is, though it is not as it was then, and why (37.13).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptFile {
+    pub path: String,
+    pub why: String,
 }
 
 /// What a note of the user's is on (36.12).
@@ -3488,6 +4065,31 @@ pub enum LineSide {
     Worktree,
     /// The diff's old side, the file at the diff's base.
     Base,
+}
+
+/// Lines of a file's diff that moved (37.16): on its old side (`base`) they went to another
+/// place, on its new side they came from it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MovedBlock {
+    pub side: LineSide,
+    /// The first of them (1-based), and how many.
+    pub line: u32,
+    pub lines: u32,
+    pub other: MovedEnd,
+    /// Their indentation is not the same at both ends.
+    pub changed: bool,
+}
+
+/// The other end of a [`MovedBlock`], on the other side of the diff of `path`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MovedEnd {
+    /// The changed file, by its path now.
+    pub path: String,
+    /// Its path at the base, when the lines were there and it was renamed since. Left out when not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+    /// The first line there (1-based).
+    pub line: u32,
 }
 
 /// Who wrote a line, as far as Hive recorded (27.5).
@@ -3916,8 +4518,8 @@ pub struct SearchMatch {
 }
 
 /// What a worktree's changes are compared with (9.11, 27.2); the app keeps the choice.
-/// `"head"` and `"branch"` in JSON; the others as `{"turn":{"session":…}}` and
-/// `{"commit":{"id":…}}`.
+/// `"head"` and `"branch"` in JSON; the others as `{"turn":{"session":…}}`,
+/// `{"past_turn":{"session":…,"n":…}}` and `{"commit":{"id":…}}`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DiffBase {
@@ -3930,6 +4532,9 @@ pub enum DiffBase {
     /// The worktree as it was when the agent `session` started its last turn (27.2): the
     /// service's snapshot at its `UserPromptSubmit`.
     Turn { session: String },
+    /// The worktree as it was when turn `n` of `session` started (37.13), while its snapshot is
+    /// kept. The owner's only.
+    PastTurn { session: String, n: u64 },
     /// A commit the user picked (27.2), by its full id (40 or 64 hex digits).
     Commit { id: String },
 }
@@ -3983,6 +4588,41 @@ pub struct ChangedFile {
     /// `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<SeenMark>,
+    /// Its text changed since it was marked, and the service still has the text of then:
+    /// `OpenFile` can compare with it (37.12). The owner's marks only. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub since_seen: bool,
+    /// What kind of file it is, for reading the changes in order (37.14). Left out when code.
+    #[serde(default, skip_serializing_if = "FileClass::is_code")]
+    pub class: FileClass,
+}
+
+/// What a changed file is to someone reading the changes (37.14), in reading order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileClass {
+    Tests,
+    /// Documents and settings.
+    Docs,
+    /// Written by a tool: a lockfile, or what the repository or the file itself says is.
+    Generated,
+    /// Moved or renamed with nothing in it changed.
+    Renamed,
+    /// Anything else: also a class of a later service's.
+    #[default]
+    #[serde(other)]
+    Code,
+}
+
+impl FileClass {
+    pub fn is_code(&self) -> bool {
+        *self == Self::Code
+    }
+
+    /// Whether there is nothing in it to read: folded, and left out of "k of N seen".
+    pub fn is_noise(self) -> bool {
+        matches!(self, Self::Generated | Self::Renamed)
+    }
 }
 
 /// A review comment on lines of a worktree's file (27.3).
@@ -4474,6 +5114,141 @@ pub struct SubagentState {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<Effort>,
+    /// It looks stuck (37.6), in `agent_state` only; left out when it does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stuck: Option<Stuck>,
+}
+
+/// Why an agent or a subagent looks stuck (37.6), from its tool calls: the tool's name only
+/// (untrusted text, cleaned and cut), never what it was called with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Stuck {
+    /// The same call `times` times in the last `secs` seconds.
+    Repeating { tool: String, times: u32, secs: u32 },
+    /// One call running since `since_ms` (ms since the Unix epoch), past
+    /// `agents.long_command_mins`.
+    Long { tool: String, since_ms: u64 },
+}
+
+/// An agent's turns (37.8), from its hooks alone: which tools, never what they were called with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Timeline {
+    /// The service's clock as it was made (ms since the Unix epoch): what still goes on is
+    /// measured up to here, and grows with the time since.
+    pub at_ms: u64,
+    /// The newest first; empty before its first turn.
+    pub turns: Vec<TimelineTurn>,
+    /// It had turns before these, no longer kept.
+    pub earlier: bool,
+    /// The turn asked for; `None` when there is none, or it is no longer kept.
+    pub shown: Option<TurnLanes>,
+}
+
+/// One turn of an agent in `Timeline` (37.8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimelineTurn {
+    /// What names it in this agent's timeline.
+    pub n: u64,
+    /// Wall clock (ms since the Unix epoch).
+    pub start_ms: u64,
+    /// How long the agent's own turn took, or has so far.
+    pub ms: u64,
+    pub how: BarState,
+    /// False when Hive saw no prompt begin it: a background task did, or the prompt is gone.
+    pub prompted: bool,
+    /// Its tool calls, its subagents' too.
+    pub calls: u32,
+}
+
+/// What a turn was made of (37.8): a lane for each tool, subagent, kind of dialog and for the
+/// compactions, in the order they first appeared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnLanes {
+    pub n: u64,
+    /// From its start to the end of the last thing in it: past the turn's own end when a
+    /// subagent outlived it.
+    pub ms: u64,
+    /// Some of what it did is no longer kept, so its totals are of the rest.
+    pub partial: bool,
+    /// How long some dialog was open for the user.
+    pub waited: Total,
+    pub lanes: Vec<Lane>,
+}
+
+/// The time something took, overlaps counted once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Total {
+    pub ms: u64,
+    /// It still grows.
+    pub running: bool,
+    /// Some of it is a guess ([`Bar::unsure`]).
+    pub unsure: bool,
+}
+
+/// A lane of a turn (37.8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lane {
+    pub kind: LaneKind,
+    /// The tool's name, or the subagent's when it has one (untrusted text, cleaned and cut);
+    /// `None` for the other kinds.
+    pub name: Option<String>,
+    /// Without the bars whose end nobody told ([`BarState::Unfinished`]).
+    pub total: Total,
+    /// A tool's calls, or those the subagent made.
+    pub calls: u32,
+    /// By start.
+    pub bars: Vec<Bar>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LaneKind {
+    /// The agent's own calls of one tool.
+    Tool,
+    /// One subagent's runs.
+    Subagent,
+    Compaction,
+    /// A dialog open for the user, the agent's or a subagent's: a permission, a plan, a question.
+    Permission,
+    Plan,
+    Answer,
+}
+
+/// One thing in a lane (37.8), in ms from the turn's start. A call's is the time it ran, without
+/// its wait for a permission where that is known.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bar {
+    /// What names it in this agent's timeline.
+    pub n: u64,
+    pub start: u64,
+    /// `None` while it goes on, or may. Of an [`BarState::Unfinished`] one, the latest it can have
+    /// ended.
+    pub end: Option<u64>,
+    pub how: BarState,
+    /// The subagent whose dialog or compaction it is; left out for the agent's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// No hook tells when a permission is given, so a wait took this long at most, its command's
+    /// run in it, and a call that did not say how long it ran has no time but its end. Left out
+    /// when it is known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsure: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BarState {
+    Running,
+    /// A call that asked for the user's permission: not known to run yet.
+    Asking,
+    Ok,
+    Failed,
+    /// The user stopped it. A dialog: its turn ended with it open.
+    Interrupted,
+    /// Nothing said how it ended, nor when: a refused call, or one cut by an interrupt; a dialog the
+    /// agent did something else beside, before anything told that it was answered.
+    Unfinished,
 }
 
 /// A Claude Code effort level (36.18), as its hooks' `effort.level` names it.
@@ -5046,6 +5821,7 @@ mod tests {
             quiet: false,
             stop: None,
             failed: false,
+            stuck: None,
         };
         assert_eq!(
             std::str::from_utf8(&Frame::control(1, &msg).payload).unwrap(),
@@ -5127,6 +5903,7 @@ mod tests {
                 since_ms: 7,
                 model: None,
                 effort: None,
+                stuck: None,
             }],
             activity: None,
             asks: None,
@@ -5138,6 +5915,7 @@ mod tests {
             quiet: false,
             stop: None,
             failed: false,
+            stuck: None,
         };
         assert_eq!(
             &Frame::control(1, &msg).payload[..],
@@ -5756,7 +6534,7 @@ mod tests {
 
     #[test]
     fn changes_are_tagged_json() {
-        let changes_by = |seen_by| Control::Changes {
+        let changes_by = |seen_by, not_marked: Option<String>| Control::Changes {
             path: "/r".into(),
             base: DiffBase::Head,
             branch: Some("main".into()),
@@ -5769,6 +6547,8 @@ mod tests {
                 removed: None,
                 staged: Some(Staged::Partly),
                 seen: None,
+                class: FileClass::Code,
+                since_seen: false,
             }],
             added: 1,
             removed: 0,
@@ -5780,8 +6560,9 @@ mod tests {
                 late: true,
             }],
             seen_by,
+            not_marked,
         };
-        let changes = changes_by(Vec::new());
+        let changes = changes_by(Vec::new(), None);
         assert_eq!(
             &Frame::control(0, &changes).payload[..],
             br#"{"type":"changes","path":"/r","base":"head","branch":"main","base_error":"e","files":[{"path":"b","status":"renamed","old_path":"a","added":1,"removed":null,"staged":"partly"}],"added":1,"removed":0,"error":null,"turns":[{"session":"s","title":"t","started_ms":5,"late":true}]}"#
@@ -5791,16 +6572,25 @@ mod tests {
         let old = serde_json::from_slice::<Control>(old).unwrap();
         assert!(matches!(old, Control::Changes { turns, .. } if turns.is_empty()));
         // Other people's counts (29.17) go along when there are some.
-        let seen = changes_by(vec![multiplayer::SeenBy {
-            name: "bob".into(),
-            count: 1,
-        }]);
+        let seen = changes_by(
+            vec![multiplayer::SeenBy {
+                name: "bob".into(),
+                count: 1,
+                noise: 0,
+            }],
+            None,
+        );
         let json = serde_json::to_string(&seen).unwrap();
         assert!(
             json.ends_with(r#""seen_by":[{"name":"bob","count":1}]}"#),
             "{json}"
         );
         assert_eq!(serde_json::from_str::<Control>(&json).unwrap(), seen);
+        // So does the file not marked, as it changed since it was shown (37.12).
+        let refused = changes_by(Vec::new(), Some("b".into()));
+        let json = serde_json::to_string(&refused).unwrap();
+        assert!(json.ends_with(r#","not_marked":"b"}"#), "{json}");
+        assert_eq!(serde_json::from_str::<Control>(&json).unwrap(), refused);
         let list = Control::ListChanges {
             path: "/r".into(),
             base: DiffBase::Branch,
@@ -5814,6 +6604,13 @@ mod tests {
                 r#"{"turn":{"session":"s"}}"#,
             ),
             (
+                DiffBase::PastTurn {
+                    session: "s".into(),
+                    n: 2,
+                },
+                r#"{"past_turn":{"session":"s","n":2}}"#,
+            ),
+            (
                 DiffBase::Commit { id: "ab".into() },
                 r#"{"commit":{"id":"ab"}}"#,
             ),
@@ -5823,6 +6620,7 @@ mod tests {
                 worktree: "/r".into(),
                 path: "a".into(),
                 base,
+                since_seen: false,
             };
             assert_eq!(Frame::control(0, &list).to_control().unwrap(), list);
         }
@@ -5857,6 +6655,8 @@ mod tests {
             removed: None,
             staged: None,
             seen: Some(SeenMark::Changed),
+            class: FileClass::Code,
+            since_seen: false,
         }];
         let json = serde_json::to_string(&files[0]).unwrap();
         assert!(
@@ -5865,17 +6665,66 @@ mod tests {
         );
         let back: ChangedFile = serde_json::from_str(&json).unwrap();
         assert_eq!(back, files[0]);
+        // The text it was marked with is kept (37.12): left out when not.
+        let offered = ChangedFile {
+            since_seen: true,
+            ..files[0].clone()
+        };
+        let json = serde_json::to_string(&offered).unwrap();
+        assert!(
+            json.ends_with(r#","seen":"changed","since_seen":true}"#),
+            "{json}"
+        );
+        assert_eq!(serde_json::from_str::<ChangedFile>(&json).unwrap(), offered);
+        // Its class (37.14), left out for code; one of a later service's reads as code.
+        for (class, name, noise) in [
+            (FileClass::Tests, "tests", false),
+            (FileClass::Docs, "docs", false),
+            (FileClass::Generated, "generated", true),
+            (FileClass::Renamed, "renamed", true),
+        ] {
+            let of_class = ChangedFile {
+                class,
+                ..files[0].clone()
+            };
+            let json = serde_json::to_string(&of_class).unwrap();
+            let end = format!(r#""seen":"changed","class":"{name}"}}"#);
+            assert!(json.ends_with(&end), "{json}");
+            assert_eq!(
+                serde_json::from_str::<ChangedFile>(&json).unwrap(),
+                of_class
+            );
+            assert_eq!(class.is_noise(), noise);
+            let later = json.replace(name, "of_a_later_hive");
+            assert_eq!(
+                serde_json::from_str::<ChangedFile>(&later).unwrap(),
+                files[0]
+            );
+        }
+        assert!(!FileClass::Code.is_noise());
         let mark = Control::MarkSeen {
             path: "/r".into(),
             base: DiffBase::Head,
             files: vec!["b".into()],
             seen: true,
+            shown: None,
         };
         assert_eq!(
             &Frame::control(0, &mark).payload[..],
             br#"{"type":"mark_seen","path":"/r","base":"head","files":["b"],"seen":true}"#
         );
         assert_eq!(Frame::control(0, &mark).to_control().unwrap(), mark);
+        // As it was shown (37.12).
+        let mark = Control::MarkSeen {
+            path: "/r".into(),
+            base: DiffBase::Head,
+            files: vec!["b".into()],
+            seen: true,
+            shown: Some("2-ab".into()),
+        };
+        let frame = Frame::control(0, &mark);
+        assert!(frame.payload.ends_with(br#","seen":true,"shown":"2-ab"}"#));
+        assert_eq!(frame.to_control().unwrap(), mark);
     }
 
     #[test]
@@ -6014,10 +6863,369 @@ mod tests {
     }
 
     #[test]
+    fn the_turn_history_and_restores_round_trip() {
+        let turn = RestoreFrom::Turn {
+            session: "s".into(),
+            n: Some(2),
+        };
+        let files = TurnFiles {
+            paths: vec!["a".into()],
+            total: 1,
+        };
+        let file = |path: &str, change| RestoreFile {
+            path: path.into(),
+            change,
+        };
+        for (message, json) in [
+            (
+                Control::ListTurns { path: "/r".into() },
+                r#"{"type":"list_turns","path":"/r"}"#,
+            ),
+            (
+                Control::Turns {
+                    path: "/r".into(),
+                    turns: vec![PastTurn {
+                        session: "s".into(),
+                        n: 2,
+                        title: "claude".into(),
+                        prompt: Some("fix it".into()),
+                        started_ms: 5,
+                        late: false,
+                        files: Some(files.clone()),
+                    }],
+                    saves: vec![SavedFiles {
+                        id: 7,
+                        made_ms: 6,
+                        undo: true,
+                        files,
+                    }],
+                    error: None,
+                },
+                r#"{"type":"turns","path":"/r","turns":[{"session":"s","n":2,"title":"claude","prompt":"fix it","started_ms":5,"late":false,"files":{"paths":["a"],"total":1}}],"saves":[{"id":7,"made_ms":6,"undo":true,"files":{"paths":["a"],"total":1}}],"error":null}"#,
+            ),
+            (
+                Control::PlanRestore {
+                    path: "/r".into(),
+                    from: turn.clone(),
+                    file: Some("a".into()),
+                },
+                r#"{"type":"plan_restore","path":"/r","from":{"turn":{"session":"s","n":2}},"file":"a"}"#,
+            ),
+            (
+                Control::RestorePlan {
+                    path: "/r".into(),
+                    from: RestoreFrom::Save { id: 7 },
+                    file: None,
+                    files: vec![
+                        file("a", RestoreChange::Write),
+                        file("b", RestoreChange::Delete),
+                        file("c", RestoreChange::BringBack),
+                    ],
+                    kept: vec![KeptFile {
+                        path: "d".into(),
+                        why: "w".into(),
+                    }],
+                    token: "t".into(),
+                    error: None,
+                },
+                r#"{"type":"restore_plan","path":"/r","from":{"save":{"id":7}},"file":null,"files":[{"path":"a","change":"write"},{"path":"b","change":"delete"},{"path":"c","change":"bring_back"}],"kept":[{"path":"d","why":"w"}],"token":"t","error":null}"#,
+            ),
+            (
+                Control::Restore {
+                    path: "/r".into(),
+                    from: turn,
+                    file: None,
+                    token: "t".into(),
+                },
+                r#"{"type":"restore","path":"/r","from":{"turn":{"session":"s","n":2}},"file":null,"token":"t"}"#,
+            ),
+            (
+                Control::UndoRestore {
+                    path: "/r".into(),
+                    save: 7,
+                },
+                r#"{"type":"undo_restore","path":"/r","save":7}"#,
+            ),
+            (
+                Control::Restored {
+                    path: "/r".into(),
+                    files: 3,
+                    save: Some(8),
+                    undone: true,
+                    error: None,
+                },
+                r#"{"type":"restored","path":"/r","files":3,"save":8,"undone":true,"error":null}"#,
+            ),
+        ] {
+            let frame = Frame::control(0, &message);
+            assert_eq!(std::str::from_utf8(&frame.payload).unwrap(), json);
+            assert_eq!(frame.to_control().unwrap(), message);
+        }
+    }
+
+    #[test]
+    fn moved_code_round_trips() {
+        let block = |old_path: Option<&str>| MovedBlock {
+            side: LineSide::Base,
+            line: 3,
+            lines: 14,
+            other: MovedEnd {
+                path: "b.rs".into(),
+                old_path: old_path.map(Into::into),
+                line: 120,
+            },
+            changed: true,
+        };
+        for (message, json) in [
+            (
+                Control::GetMoved {
+                    worktree: "/r".into(),
+                    path: "a.rs".into(),
+                    base: DiffBase::Head,
+                },
+                r#"{"type":"get_moved","worktree":"/r","path":"a.rs","base":"head"}"#,
+            ),
+            (
+                Control::Moved {
+                    worktree: "/r".into(),
+                    path: "a.rs".into(),
+                    base: DiffBase::Branch,
+                    version: Some("v".into()),
+                    base_version: None,
+                    blocks: vec![block(None), block(Some("o.rs"))],
+                    too_large: 2,
+                    error: None,
+                },
+                r#"{"type":"moved","worktree":"/r","path":"a.rs","base":"branch","version":"v","base_version":null,"blocks":[{"side":"base","line":3,"lines":14,"other":{"path":"b.rs","line":120},"changed":true},{"side":"base","line":3,"lines":14,"other":{"path":"b.rs","old_path":"o.rs","line":120},"changed":true}],"too_large":2,"error":null}"#,
+            ),
+        ] {
+            assert_eq!(serde_json::to_string(&message).unwrap(), json);
+            assert_eq!(serde_json::from_str::<Control>(json).unwrap(), message);
+        }
+        // A service before 37.16 gives no version of the base.
+        let file = r#"{"type":"file","worktree":"/r","path":"a","content":null,"base":null,"version":null,"binary":false,"too_large":false,"error":null}"#;
+        let read = serde_json::from_str(file).unwrap();
+        let none = matches!(
+            read,
+            Control::File {
+                base_version: None,
+                ..
+            }
+        );
+        assert!(none, "{read:?}");
+    }
+
+    #[test]
+    fn a_timeline_round_trips() {
+        let bar = |end, how, by: Option<&str>| Bar {
+            n: 6,
+            start: 1,
+            end,
+            how,
+            by: by.map(str::to_owned),
+            unsure: by.is_some(),
+        };
+        let lanes = [
+            (LaneKind::Tool, "tool", Some("Bash")),
+            (LaneKind::Subagent, "subagent", None),
+            (LaneKind::Compaction, "compaction", None),
+            (LaneKind::Permission, "permission", None),
+            (LaneKind::Plan, "plan", None),
+            (LaneKind::Answer, "answer", None),
+        ];
+        let hows = [
+            (BarState::Running, "running"),
+            (BarState::Asking, "asking"),
+            (BarState::Ok, "ok"),
+            (BarState::Failed, "failed"),
+            (BarState::Interrupted, "interrupted"),
+            (BarState::Unfinished, "unfinished"),
+        ];
+        for ((kind, kind_word, name), (how, how_word)) in lanes.into_iter().zip(hows) {
+            let message = Control::Timeline {
+                id: "s".into(),
+                timeline: Timeline {
+                    at_ms: 9,
+                    turns: vec![TimelineTurn {
+                        n: 1,
+                        start_ms: 2,
+                        ms: 3,
+                        how,
+                        prompted: true,
+                        calls: 4,
+                    }],
+                    earlier: false,
+                    shown: Some(TurnLanes {
+                        n: 1,
+                        ms: 5,
+                        partial: true,
+                        waited: Total::default(),
+                        lanes: vec![Lane {
+                            kind,
+                            name: name.map(str::to_owned),
+                            total: Total {
+                                ms: 6,
+                                running: true,
+                                unsure: true,
+                            },
+                            calls: 7,
+                            bars: vec![bar(None, how, None), bar(Some(8), how, Some("Explore"))],
+                        }],
+                    }),
+                },
+            };
+            let name = name.map_or("null".to_owned(), |name| format!("\"{name}\""));
+            let json = format!(
+                concat!(
+                    r#"{{"type":"timeline","id":"s","timeline":{{"at_ms":9,"turns":["#,
+                    r#"{{"n":1,"start_ms":2,"ms":3,"how":"{how}","prompted":true,"calls":4}}],"#,
+                    r#""earlier":false,"shown":{{"n":1,"ms":5,"partial":true,"#,
+                    r#""waited":{{"ms":0,"running":false,"unsure":false}},"lanes":[{{"kind":"{kind}","#,
+                    r#""name":{name},"total":{{"ms":6,"running":true,"unsure":true}},"calls":7,"bars":["#,
+                    r#"{{"n":6,"start":1,"end":null,"how":"{how}"}},"#,
+                    r#"{{"n":6,"start":1,"end":8,"how":"{how}","by":"Explore","unsure":true}}]}}]}}}}}}"#
+                ),
+                how = how_word,
+                kind = kind_word,
+                name = name,
+            );
+            let frame = Frame::control(0, &message);
+            assert_eq!(std::str::from_utf8(&frame.payload).unwrap(), json);
+            assert_eq!(frame.to_control().unwrap(), message);
+        }
+        for (message, json) in [
+            (
+                Control::WatchTimeline {
+                    id: "s".into(),
+                    turn: None,
+                },
+                r#"{"type":"watch_timeline","id":"s","turn":null}"#,
+            ),
+            (
+                Control::WatchTimeline {
+                    id: "s".into(),
+                    turn: Some(3),
+                },
+                r#"{"type":"watch_timeline","id":"s","turn":3}"#,
+            ),
+            (Control::UnwatchTimeline, r#"{"type":"unwatch_timeline"}"#),
+        ] {
+            let frame = Frame::control(0, &message);
+            assert_eq!(frame.payload, json.as_bytes());
+            assert_eq!(frame.to_control().unwrap(), message);
+        }
+    }
+
+    #[test]
+    fn the_resources_round_trip() {
+        let process = ProcessUse {
+            pid: 7,
+            started: 8,
+            name: "node vite".into(),
+            cpu: Some(1500),
+            memory: 9,
+        };
+        for (message, json) in [
+            (Control::WatchResources, r#"{"type":"watch_resources"}"#),
+            (Control::UnwatchResources, r#"{"type":"unwatch_resources"}"#),
+            (
+                Control::Resources {
+                    available: true,
+                    memory: MemoryKind::Footprint,
+                    terminals: vec![TerminalUse {
+                        id: 1,
+                        cwd: "/r".into(),
+                        worktree: Some("/r".into()),
+                        opener: None,
+                        agent: Some(TerminalAgent {
+                            id: "s".into(),
+                            title: None,
+                        }),
+                        cpu: None,
+                        memory: 9,
+                        processes: Vec::new(),
+                        more: 1,
+                    }],
+                    left: vec![LeftProcess {
+                        process,
+                        cwd: Some("/r".into()),
+                        worktree: None,
+                        below: vec!["esbuild".into()],
+                        below_more: 2,
+                    }],
+                    left_more: 0,
+                },
+                concat!(
+                    r#"{"type":"resources","available":true,"memory":"footprint","terminals":["#,
+                    r#"{"id":1,"cwd":"/r","worktree":"/r","opener":null,"#,
+                    r#""agent":{"id":"s","title":null},"cpu":null,"memory":9,"processes":[],"more":1}],"#,
+                    r#""left":[{"pid":7,"started":8,"name":"node vite","cpu":1500,"memory":9,"#,
+                    r#""cwd":"/r","worktree":null,"below":["esbuild"],"below_more":2}],"left_more":0}"#
+                ),
+            ),
+            (
+                Control::Resources {
+                    available: false,
+                    memory: MemoryKind::Resident,
+                    terminals: Vec::new(),
+                    left: Vec::new(),
+                    left_more: 0,
+                },
+                r#"{"type":"resources","available":false,"memory":"resident","terminals":[],"left":[],"left_more":0}"#,
+            ),
+            (
+                Control::EndProcess { pid: 7, started: 8 },
+                r#"{"type":"end_process","pid":7,"started":8}"#,
+            ),
+            (
+                Control::ProcessEnded {
+                    pid: 7,
+                    started: 8,
+                    error: Some("e".into()),
+                },
+                r#"{"type":"process_ended","pid":7,"started":8,"error":"e"}"#,
+            ),
+        ] {
+            let frame = Frame::control(0, &message);
+            assert_eq!(frame.payload, json.as_bytes());
+            assert_eq!(frame.to_control().unwrap(), message);
+        }
+    }
+
+    #[test]
     fn the_resume_card_and_notes_round_trip() {
         let session = NoteTarget::Session { id: "s".into() };
         let worktree = NoteTarget::Worktree { path: "/r".into() };
         for (message, json) in [
+            (
+                Control::GetUsageHistory {
+                    days: vec![1, 2],
+                    all_accounts: true,
+                },
+                r#"{"type":"get_usage_history","days":[1,2],"all_accounts":true}"#,
+            ),
+            (
+                Control::UsageHistory {
+                    days: vec![UsageDay {
+                        from_ms: 1,
+                        tokens: UsageTokens {
+                            input: 1,
+                            output: 2,
+                            cache_read: 3,
+                            cache_written: 4,
+                        },
+                    }],
+                    all_accounts: true,
+                    account: "Work".into(),
+                    accounts: 1,
+                    projects: vec![],
+                    since_ms: 5,
+                    missing_ms: Some(6),
+                    counting: Some(UsageCounting { done: 1, total: 2 }),
+                    error: None,
+                },
+                r#"{"type":"usage_history","days":[{"from_ms":1,"tokens":{"input":1,"output":2,"cache_read":3,"cache_written":4}}],"all_accounts":true,"account":"Work","accounts":1,"projects":[],"since_ms":5,"missing_ms":6,"counting":{"done":1,"total":2},"error":null}"#,
+            ),
             (
                 Control::GetResumeCard { id: "s".into() },
                 r#"{"type":"get_resume_card","id":"s"}"#,
@@ -6134,6 +7342,52 @@ mod tests {
             payload: Bytes::from_static(old),
         };
         assert_eq!(frame.to_control().unwrap(), list);
+    }
+
+    #[test]
+    fn conflicts_leave_out_their_zeros() {
+        let with = |more, old| ConflictWith {
+            worktree: None,
+            name: "main".into(),
+            files: vec!["a".into()],
+            more,
+            absent: if old { vec!["a".into()] } else { Vec::new() },
+            old,
+        };
+        let message = |unchecked, more, old| Control::Conflicts {
+            project: "/r".into(),
+            worktrees: vec![WorktreeConflicts {
+                path: "/r/w".into(),
+                with: vec![with(more, old)],
+                large: if old {
+                    vec![with(0, false)]
+                } else {
+                    Vec::new()
+                },
+                unchecked,
+            }],
+        };
+        for (msg, json) in [
+            (
+                message(Vec::new(), 0, false),
+                r#"{"type":"conflicts","project":"/r","worktrees":[{"path":"/r/w","with":[{"worktree":null,"name":"main","files":["a"]}]}]}"#,
+            ),
+            (
+                message(
+                    vec![Unchecked {
+                        why: NotCompared::Git,
+                        others: 2,
+                    }],
+                    1,
+                    true,
+                ),
+                r#"{"type":"conflicts","project":"/r","worktrees":[{"path":"/r/w","with":[{"worktree":null,"name":"main","files":["a"],"more":1,"absent":["a"],"old":true}],"large":[{"worktree":null,"name":"main","files":["a"]}],"unchecked":[{"why":"git","others":2}]}]}"#,
+            ),
+        ] {
+            let frame = Frame::control(0, &msg);
+            assert_eq!(&frame.payload[..], json.as_bytes());
+            assert_eq!(frame.to_control().unwrap(), msg);
+        }
     }
 
     #[test]
@@ -6258,7 +7512,7 @@ mod tests {
 
     #[test]
     fn open_file_messages_are_tagged_json() {
-        let file = Control::File {
+        let answer = |since_seen| Control::File {
             worktree: "/r".into(),
             path: "a".into(),
             content: Some("x".into()),
@@ -6269,7 +7523,10 @@ mod tests {
             error: None,
             media: None,
             external: false,
+            base_version: None,
+            since_seen,
         };
+        let file = answer(None);
         assert_eq!(
             &Frame::control(0, &file).payload[..],
             br#"{"type":"file","worktree":"/r","path":"a","content":"x","base":null,"version":"v","binary":false,"too_large":false,"error":null,"media":null,"external":false}"#
@@ -6286,12 +7543,34 @@ mod tests {
             worktree: "/r".into(),
             path: "a".into(),
             base: DiffBase::Head,
+            since_seen: false,
         };
         assert_eq!(
             &Frame::control(0, &open).payload[..],
             br#"{"type":"open_file","worktree":"/r","path":"a","base":"head"}"#
         );
         assert_eq!(Frame::control(0, &open).to_control().unwrap(), open);
+        // Since it was marked seen (37.12), asked and answered; left out above.
+        let since = Control::OpenFile {
+            worktree: "/r".into(),
+            path: "a".into(),
+            base: DiffBase::Head,
+            since_seen: true,
+        };
+        let frame = Frame::control(0, &since);
+        assert!(
+            frame
+                .payload
+                .ends_with(br#","base":"head","since_seen":true}"#)
+        );
+        assert_eq!(frame.to_control().unwrap(), since);
+        for kept in [true, false] {
+            let answer = answer(Some(kept));
+            let frame = Frame::control(0, &answer);
+            let end = format!(r#","external":false,"since_seen":{kept}}}"#);
+            assert!(frame.payload.ends_with(end.as_bytes()));
+            assert_eq!(frame.to_control().unwrap(), answer);
+        }
     }
 
     #[test]
@@ -6583,7 +7862,7 @@ mod tests {
         };
         assert_eq!(
             &Frame::control(0, &settings).payload[..],
-            br#"{"type":"settings","settings":{"terminal":{"font_family":null,"font_size":null,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10,"away_minutes":10},"agents":{"silence_secs":5,"confirm_close":true,"keep_awake":true},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false,"share_instructions":true},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"diagnostics_off":[],"servers":[]},"layout":[]},"problems":["p"]}"#
+            br#"{"type":"settings","settings":{"terminal":{"font_family":null,"font_size":null,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10,"away_minutes":10},"agents":{"silence_secs":5,"long_command_mins":20,"confirm_close":true,"keep_awake":true,"alert_rules":[]},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false,"share_instructions":true},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"diagnostics_off":[],"servers":[]},"layout":[]},"problems":["p"]}"#
         );
         let partial: Control = serde_json::from_str(
             r#"{"type":"set_settings","settings":{"terminal":{"cursor_style":"bar","shell":"git_bash"},"appearance":{"theme":"dusk","light_theme":"paper","diff_colors":"color-blind"},"projects":{"/r":{"later":1}},"claude":{"accounts":[{"name":"Work","config_dir":"/w"}],"account":"/w"},"keymap":{"palette":"Cmd+K","comment":3},"unknown":1}}"#,
@@ -7218,6 +8497,38 @@ mod tests {
                 worktree: "/r".into(),
                 paths: vec!["a".into()],
                 staged: true,
+            },
+            Control::ListHunks {
+                worktree: "/r".into(),
+                path: "a".into(),
+            },
+            Control::ApplyHunk {
+                worktree: "/r".into(),
+                path: "a".into(),
+                ask: HunkAsk {
+                    action: HunkAction::Unstage,
+                    id: 1,
+                    version: None,
+                    index: "i".into(),
+                },
+            },
+            Control::FileHunks {
+                worktree: "/r".into(),
+                path: "a".into(),
+                version: Some("v".into()),
+                index: "i".into(),
+                hunks: vec![Hunk {
+                    id: 0,
+                    line: 3,
+                    added: 1,
+                    removed: 2,
+                    staged: true,
+                    whole: false,
+                    coarse: false,
+                }],
+                note: None,
+                failed: Some("f".into()),
+                save: Some(7),
             },
             Control::Commit {
                 worktree: "/r".into(),

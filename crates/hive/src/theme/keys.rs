@@ -182,7 +182,7 @@ const CELL: [Key; 5] = [
     follows("states.error-ink", "--error-ink", "presence.ink"),
 ];
 
-const DIFF: [Key; 24] = [
+const DIFF: [Key; 28] = [
     color("diff.added", "--diff-added"),
     color("diff.modified", "--diff-modified"),
     color("diff.removed", "--diff-removed"),
@@ -191,6 +191,8 @@ const DIFF: [Key; 24] = [
     color("diff.added-text", "--diff-added-text"),
     color("diff.removed-line", "--diff-removed-line"),
     color("diff.removed-text", "--diff-removed-text"),
+    color("diff.moved", "--diff-moved"),
+    color("diff.moved-line", "--diff-moved-line"),
     color("diff.hunk", "--diff-hunk"),
     color("diff.hunk-text", "--diff-hunk-text"),
     blind("colorblind.diff.added", "--diff-added"),
@@ -201,6 +203,8 @@ const DIFF: [Key; 24] = [
     blind("colorblind.diff.added-text", "--diff-added-text"),
     blind("colorblind.diff.removed-line", "--diff-removed-line"),
     blind("colorblind.diff.removed-text", "--diff-removed-text"),
+    blind("colorblind.diff.moved", "--diff-moved"),
+    blind("colorblind.diff.moved-line", "--diff-moved-line"),
     blind("colorblind.diff.hunk", "--diff-hunk"),
     blind("colorblind.diff.hunk-text", "--diff-hunk-text"),
     blind("colorblind.git.modified", "--git-modified"),
@@ -416,6 +420,11 @@ pub fn pairs() -> Vec<Pair> {
             pairs.push(pair("colors.text", &["colors.bg", &line], false));
             pairs.push(pair("colors.text", &["colors.bg", &line, &text], false));
         }
+        // A moved line, and the label over the first of its block (37.16).
+        let (moved, line) = (diff("moved"), diff("moved-line"));
+        for text in ["colors.text", &moved] {
+            pairs.push(pair(text, &["colors.bg", &line], false));
+        }
         for color in ["added", "modified", "removed", "renamed"] {
             for on in DIFF_SURFACES {
                 pairs.push(pair(&diff(color), &[on], false));
@@ -511,7 +520,7 @@ mod tests {
         for var in &blind {
             assert!(vars.contains(var), "{var}");
         }
-        assert_eq!((vars.len(), blind.len(), fields.len()), (143, 14, 29));
+        assert_eq!((vars.len(), blind.len(), fields.len()), (145, 16, 29));
     }
 
     #[test]
@@ -554,11 +563,11 @@ mod tests {
         let pairs = pairs();
         let count = |large: bool| pairs.iter().filter(|p| p.large == large).count();
         // Text: 12 surfaces (the frame's 2 since 34.1), on-accent on the accent and on merged,
-        // the terminal, 2 × (4 tints + 16 diff colours + on-accent on 2 diff fills), 10 syntax
-        // groups, 8 avatars (77). Large: text-3 three times, 7 states and 4 git and the cell's
+        // the terminal, 2 × (5 tints + the moved label + 16 diff colours + on-accent on 2 diff
+        // fills), 10 syntax groups, 8 avatars (81). Large: text-3 three times, 7 states and 4 git and the cell's
         // edge on the panel and on the frame, the cell's three inks, the hunk, focus, the 6 keys
         // of what is not an agent's (38).
-        assert_eq!((count(false), count(true)), (77, 38));
+        assert_eq!((count(false), count(true)), (81, 38));
         for pair in &pairs {
             assert!(find(&pair.text).is_some(), "{}", pair.text);
             assert!(pair.on.iter().all(|on| find(on).is_some()), "{:?}", pair.on);

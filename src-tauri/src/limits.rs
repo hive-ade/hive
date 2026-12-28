@@ -9,7 +9,10 @@
 //!   unknown one is dropped.
 //! - **Lists:** at most [`PROJECTS`] projects, [`SESSIONS`] sessions, [`COMMITS`] commits,
 //!   [`COMMENTS`] review comments, [`DIAGNOSTICS`] diagnostics of a file, [`SILENCES`] silenced
-//!   spaces, and [`LIST`] items in any other list of a message.
+//!   spaces, [`HUNKS`] hunks of a file, [`MOVED`] lines in all of a diff's moved blocks, [`USED`]
+//!   worktrees of a usage history and [`MODELS`] models of each, [`CONFLICTS`] others a worktree
+//!   conflicts with, or files of one, [`UNCHECKED`] reasons for not comparing it (37.11), and
+//!   [`LIST`] items in any other list of a message.
 //! - **Terminal output:** at most [`UNACKED`] bytes of one terminal's output the UI has not
 //!   acknowledged (9.19), the service stopping at 512 KiB and a read, and [`LINK_UNACKED`] of
 //!   all of a link's terminals.
@@ -45,6 +48,12 @@ pub(crate) const COMMITS: usize = 1000;
 /// The most review comments a remote's `comments` lists (27.3; its service keeps at most 500
 /// a worktree).
 pub(crate) const COMMENTS: usize = 1000;
+/// The most worktrees a remote's one conflicts with, and the most files of one (37.11; its
+/// service compares at most 60 of a project, and names at most 100 files).
+pub(crate) const CONFLICTS: usize = 200;
+/// The most reasons why a remote's worktree was not compared with others: one of each
+/// (`hive_protocol::NotCompared`). The row's tooltip says them all.
+pub(crate) const UNCHECKED: usize = 6;
 /// The most terminals in a shared service's `terminals` (29.14a).
 pub(crate) const TERMINALS: usize = 1000;
 /// The most characters of a person's name a remote's `terminals` shows (29.14a: the service's
@@ -52,6 +61,21 @@ pub(crate) const TERMINALS: usize = 1000;
 pub(crate) const PERSON: usize = 40;
 /// The most characters of a path a remote's `terminals` shows (29.14a).
 pub(crate) const PATH: usize = 4096;
+/// The most turns, lanes and bars together in a remote's `timeline` (37.8: its service keeps 2,500
+/// spans an agent, each a turn or a bar, and no lane without a bar).
+pub(crate) const TIMELINE: usize = 5000;
+/// The latest a time in it, and the longest a length: a date holds no more than 8.64e15 ms, and a
+/// time past it would bring the page down, so neither does the sum of two of them (year 65,000).
+pub(crate) const TIME: u64 = 2_000_000_000_000_000;
+/// The most characters of a tool's or a subagent's name there (its service keeps 64).
+pub(crate) const LANE: usize = 64;
+/// The most processes in a remote's `resources` (37.7), all its terminals' and those left behind
+/// together (its service sends at most 100 a terminal and 200 left).
+pub(crate) const PROCESSES: usize = 10_000;
+/// The most processes named under one left behind there (its service names 5).
+pub(crate) const BELOW: usize = 5;
+/// The most characters of a process's name there (its service keeps 64).
+pub(crate) const PROCESS: usize = 64;
 /// The columns and rows a shared terminal's size is kept within (29.14a): a watched tab is
 /// that size, and a huge one (or none) would bring the page down; 2 columns is xterm's least.
 pub(crate) const COLS: (u64, u64) = (2, 1000);
@@ -72,11 +96,21 @@ pub(crate) const MENTIONS: usize = hive_protocol::multiplayer::MENTIONS_MOST;
 /// The most spaces a remote's `silences` holds (36.15), a map the list caps do not count; the UI
 /// reads them at every change of its state.
 pub(crate) const SILENCES: usize = 1000;
+/// The most worktrees a remote's `usage_history` lists in all its projects, and models of each
+/// (37.10; its service sends no more), so drawing them never stalls the window.
+pub(crate) const USED: usize = hive_protocol::USAGE_WORKTREES;
+pub(crate) const MODELS: usize = hive_protocol::USAGE_MODELS;
 /// The most symbols in a remote's `symbols` (30.4c: its service sends at most 5,000).
 pub(crate) const SYMBOLS: usize = hive_protocol::CODE_SYMBOLS;
 /// The most diagnostics a remote's `code_diagnostics` lists (30.4b: its service sends at most
 /// 500), so drawing them never stalls the window.
 pub(crate) const DIAGNOSTICS: usize = hive_protocol::CODE_DIAGNOSTICS;
+/// The most lines the blocks of a remote's `moved` add up to (37.16: its service looks at 50,000
+/// changed lines, each in one block at most), so marking them never stalls the window.
+pub(crate) const MOVED: u64 = 100_000;
+/// The most hunks a remote's `file_hunks` lists (37.15: its service tells at most 1000 staged
+/// and 1000 not), so drawing their buttons never stalls the window.
+pub(crate) const HUNKS: usize = 2000;
 /// The most items of any other list in a remote's message (its service lists at most 50,000
 /// files).
 pub(crate) const LIST: usize = 50_000;
@@ -112,8 +146,12 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     // What an agent or a subagent runs with (36.18; its service keeps 128 bytes).
     ("agent_state", "model"),
     ("agent_usage", "model"),
+    // The tool an agent or a subagent looks stuck in (37.6; its service keeps 64 characters).
+    ("agent_state", "tool"),
     ("background_finished", "command"),
     ("background_finished", "description"),
+    // The name of the owner's own alert rule (37.9; its service keeps 60 characters).
+    ("rule_alert", "rule"),
     ("commits", "short"),
     ("comments", "code"),
     ("comments", "before"),
@@ -133,6 +171,16 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     ("resume_card", "prompt"),
     ("resume_card", "answer"),
     ("resume_card", "paths"),
+    // A turn's prompt (37.13; its service keeps 200 characters), and why a restore leaves a file.
+    ("turns", "prompt"),
+    ("turns", "paths"),
+    ("restore_plan", "why"),
+    // Why a file has no hunks, and why nothing was done with one (37.15).
+    ("file_hunks", "note"),
+    ("file_hunks", "failed"),
+    // A model and a worktree of the usage history (37.10; a name and an account are `CLIPPED`).
+    ("usage_history", "model"),
+    ("usage_history", "path"),
     // A language server's progress line (30.2a; its service keeps 120 characters).
     ("code_status", "progress"),
     // The word references were asked for (30.3; its service takes 256 bytes).
@@ -184,6 +232,12 @@ const PATHS: &[(&str, &str)] = &[
     // A reference's file and a definition's (30.3).
     ("references", "path"),
     ("definition", "path"),
+    // Where the other end of a moved block is (37.16).
+    ("moved", "path"),
+    ("moved", "old_path"),
+    // Where a terminal and a process left behind are (37.7).
+    ("resources", "cwd"),
+    ("resources", "worktree"),
 ];
 
 /// Why the link was dropped once its remote stopped reading what the app sends.
@@ -263,8 +317,8 @@ impl Rate {
 }
 
 /// Whether the UI shows an OS notification for `message` (`src/notify.ts`): a command that
-/// finished, a program's notification, a usage alert, or an agent's state or background command
-/// (28.8) that says `notify`. A `mentions` is counted apart ([`Rate::alert`]).
+/// finished, a program's notification, a usage alert, or an agent's state, background command
+/// (28.8) or rule (37.9) that says `notify`. A `mentions` is counted apart ([`Rate::alert`]).
 pub(crate) fn alerting(message: &Value) -> bool {
     let kind = message["type"].as_str().unwrap_or_default();
     let always = ["command_finished", "terminal_notification", "usage_alert"];
@@ -294,6 +348,49 @@ pub(crate) fn typed(message: Value) -> Result<Value, String> {
             if let Some(stop) = stop {
                 let account = stop.account.take();
                 stop.account = account.map(|name| crate::remote::shown_text(&name, TEXT));
+            }
+        }
+        // The name of a rule of the owner's own (37.9).
+        Control::RuleAlert { rule, .. } => *rule = crate::remote::shown_text(rule, TEXT),
+        // The tools and subagents of a timeline (37.8), as its service cleans them.
+        Control::Timeline { timeline, .. } => {
+            let clean = |name: &mut String| *name = crate::remote::shown_text(name, LANE);
+            let cap = |ms: &mut u64| *ms = TIME.min(*ms);
+            cap(&mut timeline.at_ms);
+            for turn in &mut timeline.turns {
+                cap(&mut turn.start_ms);
+                cap(&mut turn.ms);
+            }
+            if let Some(shown) = &mut timeline.shown {
+                cap(&mut shown.ms);
+                cap(&mut shown.waited.ms);
+                for lane in &mut shown.lanes {
+                    lane.name.iter_mut().for_each(clean);
+                    cap(&mut lane.total.ms);
+                    for bar in &mut lane.bars {
+                        cap(&mut bar.start);
+                        bar.end.iter_mut().for_each(cap);
+                        bar.by.iter_mut().for_each(clean);
+                    }
+                }
+            }
+        }
+        // A process's name (37.7) says what End ends: cleaned again here, as its opener's.
+        Control::Resources {
+            terminals, left, ..
+        } => {
+            for terminal in &mut *terminals {
+                terminal.opener = terminal.opener.as_deref().map(shown);
+            }
+            let open = terminals.iter_mut().flat_map(|t| &mut t.processes);
+            for process in open.chain(left.iter_mut().map(|l| &mut l.process)) {
+                process.name = crate::remote::shown_text(&process.name, PROCESS);
+            }
+            for below in left.iter_mut().map(|l| &mut l.below) {
+                below.truncate(BELOW);
+                for name in below {
+                    *name = crate::remote::shown_text(name, PROCESS);
+                }
             }
         }
         Control::Presence { people } => {
@@ -388,6 +485,31 @@ pub(crate) fn unacked(unacked: u64, all: u64) -> Option<String> {
     over.then(|| "sent more terminal output than the app could show".to_owned())
 }
 
+/// Checks a remote's `usage_history` (37.10): its days, projects, worktrees and models.
+fn usage(message: &Value) -> Result<(), String> {
+    let list = |of: &Value, name: &str| of[name].as_array().cloned().unwrap_or_default();
+    let projects = list(message, "projects");
+    let worktrees: Vec<Value> = projects.iter().flat_map(|p| list(p, "worktrees")).collect();
+    let rows = projects.iter().chain(&worktrees);
+    let models = rows.map(|row| list(row, "models").len()).max();
+    let lists = [
+        (
+            "days",
+            list(message, "days").len(),
+            hive_protocol::USAGE_DAYS,
+        ),
+        ("projects", projects.len(), PROJECTS),
+        ("worktrees", worktrees.len(), USED),
+        ("models", models.unwrap_or_default(), MODELS),
+    ];
+    match lists.iter().find(|(_, len, most)| len > most) {
+        Some((name, len, most)) => Err(format!(
+            "sent {len} {name} in a usage history, over the {most} the app takes"
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Checks a remote's control `message` against the list caps, then clips its text.
 pub(crate) fn check(message: &mut Value) -> Result<(), String> {
     let kind = message["type"].as_str().unwrap_or_default().to_owned();
@@ -427,6 +549,29 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
             "sent {items} symbols, over the {SYMBOLS} the app takes"
         ));
     }
+    if kind == "usage_history" {
+        usage(message)?;
+    }
+    let timeline = timeline_items(&message["timeline"]);
+    if kind == "timeline" && timeline > TIMELINE {
+        return Err(format!(
+            "sent a timeline of {timeline} items, over the {TIMELINE} the app takes"
+        ));
+    }
+    // The resources (37.7): the terminals are few, their processes counted with those left.
+    let open = message["terminals"].as_array();
+    let open = open.map(Vec::as_slice).unwrap_or_default();
+    let processes: usize = (open.iter().map(|terminal| &terminal["processes"]))
+        .chain([&message["left"]])
+        .map(|of| of.as_array().map_or(0, Vec::len))
+        .sum();
+    if kind == "resources" && (open.len() > TERMINALS || processes > PROCESSES) {
+        return Err(format!(
+            "sent {processes} processes of {} terminals, over the {PROCESSES} of {TERMINALS} the \
+             app takes",
+            open.len()
+        ));
+    }
     // References (30.3): every file's matches counted together.
     let files = message["files"]
         .as_array()
@@ -451,8 +596,30 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
             "sent {items} diagnostics, over the {DIAGNOSTICS} the app takes"
         ));
     }
+    let hunks = message["hunks"].as_array().map_or(0, Vec::len);
+    if kind == "file_hunks" && hunks > HUNKS {
+        return Err(format!(
+            "sent {hunks} hunks, over the {HUNKS} the app takes"
+        ));
+    }
+    let blocks = message["blocks"].as_array().map_or(&[][..], Vec::as_slice);
+    let lines = blocks.iter().map(|b| b["lines"].as_u64().unwrap_or(0));
+    let lines = lines.fold(0, u64::saturating_add);
+    if kind == "moved" && lines > MOVED {
+        return Err(format!(
+            "sent {lines} moved lines, over the {MOVED} the app takes"
+        ));
+    }
     completions(message, &kind)?;
     walk(message, &kind, "")
+}
+
+/// The turns, lanes and bars of a `timeline` (37.8).
+fn timeline_items(timeline: &Value) -> usize {
+    let len = |list: &Value| list.as_array().map_or(0, Vec::len);
+    let lanes = timeline["shown"]["lanes"].as_array();
+    let bars = lanes.map_or(0, |lanes| lanes.iter().map(|lane| len(&lane["bars"])).sum());
+    len(&timeline["turns"]) + lanes.map_or(0, Vec::len) + bars
 }
 
 /// A remote's `completions` and `completion_doc` (31.5): at most [`COMPLETIONS`] items, each
@@ -482,6 +649,20 @@ fn completions(message: &Value, kind: &str) -> Result<(), String> {
 /// Checks every list in `value` (a field `key` of a `kind` message) and clips its text.
 fn walk(value: &mut Value, kind: &str, key: &str) -> Result<(), String> {
     match value {
+        Value::Array(items)
+            if kind == "conflicts"
+                && matches!(key, "with" | "large" | "files" | "absent")
+                && items.len() > CONFLICTS =>
+        {
+            Err(format!(
+                "sent {} conflicts of a worktree, over the {CONFLICTS} the app takes",
+                items.len()
+            ))
+        }
+        Value::Array(items) if key == "unchecked" && items.len() > UNCHECKED => Err(format!(
+            "sent {} reasons for not comparing a worktree, over the {UNCHECKED} the app takes",
+            items.len()
+        )),
         Value::Array(items) if items.len() > LIST => Err(format!(
             "sent a list of {} items, over the {LIST} the app takes",
             items.len()

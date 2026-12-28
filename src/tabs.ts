@@ -68,6 +68,7 @@ export function opened(s: HiveState, file: OpenFile, editing: boolean, line?: nu
     fileShown: true,
     openView: null,
     gotoLine: line ? { worktree, path, line } : null,
+    movedSaid: null,
     ...(beside === undefined ? {} : { activeTab: beside }),
   };
   if (s.openFile && isFor(file, s.openFile)) return shown;
@@ -165,6 +166,7 @@ export function dropFile(s: HiveState, f: OpenFile): Partial<HiveState> {
     edit: null,
     editorNotice: null,
     gotoLine: null,
+    movedSaid: null,
   };
   // The other pane of its pair (25.1), else the tab its worktree showed last (28.19), else the
   // tab beside it.

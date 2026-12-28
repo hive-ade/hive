@@ -234,6 +234,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::RunWorkflow { .. }
         | Control::GetPushTarget { .. }
         | Control::Push { .. }
+        // Staging by hunk writes the owner's index from what their own diff shows (37.15).
+        | Control::ListHunks { .. }
+        | Control::ApplyHunk { .. }
         | Control::LocateSession { .. }
         | Control::DeleteSession { .. }
         | Control::MoveSession { .. }
@@ -242,7 +245,23 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::ResumeSession { .. }
         // The owner's prompts and notes (36.12).
         | Control::GetResumeCard { .. }
+        // What the owner spent, in every project and space (37.10).
+        | Control::GetUsageHistory { .. }
         | Control::SetNote { .. }
+        // The turns' prompts, and what puts the owner's files back (37.13).
+        | Control::ListTurns { .. }
+        | Control::PlanRestore { .. }
+        | Control::Restore { .. }
+        | Control::UndoRestore { .. }
+        // It reads every changed file (37.16): the owner's machine works it out for its owner.
+        | Control::GetMoved { .. }
+        // What the owner's agents did, and when (37.8).
+        | Control::WatchTimeline { .. }
+        | Control::UnwatchTimeline
+        // The owner's processes (37.7): a teammate neither sees nor ends them.
+        | Control::WatchResources
+        | Control::UnwatchResources
+        | Control::EndProcess { .. }
         | Control::ListDirs { .. }
         | Control::OpenInEditor { .. }
         | Control::GetSettings
@@ -331,6 +350,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::AgentDetected { .. }
         | Control::AgentState { .. }
         | Control::BackgroundFinished { .. }
+        | Control::RuleAlert { .. }
         | Control::SubagentWorktrees { .. }
         | Control::AgentTitle { .. }
         | Control::AgentUsage { .. }
@@ -368,6 +388,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::WorkflowStarted { .. }
         | Control::WorkflowFailed { .. }
         | Control::PushTarget { .. }
+        | Control::FileHunks { .. }
         | Control::GitDone { .. }
         | Control::GitFailed { .. }
         | Control::Branches { .. }
@@ -382,6 +403,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::BroughtBack { .. }
         | Control::BringBackFailed { .. }
         | Control::WorktreeStatus { .. }
+        | Control::Conflicts { .. }
         | Control::Files { .. }
         | Control::Changes { .. }
         | Control::Comments { .. }
@@ -397,8 +419,16 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::MoveSessionFailed { .. }
         | Control::ResumeSessionFailed { .. }
         | Control::LineAuthor { .. }
+        | Control::Moved { .. }
         | Control::SessionFiles { .. }
         | Control::ResumeCard { .. }
+        | Control::Turns { .. }
+        | Control::RestorePlan { .. }
+        | Control::Restored { .. }
+        | Control::UsageHistory { .. }
+        | Control::Timeline { .. }
+        | Control::Resources { .. }
+        | Control::ProcessEnded { .. }
         | Control::Notes { .. }
         | Control::NoteFailed { .. }
         | Control::SearchResults { .. }
@@ -543,6 +573,7 @@ tables! {
             | CreateDir | CreateSpace | UpdateSpace | DeleteSpace | SelectSpace | ListClaudeLogins
             | ListGhAccounts | SwitchGhAccount | GetGhIdentity | ListPulls | OpenPull | ActOnPull
             | CreatePull | ListRuns | OpenRun | OpenJobLog | ActOnRun | ListWorkflows | RunWorkflow
+            | ListHunks | ApplyHunk | FileHunks
             | StageFiles | Commit | GetPushTarget | Push | ListBranches | ValidateWorktreeName
             | CreateWorktree | CreateIssueWorktree | RemoveWorktree | RenameWorktree | CreateReview
             | PlanBringBack | BringBack | DiscardReview | WatchWorktree | UnwatchWorktree
@@ -555,6 +586,15 @@ tables! {
             | ListSessionFiles
             // The owner's prompts and notes (36.12).
             | GetResumeCard | ResumeCard | SetNote | Notes | NoteFailed
+            | ListTurns | Turns | PlanRestore | RestorePlan | Restore | UndoRestore | Restored
+            // Asked by the owner alone (37.16).
+            | GetMoved | Moved
+            // What the owner used (37.10).
+            | GetUsageHistory | UsageHistory
+            // What the owner's agents did, and when (37.8).
+            | WatchTimeline | UnwatchTimeline | Timeline
+            // The owner's processes (37.7).
+            | WatchResources | UnwatchResources | Resources | EndProcess | ProcessEnded
             | SearchFiles | ListDirs | OpenFile | ReadFile | OpenTable | EditTable | SaveFile
             | CreateFile | RenameFile | MoveFile | CreateFolder | DeleteFile | OpenInEditor
             | GetSettings | Resync | SetSettings | CreateAccount | RemoveAccount | GetSharing
@@ -567,6 +607,10 @@ tables! {
             | PluginFailed | GetPluginLog | PluginLog
             | ListUninstall | Uninstall | ListAgents | AgentListed | AgentsListed | TerminalsKept
             | WatchTerminal | UnwatchTerminal
+            // Every worktree of a repository, a space's not shared too (37.11).
+            | Conflicts
+            // The owner's own rules (37.9).
+            | RuleAlert
             | SubagentWorktrees | SessionUsage | UsageAlert | AddProjectFailed | DirCreated
             | CreateDirFailed | RemoveProjectFailed | ClaudeLogins | GhAccounts | GhIdentity
             | GhIdentityFailed | Notice | PullDone | RunDone | RunFailed | Workflows

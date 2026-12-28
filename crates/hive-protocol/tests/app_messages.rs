@@ -69,6 +69,8 @@ sort! {
         | ListWorkflows
         | RunWorkflow
         | StageFiles
+        | ListHunks
+        | ApplyHunk
         | Commit
         | GetPushTarget
         | Push
@@ -105,8 +107,19 @@ sort! {
         | MoveSession
         | ResumeSession
         | WhoWrote
+        | GetMoved
         | ListSessionFiles
         | GetResumeCard
+        | ListTurns
+        | PlanRestore
+        | Restore
+        | UndoRestore
+        | GetUsageHistory
+        | WatchTimeline
+        | UnwatchTimeline
+        | WatchResources
+        | UnwatchResources
+        | EndProcess
         | SetNote
         | SearchFiles
         | ListDirs
@@ -191,6 +204,7 @@ sort! {
         | AgentDetected
         | AgentState
         | BackgroundFinished
+        | RuleAlert
         | SubagentWorktrees
         | AgentTitle
         | AgentUsage
@@ -228,6 +242,7 @@ sort! {
         | WorkflowStarted
         | WorkflowFailed
         | PushTarget
+        | FileHunks
         | GitDone
         | GitFailed
         | Branches
@@ -242,6 +257,7 @@ sort! {
         | BroughtBack
         | BringBackFailed
         | WorktreeStatus
+        | Conflicts
         | Files
         | Changes
         | Comments
@@ -256,8 +272,15 @@ sort! {
         | MoveSessionFailed
         | ResumeSessionFailed
         | LineAuthor
+        | Moved
         | SessionFiles
         | ResumeCard
+        | Turns
+        | RestorePlan
+        | Restored
+        | Timeline
+        | Resources
+        | ProcessEnded
         | Notes
         | NoteFailed
         | SearchResults
@@ -308,6 +331,7 @@ sort! {
         | Presence
         | Diagnostics
         | Shared
+        | UsageHistory
         | UninstallList
         | Uninstalled
         | Error;
@@ -323,6 +347,15 @@ fn tree(
 
 fn s(text: &str) -> String {
     text.to_owned()
+}
+
+fn used() -> UsageTokens {
+    UsageTokens {
+        input: 1,
+        output: 2,
+        cache_read: 3,
+        cache_written: 4,
+    }
 }
 
 fn project() -> Project {
@@ -474,6 +507,10 @@ fn samples() -> Vec<Control> {
                 since_ms: 1,
                 model: Some(s("claude-haiku-4-5")),
                 effort: Some(Effort::Low),
+                stuck: Some(Stuck::Long {
+                    tool: s("Bash"),
+                    since_ms: 1,
+                }),
             }],
             activity: Some(s("Reading a.rs")),
             asks: Some(s("make deploy")),
@@ -513,6 +550,11 @@ fn samples() -> Vec<Control> {
                 account: Some(s("Work")),
             }),
             failed: true,
+            stuck: Some(Stuck::Repeating {
+                tool: s("Edit"),
+                times: 5,
+                secs: 180,
+            }),
         },
         BackgroundFinished {
             agent: s("s"),
@@ -527,6 +569,12 @@ fn samples() -> Vec<Control> {
             alert: BackgroundAlert::Failed,
             notify: true,
             quiet: true,
+        },
+        RuleAlert {
+            id: s("s"),
+            rule: s("Secrets"),
+            tone: true,
+            notify: true,
         },
         SubagentWorktrees { worktrees: vec![] },
         AgentTitle {
@@ -743,6 +791,24 @@ fn samples() -> Vec<Control> {
             ahead: Some(1),
             error: None,
         },
+        FileHunks {
+            worktree: s("/r"),
+            path: s("a.txt"),
+            version: Some(s("v")),
+            index: s("i"),
+            hunks: vec![Hunk {
+                id: 0,
+                line: 3,
+                added: 1,
+                removed: 2,
+                staged: true,
+                whole: false,
+                coarse: false,
+            }],
+            note: Some(s("why")),
+            failed: Some(m()),
+            save: Some(7),
+        },
         GitDone {
             worktree: s("/r"),
             action: GitAction::Commit,
@@ -826,6 +892,32 @@ fn samples() -> Vec<Control> {
             path: s("/r"),
             status: None,
         },
+        Conflicts {
+            project: s("/r"),
+            worktrees: vec![WorktreeConflicts {
+                path: s("/r/w"),
+                with: vec![ConflictWith {
+                    worktree: Some(s("/r/x")),
+                    name: s("x"),
+                    files: vec![s("a.rs")],
+                    more: 1,
+                    absent: vec![s("a.rs")],
+                    old: true,
+                }],
+                large: vec![ConflictWith {
+                    worktree: None,
+                    name: s("main"),
+                    files: vec![s("b.lock")],
+                    more: 0,
+                    absent: vec![],
+                    old: false,
+                }],
+                unchecked: vec![Unchecked {
+                    why: NotCompared::Size,
+                    others: 2,
+                }],
+            }],
+        },
         Files {
             path: s("/r"),
             files: vec![s("a.rs")],
@@ -845,6 +937,8 @@ fn samples() -> Vec<Control> {
                 removed: Some(0),
                 staged: Some(Staged::Partly),
                 seen: Some(SeenMark::Seen),
+                class: FileClass::Tests,
+                since_seen: true,
             }],
             added: 1,
             removed: 0,
@@ -858,7 +952,9 @@ fn samples() -> Vec<Control> {
             seen_by: vec![multiplayer::SeenBy {
                 name: s("bob"),
                 count: 1,
+                noise: 1,
             }],
+            not_marked: Some(s("a")),
         },
         Commits {
             path: s("/r"),
@@ -975,6 +1071,26 @@ fn samples() -> Vec<Control> {
                 }),
             },
         },
+        Moved {
+            worktree: s("/r"),
+            path: s("a.rs"),
+            base: DiffBase::Head,
+            version: Some(s("v")),
+            base_version: Some(s("b")),
+            blocks: vec![MovedBlock {
+                side: LineSide::Worktree,
+                line: 3,
+                lines: 14,
+                other: MovedEnd {
+                    path: s("src/new.rs"),
+                    old_path: Some(s("src/old.rs")),
+                    line: 120,
+                },
+                changed: true,
+            }],
+            too_large: 1,
+            error: None,
+        },
         SessionFiles {
             id: s("s"),
             files: vec![SessionFile {
@@ -996,6 +1112,92 @@ fn samples() -> Vec<Control> {
                 total: 2,
             }),
         },
+        Control::Timeline {
+            id: s("s"),
+            timeline: hive_protocol::Timeline {
+                at_ms: 9,
+                turns: vec![TimelineTurn {
+                    n: 1,
+                    start_ms: 2,
+                    ms: 7,
+                    how: BarState::Running,
+                    prompted: true,
+                    calls: 1,
+                }],
+                earlier: true,
+                shown: Some(TurnLanes {
+                    n: 1,
+                    ms: 7,
+                    partial: true,
+                    waited: Total {
+                        ms: 3,
+                        running: true,
+                        unsure: true,
+                    },
+                    lanes: vec![Lane {
+                        kind: LaneKind::Permission,
+                        name: Some(s("Bash")),
+                        total: Total {
+                            ms: 3,
+                            running: true,
+                            unsure: true,
+                        },
+                        calls: 1,
+                        bars: vec![Bar {
+                            n: 2,
+                            start: 4,
+                            end: Some(5),
+                            how: BarState::Ok,
+                            by: Some(s("Explore")),
+                            unsure: true,
+                        }],
+                    }],
+                }),
+            },
+        },
+        Resources {
+            available: true,
+            memory: MemoryKind::Footprint,
+            terminals: vec![TerminalUse {
+                id: 1,
+                cwd: s("/r"),
+                worktree: Some(s("/r")),
+                opener: Some(s("Bob")),
+                agent: Some(TerminalAgent {
+                    id: s("s"),
+                    title: Some(s("t")),
+                }),
+                cpu: Some(1500),
+                memory: 9,
+                processes: vec![ProcessUse {
+                    pid: 7,
+                    started: 8,
+                    name: s("claude"),
+                    cpu: Some(1500),
+                    memory: 9,
+                }],
+                more: 0,
+            }],
+            left: vec![LeftProcess {
+                process: ProcessUse {
+                    pid: 9,
+                    started: 8,
+                    name: s("node vite"),
+                    cpu: Some(0),
+                    memory: 9,
+                },
+                cwd: Some(s("/r")),
+                worktree: Some(s("/r")),
+                below: vec![s("esbuild")],
+                below_more: 0,
+            }],
+            left_more: 0,
+        },
+        ProcessEnded {
+            pid: 9,
+            started: 8,
+            error: Some(s("e")),
+        },
         Notes {
             items: vec![Note {
                 target: NoteTarget::Session { id: s("s") },
@@ -1003,6 +1205,56 @@ fn samples() -> Vec<Control> {
             }],
         },
         NoteFailed { message: s("m") },
+        Turns {
+            path: s("/r"),
+            turns: vec![PastTurn {
+                session: s("s"),
+                n: 2,
+                title: s("t"),
+                prompt: Some(s("p")),
+                started_ms: 1,
+                late: true,
+                files: Some(TurnFiles {
+                    paths: vec![s("a.rs")],
+                    total: 1,
+                }),
+            }],
+            saves: vec![SavedFiles {
+                id: 7,
+                made_ms: 7,
+                undo: false,
+                files: TurnFiles {
+                    paths: vec![s("a.rs")],
+                    total: 1,
+                },
+            }],
+            error: Some(s("e")),
+        },
+        RestorePlan {
+            path: s("/r"),
+            from: RestoreFrom::Turn {
+                session: s("s"),
+                n: Some(2),
+            },
+            file: Some(s("a.rs")),
+            files: vec![RestoreFile {
+                path: s("a.rs"),
+                change: RestoreChange::BringBack,
+            }],
+            kept: vec![KeptFile {
+                path: s("b.rs"),
+                why: s("w"),
+            }],
+            token: s("0"),
+            error: Some(s("e")),
+        },
+        Restored {
+            path: s("/r"),
+            files: 1,
+            save: Some(7),
+            undone: false,
+            error: Some(s("e")),
+        },
         SearchResults {
             worktree: s("/r"),
             query: s("q"),
@@ -1035,6 +1287,8 @@ fn samples() -> Vec<Control> {
                 version: s("4-1"),
             }),
             external: false,
+            base_version: Some(s("b")),
+            since_seen: Some(true),
         },
         FileRange {
             id: 1,
@@ -1536,6 +1790,42 @@ fn samples() -> Vec<Control> {
                 state: InstructionsState::Without,
                 error: Some(m()),
             }],
+        },
+        UsageHistory {
+            days: vec![UsageDay {
+                from_ms: 86_400_000,
+                tokens: used(),
+            }],
+            all_accounts: false,
+            account: s("Work"),
+            accounts: 2,
+            projects: vec![UsageProject {
+                id: s("/r"),
+                name: s("r"),
+                tokens: used(),
+                models: vec![UsageModel {
+                    model: Some(s("claude-opus-5-5")),
+                    tokens: used(),
+                }],
+                worktrees: vec![UsageWorktree {
+                    path: s("/r/.claude/worktrees/a"),
+                    name: s("a"),
+                    removed: true,
+                    tokens: used(),
+                    models: vec![UsageModel {
+                        model: None,
+                        tokens: used(),
+                    }],
+                }],
+                others: Some(UsageOthers {
+                    count: 1,
+                    tokens: used(),
+                }),
+            }],
+            since_ms: 1,
+            missing_ms: Some(2),
+            counting: Some(UsageCounting { done: 1, total: 2 }),
+            error: Some(m()),
         },
         UninstallList {
             keep_data: false,

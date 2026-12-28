@@ -3,6 +3,7 @@ import { type BlockInfo, BlockType, type EditorView } from "@codemirror/view";
 import { initialState, useHive } from "../store";
 import { createViewer, type Viewer } from "./editor";
 import { cursorAsk, lineAtHeight, lineMenu, trackView } from "./lineAuthor";
+import { MovedLabel, movedCode } from "./moved";
 
 let viewer: Viewer | null = null;
 afterEach(() => {
@@ -22,7 +23,12 @@ const line = (...parts: BlockInfo[]) => ({ ...parts[0], type: parts }) as unknow
 
 /** A unified diff of `content` against `original`, its height map answering with `at`. */
 function diff(content: string, original: string, at: BlockInfo, oldSide = true) {
-  viewer = createViewer(document.body, "a.ts", () => {}, lineMenu(file, oldSide));
+  viewer = createViewer(
+    document.body,
+    "a.ts",
+    () => {},
+    lineMenu(file, () => oldSide),
+  );
   viewer.show({ content, original });
   spyOn(viewer.view, "lineBlockAtHeight").mockReturnValue(at);
   return viewer.view;
@@ -60,6 +66,30 @@ test("without a diff, a widget is nothing", () => {
   expect(lineAtHeight(viewer.view, 5, true)).toBeNull();
   spyOn(viewer.view, "lineBlockAtHeight").mockReturnValue(block(BlockType.Text, 2, 0, 9));
   expect(lineAtHeight(viewer.view, 5, true)).toEqual({ line: 2, side: "worktree" });
+});
+
+test("the label over a moved block is a row of its first line, on both sides (37.16)", () => {
+  // Lines 2 to 4 ("b", "c", "e") removed, the last two moved away: four rows of 14.
+  const at = line(block(BlockType.WidgetBefore, 2, 14, 56), block(BlockType.Text, 2, 70, 14));
+  const view = diff("a\nd\n", "a\nb\nc\ne\nd\n", at);
+  const block2 = { lines: 2, other: { path: "b.ts", line: 1 }, changed: false };
+  const blocks = [{ ...block2, side: "base" as const, line: 3 }];
+  (viewer as Viewer).draw(movedCode({ path: "a.ts", blocks, go: () => {} }));
+  const lines = [15, 29, 43, 57, 69.9].map((y) => lineAtHeight(view, y, true)?.line);
+  expect(lines).toEqual([2, 3, 3, 4, 4]);
+  // The menu opens under the line, from its label too.
+  const gutter = view.dom.querySelector(".cm-gutters") as Element;
+  rightClick(gutter, 30);
+  expect(useHive.getState().lineMenu).toMatchObject({ line: 3, side: "base", y: 56 });
+
+  // On the new side the label is a widget before its line's text.
+  const moved = { path: "a.ts", blocks: [], go: () => {} };
+  const widget = new MovedLabel({ ...block2, side: "worktree", line: 2 }, 2, moved);
+  const label = { ...block(BlockType.WidgetBefore, 2, 0, 14), widget } as unknown as BlockInfo;
+  const whole = { ...line(label, block(BlockType.Text, 2, 14, 14)), bottom: 28 } as BlockInfo;
+  spyOn(view, "lineBlockAtHeight").mockReturnValue(whole);
+  rightClick(gutter, 5);
+  expect(useHive.getState().lineMenu).toMatchObject({ line: 2, side: "worktree", y: 28 });
 });
 
 /** A right click at `y` on `target`; whether it was taken from the native menu. */

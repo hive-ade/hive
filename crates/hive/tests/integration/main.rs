@@ -82,7 +82,13 @@ mod registry;
 mod remote;
 #[cfg(unix)]
 #[cfg(test)]
+mod resources;
+#[cfg(unix)]
+#[cfg(test)]
 mod review;
+#[cfg(unix)]
+#[cfg(test)]
+mod rules;
 #[cfg(unix)]
 #[cfg(test)]
 mod scripts;
@@ -110,6 +116,9 @@ mod uninstall;
 #[cfg(unix)]
 #[cfg(test)]
 mod upgrade;
+#[cfg(unix)]
+#[cfg(test)]
+mod usage_history;
 #[cfg(unix)]
 #[cfg(test)]
 mod watch;

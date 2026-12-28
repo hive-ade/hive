@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeAll, expect, mock, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { version } from "../../package.json";
 import { asMac } from "../../test/mac";
@@ -9,7 +9,7 @@ import { App } from "../App";
 import type { AccountInstructions } from "../protocol";
 import { apply } from "../reduce";
 import { COMMANDS } from "../shortcuts";
-import { DEFAULT_SETTINGS, initialState, useHive } from "../store";
+import { DEFAULT_SETTINGS, initialState, openModal, useHive } from "../store";
 import { shownTheme } from "../theme";
 import { transport } from "../transport";
 import {
@@ -24,7 +24,17 @@ import {
 } from "../transport/mock";
 import { mockThemes } from "../transport/mockThemes";
 import { isMac } from "../window";
-import { projectChoices, SECTIONS, themeId, themeOptions, withMissing } from "./SettingsDialog";
+import { confirmClose } from "./CloseAppDialog";
+import {
+  projectChoices,
+  requestSettings,
+  SAVE_DELAY_MS,
+  SECTIONS,
+  saveSettings,
+  themeId,
+  themeOptions,
+  withMissing,
+} from "./SettingsDialog";
 
 detachAfterAll();
 
@@ -124,6 +134,177 @@ test("a checkbox saves the whole settings at once", async () => {
   set.mockRestore();
 });
 
+/** Long enough for a pause in the typing to have saved. */
+const pause = () => act(() => new Promise((resolve) => setTimeout(resolve, SAVE_DELAY_MS + 50)));
+const type = (label: string, value: string) =>
+  fireEvent.change(input(label), { target: { value } });
+const closeButton = () =>
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+const settingsClosed = () => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
+
+const WAYS: [string, () => void][] = [
+  ["Close", closeButton],
+  // The browser closes a modal dialog on Esc.
+  ["Esc", () => act(() => (screen.getByRole("dialog") as HTMLDialogElement).close())],
+  ["another dialog", () => act(() => openModal("add-project"))],
+];
+for (const [way, leave] of WAYS) {
+  test(`a value typed just before ${way} is saved, once (37.21)`, async () => {
+    open();
+    const set = spyOn(transport, "setSettings");
+    type("Font size", "14");
+    type("Font family", "Menlo");
+    expect(set).not.toHaveBeenCalled();
+    leave();
+    settingsClosed();
+    await waitFor(() => expect(settings().terminal.font_family).toBe("Menlo"));
+    expect(settings().terminal.font_size).toBe(14);
+    await pause();
+    // One save each: nothing is sent again.
+    expect(set).toHaveBeenCalledTimes(2);
+    set.mockRestore();
+  });
+}
+
+test("a value typed just before another section is shown is saved too (37.21)", async () => {
+  open();
+  type("Font size", "15");
+  section("Appearance");
+  await waitFor(() => expect(settings().terminal.font_size).toBe(15));
+});
+
+test("a number that is none is not saved by closing, nor one typed back to what it was (37.21)", async () => {
+  open();
+  const set = spyOn(transport, "setSettings");
+  for (const text of ["12.5", ""]) {
+    type("Scrollback lines", text);
+    closeButton();
+    settingsClosed();
+    fireEvent.keyDown(document.body, { key: ",", ctrlKey: true });
+  }
+  const before = input("Scrollback lines").value;
+  type("Scrollback lines", "2000");
+  type("Scrollback lines", before);
+  closeButton();
+  await pause();
+  expect(set).not.toHaveBeenCalled();
+  set.mockRestore();
+});
+
+test("closing while a save waits for its answer does not send it again (37.21)", async () => {
+  open();
+  const set = spyOn(transport, "setSettings").mockImplementation(async () => {});
+  type("Font size", "14");
+  await pause();
+  expect(set).toHaveBeenCalledTimes(1);
+  // Another setting's answer meanwhile: the field's own is still on its way.
+  const late = structuredClone(DEFAULT_SETTINGS);
+  late.terminal.font_size = 20;
+  act(() => apply({ type: "settings", settings: late }));
+  await pause();
+  closeButton();
+  settingsClosed();
+  await pause();
+  expect(set).toHaveBeenCalledTimes(1);
+  set.mockRestore();
+});
+
+test("closing the window saves what was just typed, whether it asks first or not (37.21)", async () => {
+  open();
+  const set = spyOn(transport, "setSettings");
+  type("Font size", "16");
+  expect(confirmClose()).toBe(false);
+  expect(set).toHaveBeenCalledTimes(1);
+  expect(set.mock.lastCall?.[0].terminal.font_size).toBe(16);
+  // The window was kept open after all: closing Settings sends nothing more.
+  closeButton();
+  await pause();
+  expect(set).toHaveBeenCalledTimes(1);
+  // Nothing typed, nothing sent.
+  confirmClose();
+  expect(set).toHaveBeenCalledTimes(1);
+  set.mockRestore();
+});
+
+test("closing the window waits for no answer: every field typed, and what waited its turn, is sent (37.21)", async () => {
+  open();
+  const set = spyOn(transport, "setSettings").mockImplementation(async () => {});
+  const last = () => set.mock.lastCall?.[0].terminal;
+  // A save on its way, a second one waiting for its answer, and two fields just typed in.
+  fireEvent.click(screen.getByLabelText("Copy on select"));
+  fireEvent.click(screen.getByLabelText("Blinking cursor"));
+  type("Font size", "16");
+  type("Font family", "Menlo");
+  expect(set).toHaveBeenCalledTimes(1);
+  expect(confirmClose()).toBe(false);
+  expect(last()).toMatchObject({
+    copy_on_select: true,
+    cursor_blink: true,
+    font_size: 16,
+    font_family: "Menlo",
+  });
+  const sent = set.mock.calls.length;
+  confirmClose();
+  expect(set).toHaveBeenCalledTimes(sent);
+  act(() => apply({ type: "settings", settings: set.mock.lastCall?.[0] ?? DEFAULT_SETTINGS }));
+
+  // An account being made is not undone by settings that do not have it: what waits is not sent.
+  const request = mock(async () => {});
+  requestSettings(request);
+  saveSettings((s) => {
+    s.terminal.font_size = 20;
+  });
+  confirmClose();
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(set).toHaveBeenCalledTimes(sent);
+  act(() => apply({ type: "settings", settings: DEFAULT_SETTINGS }));
+  expect(last()?.font_size).toBe(20);
+  set.mockRestore();
+});
+
+test("the old value typed again before the new one's answer is saved by closing (37.21)", async () => {
+  open();
+  const before = input("Scrollback lines").value;
+  const set = spyOn(transport, "setSettings").mockImplementation(async () => {});
+  const last = () => set.mock.lastCall?.[0] ?? DEFAULT_SETTINGS;
+  type("Scrollback lines", "2000");
+  await pause();
+  expect(last().terminal.scrollback).toBe(2000);
+  type("Scrollback lines", before);
+  closeButton();
+  act(() => apply({ type: "settings", settings: last() }));
+  expect(String(last().terminal.scrollback)).toBe(before);
+  expect(set).toHaveBeenCalledTimes(2);
+  set.mockRestore();
+});
+
+test("a script typed just before a removal or another project is its own project's, sent once (37.21)", async () => {
+  open();
+  const [shop, api] = MOCK_REPOS;
+  const run = [{ name: "dev", command: "bun dev" }];
+  const scripts = { setup: null, archive: null, run };
+  const projects = { [shop.id]: { ...DEFAULT_SETTINGS.projects[shop.id], scripts } };
+  act(() => {
+    apply({ type: "projects", projects: [shop, api] });
+    apply({ type: "settings", settings: { ...DEFAULT_SETTINGS, projects } });
+  });
+  section("Projects");
+  const set = spyOn(transport, "setSettings");
+  // The row goes, and what was typed in it with it.
+  type("Command of dev", "bun run dev");
+  fireEvent.click(screen.getByTitle("Remove dev"));
+  await pause();
+  expect(set).toHaveBeenCalledTimes(1);
+  expect(settings().projects[shop.id]?.scripts?.run).toEqual([]);
+
+  type("Setup script", "bun install");
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Project" }));
+  fireEvent.click(screen.getByRole("option", { name: api.name }));
+  await waitFor(() => expect(settings().projects[shop.id]?.scripts?.setup).toBe("bun install"));
+  expect(settings().projects[api.id]).toBeUndefined();
+  set.mockRestore();
+});
+
 test("the Dock bounce setting is offered on macOS only, on by default", async () => {
   open();
   const bounce = "Bounce the Dock icon when an agent needs an action";
@@ -182,6 +363,9 @@ test("numbers and texts are saved once typing pauses; non-numbers are not sent",
     screen.getByRole("button", { name: "Increase Silence before waiting for you (seconds)" }),
   );
   await waitFor(() => expect(settings().agents.silence_secs).toBe(10));
+  const long = input("Same command before it looks stuck (minutes)");
+  fireEvent.change(long, { target: { value: "45" } });
+  await waitFor(() => expect(settings().agents.long_command_mins).toBe(45));
   set.mockRestore();
 });
 
@@ -1148,8 +1332,23 @@ test("the search lists every matching field across sections", () => {
   // Picking a section clears the search.
   section("Agents");
   expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("");
-  // Two agents' settings.
-  expect(labels()).toHaveLength(2);
+  // The four agents' settings.
+  expect(labels()).toHaveLength(4);
+});
+
+test("a wrong alert rule is told in the Agents section, not in the keymap's (37.9)", () => {
+  open();
+  const wrong = structuredClone(DEFAULT_SETTINGS);
+  wrong.agents.alert_rules = [{ name: "", when: "stuck" }];
+  const problems = ["keymap: Hive has no command", "agents.alert_rules[0]: needs a `name`"];
+  act(() => apply({ type: "settings", settings: wrong, problems }));
+  section("Keyboard");
+  const warnings = () =>
+    [...document.querySelectorAll(".settings-body .field-warning")].map((w) => w.textContent);
+  expect(warnings()).toEqual(["keymap: Hive has no command"]);
+  section("Agents");
+  expect(warnings()).toEqual(["Skipped: needs a `name`"]);
+  expect(screen.getByRole("group", { name: "Alert rules" })).toBeTruthy();
 });
 
 const fixedRows = () =>

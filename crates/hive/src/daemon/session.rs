@@ -21,9 +21,11 @@ use std::time::Instant;
 use hive_protocol::FrameType;
 use hive_protocol::{Control, Frame, Guest, Project, Space, Worktree};
 use tokio::sync::{Notify, mpsc};
+use tokio::task::JoinHandle;
 
 use super::Watching;
 use super::roles::{self, Audience};
+use super::timeline::View;
 
 /// The most frames waiting to be written to a teammate's app (D29.10, as the app's own
 /// `QUEUE_FRAMES`, 26.19). Teammates join a remote Linux service only, so the caps are Unix's.
@@ -179,12 +181,18 @@ pub(super) struct Session {
     channels: Mutex<Channels>,
     /// The worktree of its files panel, while one is watched.
     pub(super) watching: tokio::sync::Mutex<Option<Watching>>,
+    /// The timeline its app shows (37.8), while it does.
+    timeline: Mutex<View>,
+    /// The task that sends it `resources` while its app shows them (37.7).
+    resources: Mutex<Option<JoinHandle<()>>>,
     /// The terminal (by the service's id) in view in its focused window; 0 when none.
     watched: AtomicU32,
-    /// Its latest search's turn ([`Session::new_search`]): one search at a time (R32.2.7).
-    searches: AtomicU64,
+    /// Its searches: one at a time (R32.2.7).
+    pub(super) searches: Turns,
+    /// Its `get_moved`s (37.16): the newest is answered, none once it ended.
+    pub(super) moves: Turns,
     /// Whether its window is visible (`view`).
-    pub(super) visible: AtomicBool,
+    pub(super) visible: tokio::sync::watch::Sender<bool>,
     /// Its "Alert me for: every shared agent" (`alert_for`, 29.16); false at first.
     every: AtomicBool,
     /// The sessions list it has, so an unchanged one is not sent again.
@@ -398,6 +406,22 @@ impl Watched {
 #[cfg(unix)]
 pub const IN_FLIGHT: usize = 16;
 
+/// The requests of one kind of which only the newest is worth its answer.
+#[derive(Default)]
+pub(super) struct Turns(AtomicU64);
+
+impl Turns {
+    /// The turn of one asked now, which replaces the one before.
+    pub(super) fn next(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Whether the one of `turn` ([`Turns::next`]) is still the newest.
+    pub(super) fn latest(&self, turn: u64) -> bool {
+        self.0.load(Ordering::SeqCst) == turn
+    }
+}
+
 /// A teammate's requests at work: the permits they hold and the tasks they run (aborted when the
 /// session ends).
 #[derive(Default)]
@@ -428,9 +452,12 @@ impl Session {
             terminal,
             channels: Mutex::default(),
             watching: tokio::sync::Mutex::new(None),
+            timeline: Mutex::default(),
+            resources: Mutex::default(),
             watched: AtomicU32::new(0),
-            searches: AtomicU64::new(0),
-            visible: AtomicBool::new(true),
+            searches: Turns::default(),
+            moves: Turns::default(),
+            visible: tokio::sync::watch::Sender::new(true),
             every: AtomicBool::new(false),
             listed: Mutex::default(),
             scripted: Mutex::default(),
@@ -440,6 +467,24 @@ impl Session {
             spectating: Arc::default(),
             terminals_told: Mutex::default(),
         }
+    }
+
+    /// The timeline its app shows (37.8).
+    pub(super) fn timeline(&self) -> MutexGuard<'_, View> {
+        lock(&self.timeline)
+    }
+
+    /// `task` sends it `resources` from now on, none without it (37.7): the one before ends.
+    pub(super) fn watch_resources(&self, task: Option<JoinHandle<()>>) {
+        let before = std::mem::replace(&mut *lock(&self.resources), task);
+        if let Some(before) = before {
+            before.abort();
+        }
+    }
+
+    /// The task that sends it `resources`, taken: the caller ends it.
+    pub(super) fn take_resources(&self) -> Option<JoinHandle<()>> {
+        lock(&self.resources).take()
     }
 
     /// The same session, closed by `close` (a teammate's seat's, 29.12).
@@ -489,16 +534,6 @@ impl Session {
         lock(&self.work.held).clear();
     }
 
-    /// The turn of a search it asks for now, which replaces the one it asked for before.
-    pub(super) fn new_search(&self) -> u64 {
-        self.searches.fetch_add(1, Ordering::SeqCst) + 1
-    }
-
-    /// Whether the search of `turn` ([`Session::new_search`]) is still its latest.
-    pub(super) fn latest_search(&self, turn: u64) -> bool {
-        self.searches.load(Ordering::SeqCst) == turn
-    }
-
     /// Runs `work`, a request's, as a task: holding the request's place; a bounded session's
     /// is aborted when the session ends ([`Session::stop_work`]).
     pub(super) fn spawn<F>(&self, work: F) -> tokio::task::JoinHandle<()>
@@ -518,8 +553,9 @@ impl Session {
         task
     }
 
-    /// Ends the work its requests left running (its session ended).
+    /// Ends the work its requests left running or waiting (its session ended).
     pub(super) fn stop_work(&self) {
+        self.moves.next();
         for task in lock(&self.work.tasks).drain(..) {
             task.abort();
         }
@@ -914,12 +950,14 @@ fn unmarked(message: &Control) -> Cow<'_, Control> {
         error,
         turns,
         seen_by: _,
+        not_marked: _,
     } = message
     else {
         return Cow::Borrowed(message);
     };
     let unseen = |file: &hive_protocol::ChangedFile| hive_protocol::ChangedFile {
         seen: None,
+        since_seen: false,
         ..file.clone()
     };
     Cow::Owned(Control::Changes {
@@ -933,6 +971,7 @@ fn unmarked(message: &Control) -> Cow<'_, Control> {
         error: error.clone(),
         turns: turns.clone(),
         seen_by: Vec::new(),
+        not_marked: None,
     })
 }
 

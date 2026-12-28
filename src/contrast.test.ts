@@ -143,10 +143,14 @@ for (const [palette, themes] of Object.entries(PALETTES)) {
         layered(t["--bg"], t["--diff-added-line"], t["--diff-added-text"]),
         layered(t["--bg"], t["--diff-removed-line"]),
         layered(t["--bg"], t["--diff-removed-line"], t["--diff-removed-text"]),
+        layered(t["--bg"], t["--diff-moved-line"]),
       ];
       for (const line of lines) {
         expect({ line, passes: passesAA(t["--text"], line) }).toEqual({ line, passes: true });
       }
+      // The label over a moved block (37.16), on the line's own tint.
+      const moved = layered(t["--bg"], t["--diff-moved-line"]);
+      expect(passesAA(t["--diff-moved"], moved)).toBe(true);
     });
   }
 }
@@ -195,6 +199,33 @@ test("the colour-blind diff's line tints are its colours' own (28.6)", () => {
   for (const t of Object.values(THEMES)) {
     expect(t["--diff-added-line"].slice(0, 7)).toBe(t["--diff-added"]);
     expect(t["--diff-removed-text"].slice(0, 7)).toBe(t["--diff-removed"]);
+  }
+});
+
+test("a moved line is a grey, neither added nor removed, in every palette (37.16)", () => {
+  for (const themes of Object.values(PALETTES)) {
+    for (const [id, t] of Object.entries(themes)) {
+      const rgb = parseHex(t["--diff-moved"])?.rgb as Rgb;
+      expect({ id, grey: Math.max(...rgb) - Math.min(...rgb) < 20 }).toEqual({ id, grey: true });
+      expect(t["--diff-moved-line"].slice(0, 7)).toBe(t["--diff-moved"]);
+      // Told from the plain lines and from the other two: by its tint, and by an edge of the
+      // colour itself, 3:1 on each (WCAG 1.4.11), where code at AA leaves only pale tints.
+      const line = (...tints: string[]) =>
+        parseHex(layered(t["--bg"], ...tints.map((v) => t[v])))?.rgb as Rgb;
+      const moved = line("--diff-moved-line");
+      for (const other of [line(), line("--diff-added-line"), line("--diff-removed-line")]) {
+        const apart = moved.reduce((sum, v, i) => sum + Math.abs(v - other[i]), 0);
+        expect({ id, other, far: apart > 11 }).toEqual({ id, other, far: true });
+        expect({ id, other, edge: contrast(rgb, other) >= 3 }).toEqual({ id, other, edge: true });
+      }
+      if (!id.startsWith("hive-")) continue;
+      // Its code stays readable, as on Hive's added and removed lines.
+      for (const ink of Object.keys(t).filter((v) => /^--syn-[a-z]+$/.test(v))) {
+        if (ink === "--syn-comment") continue;
+        const passes = contrast(parseHex(t[ink])?.rgb as Rgb, moved) >= 4.5;
+        expect({ id, ink, passes }).toEqual({ id, ink, passes: true });
+      }
+    }
   }
 });
 

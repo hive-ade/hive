@@ -23,7 +23,9 @@ records, after 90 days. That is all the state there is:
 - The issue closes after a clean rotation: the latest runs, back to the first that was not clean,
   tested every file that has mutants now. An incomplete run ends a rotation as survivors do. (One
   longer than the 90 days, three times today's mutants, would not close it: raise CAPACITY.) What
-  changes in a file after its week was tested by the branch that changed it (mutants.yml).
+  changes in a file after its week is tested once on `main` (mutants-new.yml, new_mutants.py), which
+  reports in the same issue: a file with a survivor there counts for a rotation only from a weekly
+  run started after it.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ import sys
 import zipfile
 import zlib
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 
 SHARDS = 17  # with the two macOS jobs and the Windows one, the free plan's 20 at once
@@ -46,10 +49,14 @@ CAPACITY = SHARDS * SHARD_MINUTES * 60 // SECONDS_PER_MUTANT
 
 WORKFLOW = "mutants-full.yml"
 RECORD = "weekly-tested"  # the artifact, holding `<RECORD>.json`
-RUNS = 60  # looked back at
+# The mutants of what is new on `main` (new_mutants.py), and what each of its runs leaves.
+NEW_WORKFLOW = "mutants-new.yml"
+NEW_RECORD = "mutants-new-state"
+RUNS = 200  # looked back at
 TITLE = "Weekly mutation testing: surviving mutants"
 # `cargo mutants` runs behind each platform's artifacts: two shards of two crates on macOS.
 PLATFORMS = {"macos": ("macOS", 4), "windows": ("Windows", 1)}
+ISSUE_CHARS = 60_000  # of the 65,536 GitHub takes
 
 
 # --- the earlier runs -----------------------------------------------------------------------------
@@ -59,10 +66,15 @@ def gh(*args: str) -> bytes:
     return subprocess.run(["gh", *args], check=True, stdout=subprocess.PIPE).stdout
 
 
+def kept_in(archive: bytes, name: str) -> object:
+    """What the artifact `name`, a zip of `<name>.json`, holds."""
+    return json.loads(zipfile.ZipFile(io.BytesIO(archive)).read(f"{name}.json"))
+
+
 def record_in(archive: bytes) -> dict | None:
     """The record in an artifact's zip, None when it is not one."""
     try:
-        record = json.loads(zipfile.ZipFile(io.BytesIO(archive)).read(f"{RECORD}.json"))
+        record = kept_in(archive, RECORD)
         ok = isinstance(record["asked"], list) and isinstance(record["tested"], list)
         ok = ok and all(isinstance(run, int) for run in record["last"].values())
         return record if ok and record["commit"] and record["slice"] else None
@@ -70,33 +82,44 @@ def record_in(archive: bytes) -> dict | None:
         return None
 
 
-def history() -> list[dict]:
-    """The finished runs on `main` before this one, newest first, each with its record if any."""
+def finished(workflow: str, event: str, name: str) -> Iterator[tuple[dict, bytes | None]]:
+    """The finished runs of `workflow` on `main` before this one, by `event` or by hand, newest first,
+    each with its artifact `name` if any."""
     fields = "databaseId,event,status,conclusion"
     listed = gh(
-        *("run", "list", "--workflow", WORKFLOW, "--branch", "main"),
+        *("run", "list", "--workflow", workflow, "--branch", "main"),
         *("--limit", str(RUNS), "--json", fields),
     )
     repo = os.environ["GH_REPO"]
-    kept = json.loads(gh("api", f"repos/{repo}/actions/artifacts?name={RECORD}&per_page=100"))
+    kept = json.loads(gh("api", f"repos/{repo}/actions/artifacts?name={name}&per_page=100"))
     records: dict[int, int] = {}
     for artifact in kept["artifacts"]:
         if not artifact["expired"]:
             run = artifact["workflow_run"]["id"]
             records[run] = max(artifact["id"], records.get(run, 0))
-    runs = []
     for run in sorted(json.loads(listed), key=lambda run: -run["databaseId"]):
         number = run["databaseId"]
         # A branch of a fork may be called `main` too: only what runs on this one's.
-        if run["event"] not in ("schedule", "workflow_dispatch") or run["status"] != "completed":
+        if run["event"] not in (event, "workflow_dispatch") or run["status"] != "completed":
             continue
         if str(number) == os.environ.get("GITHUB_RUN_ID"):
             continue
-        record = None
+        archive = None
         if number in records:
-            record = record_in(gh("api", f"repos/{repo}/actions/artifacts/{records[number]}/zip"))
-        runs.append({"conclusion": run["conclusion"], "record": record})
-    return runs
+            archive = gh("api", f"repos/{repo}/actions/artifacts/{records[number]}/zip")
+        yield run, archive
+
+
+def history() -> list[dict]:
+    """The weekly runs before this one, newest first, each with its record if any."""
+    return [
+        {
+            "id": run["databaseId"],
+            "conclusion": run["conclusion"],
+            "record": record_in(archive) if archive else None,
+        }
+        for run, archive in finished(WORKFLOW, "schedule", RECORD)
+    ]
 
 
 def history_or_none() -> list[dict] | None:
@@ -104,6 +127,30 @@ def history_or_none() -> list[dict] | None:
         return history()
     except (subprocess.CalledProcessError, KeyError, TypeError, ValueError) as err:
         print(f"::warning::the earlier runs cannot be read: {err}", file=sys.stderr)
+        return None
+
+
+def new_states() -> Iterator[dict]:
+    """What the runs of mutants-new.yml left (new_mutants.py), newest first."""
+    for _, archive in finished(NEW_WORKFLOW, "push", NEW_RECORD):
+        try:
+            state = kept_in(archive or b"", NEW_RECORD)
+            found = state["survivors"].values()
+            commits = [state["base"], *state["files"].values()]
+            if all(isinstance(run, int) for run in found) and all(
+                re.fullmatch("[0-9a-f]{40}", commit) for commit in commits
+            ):
+                yield state
+        except (AttributeError, KeyError, TypeError, ValueError, zipfile.BadZipFile):
+            continue
+
+
+def new_survivors_or_none() -> dict[str, int] | None:
+    """The latest run of mutants-new.yml in which a mutant of each file survived."""
+    try:
+        return next(new_states(), {"survivors": {}})["survivors"]
+    except (subprocess.CalledProcessError, KeyError, TypeError, ValueError) as err:
+        print(f"::warning::the runs of {NEW_WORKFLOW} cannot be read: {err}", file=sys.stderr)
         return None
 
 
@@ -251,17 +298,58 @@ def said(verdict: str, tested: int, planned: int) -> str:
     }[verdict]
 
 
-def rotation_left(files: list[str], tested: list[str], runs: list[dict]) -> set[str]:
-    """Of `files`, those neither this run, clean, nor the clean ones right before it tested."""
-    left = set(files) - set(tested)
+def rotation_left(
+    files: list[str], tested: list[str], runs: list[dict], survived: dict[str, int]
+) -> set[str]:
+    """Of `files`, those neither this run, clean, nor the clean ones right before it tested since a
+    mutant of theirs last `survived` (its run of mutants-new.yml: ids only grow)."""
+
+    def since(tested: list[str], run: int) -> set[str]:
+        return {file for file in tested if survived.get(file, 0) < run}
+
+    left = set(files) - since(tested, int(os.environ["GITHUB_RUN_ID"]))
     for run in runs:
         if run["conclusion"] != "success":
             break
         if run["record"]:
             if not clean(run["record"]):
                 break
-            left -= set(run["record"]["tested"])
+            left -= since(run["record"]["tested"], run["id"])
     return left
+
+
+def listed(found: list[Ran]) -> list[str]:
+    """The survivors, as the issue lists them."""
+    body = []
+    for kind in ("missed", "timeout"):
+        lines = [line for ran in found for line in ran.survivors[kind]]
+        shown = lines or ["(none among the mutants tested)"]
+        body += ["", f"{kind.capitalize()}:", "```", *shown, "```"]
+    return body
+
+
+def say(text: str) -> None:
+    """In the log and the run's summary."""
+    print(text)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+            summary.write(text)
+
+
+def tell(text: str, is_clean: bool, close: bool) -> None:
+    """In the one issue: a comment on the open one, or a new one unless the run was clean."""
+    if len(text) > ISSUE_CHARS:
+        text = text[:ISSUE_CHARS] + "\n```\n\n**Cut here**: the rest is in the run's summary.\n"
+    Path("body.md").write_text(text)
+    search = ("--state", "open", "--search", f'in:title "{TITLE}"', "--json", "number")
+    opened = json.loads(gh("issue", "list", *search))
+    if opened:
+        number = str(opened[0]["number"])
+        gh("issue", "comment", number, "--body-file", "body.md")
+        if close:
+            gh("issue", "close", number)
+    elif not is_clean:
+        gh("issue", "create", "--title", TITLE, "--body-file", "body.md")
 
 
 def report_command() -> bool:
@@ -319,9 +407,10 @@ def report_command() -> bool:
 
     is_clean, close = clean(record), False
     if is_clean:
-        if runs is None:
+        survived = new_survivors_or_none()
+        if runs is None or survived is None:
             body.append("- Rotation: not known, the earlier runs could not be read.")
-        elif left := rotation_left(files, tested, runs):
+        elif left := rotation_left(files, tested, runs, survived):
             body.append(
                 f"- Rotation: {len(left)} of {len(files)} files still to be tested by a clean run "
                 "before this closes."
@@ -331,10 +420,7 @@ def report_command() -> bool:
             close = whole
     else:
         body.append("- Rotation: starts again, this run was not clean.")
-        for kind in ("missed", "timeout"):
-            lines = [line for ran in found for line in ran.survivors[kind]]
-            shown = lines or ["(none among the mutants tested)"]
-            body += ["", f"{kind.capitalize()}:", "```", *shown, "```"]
+        body += listed(found)
     if tested:
         body += ["", "<details><summary>Files tested</summary>", "", "```", *tested, "```"]
         body += ["", "</details>"]
@@ -342,24 +428,11 @@ def report_command() -> bool:
     # Before anything that may fail: the next runs start from it.
     Path(f"{RECORD}.json").write_text(json.dumps(record))
     text = "\n".join(body) + "\n"
-    print(text)
-    if env.get("GITHUB_STEP_SUMMARY"):
-        with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
-            summary.write(text)
+    say(text)
     if env.get("GITHUB_REF") != "refs/heads/main":
         print("not on main: the issue is left as it is")
         return is_clean
-
-    Path("body.md").write_text(text)
-    search = ("--state", "open", "--search", f'in:title "{TITLE}"', "--json", "number")
-    opened = json.loads(gh("issue", "list", *search))
-    if opened:
-        number = str(opened[0]["number"])
-        gh("issue", "comment", number, "--body-file", "body.md")
-        if close:
-            gh("issue", "close", number)
-    elif not is_clean:
-        gh("issue", "create", "--title", TITLE, "--body-file", "body.md")
+    tell(text, is_clean, close)
     return is_clean
 
 

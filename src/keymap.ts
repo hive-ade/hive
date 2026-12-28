@@ -583,6 +583,27 @@ export const COMMAND_TABLE: readonly Bindable[] = [
     defaults: { windows: none, mac: none },
   },
   {
+    // 37.8: no default on either platform.
+    id: "timeline",
+    label: "Show the agent's timeline",
+    context: "terminal",
+    defaults: { windows: none, mac: none },
+  },
+  {
+    // 37.14: no default on either platform, as `pin-tab`.
+    id: "next-unseen-file",
+    label: "Next unseen file",
+    context: "any",
+    defaults: { windows: none, mac: none },
+  },
+  {
+    // 37.7: no default on either platform.
+    id: "resources",
+    label: "CPU and memory",
+    context: "any",
+    defaults: { windows: none, mac: none },
+  },
+  {
     // 11.2: VS Code's key, the terminal's paste everywhere but on a Markdown file's tab.
     id: "toggle-markdown",
     label: "Show a Markdown file rendered or as text",

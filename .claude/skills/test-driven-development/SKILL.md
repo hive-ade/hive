@@ -40,7 +40,7 @@ Wrote code before the test? In a Hive task you do not have to throw the work awa
 2. Set your change aside (save it as a patch in the scratchpad or a temp dir, never with a bare `git stash`: the stash is shared with other worktrees) and run the test: it must fail for the expected reason.
 3. Restore the change and run the test again: it must pass.
 
-A test you never saw fail proves nothing; that is what this rule protects. The 100% coverage gate and the mutants gate (`cargo mutants`) check the same thing after the fact: a line no test reaches, or a mutant no test kills, means a test is missing.
+A test you never saw fail proves nothing; that is what this rule protects. The 100% coverage gate and the mutants (`cargo mutants`, after the merge) check the same thing after the fact: a line no test reaches, or a mutant no test kills, means a test is missing.
 
 ## Red-Green-Refactor
 

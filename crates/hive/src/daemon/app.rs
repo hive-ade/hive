@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use futures_util::{SinkExt, StreamExt};
 use hive_protocol::{
-    Control, EventKind, Frame, FrameCodec, FrameError, FrameType, PROTOCOL_VERSION, Role,
-    SessionTarget, SpaceEnv,
+    Control, EventKind, Frame, FrameCodec, FrameError, FrameType, HunkAction, PROTOCOL_VERSION,
+    Role, SessionTarget, SpaceEnv,
 };
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
@@ -24,7 +24,8 @@ use crate::adapter::{self, Adapter, ClaudeCode};
 use crate::projects::Projects;
 use crate::terminal::Input;
 use crate::{
-    changes, comments, dirs, file, procs, review, table, table_edit, theme, uninstall, worktree,
+    changes, comments, dirs, file, hunks, moved, procs, review, table, table_edit, theme,
+    uninstall, worktree,
 };
 
 /// Longest `hive badge` label, in characters.
@@ -340,6 +341,7 @@ impl State {
         // its work in flight stops and its terminals end with it (the orchestrator's default):
         // they run as the owner, and nobody else may see them. Taken over (the same app back
         // after a drop) too: the new session starts with none.
+        session.stop_work();
         // The terminals it watches stay their opener's (29.14a): it only stops watching them.
         self.unwatch_all(session);
         // The files it had open are its no more (closed at their servers once nobody has them).
@@ -353,9 +355,10 @@ impl State {
         if !session.owner() {
             let mine: Vec<u32> = session.channels().mapped().collect();
             self.foreign().extend(mine.iter().copied());
-            session.stop_work();
             self.end_terminals(&mine).await;
         }
+        // Nor are processes read for it any more (37.7).
+        session.watch_resources(None);
         // Its files watch ends with it, taken over (already out of the sessions) too (29.18):
         // else its watcher and its listings would run on, outside every budget.
         if let Some(watching) = session.watching.lock().await.take() {
@@ -384,9 +387,7 @@ impl State {
         let sessions = self.apps.all();
         let owners: Vec<_> = sessions.iter().filter(|s| s.owner()).collect();
         if !owners.is_empty() {
-            let visible = owners
-                .iter()
-                .any(|s| s.visible.load(std::sync::atomic::Ordering::Relaxed));
+            let visible = owners.iter().any(|s| *s.visible.borrow());
             self.visible
                 .send_if_modified(|was| std::mem::replace(was, visible) != visible);
         }
@@ -623,9 +624,7 @@ pub(super) async fn app_frame(
                 .as_ref()
                 .is_none_or(|t| crate::presence::check_tab(t).is_ok());
             let (tab, line) = if checked { (tab, line) } else { (None, None) };
-            session
-                .visible
-                .store(visible, std::sync::atomic::Ordering::Relaxed);
+            session.visible.send_replace(visible);
             state.revisible();
             let shown = terminal.filter(|_| focused);
             session.watch(shown.and_then(|t| session.terminal_of(t)).unwrap_or(0));
@@ -671,6 +670,8 @@ pub(super) async fn app_frame(
             state.terminals_changed().await;
         }
         Ok(Control::Resync) => {
+            // The page that showed a timeline (37.8) is gone.
+            session.timeline().close();
             resync(state).await;
             // A reloaded UI cleared its lists with the welcome replayed: the mentions (29.17; the
             // owner's are from memory, a teammate's `resync` is answered in `share`), the notes
@@ -1026,6 +1027,23 @@ pub(super) async fn app_frame(
             | Control::GetPushTarget { .. }
             | Control::Push { .. }),
         ) => state.git(session, request),
+        Ok(Control::ListHunks { worktree, path }) => state.projects(session, move |projects| {
+            hunks::answer(projects, worktree, path, None)
+        }),
+        Ok(Control::ApplyHunk {
+            worktree,
+            path,
+            ask,
+        }) if ask.action == HunkAction::Discard => {
+            state.discard_hunk(session, (worktree, path), ask)
+        }
+        Ok(Control::ApplyHunk {
+            worktree,
+            path,
+            ask,
+        }) => state.projects(session, move |projects| {
+            hunks::answer(projects, worktree, path, Some(ask))
+        }),
         Ok(Control::ListBranches { project }) => state.projects(session, move |projects| {
             let (branches, error) = match projects.branches(&project) {
                 Ok(branches) => (branches, None),
@@ -1111,6 +1129,7 @@ pub(super) async fn app_frame(
                         archiving.forget_seen(std::slice::from_ref(&path));
                         archiving.forget_comments(std::slice::from_ref(&path));
                         archiving.forget_notes(std::slice::from_ref(&path));
+                        archiving.snapshots.forget(std::slice::from_ref(&path));
                         Control::WorktreeRemoved { project, path }
                     }
                     Err(err) => Control::RemoveWorktreeFailed {
@@ -1128,6 +1147,7 @@ pub(super) async fn app_frame(
                 match projects.rename_worktree(&path, &name, procs::Source::System) {
                     Ok((project, to)) => {
                         noted.move_notes(&path, &to);
+                        noted.snapshots.rename(&path, &to);
                         Control::WorktreeRenamed {
                             project,
                             from: path,
@@ -1205,7 +1225,10 @@ pub(super) async fn app_frame(
             state.change_worktrees_going(session, going, move |projects| {
                 let archive = |root: &str| archiving.archive(root, &path);
                 match review::discard(projects, &path, force, procs::Source::System, archive) {
-                    Ok(project) => Control::WorktreeRemoved { project, path },
+                    Ok(project) => {
+                        archiving.snapshots.forget(std::slice::from_ref(&path));
+                        Control::WorktreeRemoved { project, path }
+                    }
                     Err(err) => Control::RemoveWorktreeFailed {
                         path,
                         message: err.to_string(),
@@ -1217,12 +1240,24 @@ pub(super) async fn app_frame(
         Ok(Control::ListCommits { path }) => state.projects(session, move |projects| {
             changes::commits(&projects.list(), path)
         }),
+        Ok(Control::ListTurns { path }) => state.list_turns(session, path),
+        Ok(Control::PlanRestore { path, from, file }) => {
+            state.plan_restore(session, path, (from, file));
+        }
+        Ok(Control::Restore {
+            path,
+            from,
+            file,
+            token,
+        }) => state.restore(session, path, (from, file), token),
+        Ok(Control::UndoRestore { path, save }) => state.undo_restore(session, path, save),
         Ok(Control::MarkSeen {
             path,
             base,
             files,
             seen,
-        }) => state.mark_seen(session, (path, base), (files, seen)),
+            shown,
+        }) => state.mark_seen(session, (path, base), (files, seen, shown)),
         Ok(Control::ListComments { path }) => {
             state.comments(session, path, comments::Request::List)
         }
@@ -1296,8 +1331,16 @@ pub(super) async fn app_frame(
                 state2.provenance.session_files(&projects.list(), id, now)
             })
         }
+        Ok(Control::GetUsageHistory { days, all_accounts }) => {
+            state.ask_usage(session, days, all_accounts);
+        }
         Ok(Control::GetResumeCard { id }) => state.resume_card(session, id),
+        Ok(Control::WatchTimeline { id, turn }) => state.watch_timeline(session, id, turn).await,
+        Ok(Control::UnwatchTimeline) => session.timeline().close(),
         Ok(Control::SetNote { target, text }) => state.set_note(session, target, text),
+        Ok(Control::WatchResources) => state.watch_resources(session),
+        Ok(Control::UnwatchResources) => session.watch_resources(None),
+        Ok(Control::EndProcess { pid, started }) => state.end_process(session, pid, started),
         Ok(Control::LocateSession { id, target }) => {
             state.sessions(session, move |projects, sessions, _| {
                 let wslpath = OsStr::new("wslpath");
@@ -1326,7 +1369,11 @@ pub(super) async fn app_frame(
                 let deleted = if running.contains(&id) {
                     Err(io::Error::other("the session is running: end it first"))
                 } else {
-                    sessions.delete(projects, &id)
+                    // Its tokens stay (37.10): counted first, or said to be missing.
+                    let found = sessions.find(projects, &id);
+                    found.and_then(|session| {
+                        noted.counted_first(&session.log, || sessions.delete(projects, &id))
+                    })
                 };
                 match deleted {
                     Ok(()) => {
@@ -1354,7 +1401,11 @@ pub(super) async fn app_frame(
                         let records = sessions.records();
                         running.extend(procs::claude_sessions(procs.procs(), &records));
                         let dir = config_dir.as_deref();
-                        sessions.move_to(projects, &id, dir, &running, &crate::sessions::System)
+                        // What it used so far is the account's it leaves (37.10).
+                        let files = &crate::sessions::System;
+                        let to = || sessions.move_to(projects, &id, dir, &running, files);
+                        let found = sessions.resumable(projects, &id);
+                        found.and_then(|session| procs.counted_first(&session.log, to))
                     }
                 };
                 match moved {
@@ -1485,11 +1536,24 @@ pub(super) async fn app_frame(
             worktree,
             path,
             base,
+            since_seen,
         }) => {
-            let snapshots = state.snapshots.clone();
+            let reading = state.clone();
+            // Only the owner's marks keep a text (37.12): anyone else gets the diff's base.
+            let since_seen = since_seen && session.owner();
             state.projects(session, move |projects| {
-                file::answer::open(projects, &snapshots, worktree, path, &base)
+                let seen = since_seen.then_some(&reading.seen);
+                file::answer::open(projects, &reading.snapshots, worktree, path, &base, seen)
             })
+        }
+        Ok(Control::GetMoved {
+            worktree,
+            path,
+            base,
+        }) => {
+            state.moved(session, move |projects, snapshots| {
+                moved::read::answer(projects, snapshots, (worktree, path), &base)
+            });
         }
         Ok(Control::ReadFile {
             id,
@@ -2266,8 +2330,12 @@ mod tests {
         for (app_id, kept) in [(Some("b"), None), (None, keep)] {
             assert!(!state.seat_owner(&owner(app_id, kept), OWNER_APPS));
         }
-        // Taken over: its end says nothing of the service's life.
+        // Taken over: its end says nothing of the service's life. The `get_moved` it asked is
+        // waited for no more (37.16), and no other session's.
+        let (asked, other) = (first.moves.next(), second.moves.next());
         assert_eq!(state.unseat(&first, Ended::Dropped).await, None);
+        assert!(!first.moves.latest(asked));
+        assert!(second.moves.latest(other));
         // Another app still there: nothing yet; the last one gone: kept for its time.
         assert_eq!(state.unseat(&second, Ended::Dropped).await, None);
         let keep_for = secs;
@@ -2342,7 +2410,7 @@ mod tests {
         assert!(!*state.visible.borrow());
         let (one, _, _) = super::super::test_app(&state, Some(std::time::Duration::from_secs(9)));
         let (two, _, _) = super::super::test_app(&state, Some(std::time::Duration::from_secs(9)));
-        let hide = |s: &Session, v| s.visible.store(v, std::sync::atomic::Ordering::Relaxed);
+        let hide = |s: &Session, v| s.visible.send_replace(v);
         state.revisible();
         assert!(*state.visible.borrow());
         hide(&one, false);
@@ -2586,6 +2654,7 @@ mod tests {
             quiet: false,
             stop: None,
             failed: false,
+            stuck: None,
         };
         // Each agent's state; the named one's name too, and only after its state.
         let named = Control::AgentTitle {

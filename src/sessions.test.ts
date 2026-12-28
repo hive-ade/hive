@@ -321,14 +321,11 @@ test("deleting asks first in a Hive dialog, never the WebView's", () => {
 });
 
 test("token counts are short, and a session without usage shows none", () => {
-  expect([999, 1000, 84_400, 999_499, 999_500, 1_250_000].map(tokens)).toEqual([
-    "999",
-    "1k",
-    "84k",
-    "999k",
-    "1.0M",
-    "1.3M",
-  ]);
+  expect(
+    [999, 1000, 84_400, 999_499, 999_500, 1_250_000, 999_949_999, 999_950_000, 17_240_000_000].map(
+      tokens,
+    ),
+  ).toEqual(["999", "1k", "84k", "999k", "1.0M", "1.3M", "999.9M", "1.0B", "17.2B"]);
   const used = { ...session, context_tokens: 84_000, output_tokens: 12_300 };
   expect(sessionTokens(used)).toBe("84k ctx · 12k out");
   expect(sessionTokens({ ...session, context_tokens: 0 })).toBeNull();

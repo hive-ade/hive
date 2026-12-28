@@ -1848,6 +1848,9 @@ async fn the_local_settings_link_the_hosts_and_requests_go_to_each_host_s_link()
     hive.reconnect_host("gpu").unwrap();
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(lab.runs().len(), 1);
+    // Its CPU and memory are shown (37.7).
+    hive.on(Some("gpu")).unwrap().watch_resources().unwrap();
+    assert_eq!(remote.control().await, (0, Control::WatchResources));
     // After a WebContent crash a remote's terminals are kept too (18.21).
     hive.web_content_terminated();
     let (channel, mut crashed) = ui();
@@ -1857,6 +1860,8 @@ async fn the_local_settings_link_the_hosts_and_requests_go_to_each_host_s_link()
         (kept["channel"].as_u64(), kept["host"].as_str()),
         (Some(2), Some("gpu"))
     );
+    // The remote measures no more for the page that died.
+    assert_eq!(remote.control().await, (0, Control::UnwatchResources));
     // A reloaded UI gets a linked remote's projects and live agents, asked of it as the local
     // service's are (26.18).
     assert_eq!(remote.control().await, (0, Control::ListProjects));

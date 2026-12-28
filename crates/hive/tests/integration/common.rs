@@ -78,6 +78,9 @@ impl Turn {
 /// Kills every process still running with this environment (daemons started by a
 /// bridge, shells and their children), so a failing test never leaks processes.
 /// Processes get a moment to exit on their own first, so coverage data is written.
+///
+/// Then what the service left in its folder must all be known to uninstalling: a new store that
+/// `uninstall::DATA` does not name fails the first test that makes it.
 impl Drop for Env {
     fn drop(&mut self) {
         let start = Instant::now();
@@ -88,10 +91,41 @@ impl Drop for Env {
             let pid = nix::unistd::Pid::from_raw(proc.pid);
             let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
         }
+        if !std::thread::panicking() {
+            let left = self.unknown_to_uninstall();
+            assert!(left.is_empty(), "uninstalling Hive would leave {left:?}");
+        }
     }
 }
 
 impl Env {
+    /// What is in the service's folder that `hive uninstall` would not take. The account folders
+    /// are only offered, and a folder no service ran in is not Hive's.
+    fn unknown_to_uninstall(&self) -> Vec<PathBuf> {
+        let data = self.path("data/hive");
+        if !data.join("hive-hooks.json").is_file() {
+            return Vec::new();
+        }
+        let places = hive::uninstall::Places {
+            home: self.path("home"),
+            paths: hive::paths::Paths {
+                runtime: self.path("run/hive"),
+                logs: self.path("run/hive"),
+                config: data.clone(),
+                data: data.clone(),
+            },
+            legacy: None,
+            library: false,
+        };
+        let taken = hive::uninstall::plan(&places, &Default::default()).items;
+        let entries = std::fs::read_dir(&data).unwrap();
+        let entries = entries.map(|entry| entry.unwrap().path());
+        entries
+            .filter(|entry| *entry != places.paths.accounts_dir())
+            .filter(|entry| taken.iter().all(|item| *entry != *item.path))
+            .collect()
+    }
+
     /// Processes running with this environment.
     pub fn processes(&self) -> Vec<hive::procs::Proc> {
         let marker = format!("XDG_RUNTIME_DIR={}", self.path("run").display());
@@ -483,13 +517,15 @@ impl Conn {
     /// [`Conn::theme_control`]), the plugins (31.2a: `plugins` and `plugin_problems`, and
     /// 31.2b's `plugin_grammars`, sent after the themes; see [`Conn::plugin_control`]) and the
     /// layout (31.2e: after them, and when saved settings change it; see
-    /// [`Conn::layout_control`]).
+    /// [`Conn::layout_control`]), and `conflicts` (37.11: sent by itself, seconds after a
+    /// worktree of a project with others changed; `daemon::conflicts` tests what it says).
     pub async fn any_control(&mut self) -> (u32, Control) {
         loop {
             let frame = self.next().await.expect("connection closed");
             match frame.to_control() {
                 Ok(
                     Control::WorktreeStatus { .. }
+                    | Control::Conflicts { .. }
                     | Control::Themes { .. }
                     | Control::Theme { .. }
                     | Control::Plugins { .. }

@@ -151,6 +151,16 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.renameWorktree("/r/w", "y");
   await tauriTransport.getResumeCard("s", null);
   await tauriTransport.getResumeCard("s", "gpu");
+  await tauriTransport.watchTimeline("s", null, null);
+  await tauriTransport.watchTimeline("s", 3, "gpu");
+  await tauriTransport.unwatchTimeline(null);
+  await tauriTransport.unwatchTimeline("gpu");
+  await tauriTransport.watchResources(null);
+  await tauriTransport.watchResources("gpu");
+  await tauriTransport.unwatchResources(null);
+  await tauriTransport.unwatchResources("gpu");
+  await tauriTransport.endProcess(7, 8, null);
+  await tauriTransport.endProcess(7, 8, "gpu");
   await tauriTransport.setNote({ kind: "worktree", path: "/r/w" }, "n", null);
   await tauriTransport.setNote({ kind: "session", id: "s" }, "", "gpu");
   await tauriTransport.createReview("/r/w");
@@ -165,7 +175,7 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.setView(null, false, true, AT, "gpu");
   await tauriTransport.setView(null, false, true, AT, null);
   await tauriTransport.listChanges("/r", "head");
-  await tauriTransport.markSeen("/r", "head", ["a"], true);
+  await tauriTransport.markSeen("/r", "head", ["a"], true, "1-a");
   await tauriTransport.listComments("/r");
   await tauriTransport.addComment("/r", "a", 1, 2, "b");
   await tauriTransport.resolveComment("/r", 3, true);
@@ -180,9 +190,12 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.locateSession("s", "log");
   await tauriTransport.deleteSession("s");
   await tauriTransport.whoWrote("/r", "a.ts", 3, "base", "branch");
+  await tauriTransport.getMoved("/r", "a.ts", "branch");
   await tauriTransport.listSessionFiles("s");
+  await tauriTransport.getUsageHistory([1, 2], true);
   await tauriTransport.searchFiles("/r", "q");
   await tauriTransport.openFile("/r", "a.ts", "head");
+  await tauriTransport.openFile("/r", "a.ts", "head", true);
   await tauriTransport.openTable("/r", "a.csv");
   await tauriTransport.editTable("/r", "a.csv", "a\n", { op: "remove_row", at: 0 });
   await tauriTransport.saveFile("/r", "a.ts", "x", "v");
@@ -283,6 +296,16 @@ test("terminal and project actions call their commands", async () => {
     ["rename_worktree", { path: "/r/w", name: "y" }],
     ["get_resume_card", { id: "s", host: undefined }],
     ["get_resume_card", { id: "s", host: "gpu" }],
+    ["watch_timeline", { id: "s", turn: null, host: undefined }],
+    ["watch_timeline", { id: "s", turn: 3, host: "gpu" }],
+    ["unwatch_timeline", { host: undefined }],
+    ["unwatch_timeline", { host: "gpu" }],
+    ["watch_resources", { host: undefined }],
+    ["watch_resources", { host: "gpu" }],
+    ["unwatch_resources", { host: undefined }],
+    ["unwatch_resources", { host: "gpu" }],
+    ["end_process", { pid: 7, started: 8, host: undefined }],
+    ["end_process", { pid: 7, started: 8, host: "gpu" }],
     ["set_note", { target: { kind: "worktree", path: "/r/w" }, text: "n", host: undefined }],
     ["set_note", { target: { kind: "session", id: "s" }, text: "", host: "gpu" }],
     ["create_review", { path: "/r/w" }],
@@ -296,7 +319,7 @@ test("terminal and project actions call their commands", async () => {
     ["set_view", { terminal: null, focused: false, visible: true, at: AT, host: "gpu" }],
     ["set_view", { terminal: null, focused: false, visible: true, at: AT }],
     ["list_changes", { path: "/r", base: "head" }],
-    ["mark_seen", { path: "/r", base: "head", files: ["a"], seen: true }],
+    ["mark_seen", { path: "/r", base: "head", files: ["a"], seen: true, shown: "1-a" }],
     ["list_comments", { path: "/r" }],
     ["add_comment", { path: "/r", file: "a", from: 1, to: 2, body: "b" }],
     ["resolve_comment", { path: "/r", id: 3, resolved: true }],
@@ -311,9 +334,12 @@ test("terminal and project actions call their commands", async () => {
     ["locate_session", { id: "s", target: "log" }],
     ["delete_session", { id: "s" }],
     ["who_wrote", { worktree: "/r", path: "a.ts", line: 3, side: "base", base: "branch" }],
+    ["get_moved", { worktree: "/r", path: "a.ts", base: "branch" }],
     ["list_session_files", { id: "s" }],
+    ["get_usage_history", { days: [1, 2], allAccounts: true }],
     ["search_files", { worktree: "/r", query: "q" }],
-    ["open_file", { worktree: "/r", path: "a.ts", base: "head" }],
+    ["open_file", { worktree: "/r", path: "a.ts", base: "head", sinceSeen: false }],
+    ["open_file", { worktree: "/r", path: "a.ts", base: "head", sinceSeen: true }],
     ["open_table", { worktree: "/r", path: "a.csv" }],
     [
       "edit_table",
@@ -548,6 +574,9 @@ test("requests about the shown host's data name it; this Mac's settings never do
 test("commit, push and workflow requests call their commands (27.6)", async () => {
   const calls = record();
   await tauriTransport.stageFiles("/r/w", ["a"], true);
+  await tauriTransport.listHunks("/r/w", "a");
+  const ask = { action: "stage", id: 1, version: "v", index: "i" } as const;
+  await tauriTransport.applyHunk("/r/w", "a", ask);
   await tauriTransport.commit("/r/w", "m");
   await tauriTransport.getPushTarget("/r/w");
   const at = { remote: "origin", merge: "refs/heads/b" };
@@ -556,6 +585,8 @@ test("commit, push and workflow requests call their commands (27.6)", async () =
   await tauriTransport.runWorkflow("/r", "ci.yml", "b", [{ name: "n", value: "v" }]);
   expect(calls).toEqual([
     ["stage_files", { worktree: "/r/w", paths: ["a"], staged: true }],
+    ["list_hunks", { worktree: "/r/w", path: "a" }],
+    ["apply_hunk", { worktree: "/r/w", path: "a", ask }],
     ["commit", { worktree: "/r/w", message: "m" }],
     ["get_push_target", { worktree: "/r/w" }],
     ["push", { worktree: "/r/w", branch: "b", at }],

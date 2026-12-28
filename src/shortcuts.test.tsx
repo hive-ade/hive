@@ -831,3 +831,39 @@ test("the resume card's command is the owner's, over an agent's terminal; again 
   expect(cards()).toEqual([]);
   expect(document.activeElement).toBe(field);
 });
+
+test("the timeline's command opens it for the agent of the terminal shown (37.8)", async () => {
+  const command = COMMANDS.find((c) => c.id === "timeline") as (typeof COMMANDS)[number];
+  const holds = () => commandHolds(command, useHive.getState());
+  app();
+  expect(holds()).toBe(false);
+  act(() => command.run());
+  expect(useHive.getState()).toMatchObject({ modal: null, timeline: null });
+  const { path } = shop.worktrees[1];
+  const id = await act(() => openTerminal(path));
+  expect(holds()).toBe(false);
+  const place = { project: shop.id, worktree: path, cwd: path };
+  act(() => apply({ type: "agent_detected", channel: id, id: "s", ...place }));
+  expect(holds()).toBe(true);
+  act(() => command.run());
+  expect(useHive.getState()).toMatchObject({ modal: "timeline", timeline: { agent: "s" } });
+});
+
+test("CPU and memory opens on the shown host, the user's own only (37.7)", () => {
+  const command = COMMANDS.find((c) => c.id === "resources") as (typeof COMMANDS)[number];
+  const holds = () => commandHolds(command, useHive.getState());
+  expect(holds()).toBe(true);
+  command.run();
+  expect(useHive.getState()).toMatchObject({
+    modal: "resources",
+    resources: { host: null, agent: null },
+  });
+  const you = { name: "bob", display: "Bob", role: "collaborator" as const };
+  const links = { gpu: { state: "connected", since: 0, owner: "alice", you } as const };
+  useHive.setState({ host: "gpu", links });
+  expect(holds()).toBe(false);
+  useHive.setState({ links: { gpu: { state: "connected", since: 0 } } });
+  expect(holds()).toBe(true);
+  command.run();
+  expect(useHive.getState().resources?.host).toBe("gpu");
+});

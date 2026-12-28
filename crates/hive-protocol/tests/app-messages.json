@@ -142,7 +142,12 @@
         "activity": null,
         "since_ms": 1,
         "model": "claude-haiku-4-5",
-        "effort": "low"
+        "effort": "low",
+        "stuck": {
+          "kind": "long",
+          "tool": "Bash",
+          "since_ms": 1
+        }
       }
     ],
     "activity": "Reading a.rs",
@@ -181,7 +186,13 @@
       "group": 4,
       "account": "Work"
     },
-    "failed": true
+    "failed": true,
+    "stuck": {
+      "kind": "repeating",
+      "tool": "Edit",
+      "times": 5,
+      "secs": 180
+    }
   },
   {
     "type": "background_finished",
@@ -197,6 +208,13 @@
     "alert": "failed",
     "notify": true,
     "quiet": true
+  },
+  {
+    "type": "rule_alert",
+    "id": "s",
+    "rule": "Secrets",
+    "tone": true,
+    "notify": true
   },
   {
     "type": "subagent_worktrees",
@@ -574,6 +592,27 @@
     "error": null
   },
   {
+    "type": "file_hunks",
+    "worktree": "/r",
+    "path": "a.txt",
+    "version": "v",
+    "index": "i",
+    "hunks": [
+      {
+        "id": 0,
+        "line": 3,
+        "added": 1,
+        "removed": 2,
+        "staged": true,
+        "whole": false,
+        "coarse": false
+      }
+    ],
+    "note": "why",
+    "failed": "m",
+    "save": 7
+  },
+  {
     "type": "git_done",
     "worktree": "/r",
     "action": "commit",
@@ -795,6 +834,44 @@
     "status": null
   },
   {
+    "type": "conflicts",
+    "project": "/r",
+    "worktrees": [
+      {
+        "path": "/r/w",
+        "with": [
+          {
+            "worktree": "/r/x",
+            "name": "x",
+            "files": [
+              "a.rs"
+            ],
+            "more": 1,
+            "absent": [
+              "a.rs"
+            ],
+            "old": true
+          }
+        ],
+        "large": [
+          {
+            "worktree": null,
+            "name": "main",
+            "files": [
+              "b.lock"
+            ]
+          }
+        ],
+        "unchecked": [
+          {
+            "why": "size",
+            "others": 2
+          }
+        ]
+      }
+    ]
+  },
+  {
     "type": "files",
     "path": "/r",
     "files": [
@@ -820,7 +897,9 @@
         "added": 1,
         "removed": 0,
         "staged": "partly",
-        "seen": "seen"
+        "seen": "seen",
+        "since_seen": true,
+        "class": "tests"
       }
     ],
     "added": 1,
@@ -837,9 +916,11 @@
     "seen_by": [
       {
         "name": "bob",
-        "count": 1
+        "count": 1,
+        "noise": 1
       }
-    ]
+    ],
+    "not_marked": "a"
   },
   {
     "type": "commits",
@@ -992,6 +1073,29 @@
     }
   },
   {
+    "type": "moved",
+    "worktree": "/r",
+    "path": "a.rs",
+    "base": "head",
+    "version": "v",
+    "base_version": "b",
+    "blocks": [
+      {
+        "side": "worktree",
+        "line": 3,
+        "lines": 14,
+        "other": {
+          "path": "src/new.rs",
+          "old_path": "src/old.rs",
+          "line": 120
+        },
+        "changed": true
+      }
+    ],
+    "too_large": 1,
+    "error": null
+  },
+  {
     "type": "session_files",
     "id": "s",
     "files": [
@@ -1019,6 +1123,107 @@
     }
   },
   {
+    "type": "timeline",
+    "id": "s",
+    "timeline": {
+      "at_ms": 9,
+      "turns": [
+        {
+          "n": 1,
+          "start_ms": 2,
+          "ms": 7,
+          "how": "running",
+          "prompted": true,
+          "calls": 1
+        }
+      ],
+      "earlier": true,
+      "shown": {
+        "n": 1,
+        "ms": 7,
+        "partial": true,
+        "waited": {
+          "ms": 3,
+          "running": true,
+          "unsure": true
+        },
+        "lanes": [
+          {
+            "kind": "permission",
+            "name": "Bash",
+            "total": {
+              "ms": 3,
+              "running": true,
+              "unsure": true
+            },
+            "calls": 1,
+            "bars": [
+              {
+                "n": 2,
+                "start": 4,
+                "end": 5,
+                "how": "ok",
+                "by": "Explore",
+                "unsure": true
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "resources",
+    "available": true,
+    "memory": "footprint",
+    "terminals": [
+      {
+        "id": 1,
+        "cwd": "/r",
+        "worktree": "/r",
+        "opener": "Bob",
+        "agent": {
+          "id": "s",
+          "title": "t"
+        },
+        "cpu": 1500,
+        "memory": 9,
+        "processes": [
+          {
+            "pid": 7,
+            "started": 8,
+            "name": "claude",
+            "cpu": 1500,
+            "memory": 9
+          }
+        ],
+        "more": 0
+      }
+    ],
+    "left": [
+      {
+        "pid": 9,
+        "started": 8,
+        "name": "node vite",
+        "cpu": 0,
+        "memory": 9,
+        "cwd": "/r",
+        "worktree": "/r",
+        "below": [
+          "esbuild"
+        ],
+        "below_more": 0
+      }
+    ],
+    "left_more": 0
+  },
+  {
+    "type": "process_ended",
+    "pid": 9,
+    "started": 8,
+    "error": "e"
+  },
+  {
     "type": "notes",
     "items": [
       {
@@ -1033,6 +1238,73 @@
   {
     "type": "note_failed",
     "message": "m"
+  },
+  {
+    "type": "turns",
+    "path": "/r",
+    "turns": [
+      {
+        "session": "s",
+        "n": 2,
+        "title": "t",
+        "prompt": "p",
+        "started_ms": 1,
+        "late": true,
+        "files": {
+          "paths": [
+            "a.rs"
+          ],
+          "total": 1
+        }
+      }
+    ],
+    "saves": [
+      {
+        "id": 7,
+        "made_ms": 7,
+        "undo": false,
+        "files": {
+          "paths": [
+            "a.rs"
+          ],
+          "total": 1
+        }
+      }
+    ],
+    "error": "e"
+  },
+  {
+    "type": "restore_plan",
+    "path": "/r",
+    "from": {
+      "turn": {
+        "session": "s",
+        "n": 2
+      }
+    },
+    "file": "a.rs",
+    "files": [
+      {
+        "path": "a.rs",
+        "change": "bring_back"
+      }
+    ],
+    "kept": [
+      {
+        "path": "b.rs",
+        "why": "w"
+      }
+    ],
+    "token": "0",
+    "error": "e"
+  },
+  {
+    "type": "restored",
+    "path": "/r",
+    "files": 1,
+    "save": 7,
+    "undone": false,
+    "error": "e"
   },
   {
     "type": "search_results",
@@ -1068,7 +1340,9 @@
       "token": "t",
       "version": "4-1"
     },
-    "external": false
+    "external": false,
+    "since_seen": true,
+    "base_version": "b"
   },
   {
     "type": "file_range",
@@ -1334,8 +1608,10 @@
       },
       "agents": {
         "silence_secs": 5,
+        "long_command_mins": 20,
         "confirm_close": true,
-        "keep_awake": true
+        "keep_awake": true,
+        "alert_rules": []
       },
       "worktrees": {
         "default_base": null
@@ -1840,6 +2116,86 @@
         "error": "m"
       }
     ]
+  },
+  {
+    "type": "usage_history",
+    "days": [
+      {
+        "from_ms": 86400000,
+        "tokens": {
+          "input": 1,
+          "output": 2,
+          "cache_read": 3,
+          "cache_written": 4
+        }
+      }
+    ],
+    "all_accounts": false,
+    "account": "Work",
+    "accounts": 2,
+    "projects": [
+      {
+        "id": "/r",
+        "name": "r",
+        "tokens": {
+          "input": 1,
+          "output": 2,
+          "cache_read": 3,
+          "cache_written": 4
+        },
+        "models": [
+          {
+            "model": "claude-opus-5-5",
+            "tokens": {
+              "input": 1,
+              "output": 2,
+              "cache_read": 3,
+              "cache_written": 4
+            }
+          }
+        ],
+        "worktrees": [
+          {
+            "path": "/r/.claude/worktrees/a",
+            "name": "a",
+            "removed": true,
+            "tokens": {
+              "input": 1,
+              "output": 2,
+              "cache_read": 3,
+              "cache_written": 4
+            },
+            "models": [
+              {
+                "model": null,
+                "tokens": {
+                  "input": 1,
+                  "output": 2,
+                  "cache_read": 3,
+                  "cache_written": 4
+                }
+              }
+            ]
+          }
+        ],
+        "others": {
+          "count": 1,
+          "tokens": {
+            "input": 1,
+            "output": 2,
+            "cache_read": 3,
+            "cache_written": 4
+          }
+        }
+      }
+    ],
+    "since_ms": 1,
+    "missing_ms": 2,
+    "counting": {
+      "done": 1,
+      "total": 2
+    },
+    "error": "m"
   },
   {
     "type": "uninstall_list",

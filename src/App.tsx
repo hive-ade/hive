@@ -4,6 +4,7 @@ import { AddProjectDialog } from "./shell/AddProjectDialog";
 import { AgentMenu } from "./shell/AgentMenu";
 import { CloseAppDialog, confirmClose } from "./shell/CloseAppDialog";
 import { ConfirmDialog } from "./shell/ConfirmDialog";
+import { ConflictsDialog } from "./shell/Conflicts";
 import { ConnectionBlock } from "./shell/ConnectionBlock";
 import { FileMenu, FileNameDialog } from "./shell/FileMenu";
 import { LineMenu, LinePopover } from "./shell/LineAuthor";
@@ -13,6 +14,8 @@ import { NoteDialog } from "./shell/NoteDialog";
 import { Palette } from "./shell/Palette";
 import { PluginInstallDialog } from "./shell/PluginInstallDialog";
 import { PushDialog } from "./shell/PushDialog";
+import { ResourcesDialog } from "./shell/ResourcesDialog";
+import { RestoreDialog } from "./shell/RestoreDialog";
 import { BringBackDialog, DiscardReviewDialog, ReviewWorktreeDialog } from "./shell/ReviewDialogs";
 import { RightPanel } from "./shell/RightPanel";
 import { RunWorkflowDialog } from "./shell/RunWorkflowDialog";
@@ -23,11 +26,14 @@ import { SilenceDialog } from "./shell/SilenceDialog";
 import { SpaceDialog } from "./shell/SpaceDialog";
 import { StatusBar } from "./shell/StatusBar";
 import { TerminalArea } from "./shell/TerminalArea";
+import { TimelineDialog } from "./shell/TimelineDialog";
 import { TitleBar } from "./shell/TitleBar";
 import { Toasts } from "./shell/Toasts";
 import { TranslocatedDialog } from "./shell/TranslocatedDialog";
+import { TurnHistory } from "./shell/TurnHistory";
 import { UninstallDialog } from "./shell/UninstallDialog";
 import { UpdateWaitingDialog } from "./shell/UpdateSlot";
+import { UsageDialog } from "./shell/UsageDialog";
 import {
   ProjectMenu,
   RemoveMergedDialog,
@@ -77,6 +83,11 @@ export function App() {
         {modal === "remove-worktree" && !blocked && <RemoveWorktreeDialog />}
         {modal === "rename-worktree" && !blocked && <RenameWorktreeDialog />}
         {modal === "note" && !blocked && <NoteDialog />}
+        {modal === "turn-history" && !blocked && <TurnHistory />}
+        {modal === "restore" && !blocked && <RestoreDialog />}
+        {modal === "usage" && !blocked && <UsageDialog />}
+        {modal === "timeline" && !blocked && <TimelineDialog />}
+        {under === "resources" && !blocked && <ResourcesDialog />}
         {modal === "review-worktree" && !blocked && <ReviewWorktreeDialog />}
         {modal === "bring-back" && !blocked && <BringBackDialog />}
         {modal === "discard-review" && !blocked && <DiscardReviewDialog />}
@@ -93,6 +104,7 @@ export function App() {
         {modal === "new-pull" && !blocked && <NewPullDialog />}
         {modal === "push" && !blocked && <PushDialog />}
         {modal === "run-workflow" && !blocked && <RunWorkflowDialog />}
+        {modal === "conflicts" && !blocked && <ConflictsDialog />}
         {modal === "close-app" && <CloseAppDialog />}
         {modal === "update-app" && <CloseAppDialog updating />}
         {modal === "update-waiting" && <UpdateWaitingDialog />}

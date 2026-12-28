@@ -1,4 +1,7 @@
+import { ofRules } from "./alertRules";
 import { agentHost } from "./hosts";
+import { discardsUnanswered, hunksTold } from "./hunks";
+import { withMoved } from "./moved";
 import { actionFailed, viewRendered } from "./pluginViews";
 import type {
   ChangedFile,
@@ -6,11 +9,15 @@ import type {
   FileText,
   HostMessage,
   Project,
+  RestorePlan,
   ServiceMessage,
   Worktree,
   WorktreeFiles,
 } from "./protocol";
 import { authorAnswered } from "./provenance";
+import { READING_GROUPS, treeKey } from "./reading";
+import { processKey } from "./resources";
+import { offered, offerNames, onHostKey, restoreAnswered } from "./restore";
 import {
   codeKey,
   type FileTab,
@@ -22,6 +29,7 @@ import {
   hostPatch,
   hostView,
   inCurrentSpace,
+  leaveSinceSeen,
   leaveSpace,
   noteKey,
   type OpenFile,
@@ -29,9 +37,11 @@ import {
   owner,
   type PaneId,
   type Question,
+  type RestoreAsked,
   ROLE_NAME,
   runsKey,
   selected,
+  sinceSeenOf,
   spacePlace,
   stopKey,
   switchedHost,
@@ -69,8 +79,27 @@ import {
   toText,
 } from "./viewer/buffer";
 
-/** The start of the keymap's problems toast (28.7): a new list replaces it, none removes it. */
+/**
+ * The start of the keymap's problems toast (28.7), and of the alert rules' (37.9): a new list
+ * replaces it, none removes it.
+ */
 const KEYMAP_NOTICE = "The keymap has";
+const RULES_NOTICE = "The alert rules have";
+
+/** The notices once `problems` took the place of `before`: `start`'s says how many there are. */
+function problemNotices(
+  s: Pick<HiveState, "notices">,
+  [problems, before]: [string[], string[]],
+  start: string,
+  where: string,
+): Pick<HiveState, "notices"> {
+  if (problems.join("\n") === before.join("\n")) return { notices: s.notices };
+  const notices = s.notices.filter((x) => !x.text.startsWith(start));
+  const n = problems.length;
+  if (n === 0) return { notices };
+  const many = n === 1 ? "a problem" : `${n} problems`;
+  return withNotice({ notices }, "error", `${start} ${many}: see Settings → ${where}`);
+}
 
 /**
  * The slot of `update_waiting` (33.17): waiting for agents and unsaved edits (33.18), counting
@@ -112,6 +141,12 @@ function keptChanges(old: Changes | undefined, changes: Changes): Changes {
     old.files.length === changes.files.length &&
     old.files.every((f, i) => sameFields(f, changes.files[i] as ChangedFile));
   return same ? old : changes;
+}
+
+/** `files`, each told whether its last "Seen" did not mark it; `files` itself when none changes. */
+function notMarked(files: FileTab[], is: (f: FileTab) => boolean): FileTab[] {
+  if (files.every((f) => !!f.notMarked === is(f))) return files;
+  return files.map((f) => (!!f.notMarked === is(f) ? f : { ...f, notMarked: is(f) }));
 }
 
 /** Whether `a` and `b` hold the same items (`===`) in the same order. */
@@ -171,7 +206,9 @@ function removedProject(s: HiveState, id: string): Partial<HiveState> {
     places.some(
       (p) =>
         key === `worktree:${p}` ||
-        [`files:${p}/`, `changes:${p}/`, `file:${p}\n`].some((start) => key.startsWith(start)),
+        [`files:${p}/`, `changes:${p}/`, `group:${p}/`, `file:${p}\n`].some((start) =>
+          key.startsWith(start),
+        ),
     );
   const keep = <T>(record: Record<string, T>) =>
     Object.fromEntries(Object.entries(record).filter(([key]) => !inside(key)));
@@ -202,6 +239,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         mentions: withoutHost(s.mentions, m.host),
         // So do its silenced spaces (36.15).
         silences: {},
+        // So do its worktrees' conflicts (37.11).
+        conflicts: {},
         // So does its list of the user's notes (36.12).
         notes: withoutHost(s.notes, m.host),
         connection: {
@@ -211,6 +250,10 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
           warning: m.warning,
         },
         serviceLostAt: null,
+        ...undoUnanswered(s, m.host ?? null),
+        ...discardsUnanswered(s, m.host ?? null),
+        ...restoresUnanswered(s, m.host ?? null),
+        ...restoreUnanswered(s),
       };
     case "app_mode":
       // First on every connect (12.5.4): a new connection is on its way, once there is a mode.
@@ -218,20 +261,18 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "settings": {
       // A new list of problems says so once (a hand edit of the file is otherwise silent).
       const problems = m.problems ?? [];
-      const n = problems.length;
-      const changed = problems.join("\n") !== s.settingsProblems.join("\n");
-      const text = `${KEYMAP_NOTICE} ${n === 1 ? "a problem" : `${n} problems`}: see Settings → Keyboard`;
-      // A new list replaces the toast of the last one; none takes it away.
-      const notices = changed
-        ? s.notices.filter((x) => !x.text.startsWith(KEYMAP_NOTICE))
-        : s.notices;
+      const both = (of: (p: string) => boolean): [string[], string[]] => [
+        problems.filter(of),
+        s.settingsProblems.filter(of),
+      ];
+      const keymap = both((p) => !ofRules(p));
+      const told = problemNotices(s, keymap, KEYMAP_NOTICE, "Keyboard");
       return {
         settings: m.settings,
         settingsProblems: problems,
         settingsError: null,
         settingsPending: false,
-        notices,
-        ...(changed && n > 0 ? withNotice({ notices }, "error", text) : {}),
+        ...problemNotices(told, both(ofRules), RULES_NOTICE, "Agents"),
       };
     }
     case "settings_failed":
@@ -353,6 +394,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         resumeCards,
         selection,
         pinnedTabs,
+        ...(s.timeline?.agent === m.id && { timeline: { ...s.timeline, ended: Date.now() } }),
       };
     }
     case "agent_title":
@@ -554,6 +596,10 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const pushed = m.action === "push" && s.modal === "push";
       return { git, ...withNotice(s, "info", m.message), modal: pushed ? null : s.modal };
     }
+    case "file_hunks": {
+      const { type: _, ...told } = m;
+      return hunksTold(s, told);
+    }
     case "git_failed": {
       const error = { action: m.action, message: m.message };
       return { git: { ...s.git, [m.worktree]: { busy: null, error } } };
@@ -670,6 +716,11 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       );
       return { projects: { ...s.projects, [p.id]: { ...p, worktrees } } };
     }
+    case "conflicts": {
+      const others = Object.entries(s.conflicts).filter(([, w]) => w.project !== m.project);
+      const found = m.worktrees.map((w) => [w.path, { ...w, project: m.project }] as const);
+      return { conflicts: Object.fromEntries([...others, ...found]) };
+    }
     case "rename_worktree_failed": {
       const { type: _, ...failure } = m;
       return patchDialog(s, { failure });
@@ -680,10 +731,21 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     }
     case "changes": {
       // An equal list keeps its object; `changesSeen` still tells the open file to re-ask.
-      const { type: _, ...changes } = m;
+      const { type: _, not_marked, ...changes } = m;
       const kept = keptChanges(s.changes[m.path], changes);
       const seen = { ...s.changesSeen, [m.path]: (s.changesSeen[m.path] ?? 0) + 1 };
-      return { changes: { ...s.changes, [m.path]: kept }, changesSeen: seen };
+      // "Since I saw it" ends once the file is seen as it is, or has no mark (37.12). While it is
+      // changed it stays, though its text may be gone: the file's answer says so. A list git could
+      // not make tells nothing.
+      const marks = new Map(kept.files.map((f) => [f.path, f.seen]));
+      const here = (f: OpenFile) => f.worktree === m.path && !m.error;
+      const left = leaveSinceSeen(s.openFiles, (f) => here(f) && marks.get(f.path) !== "changed");
+      const openFiles = notMarked(left, (f) => {
+        if (f.worktree === m.path && f.path === not_marked) return true;
+        const done = here(f) && (!marks.has(f.path) || marks.get(f.path) === "seen");
+        return !!f.notMarked && !done;
+      });
+      return { changes: { ...s.changes, [m.path]: kept }, changesSeen: seen, openFiles };
     }
     case "comments":
       return { comments: { ...s.comments, [m.path]: m.comments } };
@@ -703,6 +765,10 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return withNotice(s, "error", `Cannot delete the session: ${m.message}`, m.message);
     case "line_author":
       return authorAnswered(s, m);
+    case "moved": {
+      const { type: _, ...moved } = m;
+      return { moved: withMoved(s, moved) };
+    }
     case "session_files":
       return {
         sessionFiles: { ...s.sessionFiles, [m.id]: { files: m.files, truncated: m.truncated } },
@@ -714,12 +780,56 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const turn = { prompt: m.prompt, answer: m.answer, files: m.files };
       return { resumeCards: { ...s.resumeCards, [m.id]: { ...card, turn } } };
     }
+    case "usage_history": {
+      const { type: _, ...usageHistory } = m;
+      return { usageHistory };
+    }
     case "notes": {
       const notes = Object.fromEntries(m.items.map((n) => [noteKey(n.target), n.text]));
       return { notes: { ...s.notes, [hostKey(m.host)]: notes } };
     }
     case "note_failed":
       return withNotice(s, "error", m.message);
+    case "turns": {
+      const { type: _, ...turns } = m;
+      return { turns: { ...s.turns, [m.path]: turns } };
+    }
+    case "restore_plan": {
+      // The dialog closed meanwhile, or asks about another restore.
+      const { restoreAsked } = s;
+      if (!restoreAsked || !plans(restoreAsked, m)) return {};
+      const { type: _, ...plan } = m;
+      return { restoreAsked: { ...restoreAsked, plan } };
+    }
+    case "restored":
+      return restored(s, m);
+    // For the open dialog's agent only (37.8): one that comes late is of no one's.
+    case "timeline": {
+      const { timeline } = s;
+      if (timeline?.agent !== m.id || timeline.ended !== null) return {};
+      return { timeline: { ...timeline, sent: m.timeline, at: Date.now() } };
+    }
+    // The CPU and memory dialog's host only (37.7): one that comes late is of no one's.
+    case "resources": {
+      const { resources } = s;
+      if (!resources || hostKey(resources.host) !== hostKey(m.host)) return {};
+      const { available, memory, terminals, left, left_more } = m;
+      const listed = new Set(left.map(processKey));
+      const ending = Object.entries(resources.ending).filter(([key]) => listed.has(key));
+      const sent = { available, memory, terminals, left, left_more };
+      return { resources: { ...resources, sent, ending: Object.fromEntries(ending) } };
+    }
+    case "process_ended": {
+      const { resources } = s;
+      if (!resources?.sent || hostKey(resources.host) !== hostKey(m.host)) return {};
+      const { sent, ending } = resources;
+      const key = processKey(m);
+      if (m.error !== null) {
+        return { resources: { ...resources, ending: { ...ending, [key]: m.error } } };
+      }
+      const left = sent.left.filter((p) => processKey(p) !== key);
+      return { resources: { ...resources, sent: { ...sent, left } } };
+    }
     case "search_results": {
       const { type: _, ...searchResults } = m;
       return { searchResults };
@@ -731,6 +841,9 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "file": {
       // An equal answer keeps its object, so the view is not rebuilt (19.12).
       const { type: _, ...file } = m;
+      // An answer to what is no longer asked ("Since I saw it" turned on or off since, 37.12): the
+      // one to what is asked now is on its way.
+      if ((file.since_seen !== undefined) !== sinceSeenOf(s, file)) return {};
       // A pair's file that is not the open one (25.1): its tab keeps it, as its pane shows it.
       if (aside(s, file)) {
         return { openFiles: s.openFiles.map((t) => (isFor(t, file) ? withText(s, t, file) : t)) };
@@ -770,7 +883,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       };
       // Keys that end in a path of the worktree: bar keys and the trees' folders.
       const prefixes = [fileKey({ worktree: m.worktree, path: "" })].concat(
-        ["files", "changes"].map((tree) => `${tree}:${m.worktree}/`),
+        READING_GROUPS.map((group) => `${treeKey(m.worktree, "changes", group.id)}/`),
+        (["files", "changes"] as const).map((tree) => `${treeKey(m.worktree, tree)}/`),
       );
       const rekey = (key: string) => {
         const prefix = prefixes.find((p) => key.startsWith(p));
@@ -897,6 +1011,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         agents: {},
         agentStates: {},
         subagentWorktrees: [],
+        conflicts: {},
         worktreeFiles: null,
         spaceAsked: [],
         // Their cards too (36.12); another host's agents still run.
@@ -944,6 +1059,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "command_finished":
     case "terminal_notification":
     case "background_finished":
+    case "rule_alert":
       // Answered where they were asked (see `ServiceMessage`), or presented by `notify`.
       return {};
     // A remote link's own (29.12): the app side retries it, the UI never sees one.
@@ -1177,6 +1293,83 @@ const answered = (s: HiveState, f: OpenFile, answer: (b: EditBuffer) => EditBuff
   closed: closedAnswered(s, f, answer),
 });
 
+/** Whether `plan` is of the restore `asked` about. */
+const plans = (asked: RestoreAsked, plan: RestorePlan) =>
+  asked.path === plan.path &&
+  asked.file === plan.file &&
+  JSON.stringify(asked.from) === JSON.stringify(plan.from);
+
+const inFiles = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
+
+const LOST_RESTORE =
+  "The connection was lost meanwhile: what it changed, if anything, is in the turn history";
+
+const LOST_UNDO = "The connection was lost before the undo was answered: it can be asked for again";
+
+/** The restore the host shown in `s` was doing when its connection ended is never answered. */
+function restoreUnanswered(s: HiveState): Partial<HiveState> {
+  const asked = s.restoreAsked;
+  if (!asked?.busy) return {};
+  return { restoreAsked: { ...asked, plan: null, busy: false, refused: LOST_RESTORE } };
+}
+
+/** Nor is any other asked of `host`. */
+const restoresUnanswered = (s: HiveState, host: string | null): Partial<HiveState> => ({
+  restores: s.restores.filter((key) => !key.startsWith(onHostKey(host, ""))),
+});
+
+/** Nor is the undo `host` was doing: asked again, one that was done says so. */
+function undoUnanswered(s: HiveState, host: string | null): Partial<HiveState> {
+  const offer = s.undoRestore;
+  if (!offer?.undoing || offer.host !== host) return {};
+  return { undoRestore: { ...offer, undoing: false, failed: LOST_UNDO } };
+}
+
+/**
+ * An undo ended (37.13), or found it was done already (no save, no error). It is offered again
+ * unless it is whole: another try goes on.
+ */
+function undone(s: HiveState, m: Extract<HostMessage, { type: "restored" }>): Partial<HiveState> {
+  const { path, files, save, error } = m;
+  const offer = s.undoRestore;
+  const of = offer?.undoing && offer.path === path && offer.host === (m.host ?? null);
+  // A discard is named as its offer was (37.15).
+  const what = of ? offerNames(offer).what : "the restore";
+  if (!error) {
+    const whole = of && offer.discarded ? what : `the restore of ${inFiles(files)}`;
+    const said =
+      save === null ? `${what.replace("the", "The")} was undone already` : `Undid ${whole}`;
+    const notice = withNotice(s, "info", said);
+    // The one before it can be undone now.
+    return { ...notice, ...(of ? { undoRestore: offer.earlier ?? null } : {}) };
+  }
+  const failed = save === null ? `Cannot undo ${what}: ${error}` : `The undo stopped: ${error}`;
+  if (of) return { undoRestore: { ...offer, undoing: false, failed } };
+  return withNotice(s, "error", failed, error);
+}
+
+/** A restore ended (37.13): whatever it changed can be undone, though it stopped. */
+function restored(s: HiveState, m: Extract<HostMessage, { type: "restored" }>): Partial<HiveState> {
+  if (m.undone) return undone(s, m);
+  const { path, files, save, error } = m;
+  const host = m.host ?? null;
+  // A remote's word alone offers no Undo, which would bury the others.
+  if (!s.restores.includes(onHostKey(host, path))) return {};
+  const restores = restoreAnswered(s.restores, host, path);
+  const asked = s.restoreAsked?.path === path && s.restoreAsked.busy ? s.restoreAsked : null;
+  if (save === null) {
+    const why = error ?? "nothing changed";
+    // Nothing changed: the dialog says why, and looks again.
+    if (asked) {
+      return { restores, restoreAsked: { ...asked, plan: null, busy: false, refused: why } };
+    }
+    return { restores, ...withNotice(s, "error", `Cannot restore: ${why}`, why) };
+  }
+  const done = asked && s.modal === "restore" ? { restoreAsked: null, modal: null } : {};
+  const offer = { host, path, save, files, error };
+  return { ...done, restores, undoRestore: offered(s, offer) };
+}
+
 /** Closes the file dialog when the answer is for its worktree. */
 function fileDialogDone(s: HiveState, worktree: string): Partial<HiveState> {
   return s.fileDialog?.worktree === worktree ? { fileDialog: null, modal: null } : {};
@@ -1195,6 +1388,12 @@ const SHARED_FIELDS = [
   "notices",
   // The closed tabs Undo brings back (36.20), each with its host.
   "closed",
+  // The last restore's Undo (37.13), with its host.
+  "undoRestore",
+  // The discards asked for (37.15), by host.
+  "discards",
+  // The restores asked for (37.13), by host.
+  "restores",
   "pendingSeen",
   // The calls (33.23): one sequence for every host, so a cell compares any host's calls.
   "callSeq",
@@ -1205,6 +1404,10 @@ const SHARED_FIELDS = [
   // The user's notes, by host, and the open resume cards, their agents keyed by host (36.12).
   "notes",
   "resumeCards",
+  // The timeline dialog (37.8), its agent keyed by host.
+  "timeline",
+  // The CPU and memory dialog (37.7), of the one host it names.
+  "resources",
   "links",
   // A query's answer (30.2b): its editor takes it by its id, whichever host is shown.
   "occurrences",
@@ -1283,9 +1486,18 @@ function hostLinked(
   // when it has some, and its silenced spaces (36.15), and answers nothing asked of the link
   // before (36.14).
   if (link.state === "connected" && was?.state !== "connected") {
-    const anew = onHost(s, host, () => ({ silences: {}, spaceAsked: [] }));
+    const anew = onHost(s, host, (view) => ({
+      silences: {},
+      spaceAsked: [],
+      ...restoreUnanswered(view),
+    }));
     const mentions = withoutHost(s.mentions, host);
-    return { ...anew, links, mentions, notes: withoutHost(s.notes, host) };
+    const undo = {
+      ...undoUnanswered(s, host),
+      ...discardsUnanswered(s, host),
+      ...restoresUnanswered(s, host),
+    };
+    return { ...anew, ...undo, links, mentions, notes: withoutHost(s.notes, host) };
   }
   // Its link down (29.15): who was there is no longer known, and nobody there is followed; a
   // new link is sent anew who is there.

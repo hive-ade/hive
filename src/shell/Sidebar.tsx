@@ -1,4 +1,9 @@
-import { PlusIcon as NewChatIcon, TerminalWindowIcon } from "@phosphor-icons/react";
+import {
+  HourglassIcon,
+  PlusIcon as NewChatIcon,
+  RepeatIcon,
+  TerminalWindowIcon,
+} from "@phosphor-icons/react";
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -15,13 +20,14 @@ import { useKeymap, useShortcut, withKeys } from "../keymap";
 import type {
   Agent,
   AgentState,
+  AgentStatus,
   AgentUsage,
   BackgroundCommand,
-  Doing,
   NoteTarget,
   Project,
   PromptCache,
   SharedTerminal,
+  Stuck,
   Subagent,
   Worktree,
   WorktreeStatus,
@@ -50,9 +56,11 @@ import {
   toggleCollapsed,
   useHive,
 } from "../store";
+import { stuckLine, stuckLines, stuckLong } from "../stuck";
 import { openClaude, showOpenFailure, watchTerminal } from "../terminals";
 import { transport } from "../transport";
 import { cacheMinutes, cacheNote, runsWith } from "../usage";
+import { ConflictMark, uncheckedText } from "./Conflicts";
 import { HostDown } from "./Hosts";
 import {
   BranchIcon,
@@ -400,12 +408,13 @@ const WorktreeNode = memo(function WorktreeNode({
   // A Viewer opens no chat (29.13c).
   const change = useHive(mayChange);
   const note = useNoteLine({ kind: "worktree", path: w.path });
+  const unchecked = useHive((s) => uncheckedText(s.conflicts[w.path]));
   return (
     <li className={reviewed ? "in-review" : undefined}>
       <div
         ref={keepPlus}
         className="tree-row worktree"
-        title={[w.path, note].filter(Boolean).join("\n")}
+        title={[w.path, note, unchecked].filter(Boolean).join("\n")}
         data-selected={selected}
       >
         {/* One fixed box with or without agents, so every worktree's icon lines up (7.13). */}
@@ -440,6 +449,7 @@ const WorktreeNode = memo(function WorktreeNode({
         </button>
         <WorktreePresence path={w.path} />
         {w.status && <Health status={w.status} />}
+        <ConflictMark worktree={w.id} />
         <PullBadge worktree={w.id} />
         <RunBadge worktree={w.id} />
         {/* After the badges, in the row's right column of indicators (7.13). */}
@@ -546,17 +556,39 @@ function onTick(row: () => void) {
     clearInterval(clock.timer as number);
   };
 }
+/** No clock: for a row with nothing to count. */
+const noTick = () => () => {};
 /** The time since `since`, as `elapsed` reads it: a row renders only when its text changes. */
 export const useElapsed = (since: number) =>
   useSyncExternalStore(onTick, () => elapsed(since, clock.now));
+
+/** The clock's time (ms), read again each second while `runs`: for a picture that grows (37.8). */
+export const useClock = (runs: boolean): number =>
+  useSyncExternalStore(runs ? onTick : noTick, () => clock.now);
+
+/** What the tooltip of an agent's row or tab says of it and its subagents looking stuck (37.6). */
+export const useStuckLines = (status: AgentStatus | undefined): string =>
+  useSyncExternalStore(stuckLong(status) ? onTick : noTick, () => stuckLines(status, clock.now));
+
+/**
+ * The quiet sign of an agent, or a subagent, that looks stuck (37.6): it repeats a call, or is long
+ * in one. Its words are its tooltip and what screen readers say; no colour, since it asks nothing.
+ */
+function StuckSign({ stuck }: { stuck: Stuck }) {
+  const long = stuck.kind === "long";
+  const words = useSyncExternalStore(long ? onTick : noTick, () => stuckLine(stuck, clock.now));
+  const Icon = long ? HourglassIcon : RepeatIcon;
+  return (
+    <span className="stuck-sign" role="img" aria-label={words} title={words}>
+      <Icon size={12} aria-hidden="true" />
+    </span>
+  );
+}
 
 /** The time in the state: the last thing on the state's line, never cut (#52, 33.2 §5.1). */
 function Since({ since }: { since: number }) {
   return <span className="state-time">{useElapsed(since)}</span>;
 }
-
-/** No clock: for a row with nothing to count. */
-const noTick = () => () => {};
 
 /**
  * What an agent waiting for you says of its prompt cache (36.17): how long it still lasts, or that
@@ -589,7 +621,7 @@ function StateLines({
   calls,
 }: {
   state: AgentState;
-  doing?: Doing;
+  doing?: AgentStatus;
   usage?: AgentUsage;
   cache?: string;
   title: ReactNode;
@@ -627,6 +659,7 @@ function StateLines({
           ) : (
             activity
           )}
+          {doing?.stuck && <StuckSign stuck={doing.stuck} />}
           {doing && <Since since={doing.since_ms} />}
         </span>
       </span>
@@ -681,6 +714,7 @@ function AgentRow({
   const shared = useHive((s) => s.terminals[agent.terminal]?.shared);
   const account = useHive((s) => accountLine(s, agent.terminal));
   const noted = useNoteLine({ kind: "session", id: sessionOf(agent.id) });
+  const stuck = useStuckLines(status);
   const show = () => tab && activateTab(tab);
   const note = reminderNote(status);
   const place = useHive((s) => placeOf(s, agent.id));
@@ -695,7 +729,7 @@ function AgentRow({
         ref={row}
         className="tree-row agent"
         title={
-          [agent.cwd, account, noted, runsWith(usage), cache?.title, reminderLine(status)]
+          [agent.cwd, account, noted, runsWith(usage), stuck, cache?.title, reminderLine(status)]
             .filter(Boolean)
             .join("\n") || undefined
         }
@@ -773,6 +807,7 @@ function SubagentLine({ sub }: { sub: Subagent }) {
       <StateCell state={sub.state} />
       <span className="subagent-type">{sub.teammate_name ?? sub.agent_type ?? "subagent"}</span>
       {sub.activity && <span className="subagent-activity">{sub.activity}</span>}
+      {sub.stuck && <StuckSign stuck={sub.stuck} />}
       <span className="subagent-time">{time}</span>
     </li>
   );

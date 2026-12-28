@@ -190,6 +190,8 @@
   --diff-added-text: #79c68a3d;
   --diff-removed-line: #f98e8f1c;
   --diff-removed-text: #f98e8f3d;
+  --diff-moved: #b9bdc6;
+  --diff-moved-line: #b9bdc628;
   --diff-hunk: #82b5ef12; /* the diff's collapsed lines, in both themes */
   --diff-hunk-text: #88bcf6;
 
@@ -294,12 +296,18 @@
   --dialog-label-w: 136px; /* a dialog's column of names, left of their values */
   --stepper-w: 22px; /* a number field's up and down buttons' column */
   --tree-line-x: 5px; /* a subagent's tree line, right of its agent's indent */
+  /* A turn's timeline (37.8): a lane, its columns of time and of calls, and the shortest bar. */
+  --lane-h: 28px;
+  --lane-time-w: 116px;
+  --lane-calls-w: 40px;
+  --bar-min-w: 3px;
   --row-pad: 1px; /* a completion row: its code line and 1px above and below */
   --icon: 14px; /* the icon scale's base (`ICON`, src/shell/icons.tsx) */
   --scrollbar-w: 10px;
   --scrollbar-inset: 3px; /* the thumb's transparent edge */
   --tab-h: 30px; /* a tab of the bar; the open one a border taller, over the pane's edge */
   --tab-min-w: 96px; /* how far a tab shrinks before the strip scrolls */
+  --toast-room: 120px; /* past the end of a file's text, while a notice covers its last lines */
   --stage-w: 12px; /* the Diff tree's staging box, and its column */
 
   /* Type off the UI's scale: a badge's count or initials, a Markdown document's headings. */
@@ -925,6 +933,12 @@ button.presence-chip:focus-visible {
 /* Not an agent's failure: the theme's error ink, not the red of an agent's state (33.20). */
 .inbox-terminal[data-failed] {
   color: var(--error);
+}
+
+/* An agent that met one of the user's own rules (37.9). */
+.inbox-ruled {
+  flex: none;
+  color: var(--text-2);
 }
 
 /* A mention of the user (29.17): unread ones in the text colour, read ones muted. */
@@ -1906,7 +1920,8 @@ button.presence-chip:focus-visible {
 }
 
 /* A dialog's or a setting's fixed choice, every option on show. */
-.field > .segmented {
+.field > .segmented,
+.usage-choices > .segmented {
   height: var(--button-ghost-h);
   margin: 0;
   padding: 0;
@@ -1914,12 +1929,14 @@ button.presence-chip:focus-visible {
   width: fit-content;
 }
 
-.field > .segmented button {
+.field > .segmented button,
+.usage-choices > .segmented button {
   padding: 0 var(--space-5);
   font-size: var(--fs-small);
 }
 
-.field > .segmented button[aria-pressed="true"] {
+.field > .segmented button[aria-pressed="true"],
+.usage-choices > .segmented button[aria-pressed="true"] {
   font-weight: 600;
 }
 
@@ -2169,8 +2186,9 @@ button.presence-chip:focus-visible {
    column, as "k of N staged" starts with a box in their box column. */
 .files-seen {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-4);
+  gap: 0 var(--space-4);
   font-size: var(--fs-small);
   color: var(--text-3);
 }
@@ -2302,6 +2320,28 @@ textarea.comment-text {
   text-decoration: line-through;
 }
 
+/* A group of the Diff's reading order (37.14): its heading among the rows, as the views' own
+   (`.panel-head`), in the staging boxes' column so its files read as below it. */
+.file-row[data-group] .name {
+  flex: 0 1 auto;
+  font-size: var(--fs-small);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.group-space {
+  flex: 1;
+}
+
+.group-comments {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  color: var(--text-2);
+}
+
 /* What git ignores (14.2), dimmed as VS Code does: the name and its icon. */
 .file-row[data-ignored="true"] {
   --git: var(--text-3);
@@ -2368,6 +2408,18 @@ textarea.comment-text {
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+/* What the header's buttons say of the file under them (37.12); empty, it takes no room. */
+.file-said:not(:empty) {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-6);
+  font-size: var(--fs-small);
+  color: var(--text-3);
+  overflow-wrap: anywhere;
 }
 
 /* CodeMirror scrolls inside it (src/viewer/editor.ts). */
@@ -2616,6 +2668,64 @@ div.media-view {
 .file-notice > .files-error {
   flex: 1;
   min-width: 0;
+}
+
+/* What the diff says of staging its changes one by one (37.15). */
+.hunk-note {
+  justify-content: space-between;
+  font-size: var(--fs-small);
+  color: var(--text-3);
+}
+
+.hunk-note .ghost {
+  flex: none;
+  padding: 0 var(--space-3);
+}
+
+/* The buttons of a change in the diff (37.15, src/viewer/hunkBar.ts): a row of no height over its
+   first line, so the lines keep their places; at the right end of what shows of long lines. Quiet
+   until the pointer or the focus is on them. */
+.hunk-bar {
+  display: flex;
+  justify-content: flex-end;
+  height: 0;
+}
+
+.hunk-actions {
+  position: sticky;
+  right: var(--space-3);
+  z-index: 1;
+  display: flex;
+  height: var(--lh-code);
+  border-radius: var(--radius);
+  background: var(--pane);
+}
+
+/* The label of a moved block (37.16) has that row: they lie over the line under it. */
+.hunk-bar:is(:has(+ .cm-movedLabel), :has(+ .cm-deletedChunk > .cm-movedLabel:first-child))
+  > .hunk-actions {
+  margin-top: var(--lh-code);
+}
+
+.hunk-actions .ghost {
+  height: 100%;
+  padding: 0 var(--space-3);
+  font-family: var(--font-sans);
+  font-size: var(--fs-meta);
+  color: var(--text-3);
+}
+
+.hunk-actions .ghost:is(:hover, :focus-visible) {
+  color: var(--text);
+}
+
+.hunk-actions .ghost[aria-disabled="true"] {
+  color: var(--text-4);
+}
+
+/* Room to scroll the last lines' buttons out from under a notice, which stays (37.15). */
+:where(.app:has(> .toasts > .toast)) .file-view .cm-content {
+  padding-bottom: var(--toast-room);
 }
 
 /* Not an agent's failure: the theme's error ink (33.20), as the panel's other errors do under
@@ -2867,6 +2977,261 @@ div.media-view {
 .session-usage:hover > .usage-tip,
 .session-usage:focus-visible > .usage-tip {
   display: flex;
+}
+
+/* Usage history (37.10): the choices, one figure a measure (the pressed one is what the bars draw),
+   a bar a day in the frame's ink (no colour: no agent's state), then the projects' table. */
+.dialog.usage {
+  width: 680px;
+}
+
+.dialog.usage[open] > .usage-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.usage-choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.usage-choices > .segmented {
+  max-width: 100%;
+}
+
+/* An account's name has at most 64 characters: whole in the narrowest window. */
+.usage-choices > .segmented button {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-counting {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+
+.usage-counting > progress {
+  flex: 1;
+  min-width: 60px;
+  height: 4px;
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--raised);
+}
+
+.usage-counting > progress::-webkit-progress-bar {
+  background: var(--raised);
+}
+
+.usage-counting > progress::-webkit-progress-value {
+  background: var(--text-2);
+}
+
+.usage-figures {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.usage-figures > button {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: var(--border-w-thick) solid transparent;
+  border-radius: var(--radius) var(--radius) 0 0;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  white-space: nowrap;
+}
+
+.usage-figures > button > span:last-child {
+  color: var(--text);
+  font-size: var(--fs-h2);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-figures > button:hover {
+  background: var(--hover);
+}
+
+.usage-figures > button[aria-pressed="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+.usage-readout {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-readout > span {
+  color: var(--text-2);
+}
+
+.usage-readout > .usage-most {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: var(--fs-small);
+}
+
+.usage-bars {
+  height: 96px;
+  display: flex;
+  gap: var(--space-1);
+  margin-top: var(--space-3);
+  border-bottom: var(--border-w) solid var(--border);
+  touch-action: none;
+}
+
+/* A day's whole column answers the pointer. */
+.usage-bars > span {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+}
+
+.usage-bars > span[data-unknown] {
+  background: repeating-linear-gradient(135deg, var(--border) 0 1px, transparent 1px 5px);
+}
+
+.usage-bars > span[data-chosen] {
+  background-color: var(--hover);
+}
+
+.usage-bars i {
+  width: 100%;
+  max-width: 24px;
+  min-height: 2px;
+  margin: 0 auto;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: var(--text-3);
+}
+
+.usage-bars i[data-none] {
+  min-height: 0;
+}
+
+.usage-bars > span[data-chosen] > i {
+  background: var(--text);
+}
+
+.usage-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: var(--space-2);
+  color: var(--text-3);
+  font-size: var(--fs-meta);
+}
+
+.usage-table {
+  width: 100%;
+  border-spacing: 0;
+  table-layout: fixed;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-table :is(th, td) {
+  padding: var(--space-2) 0 var(--space-2) var(--space-4);
+  font-weight: 400;
+  text-align: right;
+}
+
+.usage-table th:first-child {
+  width: 27%;
+  padding-left: 0;
+  text-align: left;
+}
+
+/* The columns' names stay over a long list. */
+.usage-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--pane);
+  white-space: nowrap;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+
+.usage-table thead th {
+  box-shadow: inset 0 calc(-1 * var(--border-w)) var(--border-subtle);
+}
+
+.usage-table tbody + tbody > .usage-project > * {
+  box-shadow: inset 0 var(--border-w) var(--border-subtle);
+}
+
+.usage-project button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+  text-align: left;
+}
+
+.usage-project button > svg {
+  flex: none;
+}
+
+:is(.usage-project button, .usage-worktree th > div) > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.usage-worktree th > div {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  padding-left: var(--space-7);
+}
+
+.usage-worktree i {
+  flex: none;
+  color: var(--text-3);
+  font-size: var(--fs-small);
+  font-style: normal;
+}
+
+.usage-table .usage-models td {
+  padding: 0 0 var(--space-3) var(--space-7);
+  text-align: left;
+}
+
+.usage-models ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-3);
+  font-size: var(--fs-small);
+}
+
+.usage-models li {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 /* Connection block (#29): covers the workspace while the service is unusable */
@@ -3315,6 +3680,21 @@ button.chevron:hover {
   flex: none;
   margin-left: auto;
   font-variant-numeric: tabular-nums;
+}
+
+/* An agent, or a subagent, that looks stuck (37.6): a quiet mark beside the time, never cut and
+   with no colour, since it asks nothing of the user. */
+.stuck-sign {
+  flex: none;
+  align-self: center;
+  display: inline-flex;
+  margin-left: auto;
+  color: var(--text-2);
+}
+
+.stuck-sign ~ .state-time,
+.stuck-sign ~ .subagent-time {
+  margin-left: 0;
 }
 
 /* The state cell (`StateCell`): a box of the icon's size holding the still drawing, and over it
@@ -4689,6 +5069,82 @@ input[type="checkbox"]:focus-visible {
   min-width: 0;
 }
 
+/* Settings → Agents: the user's own alert rules (37.9). A row: on or off, its name over the one line
+   of what meets it, its actions. */
+.settings-body .setting > .alert-rules {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: var(--space-4) 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.alert-rules > ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.alert-rules > .secondary {
+  align-self: flex-start;
+}
+
+/* In the form, under its label: as wide and framed as the fields. */
+.alert-rules .select-trigger {
+  border-color: var(--border);
+}
+
+.settings-body .alert-rules .select-trigger {
+  flex: 1;
+}
+
+.alert-rules-none {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.alert-rule {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.alert-rule-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  margin-left: var(--space-1);
+}
+
+.alert-rule-text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.alert-rule-name {
+  font-size: var(--fs-body);
+  color: var(--text);
+}
+
+.alert-rule[data-off] .alert-rule-name {
+  color: var(--text-3);
+}
+
+.alert-rule-line {
+  color: var(--text-3);
+}
+
+/* Why it is skipped is read whole. */
+.alert-rule-text > .field-warning {
+  white-space: normal;
+}
+
 /* Settings → Accounts (22.6): titled groups, and one grid for the accounts so every row's
    columns line up: name, folder, status badge, "Log in…", remove (empty on the default row). */
 .settings-group {
@@ -4722,7 +5178,6 @@ input[type="checkbox"]:focus-visible {
 
 :is(.settings-group, .settings-body) > .secondary {
   align-self: flex-start;
-  width: auto;
 }
 
 .terminal-permission {
@@ -5575,6 +6030,9 @@ input[type="checkbox"]:focus-visible {
 
 /* A group's name: the palette's kinds, the commit picker's sections (27.2). */
 .picker-heading {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: var(--space-3) var(--space-4) var(--space-1);
   font-size: var(--fs-small);
   color: var(--text-2);
@@ -5628,6 +6086,90 @@ input[type="checkbox"]:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: inherit;
+}
+
+/* A turn (37.13): when, then its prompt over its agent and files, each cut to the dialog. */
+.turn-row {
+  height: auto;
+  padding-block: var(--space-3);
+}
+
+.turn-row .picker-project {
+  flex: none;
+  min-width: 68px;
+  font-variant-numeric: tabular-nums;
+}
+
+.turn-row .turn-what {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.turn-row .picker-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: inherit;
+}
+
+.turn-row .picker-path {
+  flex: none;
+  text-align: left;
+}
+
+/* What a restore changes (37.13): it scrolls inside its box, so the buttons stay in sight. */
+.restore-files {
+  max-height: min(260px, 36vh);
+  overflow-y: auto;
+  padding: var(--space-4) var(--space-5);
+  border: var(--border-w) solid var(--border);
+  border-radius: var(--radius);
+}
+
+.restore-files h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-small);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.restore-files section + section {
+  margin-top: var(--space-5);
+}
+
+.restore-files .restore-count {
+  font-weight: 400;
+  color: var(--text-3);
+}
+
+.restore-files ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.restore-files li {
+  padding: var(--space-1) 0;
+  overflow-wrap: anywhere;
+}
+
+.restore-files .restore-why {
+  display: block;
+  font-size: var(--fs-small);
+  color: var(--text-3);
+}
+
+/* A long file name gives way before its folder, which is cut last (37.11). */
+.conflict-row .picker-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.conflict-row .picker-path {
+  flex: 1 0 0;
 }
 
 .dialog footer.picker-hints {
@@ -5910,6 +6452,126 @@ input[type="checkbox"]:focus-visible {
   flex-direction: column;
 }
 
+/* CPU and memory (37.7): rows of a name and its numbers, a hairline between terminals. Its body
+   scrolls as a form's does; it is no form. */
+.dialog.resources[open] > .dialog-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* Only there to see what has the focus: its children are the body's. */
+.resources-body {
+  display: contents;
+}
+
+.resources-body > * {
+  flex-shrink: 0;
+}
+
+.dialog .resources-body > * + * {
+  margin-top: var(--space-4);
+}
+
+.dialog .resources-body > h3 {
+  margin: var(--space-8) 0 0;
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+
+.resources-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.resources-table :is(th, td) {
+  padding: var(--space-2) 0 var(--space-2) var(--space-4);
+  font-weight: 400;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.resources-table :is(th, td):first-child {
+  padding-left: 0;
+  text-align: left;
+}
+
+.resources-table thead th {
+  width: 80px;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+
+.resources-table thead th:first-child {
+  width: auto;
+}
+
+.resources-table tbody {
+  border-top: var(--border-w) solid var(--border-subtle);
+}
+
+/* Not known yet: words, not a number. */
+.resources-table td[data-measuring] {
+  color: var(--text-2);
+}
+
+.terminal-use button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 40px;
+  padding: 0 var(--space-2);
+  color: inherit;
+  text-align: left;
+  border-radius: var(--radius);
+}
+
+.terminal-use button > :is(svg, .state-icon) {
+  flex: none;
+}
+
+.terminal-use button:hover {
+  background: var(--hover);
+}
+
+.terminal-use-name,
+.process-place {
+  min-width: 0;
+  display: block;
+}
+
+.terminal-use-name > *,
+.process-name,
+.process-place {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.resources-table small {
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+
+.process-use,
+.process-name {
+  font-size: var(--fs-small);
+}
+
+/* Under its terminal's name, past the chevron. */
+.terminal-use ~ .process-use :is(th, td):first-child {
+  padding-left: var(--space-8);
+}
+
+.resources-table td.field-error {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* Notices (10.3): toasts in the bottom-right corner, above the status bar, as menus look. */
 .toasts {
   position: fixed;
@@ -6056,6 +6718,12 @@ input[type="checkbox"]:focus-visible {
 
 .toast-action:hover {
   background: var(--hover);
+}
+
+/* The undo runs (37.13): it keeps the keyboard's focus, so it is not `disabled`. */
+.toast-action[aria-disabled="true"] {
+  color: var(--text-4);
+  cursor: default;
 }
 
 /* The sidebar's Files: search by name or contents */
@@ -7561,6 +8229,20 @@ button.link {
 
 button.link:hover {
   text-decoration: underline;
+}
+
+/* What a worktree would conflict with (37.11): a quiet mark, no state's colour. */
+.conflict-mark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 100%;
+  padding: 0 var(--space-1);
+  color: var(--text-3);
+}
+
+.conflict-mark:hover {
+  color: var(--text);
 }
 
 .pull-badge {
@@ -9071,4 +9753,292 @@ input[type].stage-box {
 
 button.plugin-status:hover {
   background: var(--hover);
+}
+
+/* An agent's timeline (37.8). Each bar holds its start and end (`--bar-start`, `--bar-end`) and the chart its
+   length and now (`--axis`, `--now`), all in ms: the places are the style sheet's arithmetic, so a
+   turn that goes on moves two numbers a second, whatever it holds. */
+.dialog.timeline {
+  width: 760px;
+}
+
+.dialog.timeline[open] > .dialog-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.dialog.timeline[open] > .dialog-body > * {
+  flex-shrink: 0;
+}
+
+.timeline-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.timeline-pick > .select {
+  flex: 1;
+  min-width: 0;
+}
+
+.timeline-pick > .segmented {
+  flex: none;
+  height: var(--field-h);
+  margin: 0;
+  padding: 0;
+}
+
+.timeline-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-7);
+  color: var(--text-2);
+}
+
+.timeline-facts b {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The lanes scroll under their axis: the turn's facts and the line about a bar stay in view. */
+.dialog.timeline[open] > .dialog-body > .timeline-scroll {
+  flex: 0 1 auto;
+  min-height: calc(var(--lane-h) * 4);
+  overflow-y: auto;
+  border-top: var(--border-w) solid var(--border-subtle);
+  border-bottom: var(--border-w) solid var(--border-subtle);
+}
+
+.timeline-scroll:focus-visible {
+  outline: var(--focus-w) solid var(--focus);
+  outline-offset: calc(-1 * var(--focus-w));
+}
+
+.timeline-axis,
+.timeline-plot li {
+  display: grid;
+  grid-template-columns: var(--dialog-label-w) minmax(0, 1fr) var(--lane-time-w) var(--lane-calls-w);
+  align-items: center;
+  height: var(--lane-h);
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-axis {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--pane);
+  color: var(--text-2);
+  border-bottom: var(--border-w) solid var(--border-subtle);
+}
+
+.timeline-marks {
+  grid-column: 2;
+  position: relative;
+  align-self: stretch;
+  overflow: hidden;
+}
+
+.timeline-marks > i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--bar-start) / var(--axis) * (100% - var(--bar-min-w)));
+  padding-left: var(--space-2);
+  border-left: var(--border-w) solid var(--border-subtle);
+  font-style: normal;
+  line-height: var(--lane-h);
+  white-space: nowrap;
+}
+
+:is(.timeline-axis, .timeline-plot li) > :nth-last-child(-n + 2) {
+  text-align: right;
+}
+
+.timeline-plot {
+  position: relative;
+}
+
+.timeline-plot ul,
+.timeline-legend {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.timeline-plot li {
+  scroll-margin-top: var(--lane-h);
+}
+
+.timeline-plot li + li {
+  border-top: var(--border-w) solid var(--border-subtle);
+}
+
+.timeline-name {
+  overflow: hidden;
+  padding-right: var(--space-4);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timeline-name small {
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+}
+
+.timeline-track {
+  position: relative;
+  align-self: stretch;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.timeline-track > i,
+.timeline-cursor {
+  position: absolute;
+  left: calc(var(--bar-start) / var(--axis) * (100% - var(--bar-min-w)));
+  width: max(
+    var(--bar-min-w),
+    calc((var(--bar-end, var(--now)) - var(--bar-start)) / var(--axis) * (100% - var(--bar-min-w)))
+  );
+}
+
+/* A bar begins with a paler edge, so two that touch or overlap are told apart, and hundreds in a
+   few pixels still show. */
+.timeline-track > i {
+  --ink: var(--text-3);
+  top: var(--space-4);
+  bottom: var(--space-4);
+  background: var(--ink);
+  border-left: var(--border-w) solid color-mix(in srgb, var(--ink) 55%, var(--pane));
+}
+
+/* Its end is open: brighter, with a line across the lane where it is now. */
+.timeline-track > [data-how="running"] {
+  --ink: var(--text);
+}
+
+.timeline-track > [data-how="running"]::after {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--space-2)) 0 calc(-1 * var(--space-2)) auto;
+  border-right: var(--focus-w) solid var(--text);
+}
+
+/* Failed: red, taller than the others and over them. */
+.timeline-track > [data-how="failed"] {
+  --ink: var(--state-error);
+  z-index: 1;
+  top: var(--space-2);
+  bottom: var(--space-2);
+}
+
+/* Interrupted: hatched, and cut at its end. */
+.timeline-track > [data-how="interrupted"] {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--ink) 0 var(--space-1),
+    transparent var(--space-1) var(--space-2)
+  );
+  border-right: var(--focus-w) solid var(--text-2);
+}
+
+/* Nothing told its end: an outline up to where it can be, under the others. */
+.timeline-track > :is([data-how="unfinished"], [data-how="asking"]) {
+  z-index: -1;
+  background: none;
+  border: var(--border-w) dashed var(--ink);
+}
+
+/* Amber: the agent waited, or waits, for the user. */
+.timeline-track > [data-how="asking"],
+.timeline-track[data-waits] > i {
+  --ink: var(--amber);
+}
+
+.timeline-reach {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--dialog-label-w);
+  right: calc(var(--lane-time-w) + var(--lane-calls-w));
+}
+
+.timeline-reach:focus-visible {
+  outline: var(--focus-w) solid var(--focus);
+  outline-offset: calc(-1 * var(--border-w));
+}
+
+.timeline-cursor {
+  top: calc(var(--lane) * var(--lane-h));
+  height: var(--lane-h);
+  outline: var(--border-w) solid var(--text);
+  outline-offset: calc(-1 * var(--border-w));
+}
+
+/* One line, always there: pointing at a bar moves nothing. */
+.timeline-line {
+  overflow: hidden;
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timeline-line > span {
+  color: var(--text-2);
+}
+
+.timeline-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-7);
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+
+.timeline-legend > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.timeline-legend .timeline-track {
+  flex: none;
+  width: var(--space-7);
+  height: var(--lane-h);
+}
+
+.timeline-legend .timeline-track > i {
+  left: var(--border-w);
+  width: calc(100% - 2 * var(--border-w));
+}
+
+.timeline-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: var(--fs-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.timeline-table :is(th, td) {
+  height: var(--lane-h);
+  padding: 0 var(--space-4) 0 0;
+  overflow: hidden;
+  font-weight: 400;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timeline-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--pane);
+  color: var(--text-2);
 }

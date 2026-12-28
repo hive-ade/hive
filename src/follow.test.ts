@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import {
   followAlertFor,
+  followHunks,
   followOpenFile,
   followOpenTable,
   followPanel,
@@ -24,11 +25,13 @@ import {
   setFocused,
   setOpenFile,
   setRightPanel,
+  setSinceSeen,
   setTableShown,
   setVisible,
   showHost,
   useHive,
 } from "./store";
+import { fileKey } from "./tabs";
 import { transport as realTransport, type Transport } from "./transport";
 import { MOCK_FOLDER, MOCK_REPOS } from "./transport/mock";
 import { resolve, toText } from "./viewer/buffer";
@@ -229,6 +232,40 @@ test("asks for the open file again at the base picked for its worktree", () => {
   stop();
 });
 
+test("asks for the file as it was seen, against its list's base, while that is on (37.12)", () => {
+  const openFile = mock(async (..._asked: unknown[]) => {});
+  welcome();
+  setOpenFile({ worktree: "/w", path: "a.ts" });
+  // Not listed yet: there is no base to have seen it against.
+  setSinceSeen(true);
+  const stop = followOpenFile({ openFile } as unknown as Transport);
+  expect(openFile.mock.calls).toEqual([["/w", "a.ts", "head"]]);
+  const file = { path: "a.ts", status: "modified", old_path: null, staged: null } as const;
+  const files = [{ ...file, added: 1, removed: 0, seen: "changed", since_seen: true } as const];
+  // The base picked fell back to the one the list was made against.
+  setDiffBase("/w", "branch");
+  const counts = { added: 1, removed: 0, error: null };
+  apply({ type: "changes", path: "/w", ...none, files, ...counts });
+  setSinceSeen(true);
+  expect(openFile.mock.calls.slice(1)).toEqual([
+    ["/w", "a.ts", "branch"],
+    ["/w", "a.ts", "branch"],
+    ["/w", "a.ts", "head", true],
+  ]);
+  // A pair's other file keeps its own (25.1).
+  keepFile({ worktree: "/w", path: "a.ts" });
+  setOpenFile({ worktree: "/w", path: "b.ts" });
+  openFile.mockClear();
+  const pane = (path: string) => fileKey({ worktree: "/w", path });
+  useHive.setState({ splits: [{ left: pane("a.ts"), right: pane("b.ts") }] });
+  expect(openFile.mock.calls).toEqual([["/w", "a.ts", "head", true]]);
+  setSinceSeen(false);
+  setOpenFile({ worktree: "/w", path: "a.ts" });
+  setSinceSeen(false);
+  expect(openFile.mock.calls.at(-1)).toEqual(["/w", "a.ts", "branch"]);
+  stop();
+});
+
 test("asks again when a save found a newer version on disk", () => {
   const openFile = mock(async (_worktree: string, _path: string, _base: DiffBase) => {});
   welcome();
@@ -356,6 +393,54 @@ test("a host left is told this app is nowhere there, even when the one shown is 
   expect(setView.mock.calls.slice(told)).toEqual([[null, false, true, NOWHERE, null]]);
   setFocused(false);
   expect(setView.mock.calls.length).toBe(told + 1);
+  stop();
+});
+
+test("the host the CPU and memory dialog is of hears the visibility too, when it is not the one shown (37.7)", () => {
+  const told: unknown[] = [];
+  const setView = async (...[terminal, focused, visible, , host]: unknown[]) => {
+    if (host !== undefined) told.push([terminal, focused, visible, host]);
+  };
+  const next = () => told.splice(0);
+  const link = (state: "connected" | "connecting", since: number) =>
+    ({ gpu: { state, since } }) as unknown as HiveState["links"];
+  const stop = followView({ setView } as unknown as Transport);
+  welcome();
+  setVisible(false);
+  setVisible(true);
+  expect(next()).toEqual([]); // No dialog.
+  const of = (host: string | null) => ({ host, agent: null, sent: null, ending: {} });
+  useHive.setState({ resources: of(null) });
+  setVisible(false);
+  setVisible(true);
+  expect(next()).toEqual([]); // The host shown is told as ever.
+
+  useHive.setState({ resources: of("gpu"), links: link("connecting", 1) });
+  expect(next()).toEqual([]);
+  useHive.setState({ links: link("connected", 2) });
+  expect(next()).toEqual([[null, false, true, "gpu"]]);
+  setFocused(true);
+  expect(next()).toEqual([]);
+  setVisible(false);
+  expect(next()).toEqual([[null, false, false, "gpu"]]);
+  // A new link is a new session there, which knows nothing.
+  useHive.setState({ links: link("connecting", 3) });
+  useHive.setState({ links: link("connected", 4) });
+  expect(next()).toEqual([[null, false, false, "gpu"]]);
+  setVisible(true);
+  expect(next()).toEqual([[null, false, true, "gpu"]]);
+
+  // Shown itself, it is told as any shown host; the one left, that it was left.
+  useHive.setState({ host: "gpu" });
+  expect(next()).toEqual([[null, false, true, null]]);
+  setVisible(false);
+  setVisible(true);
+  expect(next()).toEqual([]);
+  // This Mac's, while another is shown.
+  useHive.setState({ resources: of(null) });
+  expect(next()).toEqual([[null, false, true, null]]);
+  setVisible(false);
+  expect(next()).toEqual([[null, false, false, null]]);
   stop();
 });
 
@@ -866,4 +951,61 @@ test("an answer for nothing on its way changes nothing", () => {
   expect(state.edit?.doc).toBe(before?.doc as NonNullable<HiveState["edit"]>["doc"]);
   expect(state.edit?.error).toBeNull();
   stop();
+});
+
+test("asks for the hunks of a diff with HEAD, again with each new text and list (37.15)", () => {
+  const listHunks = mock(async (_worktree: string, _path: string) => {});
+  const list = (staged: "no" | null = "no") => {
+    const file = { status: "modified", old_path: null, added: 1, removed: 0, staged } as const;
+    const files = ["a.ts", "b.ts"].map((path) => ({ ...file, path }));
+    apply({ type: "changes", path: "/w", ...none, files, added: 2, removed: 0, error: null });
+  };
+  const text = (path: string, version: string) =>
+    apply({
+      type: "file",
+      worktree: "/w",
+      path,
+      content: version,
+      base: "",
+      version,
+      binary: false,
+      too_large: false,
+      error: null,
+    });
+  setOpenFile({ worktree: "/w", path: "a.ts" });
+  const stop = followHunks({ listHunks } as unknown as Transport);
+  list();
+  text("a.ts", "1");
+  // Not connected yet.
+  expect(listHunks).not.toHaveBeenCalled();
+  welcome();
+  expect(listHunks.mock.calls).toEqual([["/w", "a.ts"]]);
+  text("a.ts", "1");
+  changes("/other");
+  expect(listHunks).toHaveBeenCalledTimes(1);
+  text("a.ts", "2");
+  expect(listHunks).toHaveBeenCalledTimes(2);
+  // The index may have moved while the list stays equal.
+  list();
+  expect(listHunks).toHaveBeenCalledTimes(3);
+  welcome();
+  expect(listHunks).toHaveBeenCalledTimes(4);
+  // A diff without hunks, then one with them again.
+  setSinceSeen(true);
+  expect(listHunks).toHaveBeenCalledTimes(4);
+  setSinceSeen(false);
+  expect(listHunks).toHaveBeenCalledTimes(5);
+  // A pair's other file has its own (25.1).
+  keepFile({ worktree: "/w", path: "a.ts" });
+  setOpenFile({ worktree: "/w", path: "b.ts" });
+  text("b.ts", "1");
+  expect(listHunks.mock.calls.slice(5)).toEqual([["/w", "b.ts"]]);
+  const pane = (path: string) => fileKey({ worktree: "/w", path });
+  useHive.setState({ splits: [{ left: pane("a.ts"), right: pane("b.ts") }] });
+  text("a.ts", "2");
+  expect(listHunks.mock.calls.slice(6)).toEqual([["/w", "a.ts"]]);
+  list(null);
+  stop();
+  list();
+  expect(listHunks).toHaveBeenCalledTimes(7);
 });

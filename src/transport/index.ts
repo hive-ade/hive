@@ -1,5 +1,6 @@
 import { isTauri } from "@tauri-apps/api/core";
 import type { PushAt, WorkflowValue } from "../git";
+import type { HunkAsk } from "../hunks";
 import type {
   AccountDir,
   AgentMark,
@@ -11,6 +12,7 @@ import type {
   NoteTarget,
   PluginFrom,
   PluginPermission,
+  RestoreFrom,
   ServiceMessage,
   SessionTarget,
   Settings,
@@ -235,6 +237,10 @@ export interface Transport {
   ): Promise<void>;
   /** Stages or unstages files of `worktree` (27.6); answered by `git_done` or `git_failed`. */
   stageFiles(worktree: string, paths: string[], staged: boolean): Promise<void>;
+  /** The hunks of a file's diff with `HEAD` (37.15); answered by `file_hunks`. */
+  listHunks(worktree: string, path: string): Promise<void>;
+  /** Stages or unstages one hunk, as it was told; answered by `file_hunks`. */
+  applyHunk(worktree: string, path: string, ask: HunkAsk): Promise<void>;
   /** Commits what is staged (ask first); answered by `git_done` or `git_failed`. */
   commit(worktree: string, message: string): Promise<void>;
   /** Where `push` would push `worktree`'s branch; answered by `push_target`. */
@@ -330,11 +336,34 @@ export interface Transport {
   listChanges(path: string, base: DiffBase): Promise<void>;
   /** The commits of the worktree at `path` to compare with (27.2); answered by `commits`. */
   listCommits(path: string): Promise<void>;
+  /** The turns kept of the worktree at `path` (37.13); answered by `turns`. The owner's only. */
+  listTurns(path: string): Promise<void>;
+  /**
+   * What restoring the worktree at `path`, or its one `file`, to `from` would change (37.13):
+   * nothing changes; answered by `restore_plan`. The owner's only.
+   */
+  planRestore(path: string, from: RestoreFrom, file: string | null): Promise<void>;
+  /**
+   * Restores as the plan with `token` said, unless anything in it changed since (37.13); answered
+   * by `restored`. The owner's only.
+   */
+  restore(path: string, from: RestoreFrom, file: string | null, token: string): Promise<void>;
+  /**
+   * Puts back what the restore `save` replaced in the worktree at `path` of `host` (null: this
+   * Mac's), unless it changed since (37.13); answered by `restored`. The owner's only.
+   */
+  undoRestore(path: string, save: number, host: string | null): Promise<void>;
   /**
    * Marks `files` of the worktree at `path` as seen in its diff against `base`, or not (27.1);
    * answered by `changes`, or `error` when the marks cannot be kept.
    */
-  markSeen(path: string, base: DiffBase, files: string[], seen: boolean): Promise<void>;
+  markSeen(
+    path: string,
+    base: DiffBase,
+    files: string[],
+    seen: boolean,
+    shown?: string,
+  ): Promise<void>;
   /** The review comments of the worktree at `path` (27.3); answered by `comments`. */
   listComments(path: string): Promise<void>;
   /**
@@ -387,6 +416,8 @@ export interface Transport {
     side: LineSide,
     base: DiffBase,
   ): Promise<void>;
+  /** The lines of a file's diff against `base` that moved (37.16); answered by `moved`. */
+  getMoved(worktree: string, path: string, base: DiffBase): Promise<void>;
   /** The files the session `id` changed, as Hive recorded (27.5); answered by `session_files`. */
   listSessionFiles(id: string): Promise<void>;
   /**
@@ -394,6 +425,30 @@ export interface Transport {
    * resume card (36.12); answered by `resume_card`. The owner's only.
    */
   getResumeCard(id: string, host: string | null): Promise<void>;
+  /**
+   * The tokens used on each of `days` (their midnights in ms, then the last one's end) in the
+   * shown host's projects (37.10), of its current space's account or of all; answered by
+   * `usage_history`, more than once while logs are still to be counted. The owner's only.
+   */
+  getUsageHistory(days: number[], allAccounts: boolean): Promise<void>;
+  /**
+   * What the agent `id` of `host` (null: this Mac's) did in its turns, with its turn `turn`
+   * (null: the newest) whole (37.8): `timeline` comes now, and again when it changed, until
+   * `unwatchTimeline` or another turn is asked for. The owner's only.
+   */
+  watchTimeline(id: string, turn: number | null, host: string | null): Promise<void>;
+  unwatchTimeline(host: string | null): Promise<void>;
+  /**
+   * What the terminals of `host` (null: this Mac's) take of it (37.7): `resources` comes every two
+   * seconds, until `unwatchResources` or the end of its connection. The owner's only.
+   */
+  watchResources(host: string | null): Promise<void>;
+  unwatchResources(host: string | null): Promise<void>;
+  /**
+   * Ends one process a closed terminal of `host` left behind (37.7), which the service checks
+   * again; answered by `process_ended`. The owner's only.
+   */
+  endProcess(pid: number, started: number, host: string | null): Promise<void>;
   /**
    * The user's note on a session or a worktree of `host` (null: this Mac's) is now `text`, none
    * when empty (36.12); answered by `notes` or `note_failed`. The owner's only.
@@ -406,8 +461,11 @@ export interface Transport {
   moveSession(id: string, configDir: string | null): Promise<void>;
   /** The lines of a followed worktree's files holding `query`; answered by `search_results`. */
   searchFiles(worktree: string, query: string): Promise<void>;
-  /** A file of a followed worktree on disk and at `base`; answered by `file`. */
-  openFile(worktree: string, path: string, base: DiffBase): Promise<void>;
+  /**
+   * A file of a followed worktree on disk and at `base`, or, `sinceSeen` (37.12), as it was
+   * when marked seen against `base`; answered by `file`.
+   */
+  openFile(worktree: string, path: string, base: DiffBase, sinceSeen?: boolean): Promise<void>;
   /** A CSV or TSV file of a followed worktree on disk as a table (23.6); answered by `table`. */
   openTable(worktree: string, path: string): Promise<void>;
   /**
@@ -732,7 +790,7 @@ export interface Transport {
  * remote host `gpu-box` (26.18, `mockHosts.ts`), and `&hosts=<n>` adds fake hosts up to n in
  * every link state (27.8); `?mock=guest` also starts with alice's Hive on gpu-box joined, which
  * takes this user for a Viewer, or with `&role=collaborator` a Collaborator (29.13c, in
- * `?mock=remote` too once joined); `?mock=choose` first asks where the service runs (12.5.4); `?mock=update` offers an update whose restart reloads the page as the new version (33.17, `mockUpdate.ts`); `?mock=states` adds agents in every state;
+ * `?mock=remote` too once joined); `?mock=choose` first asks where the service runs (12.5.4); `?mock=update` offers an update whose restart reloads the page as the new version (33.17, `mockUpdate.ts`); `?mock=states` adds agents in every state; `?mock=noise` changes files of every class (37.14); `?mock=moved` moves lines between its files (37.16);
  * `?mock=load[&cast=<url>]` replays a recording into
  * every terminal (the load test, 1.11). `&layout=tidy` (with any of these but `remote` and
  * `guest`) has the plugin "Tidy bar" in use, which hides the notifications bell and moves the

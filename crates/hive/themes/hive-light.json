@@ -67,6 +67,8 @@
     "added-text": "#2d89493d",
     "removed-line": "#c43e491c",
     "removed-text": "#c43e493d",
+    "moved": "#55575c",
+    "moved-line": "#55575c1c",
     "hunk": "#3377be12",
     "hunk-text": "#1c63a9"
   },

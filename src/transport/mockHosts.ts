@@ -92,6 +92,8 @@ const HOSTED = [
   "listWorkflows",
   "runWorkflow",
   "stageFiles",
+  "listHunks",
+  "applyHunk",
   "commit",
   "getPushTarget",
   "push",
@@ -115,6 +117,9 @@ const HOSTED = [
   "expandIgnored",
   "setView",
   "listChanges",
+  "listTurns",
+  "planRestore",
+  "restore",
   "markSeen",
   "listComments",
   "addComment",
@@ -126,7 +131,9 @@ const HOSTED = [
   "locateSession",
   "deleteSession",
   "whoWrote",
+  "getMoved",
   "listSessionFiles",
+  "getUsageHistory",
   "moveSession",
   "searchFiles",
   "openFile",
@@ -399,9 +406,41 @@ export async function createHostsTransport(
       if (host !== null && host === guest.host()) return guest.ask("getResumeCard", [id, null]);
       return (host === MOCK_HOST ? remote : local).getResumeCard(id, null);
     },
+    // An agent's turns are of the host that runs it (37.8).
+    async watchTimeline(id, turn, host) {
+      if (host !== null && host === guest.host()) {
+        return guest.ask("watchTimeline", [id, turn, null]);
+      }
+      return (host === MOCK_HOST ? remote : local).watchTimeline(id, turn, null);
+    },
+    async unwatchTimeline(host) {
+      if (host !== null && host === guest.host()) return guest.ask("unwatchTimeline", [null]);
+      return (host === MOCK_HOST ? remote : local).unwatchTimeline(null);
+    },
+    // The processes of the host that runs them (37.7).
+    async watchResources(host) {
+      if (host !== null && host === guest.host()) return guest.ask("watchResources", [null]);
+      return (host === MOCK_HOST ? remote : local).watchResources(null);
+    },
+    async unwatchResources(host) {
+      if (host !== null && host === guest.host()) return guest.ask("unwatchResources", [null]);
+      return (host === MOCK_HOST ? remote : local).unwatchResources(null);
+    },
+    async endProcess(pid, started, host) {
+      if (host !== null && host === guest.host()) {
+        return guest.ask("endProcess", [pid, started, null]);
+      }
+      return (host === MOCK_HOST ? remote : local).endProcess(pid, started, null);
+    },
     async setNote(target, text, host) {
       if (host !== null && host === guest.host()) return guest.ask("setNote", [target, text, null]);
       return (host === MOCK_HOST ? remote : local).setNote(target, text, null);
+    },
+    // An undo is of the host its restore was made on (37.13).
+    async undoRestore(path, save, host) {
+      if (host !== null && host === guest.host())
+        return guest.ask("undoRestore", [path, save, null]);
+      return (host === MOCK_HOST ? remote : local).undoRestore(path, save, null);
     },
     async readMention(id, host) {
       if (host !== null && host === guest.host()) return guest.ask("readMention", [id, null]);

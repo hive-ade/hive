@@ -13,19 +13,24 @@ mod app;
 #[cfg(unix)]
 mod claim;
 mod code;
+mod conflicts;
 mod drive;
+mod history;
 mod hold;
 mod notes;
 mod paths;
 mod plugins;
 mod presence;
 mod reminding;
+mod resources;
+mod restoring;
 mod roles;
 mod session;
 #[cfg(unix)]
 mod share;
 mod silencing;
 mod terminals;
+mod timeline;
 mod usage;
 
 use std::borrow::Cow;
@@ -207,7 +212,8 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
     )
     .with_power(power)
     .with_usage(usage::Usage::load(paths.usage()))
-    .with_snapshots(crate::snapshot::Snapshots::new(paths.snapshots()));
+    .with_snapshots(crate::snapshot::Snapshots::new(paths.snapshots()))
+    .with_radar(crate::conflicts::Radar::new(paths.radar()));
     // Snapshots past their age, or of a worktree or repository that is gone (27.2), go now, in
     // the background.
     let snapshots = state.snapshots.clone();
@@ -374,10 +380,18 @@ async fn serve(
     ));
     let every = health::interval(std::env::var_os(health::INTERVAL_MS).as_deref());
     let health = tokio::spawn(watch_health(state.clone(), every));
+    let radar = conflicts::watch(state.clone(), crate::conflicts::SETTLE);
+    let radar = tokio::spawn(radar);
     let registry = tokio::spawn(watch_registry(state.clone(), Registry::new()));
     let logs = tokio::spawn(watch_sessions(state.clone(), session_watch::Watch::new()));
     let provenance = tokio::spawn(keep_provenance(state.clone()));
+    let texts = tokio::spawn(sweep_seen_texts(state.clone()));
     let code = tokio::spawn(code::drive(state.clone()));
+    let usage = tokio::spawn(history::drive(
+        state.clone(),
+        history::FIRST,
+        history::EVERY,
+    ));
     // The plugins' processes, none at start (31.2f); a remote service has no plugins.
     let plugin_tasks = (state.plugins_dir.is_some()).then(|| {
         state.serve_plugins();
@@ -465,7 +479,11 @@ async fn serve(
     state.plugin_hosts.shutdown();
     let files = watches_left(&state).await;
     let dev_plugins = std::mem::take(&mut *state.plugin_watches.lock().await).into_values();
-    for task in [watcher, health, registry, logs, provenance, code, plugins]
+    state.radar.stop();
+    let tasks = [
+        watcher, health, radar, registry, logs, provenance, texts, code, usage, plugins,
+    ];
+    for task in tasks
         .into_iter()
         .chain(themes)
         .chain(files)
@@ -522,13 +540,15 @@ async fn wait_deletes(deleting: &(dyn Fn() -> bool + Sync), wait: Duration) {
     }
 }
 
-/// The tasks of the files panels' watches still running as the service ends (a session still
-/// connected, e.g. at a SIGTERM), taken from their sessions, to stop.
+/// The tasks of the files panels' watches, and those reading processes (37.7), still running as
+/// the service ends (a session still connected, e.g. at a SIGTERM), taken from their sessions, to
+/// stop.
 async fn watches_left(state: &State) -> Vec<tokio::task::JoinHandle<()>> {
     let mut tasks = Vec::new();
     for session in state.apps.all() {
         let watching = session.watching.lock().await.take();
         tasks.extend(watching.map(|watching| watching.task));
+        tasks.extend(session.take_resources());
     }
     tasks
 }
@@ -540,6 +560,16 @@ async fn keep_provenance(state: Arc<State>) {
     loop {
         every.tick().await;
         tokio::task::block_in_place(|| state.provenance.flush());
+    }
+}
+
+/// Drops the texts of files marked seen that no mark names or that are past their age (37.12),
+/// at start and every [`SEEN_SWEEP`].
+async fn sweep_seen_texts(state: Arc<State>) {
+    let mut every = tokio::time::interval(SEEN_SWEEP);
+    loop {
+        every.tick().await;
+        tokio::task::block_in_place(|| state.seen.sweep());
     }
 }
 
@@ -590,6 +620,10 @@ struct State {
     /// Where the sessions list reads which `claude` runs: this machine's processes, else (tests)
     /// a `/proc`-shaped folder, never the real process table.
     procs_dir: Option<PathBuf>,
+    /// Reads the processes the resources view shows (37.7; none on native Windows, D17.0), and
+    /// which are its terminals'.
+    table: Option<Arc<dyn procs::Table>>,
+    terminal_keys: crate::resources::Keys,
     /// The terminals in the shared scope (29.14a, [`State::rescope`]).
     in_scope: std::sync::Mutex<HashSet<u32>>,
     /// Tells the service's life that a session ended (set by [`serve`]).
@@ -668,6 +702,8 @@ struct State {
     silences_sent: tokio::sync::Mutex<()>,
     /// The agents that stop together for one cause (36.11).
     bursts: std::sync::Mutex<crate::bursts::Bursts>,
+    /// The alert rules' latest alerts with a tone or an OS notification (37.9).
+    loud: std::sync::Mutex<crate::rules::Loud>,
     restore: Restore,
     /// The worktree statuses the apps have, so only changes are sent.
     sent: std::sync::Mutex<health::Sent>,
@@ -702,6 +738,9 @@ struct State {
     /// The usage windows `hive statusline` reported (12.1, 15.3; kept across restarts, 21.8),
     /// and the ones the app has.
     usage: Mutex<usage::Usage>,
+    /// The tokens used by day, project and worktree (37.10), and the apps waiting for them.
+    usage_history: crate::usage_history::UsageHistory,
+    usage_asks: history::Asks,
     /// The power assertion held while agents work (17.17).
     awake: std::sync::Mutex<power::Awake>,
     /// Wakes the terminals' tick, asleep while [`State::ticking`] is false (19.3): a terminal
@@ -721,6 +760,12 @@ struct State {
     ending: tokio::sync::Notify,
     /// The worktrees' snapshots at each agent turn (27.2).
     snapshots: Arc<crate::snapshot::Snapshots>,
+    /// Held while a `get_moved` is worked out (37.16): one at a time.
+    moved_busy: Mutex<()>,
+    /// Which worktrees would conflict (37.11).
+    radar: crate::conflicts::Radar,
+    /// What the apps were told of it, by project: what a new one is told.
+    conflicts: Mutex<std::collections::BTreeMap<String, Vec<hive_protocol::WorktreeConflicts>>>,
     /// Sharing with teammates (29.12): its settings, the shared socket and who is connected.
     #[cfg(unix)]
     share: share::Share,
@@ -765,6 +810,8 @@ struct Restore {
 
 /// How often the line provenance store writes what changed (27.5).
 const PROVENANCE_FLUSH: Duration = Duration::from_secs(2);
+/// How often the texts kept of files marked seen are looked through (37.12).
+const SEEN_SWEEP: Duration = Duration::from_secs(3600);
 
 /// How long a new app's themes, a theme setting and a file's language server wait for the
 /// plugins' first read (31.2c).
@@ -782,6 +829,7 @@ impl State {
     ) -> Self {
         // Hive's folder in production (`with_snapshots`), the test's folder in tests.
         let bin_dir_snapshots = bin_dir.join("snapshots");
+        let bin_dir_radar = bin_dir.join("radar");
         #[cfg(unix)]
         let restore_file = restore.file.clone();
         let (statuses, code_statuses) = mpsc::unbounded_channel();
@@ -791,6 +839,10 @@ impl State {
         let program = program.unwrap_or_default();
         let (plugin_hosts, plugins_off) =
             crate::plugins::host::Hosts::new(crate::plugins::host::Config::new(program));
+        #[cfg(unix)]
+        let table: Option<Arc<dyn procs::Table>> = Some(Arc::new(procs::SystemTable));
+        #[cfg(windows)]
+        let table: Option<Arc<dyn procs::Table>> = None;
         let settings_themes = settings.file().with_file_name("themes");
         let settings_plugins = crate::plugins::dir(settings.file());
         // The user's own layout from the start, before the plugins are read (31.2e).
@@ -808,6 +860,8 @@ impl State {
             holds: Default::default(),
             in_scope: Default::default(),
             procs_dir: None,
+            terminal_keys: self::resources::keys(table.as_deref(), &bin_dir),
+            table,
             life: Default::default(),
             terminals: Mutex::new(HashMap::new()),
             inputs: Default::default(),
@@ -843,12 +897,17 @@ impl State {
                 crate::hook::now_ms(),
             ),
             silences_sent: tokio::sync::Mutex::default(),
+            usage_history: crate::usage_history::UsageHistory::new(
+                restore.file.with_file_name("usage-history.json"),
+            ),
+            usage_asks: Default::default(),
             silences: crate::silences::Silences::load(
                 restore.file.with_file_name("silences.json"),
                 crate::hook::now_ms(),
                 |space| spaces.contains(space),
             ),
             bursts: Default::default(),
+            loud: Default::default(),
             restore,
             sent: Default::default(),
             owned: Default::default(),
@@ -871,6 +930,9 @@ impl State {
             uninstalling: Default::default(),
             ending: Default::default(),
             snapshots: Arc::new(crate::snapshot::Snapshots::new(bin_dir_snapshots)),
+            moved_busy: Mutex::new(()),
+            radar: crate::conflicts::Radar::new(bin_dir_radar),
+            conflicts: Default::default(),
             // Never shared but by `run` (a remote Linux service); in tests, Hive's folder is
             // the test's.
             #[cfg(unix)]
@@ -902,8 +964,11 @@ impl State {
             .map_or_else(Default::default, |places| uninstall::plan(places, choice))
     }
 
-    /// Removes what uninstalling with `choice` removes; what could not go.
+    /// Removes what uninstalling with `choice` removes; what could not go. A turn or a run of the
+    /// radar still queued would make its folder again.
     fn uninstall(&self, choice: &uninstall::Choice) -> Vec<hive_protocol::UninstallFailure> {
+        self.snapshots.leave();
+        self.radar.leave();
         let plan = self.uninstall_plan(choice);
         (self.places.as_ref()).map_or_else(Vec::new, |places| {
             uninstall::remove(&plan, &places.paths, &uninstall::System)
@@ -913,6 +978,12 @@ impl State {
     /// Keeps the turn snapshots in `snapshots` (27.2).
     fn with_snapshots(mut self, snapshots: crate::snapshot::Snapshots) -> Self {
         self.snapshots = Arc::new(snapshots);
+        self
+    }
+
+    /// Compares the worktrees in `radar`'s stores (37.11).
+    fn with_radar(mut self, radar: crate::conflicts::Radar) -> Self {
+        self.radar = radar;
         self
     }
 
@@ -1291,6 +1362,7 @@ impl State {
         let shared: Vec<&Project> = projects.iter().collect();
         let mut changed = Vec::new();
         for (_, _, w, status) in health::statuses(&shared, only) {
+            self.radar.noted(&w.path, &status);
             if self.sent().changed(&w.path, &status) {
                 let path = w.path.clone();
                 changed.push(Control::WorktreeStatus { path, status });
@@ -1699,8 +1771,10 @@ impl State {
         scripts::env(&root, &worktree, port.ok(), inherited.as_deref())
     }
 
-    /// Runs the archive script of the project `root`, if it has one, in `worktree` (6.8).
+    /// Before `worktree` goes: counts its usage (37.10), then runs the archive script of the
+    /// project `root`, if it has one, in it (6.8).
     fn archive(&self, root: &str, worktree: &str) -> io::Result<()> {
+        self.leave_usage(worktree);
         let Some(script) = self.settings.scripts(root).archive else {
             return Ok(());
         };
@@ -1720,20 +1794,44 @@ impl State {
         work.spawn(async move { state.answer(&session, request).await });
     }
 
+    /// Answers `get_moved` off the frame loop (37.16), one at a time whoever asks: what each holds
+    /// in memory never adds up, and those that wait hold no thread. A session's newest replaces
+    /// the ones it asked before, and none is left once it ended.
+    fn moved(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        request: impl FnOnce(&Projects, &crate::snapshot::Snapshots) -> Control + Send + 'static,
+    ) {
+        let turn = session.moves.next();
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let latest = || session.moves.latest(turn);
+            let read = Box::new(|| request(&state.projects, &state.snapshots));
+            let reply = in_turn(&state.moved_busy, &latest, read).await;
+            state.reply_newest(&session, reply);
+        });
+    }
+
     /// Answers `search_files` off the frame loop. One search a session (R32.2.7): a newer one
     /// stops this one's git, and this one is not answered (the app shows the newer one's).
     fn search(self: &Arc<Self>, session: &Arc<Session>, worktree: String, query: String) {
-        let turn = session.new_search();
+        let turn = session.searches.next();
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
-            let stop = || !session.latest_search(turn);
+            let stop = || !session.searches.latest(turn);
             let reply = tokio::task::block_in_place(|| {
                 crate::file::answer::search(&state.projects, worktree, query, &stop)
             });
-            if !stop() {
-                state.reply(&session, 0, &reply);
-            }
+            state.reply_newest(&session, (!stop()).then_some(reply));
         });
+    }
+
+    /// Answers a request of which a session's newest alone is answered: with nothing when a newer
+    /// one replaced it. (Apart from its callers, where only the timing tells which it is.)
+    fn reply_newest(&self, session: &Session, reply: Option<Control>) {
+        if let Some(reply) = reply {
+            self.reply(session, 0, &reply);
+        }
     }
 
     /// Answers `read_file` (24.2) off the frame loop: its `file_range`, then the bytes in a data
@@ -1871,7 +1969,9 @@ impl State {
                 let sessions = state.accounts_sessions(None);
                 let projects = state.projects.list();
                 let files = &sessions::System;
-                sessions.move_to(&projects, &found.id, to.as_deref(), &running, files)
+                state.counted_first(&found.log, || {
+                    sessions.move_to(&projects, &found.id, to.as_deref(), &running, files)
+                })
             });
             moved_within(&self.moving, (id, MOVE_WAIT), job).await?;
         }
@@ -2466,6 +2566,7 @@ impl State {
         tokio::task::block_in_place(|| self.forget_seen(&worktrees));
         tokio::task::block_in_place(|| self.forget_comments(&worktrees));
         tokio::task::block_in_place(|| self.forget_notes(&worktrees));
+        tokio::task::block_in_place(|| self.snapshots.forget(&worktrees));
         for id in inside.into_iter().chain([id]) {
             let reply = match tokio::task::block_in_place(|| self.settings.forget(&id)) {
                 Ok(settings) => settings.map(|settings| self.settings.message(settings)),
@@ -2541,7 +2642,7 @@ impl State {
         self: &Arc<Self>,
         session: &Arc<Session>,
         (path, base): (String, DiffBase),
-        files: (Vec<String>, bool),
+        (files, seen, shown): (Vec<String>, bool, Option<String>),
     ) {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         let marking = self.marking(&session);
@@ -2550,7 +2651,11 @@ impl State {
             let reply = tokio::task::block_in_place(|| {
                 let projects = state.projects.list();
                 let turned = (state.snapshots.as_ref(), &titles);
-                let marks = (files.0.as_slice(), files.1);
+                let marks = crate::seen::Asked {
+                    paths: &files,
+                    seen,
+                    shown: shown.as_deref(),
+                };
                 let asker = marking.asker(&state.seen, state.as_ref());
                 changes::mark(&projects, turned, path, &base, asker, marks)
             });
@@ -2807,6 +2912,22 @@ impl Drop for MoveTurn {
     }
 }
 
+/// What `work` answers, once nothing else holds `busy`: none, and no work done, when it is no
+/// longer the `latest` by then; none either when it stopped being so meanwhile. (Not generic,
+/// as [`moved_within`]: one coverage record.)
+async fn in_turn(
+    busy: &Mutex<()>,
+    latest: &(dyn Fn() -> bool + Sync),
+    work: Box<dyn FnOnce() -> Control + Send + '_>,
+) -> Option<Control> {
+    let _one = busy.lock().await;
+    if !latest() {
+        return None;
+    }
+    let done = tokio::task::block_in_place(work);
+    latest().then_some(done)
+}
+
 /// Runs `job`, moving session `id`'s log (32.8q), on a blocking thread, one move of a session
 /// at a time (`moving`: until that thread ends, R32.5's Low), and waits for it at most `wait`:
 /// past that the resume fails, and the move may still end, unwaited (as the app's wait did,
@@ -3003,6 +3124,11 @@ fn test_state_with(dir: &Path, power: Option<Box<dyn power::Power>>) -> Arc<Stat
     let procs = dir.join("procs");
     let _ = std::fs::create_dir_all(&procs);
     state.procs_dir = Some(procs);
+    // No process, and none signalled: a test that needs some gives its own.
+    #[cfg(unix)]
+    {
+        state.table = Some(Arc::new(resources::tests::Fake::default()));
+    }
     Arc::new(state)
 }
 
@@ -3083,6 +3209,77 @@ fn test_app(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `get_moved` (37.16): one at a time, and none for one that a newer one, or the end of its
+    /// session, replaced: before its turn no work is done, during it the answer is dropped.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_the_newest_is_worked_out_and_answered_once_its_turn_comes() {
+        let busy = Arc::new(Mutex::new(()));
+        use std::sync::atomic::{AtomicBool, AtomicU32};
+        let (latest, worked) = (AtomicBool::new(true), AtomicU32::new(0));
+        let newest = || latest.load(Ordering::SeqCst);
+        let work = |still: bool| {
+            let (latest, worked) = (&latest, &worked);
+            Box::new(move || {
+                worked.fetch_add(1, Ordering::SeqCst);
+                latest.store(still, Ordering::SeqCst);
+                Control::Bye { end: false }
+            })
+        };
+        let done = Some(Control::Bye { end: false });
+        assert_eq!(in_turn(&busy, &newest, work(true)).await, done);
+        // Replaced while it is worked out, then before its turn.
+        assert_eq!(in_turn(&busy, &newest, work(false)).await, None);
+        assert_eq!(worked.load(Ordering::SeqCst), 2);
+        assert_eq!(in_turn(&busy, &newest, work(true)).await, None);
+        assert_eq!(worked.load(Ordering::SeqCst), 2);
+        // Another is being worked out: it waits.
+        latest.store(true, Ordering::SeqCst);
+        let held = busy.clone().lock_owned().await;
+        let waits = Duration::from_millis(50);
+        let waiting = tokio::time::timeout(waits, in_turn(&busy, &newest, work(true))).await;
+        assert!(waiting.is_err());
+        assert_eq!(worked.load(Ordering::SeqCst), 2);
+        drop(held);
+        assert_eq!(in_turn(&busy, &newest, work(true)).await, done);
+    }
+
+    /// What waits for its turn when Hive is uninstalled would make its folder again.
+    #[test]
+    fn an_uninstall_takes_no_more_snapshots() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        crate::health::tests::run(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("a"), "a").unwrap();
+        crate::health::tests::run(&repo, &["add", "a"]);
+        crate::health::tests::commit(&repo, "a");
+        let id = repo.display().to_string();
+        let take = |now| state.snapshots.take(&repo, &id, "s", now);
+        take(1).unwrap();
+        assert_eq!(state.uninstall(&uninstall::Choice::default()), []);
+        let refused = take(2).unwrap_err().to_string();
+        assert_eq!(refused, "Hive is being uninstalled");
+    }
+
+    #[tokio::test]
+    async fn a_replaced_request_is_not_answered_the_newest_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = test_state(tmp.path());
+        let (control, mut queued) = mpsc::unbounded_channel();
+        let (terminal, _) = mpsc::unbounded_channel();
+        let session = Session::new(1, None, (None, None), None, control, terminal);
+        state.reply_newest(&session, None);
+        assert!(queued.try_recv().is_err());
+        let answer = Control::Silences {
+            spaces: Default::default(),
+        };
+        state.reply_newest(&session, Some(answer.clone()));
+        let frame = queued.try_recv().unwrap();
+        assert_eq!((frame.channel, frame.to_control().unwrap()), (0, answer));
+        assert!(queued.try_recv().is_err());
+    }
 
     /// The plugins' first read (31.2c): waited for at most [`PLUGINS_WAIT`] and only once (a
     /// read that hangs never holds every later connect), not at all once done, nor on a remote
@@ -4195,6 +4392,34 @@ mod tests {
         let unknown = "Cannot resume the session: No Claude account has the folder /nope";
         let asked = resumed(&state, (SESSION, false), Some("/nope")).await;
         assert_eq!(asked, failed(SESSION, unknown));
+    }
+
+    /// What a session used before its log moves to the account it goes on in stays the first
+    /// one's (37.10).
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_resumed_in_another_account_is_counted_before_its_log_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, cwd) = resumable(dir.path());
+        let work = dir.path().join("work");
+        std::fs::create_dir(&work).unwrap();
+        let work = work.display().to_string();
+        let mut settings = hive_protocol::Settings::default();
+        settings.claude.accounts.push(hive_protocol::Account {
+            name: "Work".into(),
+            config_dir: work.clone(),
+            hive_folder: false,
+        });
+        state.settings.set(settings).unwrap();
+        resumed(&state, (SESSION, false), Some(&work)).await;
+        let log = Path::new(&work)
+            .join("projects")
+            .join(sessions::normalized(&cwd))
+            .join(format!("{SESSION}.jsonl"));
+        assert!(log.exists());
+        let kept = std::fs::read_to_string(dir.path().join("hive/usage-history.json")).unwrap();
+        assert!(kept.contains(&format!("{SESSION}.jsonl")), "{kept}");
+        assert!(kept.contains("claude-projects"), "{kept}");
     }
 
     /// D22.5, as `src/sessions.test.ts` had it (32.8q): sessions shared, a space's account no

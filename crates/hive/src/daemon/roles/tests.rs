@@ -2,7 +2,8 @@ use super::*;
 
 #[cfg(unix)]
 use hive_protocol::{
-    AccountDir, DiffBase, GhAccount, LineSide, PullAction, PushAt, Role, RunAction, SessionTarget,
+    AccountDir, DiffBase, GhAccount, LineSide, PullAction, PushAt, RestoreFrom, Role, RunAction,
+    SessionTarget,
 };
 
 /// What a request needs of a teammate (the role table's row it is in).
@@ -256,6 +257,26 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             },
             Collaborator,
         ),
+        (
+            Control::ListHunks {
+                worktree: w(),
+                path: p(),
+            },
+            Owner,
+        ),
+        (
+            Control::ApplyHunk {
+                worktree: w(),
+                path: p(),
+                ask: hive_protocol::HunkAsk {
+                    action: hive_protocol::HunkAction::Stage,
+                    id: 0,
+                    version: None,
+                    index: String::new(),
+                },
+            },
+            Owner,
+        ),
         (Control::GetPushTarget { worktree: w() }, Owner),
         (
             Control::Push {
@@ -362,6 +383,7 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
                 base: DiffBase::Head,
                 files: vec![p()],
                 seen: true,
+                shown: None,
             },
             Viewer,
         ),
@@ -439,8 +461,54 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             },
             Viewer,
         ),
+        (
+            Control::GetMoved {
+                worktree: w(),
+                path: p(),
+                base: DiffBase::Head,
+            },
+            Owner,
+        ),
         (Control::ListSessionFiles { id: "s".into() }, Viewer),
         (Control::GetResumeCard { id: "s".into() }, Owner),
+        // The turns' prompts, and restores (37.13): nobody else's.
+        (Control::ListTurns { path: w() }, Owner),
+        (
+            Control::PlanRestore {
+                path: w(),
+                from: RestoreFrom::Save { id: 1 },
+                file: None,
+            },
+            Owner,
+        ),
+        (
+            Control::Restore {
+                path: w(),
+                from: RestoreFrom::Save { id: 1 },
+                file: None,
+                token: "t".into(),
+            },
+            Owner,
+        ),
+        (Control::UndoRestore { path: w(), save: 1 }, Owner),
+        (
+            Control::GetUsageHistory {
+                days: vec![0, 1],
+                all_accounts: true,
+            },
+            Owner,
+        ),
+        (Control::WatchResources, Owner),
+        (Control::UnwatchResources, Owner),
+        (Control::EndProcess { pid: 7, started: 8 }, Owner),
+        (
+            Control::WatchTimeline {
+                id: "s".into(),
+                turn: None,
+            },
+            Owner,
+        ),
+        (Control::UnwatchTimeline, Owner),
         (
             Control::SetNote {
                 target: hive_protocol::NoteTarget::Worktree { path: w() },
@@ -468,6 +536,7 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
                 worktree: w(),
                 path: p(),
                 base: DiffBase::Head,
+                since_seen: false,
             },
             Viewer,
         ),
@@ -819,6 +888,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "AgentDetected",
     "AgentState",
     "BackgroundFinished",
+    "RuleAlert",
     "SubagentWorktrees",
     "AgentTitle",
     "AgentUsage",
@@ -858,6 +928,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "PushTarget",
     "GitDone",
     "GitFailed",
+    "FileHunks",
     "Branches",
     "WorktreeNameValidated",
     "WorktreeCreated",
@@ -870,6 +941,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "BroughtBack",
     "BringBackFailed",
     "WorktreeStatus",
+    "Conflicts",
     "Files",
     "Changes",
     "Comments",
@@ -887,6 +959,14 @@ const SERVICE_MESSAGES: &[&str] = &[
     "LineAuthor",
     "SessionFiles",
     "ResumeCard",
+    "Turns",
+    "RestorePlan",
+    "Restored",
+    "Moved",
+    "UsageHistory",
+    "Timeline",
+    "Resources",
+    "ProcessEnded",
     "Notes",
     "NoteFailed",
     "SearchResults",
@@ -1168,6 +1248,8 @@ fn a_teammate_is_sent_only_what_its_audience_lets_it_see() {
         "GhIdentity",
         "SessionUsage",
         "UsageAlert",
+        "UsageHistory",
+        "RuleAlert",
         "Diagnostics",
         "Shared",
         "UninstallList",
@@ -1178,6 +1260,7 @@ fn a_teammate_is_sent_only_what_its_audience_lets_it_see() {
         "RestoreSessions",
         "TerminalsKept",
         "SubagentWorktrees",
+        "Conflicts",
         "Notice",
     ] {
         assert!(shown(Audience::Never).contains(&never), "{never}");

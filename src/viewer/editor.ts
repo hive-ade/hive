@@ -23,11 +23,13 @@ import {
   type Rect,
   tooltips,
 } from "@codemirror/view";
+import type { HunkBar } from "../hunks";
 import type { CodeDiagnostic } from "../protocol";
 import { type Lines, useHive } from "../store";
 import { shownAppearance } from "../theme";
 import { diagnostics, setDiagnostics } from "./diagnostics";
-import { changeMarkers } from "./gutterMarkers";
+import { changeMarkers, TEXT_DIFF } from "./gutterMarkers";
+import { type BarPlace, drawBars, focusBar, focusedBar, openHidden } from "./hunkBar";
 import { codeHighlighter, languageFor } from "./languages";
 import { createSearchPanel } from "./searchPanel";
 
@@ -36,6 +38,10 @@ export type Doc = { content: string; original: string | null };
 
 /** The code's colours: `tok-*` classes, coloured by the theme in src/styles.css (30.5a). */
 const codeColors = syntaxHighlighting(codeHighlighter);
+
+/** The left edge of the lines that moved (37.16). */
+const MOVED_EDGE =
+  "linear-gradient(to right, var(--diff-moved) var(--space-1), transparent var(--space-1))";
 
 /**
  * The prototype's look (screen 1g), every colour and size a token of the theme (30.5a): its
@@ -74,6 +80,53 @@ const theme = Prec.highest(
     ".cm-deletedChunk .cm-deletedText": { background: "var(--diff-removed-text)" },
     "&.cm-merge-b .cm-changedLineGutter": { background: "var(--diff-added)" },
     ".cm-deletedLineGutter": { background: "var(--diff-removed)" },
+    // The lines that moved (37.16): the grey of `diff.moved` in place of both colours, and an edge
+    // of it, since a pale tint is near the other two; each block's label is a row as high as a line.
+    "&.cm-merge-b .cm-changedLine.cm-movedLine, .cm-movedLabel": {
+      background: `${MOVED_EDGE}, var(--diff-moved-line)`,
+    },
+    ".cm-deletedChunk .cm-movedLine, .cm-deletedChunk .cm-movedLabel": {
+      // The chunk is padded itself, where a line is: its rows go out to the same edge.
+      marginLeft: "calc(-1 * var(--space-3))",
+      background: `${MOVED_EDGE}, linear-gradient(var(--diff-moved-line), var(--diff-moved-line)), var(--pane)`,
+    },
+    "&.cm-merge-b .cm-movedLine .cm-changedText, .cm-deletedChunk .cm-movedLine .cm-deletedText": {
+      background: "none",
+    },
+    ".cm-movedLabel": { height: "1lh", paddingLeft: "var(--space-1)", overflow: "clip" },
+    ".cm-deletedChunk .cm-movedLine": { paddingLeft: "var(--space-3)" },
+    "&.cm-merge-b .cm-movedLink": {
+      display: "flex",
+      alignItems: "baseline",
+      // Within the pane, past the gutter, however long the lines: what is over is cut inside.
+      maxWidth: "min(calc(100cqw - 14ch), 100ch)",
+      height: "1lh",
+      padding: "0 var(--space-2)",
+      border: "none",
+      borderRadius: "var(--radius)",
+      background: "transparent",
+      color: "var(--diff-moved)",
+      fontFamily: "var(--font-sans)",
+      fontSize: "var(--fs-meta)",
+      whiteSpace: "pre",
+      cursor: "pointer",
+      "&:hover": { textDecoration: "underline" },
+      "&:focus-visible": {
+        outline: "var(--focus-w) solid var(--focus)",
+        outlineOffset: "calc(-1 * var(--focus-w))",
+      },
+    },
+    "&.cm-merge-b .cm-scroller": { containerType: "inline-size" },
+    ".cm-movedPath": { display: "flex", minWidth: "0", flex: "0 1 auto" },
+    ".cm-movedAt": { flex: "none" },
+    // The folders give way first, then the count, the file's name last.
+    ".cm-movedFolder, .cm-movedName, .cm-movedRest": {
+      minWidth: "0",
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+    },
+    ".cm-movedFolder": { flex: "0 1000 auto" },
+    ".cm-movedRest": { flex: "0 4 auto" },
     // Lines with a review comment (6.7): a bar on the left, over any diff color.
     ".cm-commented": { boxShadow: "inset 3px 0 0 var(--accent)" },
     // A stretch left out of the diff: a row that opens it, so it reacts to the pointer (35.1).
@@ -288,12 +341,16 @@ export function commentMarks(ranges: Lines[]): Extension {
 
 /**
  * A read-only CodeMirror view for one open file; `show` replaces what it shows, `mark` the
- * lines marked as commented.
+ * lines marked as commented, `bars` the buttons of its hunks (37.15), which `show` takes away
+ * (null: the text's hunks are not known yet).
  */
 export type Viewer = {
   view: EditorView;
   show(doc: Doc): void;
   mark(lines: Lines[]): void;
+  bars(bars: HunkBar[] | null): void;
+  /** Draws `extension` over every text it shows, in place of the last one (37.16). */
+  draw(extension: Extension): void;
   destroy(): void;
 };
 
@@ -315,15 +372,27 @@ export function createViewer(
   const language = highlighting(view, path);
   const marks = new Compartment();
   let marked: Lines[] = [];
+  const hunks = new Compartment();
+  // The button that had the focus when its text went, to give it back to once the new text's are
+  // known. Never a Discard, whose place another change may take, and not once the user moved.
+  let left: BarPlace | null = null;
+  const settle = (place: BarPlace, awaited: boolean) => {
+    focusBar(view, place);
+    left = awaited && place.action !== "discard" ? place : null;
+  };
+  const over = new Compartment();
+  let drawn: Extension = [];
   return {
     view,
     show({ content, original }) {
+      const focused = focusedBar(view);
       const diff =
         original === null
           ? []
           : unifiedMergeView({
               original,
               mergeControls: false,
+              diffConfig: TEXT_DIFF,
               collapseUnchanged: { margin: 3, minSize: 6 },
               // A new or deleted file is one change: its lines' colour says it, and the words'
               // on top of it would mark nothing (35.1).
@@ -341,16 +410,39 @@ export function createViewer(
             language.extension(),
             diff,
             marks.of(commentMarks(marked)),
+            hunks.of([]),
+            over.of(drawn),
             extra,
-            EditorView.updateListener.of((u) => u.selectionSet && onSelect(selectedLines(u.state))),
+            EditorView.updateListener.of((u) => {
+              if (!u.selectionSet) return;
+              left = null;
+              onSelect(selectedLines(u.state));
+            }),
+            EditorView.domEventHandlers({
+              blur: () => {
+                left = null;
+              },
+            }),
           ],
         }),
       );
       onSelect(null);
+      if (focused !== null) settle(focused, true);
     },
     mark(lines) {
       marked = lines;
       view.dispatch({ effects: marks.reconfigure(commentMarks(lines)) });
+    },
+    bars(bars) {
+      const place = focusedBar(view) ?? (view.hasFocus ? left : null);
+      view.dispatch({ effects: hunks.reconfigure(drawBars(bars ?? [], view.state.doc)) });
+      openHidden(view, bars ?? []);
+      left = null;
+      if (place !== null) settle(place, bars === null);
+    },
+    draw(extension) {
+      drawn = extension;
+      view.dispatch({ effects: over.reconfigure(extension) });
     },
     destroy: language.destroy,
   };
@@ -501,7 +593,10 @@ export function createEditor(
       const diff =
         original === null
           ? []
-          : [EditorState.readOnly.of(true), unifiedMergeView({ original, mergeControls: false })];
+          : [
+              EditorState.readOnly.of(true),
+              unifiedMergeView({ original, mergeControls: false, diffConfig: TEXT_DIFF }),
+            ];
       compared = original !== null;
       view.dispatch({ effects: [comparing.reconfigure(diff), markers.reconfigure(marked())] });
     },

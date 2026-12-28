@@ -1,4 +1,5 @@
 import type { GitAction, PushTarget, Staged, Workflows } from "./git";
+import type { FileHunks } from "./hunks";
 import type { PullDetail, PullState, Pulls } from "./pulls";
 import type { JobLog, RunDetail, Runs } from "./runs";
 
@@ -201,6 +202,16 @@ export type ServiceMessage =
       notify: boolean;
       quiet?: boolean;
     } & Omit<BackgroundCommand, "since_ms" | "ended">)
+  // 37.9: the agent met one of the user's own alert rules, by its name: a bell row, with the tone
+  // and an OS notification as the service says. Never what matched.
+  | {
+      type: "rule_alert";
+      channel: number;
+      id: string;
+      rule: string;
+      tone: boolean;
+      notify: boolean;
+    }
   | ({ type: "agent_usage"; id: string } & AgentUsage)
   // 36.17: the agent's prompt cache; null once its Claude Code says nothing of it.
   | { type: "agent_cache"; id: string; cache: PromptCache | null }
@@ -278,6 +289,7 @@ export type ServiceMessage =
   | ({ type: "push_target" } & PushTarget)
   | { type: "git_done"; worktree: string; action: GitAction; message: string }
   | { type: "git_failed"; worktree: string; action: GitAction; message: string }
+  | ({ type: "file_hunks" } & FileHunks)
   | ({ type: "branches" } & Branches)
   | ({ type: "worktree_name_validated" } & NameCheck)
   | { type: "worktree_created"; project: Project; path: string; notes: string[] }
@@ -296,6 +308,7 @@ export type ServiceMessage =
     }
   | { type: "bring_back_failed"; path: string; message: string }
   | { type: "worktree_status"; path: string; status: WorktreeStatus | null }
+  | { type: "conflicts"; project: string; worktrees: WorktreeConflicts[] }
   | ({ type: "files" } & WorktreeFiles)
   // A refused request, e.g. watching a worktree that is not followed. Not stored. `channel` is
   // the terminal it is about (its input refused past 4 MiB unread, Q17), shown as a toast; 0 or
@@ -381,12 +394,26 @@ export type ServiceMessage =
       side: LineSide;
       origin: LineOrigin;
     }
+  // The lines of a file's diff that moved (37.16), kept while it shows (`moved` in the store).
+  | ({ type: "moved" } & MovedText)
   // The files a session changed (27.5), kept by session (`sessionFiles` in the store).
   | { type: "session_files"; id: string; files: SessionFile[]; truncated: boolean }
   // A session's last turn (36.12), for its resume card; and the user's notes, all of them.
   | ({ type: "resume_card"; id: string } & ResumeTurn)
   | { type: "notes"; items: Note[] }
+  // The tokens used by day, project and worktree (37.10), for the dialog that asked.
+  | ({ type: "usage_history" } & UsageHistory)
   | { type: "note_failed"; message: string }
+  // A worktree's turn history (37.13), what a restore would change, and a restore's end.
+  | ({ type: "turns" } & Turns)
+  | ({ type: "restore_plan" } & RestorePlan)
+  | ({ type: "restored" } & Restored)
+  // What an agent did in its turns (37.8), while the dialog that asked for it is open.
+  | { type: "timeline"; id: string; timeline: Timeline }
+  // What the terminals take of the machine (37.7), sent while the dialog asks for it; and a
+  // process that was ended, or why it was not.
+  | ({ type: "resources" } & Resources)
+  | { type: "process_ended"; pid: number; started: number; error: string | null }
   | { type: "file_saved"; worktree: string; path: string; version: string }
   | { type: "save_failed"; worktree: string; path: string; error: SaveError; message: string }
   | { type: "file_created"; worktree: string; path: string }
@@ -657,6 +684,41 @@ export type WorktreeStatus = {
   last_commit_ms: number;
 };
 
+/**
+ * Mirrors `hive_protocol::WorktreeConflicts` (37.11): what the worktree at `path` would conflict
+ * with if both were merged; the files both changed that are too large to compare, which may
+ * conflict (absent: none); and the others it was not compared with, by reason (absent: none).
+ */
+export type WorktreeConflicts = {
+  path: string;
+  with: ConflictWith[];
+  large?: ConflictWith[];
+  unchecked?: Unchecked[];
+};
+
+/** Mirrors `hive_protocol::Unchecked`. */
+export type Unchecked = { why: NotCompared; others: number };
+
+/**
+ * Mirrors `hive_protocol::NotCompared`: git older than 2.38, files too large, too many of them,
+ * histories that cross, git failing or taking too long, or a turn that has not come yet.
+ */
+export type NotCompared = "git" | "size" | "many" | "history" | "failed" | "waiting";
+
+/**
+ * Mirrors `hive_protocol::ConflictWith`: a worktree, or a branch without one (null), its name, the
+ * files both changed, how many more there are (absent: none), those the marked worktree does not
+ * have (absent: none), and whether one of the two changed since (absent: no).
+ */
+export type ConflictWith = {
+  worktree: string | null;
+  name: string;
+  files: string[];
+  more?: number;
+  absent?: string[];
+  old?: boolean;
+};
+
 /** Mirrors `hive_protocol::Project`; `error` says why its worktrees could not be listed. */
 export type Project = {
   id: string;
@@ -804,6 +866,10 @@ export type ChangedFile = {
   staged: Staged | null;
   /** Its seen mark (27.1): "changed" when its diff changed since it was marked; absent: none. */
   seen?: SeenMark;
+  /** Its text changed since it was marked and the text of then is kept (37.12): "Since I saw it". */
+  since_seen?: boolean;
+  /** What it is to its reader (37.14); absent for code. */
+  class?: FileClass;
 };
 
 /**
@@ -851,8 +917,14 @@ export type Mention = {
   quiet?: boolean;
 };
 
-/** Mirrors `hive_protocol::multiplayer::SeenBy`: how many of a diff's files another person saw. */
-export type SeenBy = { name: string; count: number };
+/**
+ * Mirrors `hive_protocol::multiplayer::SeenBy`: how many of a diff's files another person saw,
+ * `noise` of them with nothing to read (37.14; absent when none).
+ */
+export type SeenBy = { name: string; count: number; noise?: number };
+
+/** Mirrors `hive_protocol::FileClass` (37.14): what a changed file is to its reader. */
+export type FileClass = "code" | "tests" | "docs" | "generated" | "renamed";
 
 /** Mirrors `hive_protocol::SeenMark`. */
 export type SeenMark = "seen" | "changed";
@@ -860,10 +932,15 @@ export type SeenMark = "seen" | "changed";
 /**
  * What a worktree's changes are compared with (9.11, 27.2): its HEAD, the merge-base with the main
  * worktree's branch (the service finds it), the worktree as it was when an agent's last turn
- * started (the service's snapshot), or a commit picked by its full id.
+ * started (the service's snapshot), when turn `n` of a session did (37.13), or a commit picked by
+ * its full id.
  */
 export type DiffBase =
-  "head" | "branch" | { turn: { session: string } } | { commit: { id: string } };
+  | "head"
+  | "branch"
+  | { turn: { session: string } }
+  | { past_turn: { session: string; n: number } }
+  | { commit: { id: string } };
 
 /** Mirrors `hive_protocol::TurnBase`: an agent whose last turn the worktree can be compared with. */
 export type TurnBase = {
@@ -910,6 +987,11 @@ export type Changes = {
   turns?: TurnBase[];
   /** The other people's counts of seen files against this base, the most first (29.17). */
   seen_by?: SeenBy[];
+  /**
+   * In the answer to a `mark_seen` with `shown`: the file not marked, as it changed since it was
+   * shown (37.12). Not kept in the store.
+   */
+  not_marked?: string;
 };
 
 /**
@@ -954,6 +1036,35 @@ export type SessionTarget = "log" | "folder";
 /** Which side of a file a line number counts on (27.5): the worktree's file, or the diff's base. */
 export type LineSide = "worktree" | "base";
 
+/**
+ * Lines of a file's diff that moved (37.16): `lines` of them from `line` of its `side`; the other
+ * end is `line` of `path` as it is there, on the other side (`old_path`: the file's name at the
+ * base, where the lines were, when it had another). `changed`: the spaces around them did.
+ */
+export type MovedBlock = {
+  side: LineSide;
+  line: number;
+  lines: number;
+  other: { path: string; old_path?: string; line: number };
+  changed: boolean;
+};
+
+/**
+ * What moved in a file's diff (37.16), of the texts `version` and `base_version` name (as
+ * {@link FileText}'s, null for none); `error` says why nothing was looked for, `too_large` how many
+ * changed files were left out for their size.
+ */
+export type MovedText = {
+  worktree: string;
+  path: string;
+  base: DiffBase;
+  version: string | null;
+  base_version: string | null;
+  blocks: MovedBlock[];
+  too_large: number;
+  error: string | null;
+};
+
 /** A commit, as `git blame` names it (`ms`: its author time). */
 export type LineCommit = { id: string; author: string; ms: number; summary: string };
 
@@ -991,12 +1102,183 @@ export type NoteTarget = { kind: "session"; id: string } | { kind: "worktree"; p
 /** A note of the user's (36.12): one plain line. */
 export type Note = { target: NoteTarget; text: string };
 
+/**
+ * How a turn, or one thing in it, ended (37.8): `asking` is a call that waits for a permission, and
+ * `unfinished` one whose end nothing told, nor when.
+ */
+export type BarState = "running" | "asking" | "ok" | "failed" | "interrupted" | "unfinished";
+/** One turn of an agent in `timeline` (37.8). */
+export type TimelineTurn = {
+  /** What names it in this agent's timeline. */
+  n: number;
+  /** On the service's clock. */
+  start_ms: number;
+  ms: number;
+  how: BarState;
+  /** False when Hive saw no prompt begin it: a background task did, or the prompt is gone. */
+  prompted: boolean;
+  /** Its tool calls, its subagents' too. */
+  calls: number;
+};
+/**
+ * The time something took, overlaps counted once; `running`: it still grows; `unsure`: some of it
+ * is a guess, as a bar's.
+ */
+export type Total = { ms: number; running: boolean; unsure: boolean };
+/**
+ * One thing in a lane (37.8), in ms from the turn's start; it has no `end` while it goes on, or may.
+ * A dialog is `interrupted` when its turn ended with it open, and `unfinished` when nothing tells
+ * when it was answered: the agent did something else beside it.
+ */
+export type Bar = {
+  /** What names it in this agent's timeline. */
+  n: number;
+  start: number;
+  end: number | null;
+  how: BarState;
+  /** The subagent whose dialog or compaction it is; left out for the agent's own. */
+  by?: string;
+  /**
+   * No hook tells when a permission is given, so a wait took this long at most, its command's run
+   * in it, and a call that did not say how long it ran has no time but its end.
+   */
+  unsure?: boolean;
+};
+/** A lane of a turn (37.8): a tool, a subagent, the compactions, or a kind of dialog. */
+export type Lane = {
+  kind: "tool" | "subagent" | "compaction" | "permission" | "plan" | "answer";
+  name: string | null;
+  total: Total;
+  calls: number;
+  bars: Bar[];
+};
+/** What a turn was made of (37.8), its lanes in the order they first appeared. */
+export type TurnLanes = {
+  n: number;
+  /** To the end of the last thing in it: past the turn's own when a subagent outlived it. */
+  ms: number;
+  /** Some of what it did is no longer kept. */
+  partial: boolean;
+  /** How long some dialog was open for the user. */
+  waited: Total;
+  lanes: Lane[];
+};
+/** An agent's turns (37.8), the newest first, and one of them whole. */
+export type Timeline = {
+  /** The service's clock as it was made. */
+  at_ms: number;
+  turns: TimelineTurn[];
+  /** It had turns before these, no longer kept. */
+  earlier: boolean;
+  /** The turn asked for; null when there is none, or it is no longer kept. */
+  shown: TurnLanes | null;
+};
+/** One process in `resources` (37.7); `pid` and `started` name it. */
+export type ProcessUse = {
+  pid: number;
+  started: number;
+  /** Its program, and the script an interpreter runs; never its arguments. */
+  name: string;
+  /** In thousandths of one core; null until it was read twice. */
+  cpu: number | null;
+  /** In bytes. */
+  memory: number;
+};
+/** An open terminal in `resources` (37.7), its sums and its busiest processes. */
+export type TerminalUse = {
+  id: number;
+  cwd: string;
+  worktree: string | null;
+  /** The teammate who opened it; null: the user. */
+  opener: string | null;
+  agent: { id: string; title: string | null } | null;
+  cpu: number | null;
+  memory: number;
+  processes: ProcessUse[];
+  more: number;
+};
+/** A process a closed terminal left behind (37.7), and the first ones it started, by name. */
+export type LeftProcess = ProcessUse & {
+  cwd: string | null;
+  worktree: string | null;
+  below: string[];
+  below_more: number;
+};
+/** What each terminal's processes use, and those closed terminals left behind (37.7). */
+export type Resources = {
+  /** False on native Windows, which reads none. */
+  available: boolean;
+  /** macOS's physical footprint, or Linux's resident memory. */
+  memory: "footprint" | "resident";
+  terminals: TerminalUse[];
+  left: LeftProcess[];
+  left_more: number;
+};
+
 /** A session's last turn (36.12), each part null when its service has none. */
 export type ResumeTurn = {
   prompt: string | null;
   answer: string | null;
   /** The files the turn changed: the first by path, and how many in all. */
-  files: { paths: string[]; total: number } | null;
+  files: TurnFiles | null;
+};
+
+/** The files a turn, or a restore, changed: the first by path, and how many in all. */
+export type TurnFiles = { paths: string[]; total: number };
+
+/** Mirrors `hive_protocol::PastTurn` (37.13): a turn a worktree can be compared with and restored to. */
+export type PastTurn = {
+  session: string;
+  n: number;
+  /** The agent's title, or the start of its session id. */
+  title: string;
+  /** The first line of its prompt; null when it was not told. */
+  prompt: string | null;
+  started_ms: number;
+  /** As `TurnBase`'s. */
+  late: boolean;
+  /** Changed until the next turn, or until now for the latest; null when that is not known. */
+  files: TurnFiles | null;
+};
+
+/** Mirrors `hive_protocol::SavedFiles`: what one restore replaced, which can come back (37.13). */
+/** `undo`: it was the undo of another restore. */
+export type SavedFiles = { id: number; made_ms: number; undo: boolean; files: TurnFiles };
+
+/** A worktree's turns kept and what its restores replaced, each the latest first (37.13). */
+export type Turns = {
+  path: string;
+  turns: PastTurn[];
+  saves: SavedFiles[];
+  error: string | null;
+};
+
+/** Mirrors `hive_protocol::RestoreFrom`: a session's turn (its last without `n`), or a save. */
+export type RestoreFrom =
+  { turn: { session: string; n: number | null } } | { save: { id: number } };
+
+/** A file there gets its older content, one that was not there goes, one gone comes back. */
+export type RestoreChange = "write" | "delete" | "bring_back";
+
+/** What a restore of the worktree `path` (or of its one `file`) changes and what it leaves. */
+export type RestorePlan = {
+  path: string;
+  from: RestoreFrom;
+  file: string | null;
+  files: { path: string; change: RestoreChange }[];
+  kept: { path: string; why: string }[];
+  /** Names this plan to `restore`, which does nothing once anything in it changed. */
+  token: string;
+  error: string | null;
+};
+
+/** A restore, or the undo of one, that ended: `save` puts back the files it changed, if any. */
+export type Restored = {
+  path: string;
+  files: number;
+  save: number | null;
+  undone: boolean;
+  error: string | null;
 };
 
 /** A file a session changed (27.5): `path` relative to `worktree`, `first_line` to open it at. */
@@ -1062,7 +1344,7 @@ export type SaveError = "conflict" | "too_large" | "invalid_path" | "io";
 export type FileMedia = { mime: string; token: string; version: string; url: string };
 
 /**
- * Mirrors `Control::File`: a file's text on disk (`content`, null when gone) and at HEAD
+ * Mirrors `Control::File`: a file's text on disk (`content`, null when gone) and at its base
  * (`base`, null when new), both null when `binary` or `too_large`; `version` is opaque.
  */
 export type FileText = {
@@ -1081,6 +1363,13 @@ export type FileText = {
    * absolute, shown read-only (no edit buffer, no save). Absent from an older service.
    */
   external?: boolean;
+  /** As `version`, of `base` (37.16): what a {@link MovedText} is about. Absent for none. */
+  base_version?: string;
+  /**
+   * Asked "Since I saw it" (37.12): whether `base` is the text it was marked seen with, or
+   * (false) that text is gone and `base` is the diff's. Absent when not asked.
+   */
+  since_seen?: boolean;
 };
 
 /**
@@ -1119,8 +1408,18 @@ export type Subagent = {
   teammate_name: string | null;
   state: AgentState;
   worktree: string | null;
+  /** It looks stuck (37.6); absent when it does not. */
+  stuck?: Stuck;
 } & Running &
   Doing;
+
+/**
+ * Mirrors `hive_protocol::Stuck` (37.6): the same call `times` times in the last `secs` seconds, or
+ * one running since `since_ms` (ms since the epoch). It only informs: no alert, nothing pending.
+ */
+export type Stuck =
+  | { kind: "repeating"; tool: string; times: number; secs: number }
+  | { kind: "long"; tool: string; since_ms: number };
 
 /** A Claude Code effort level (36.18). */
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
@@ -1191,6 +1490,8 @@ export type AgentStatus = {
    * once Claude Code told of it idle (36.13). Absent otherwise.
    */
   failed?: boolean;
+  /** The agent itself looks stuck (37.6); absent when it does not. */
+  stuck?: Stuck;
 } & Doing;
 
 /** Mirrors `hive_protocol::StopReason` (36.11). */
@@ -1243,6 +1544,19 @@ export type BackgroundAlert = "quiet" | "failed";
  */
 /** A Claude account's 5-hour or 7-day usage window: the percentage used and when it resets (Unix s). */
 export type SessionWindow = { used_percentage: number; resets_at: number };
+/**
+ * One of the user's own alert rules (37.9): what an agent does or how it is (`when`), and whether
+ * its alert plays the tone and shows an OS notification besides the bell's row. Absent, `on` is
+ * true, `tone` and `notify` false.
+ */
+export type AlertRule = { name: string; on?: boolean; tone?: boolean; notify?: boolean } & (
+  | { when: "file"; pattern: string }
+  | { when: "command"; text: string }
+  | { when: "context"; percent: number }
+  | { when: "failures"; count: number }
+  | { when: "stuck" }
+);
+
 /** Which window a `usage_alert` is about: the 5-hour one or the 7-day one. */
 export type UsageWindow = "session" | "week";
 
@@ -1309,7 +1623,15 @@ export type Settings = {
     command_secs: number;
     away_minutes: number;
   };
-  agents: { silence_secs: number; confirm_close: boolean; keep_awake: boolean };
+  agents: {
+    silence_secs: number;
+    long_command_mins: number;
+    confirm_close: boolean;
+    keep_awake: boolean;
+    /** The user's own alert rules (37.9): as written by hand, so one listed in the `problems` of
+     * the settings, which the service skips, may be anything (`listRules`). */
+    alert_rules: AlertRule[];
+  };
   worktrees: { default_base: string | null };
   /**
    * By project id. `code` (30.2a, Q4): whether its language servers may run (they run its
@@ -1899,4 +2221,53 @@ export type ResolvedTheme = {
   problems: string[];
   hints: string[];
   warnings: { text: string; background: string; ratio: number | null; needs: number }[];
+};
+
+/** Token counts (37.10), as Claude Code's logs say them. */
+export type UsageTokens = {
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_written: number;
+};
+
+/** What a model used; `model` is null for the unknown ones and those past the most listed. */
+export type UsageModel = { model: string | null; tokens: UsageTokens };
+
+/** What was used in a worktree (its folder `path`), maybe since `removed`. */
+export type UsageWorktree = {
+  path: string;
+  name: string;
+  removed: boolean;
+  tokens: UsageTokens;
+  models: UsageModel[];
+};
+
+/** What was used in a followed project; `others`: its worktrees not listed, the least used. */
+export type UsageProject = {
+  id: string;
+  name: string;
+  tokens: UsageTokens;
+  models: UsageModel[];
+  worktrees: UsageWorktree[];
+  others: { count: number; tokens: UsageTokens } | null;
+};
+
+/**
+ * The tokens used on some days (37.10), each since `from_ms`, by project, the most first; of the
+ * current space's `account`, or of all the `accounts` there are (`all_accounts`). Before
+ * `since_ms` nothing is known; tokens used until `missing_ms` may not be counted. `counting`:
+ * the bytes of logs read so far, while the numbers are only theirs. `error`: why some logs are
+ * not counted.
+ */
+export type UsageHistory = {
+  days: { from_ms: number; tokens: UsageTokens }[];
+  all_accounts: boolean;
+  account: string;
+  accounts: number;
+  projects: UsageProject[];
+  since_ms: number;
+  missing_ms: number | null;
+  counting: { done: number; total: number } | null;
+  error: string | null;
 };

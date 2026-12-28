@@ -70,6 +70,11 @@ test("shows the current account's session usage as a ring, with its reset in loc
   expect(ring.querySelector(".usage-tip")?.textContent).toBe("Session 42% · resets 14:30");
   expect(ring.hasAttribute("data-warning")).toBe(false);
   expect(ring.hasAttribute("data-empty")).toBe(false);
+  // Pressed, it opens the usage history (37.10).
+  expect(ring.getAttribute("aria-haspopup")).toBe("dialog");
+  fireEvent.click(ring);
+  expect(useHive.getState().modal).toBe("usage");
+  act(() => useHive.setState({ modal: null }));
   // The empty ring once it reset, and none from a service that is gone.
   act(() => apply({ type: "session_usage", usage: null, week: null }));
   expect(screen.getByRole("button", { name: EMPTY })).toBeDefined();
@@ -479,6 +484,14 @@ test("a joined Hive shown says who it takes the user for; its account is only a 
   // The owner's space and account: no button to change them.
   expect(document.querySelector(".space-account")).toBeNull();
   expect(screen.getByText("Default").className).toBe("space-account-note");
+  // Nor is her usage (37.10): a ring there opens nothing.
+  act(() => {
+    hostLogins(true, true, ["", "Default", true]);
+    hostUsage();
+  });
+  expect(ring()?.hasAttribute("aria-haspopup")).toBe(false);
+  fireEvent.click(ring() as Element);
+  expect(useHive.getState().modal).toBeNull();
   act(() => joined("collaborator"));
   expect(screen.getByText("Bob · Collaborator on alice's Hive").title).toContain(
     "you open terminals, edit files, make worktrees and commit, as them; you do not push",

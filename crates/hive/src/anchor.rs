@@ -23,7 +23,7 @@ const SIGNIFICANT: usize = 8;
 /// Shortest run of lines found again on its own when none of them is significant.
 const LONG_RUN: usize = 3;
 
-const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+pub(crate) const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
 /// The hash of one line: FNV-1a 64 over its bytes without the `\n` and without a trailing
@@ -39,7 +39,8 @@ pub fn line_hash(line: &[u8]) -> u64 {
     (hash & !1) + u64::from(solid >= SIGNIFICANT)
 }
 
-fn fnv(seed: u64, bytes: &[u8]) -> u64 {
+/// FNV-1a 64 of `bytes`, going on from `seed`: stable across versions and platforms.
+pub(crate) fn fnv(seed: u64, bytes: &[u8]) -> u64 {
     bytes.iter().fold(seed, |hash, &byte| {
         (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
     })

@@ -162,12 +162,14 @@ The state colors are the icons and dots of the agents everywhere but the menu ba
 | `diff.added-text` | `--diff-added-text` | The changed words of an added line, over its background |
 | `diff.removed-line` | `--diff-removed-line` | A removed line's background |
 | `diff.removed-text` | `--diff-removed-text` | The changed words of a removed line |
+| `diff.moved` | `--diff-moved` | The label over a block of lines that moved: neither added nor removed (37.16) |
+| `diff.moved-line` | `--diff-moved-line` | A moved line's background, on the side it left and on the one it came to |
 | `diff.hunk` | `--diff-hunk` | The collapsed unchanged lines' background |
 | `diff.hunk-text` | `--diff-hunk-text` | Their text |
 
 ### `colorblind`
 
-Used in place of the `diff` and `git` keys when Settings → Appearance → Diff colors is **Color-blind**. A key left unset keeps the standard one's value. Every built-in sets the `colorblind.diff` keys (blue for added, orange for removed) and leave `colorblind.git` unset, so a theme that changes `diff.added` and wants its own color-blind palette sets `colorblind.diff.added` too.
+Used in place of the `diff` and `git` keys when Settings → Appearance → Diff colors is **Color-blind**. A key left unset keeps the standard one's value. Every built-in sets the `colorblind.diff` keys (blue for added, orange for removed; the grey of `diff.moved` stays) and leave `colorblind.git` unset, so a theme that changes `diff.added` and wants its own color-blind palette sets `colorblind.diff.added` too.
 
 | Key | Replaces |
 |---|---|
@@ -179,6 +181,8 @@ Used in place of the `diff` and `git` keys when Settings → Appearance → Diff
 | `colorblind.diff.added-text` | `--diff-added-text` |
 | `colorblind.diff.removed-line` | `--diff-removed-line` |
 | `colorblind.diff.removed-text` | `--diff-removed-text` |
+| `colorblind.diff.moved` | `--diff-moved` |
+| `colorblind.diff.moved-line` | `--diff-moved-line` |
 | `colorblind.diff.hunk` | `--diff-hunk` |
 | `colorblind.diff.hunk-text` | `--diff-hunk-text` |
 | `colorblind.git.modified` | `--git-modified` |
@@ -365,7 +369,7 @@ Hive checks the theme's colors against WCAG 2 AA and lists what falls short unde
 
 | Needs | Pairs |
 |---|---|
-| 4.5:1 | `colors.text` and `colors.text-2` on `colors.bg`, `colors.panel`, `colors.bar`, `colors.window`, `colors.hover` and `colors.selected`; `colors.on-accent` on `colors.accent`, on `colors.merged` and on `diff.added` and `diff.removed` (a pull request's labels); `terminal.foreground` on `terminal.background`; `colors.text` on each diff line background and on its changed words (over `colors.bg`); `diff.added`, `diff.modified`, `diff.removed` and `diff.renamed` on `colors.bg`, `colors.panel`, `colors.hover` and `colors.selected`; the same diff pairs with the `colorblind` colors; each `syntax` color on `colors.bg`; `presence.ink` on each `presence` color |
+| 4.5:1 | `colors.text` and `colors.text-2` on `colors.bg`, `colors.panel`, `colors.bar`, `colors.window`, `colors.hover` and `colors.selected`; `colors.on-accent` on `colors.accent`, on `colors.merged` and on `diff.added` and `diff.removed` (a pull request's labels); `terminal.foreground` on `terminal.background`; `colors.text` on each diff line background and on its changed words (over `colors.bg`); `diff.moved` on `diff.moved-line`; `diff.added`, `diff.modified`, `diff.removed` and `diff.renamed` on `colors.bg`, `colors.panel`, `colors.hover` and `colors.selected`; the same diff pairs with the `colorblind` colors; each `syntax` color on `colors.bg`; `presence.ink` on each `presence` color |
 | 3:1 | `colors.text-3` on `colors.bg`, `colors.panel` and `colors.window`; each `states` color (not the state cell's `amber`, `amber-hover` and inks) and each `git` color on `colors.panel` and `colors.window`; `states.amber-edge` on `colors.panel` and `colors.window`; `states.amber-ink` on `states.amber` and `states.amber-hover`; `states.error-ink` on `states.error`; `diff.hunk-text` on `diff.hunk` (over `colors.bg`); `colors.focus` on `colors.bg`; `colors.warning`, `colors.pending`, `colors.progress`, `colors.connected`, `colors.error` and `colors.merged` on `colors.panel` |
 
 The pairs on `colors.window` are checked only when it is not `colors.panel`'s color (unset, it is): the panel's pairs already say it.
