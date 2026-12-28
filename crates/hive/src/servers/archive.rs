@@ -229,9 +229,7 @@ impl<'a> Tree<'a> {
         let path = self.names.add(name, false).map_err(|why| refused(&why))?;
         let program = path == self.download.program;
         let target: PathBuf = self.into.join(path);
-        if let Some(folder) = target.parent() {
-            self.make(folder)?;
-        }
+        self.make(target.parent().unwrap_or(self.into))?;
         let mode = if program { 0o500 } else { 0o400 };
         let mut options = OpenOptions::new();
         let options = crate::mode::create(options.write(true).create_new(true), mode);
