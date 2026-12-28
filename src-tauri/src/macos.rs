@@ -11,6 +11,8 @@
 //! - Where the traffic lights go (18.4), from a close button laid out by this macOS.
 //! - Whether Hive holds Screen Recording and Accessibility, which programs in its terminals get
 //!   through it (25.5): only read, which never prompts.
+//! - Asking the previewed page what is under the pointer (38.14), in the frame [`guard_frames`]
+//!   keeps, in a content world of Hive's own.
 //! - Waking from sleep (`NSWorkspaceDidWakeNotification`), when the remote links reconnect at
 //!   once (26.17, Q7).
 //!
@@ -23,9 +25,10 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::ptr::null_mut;
 use std::sync::mpsc::{sync_channel, SyncSender};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
+use crate::picker::{Means, Reply, World, FRAME_GONE};
 use crate::{in_app_bundle, Permission, TerminalPermissions};
 
 /// An Objective-C object (or class) and a selector.
@@ -1016,6 +1019,14 @@ pub unsafe fn disable_peer_connections(webview: *mut c_void) -> bool {
 /// URL of the frame asking and where it goes ([`guard_frames`]).
 type FrameCheck = Box<dyn Fn(bool, &str, &str, &str) -> bool + Send + Sync>;
 static FRAME_CHECK: OnceLock<FrameCheck> = OnceLock::new();
+/// Whether an admitted navigation is the preview's frame's (38.14), given the URL of the frame
+/// asking and where it goes ([`guard_frames`]).
+type PreviewCheck = Box<dyn Fn(&str, &str) -> bool + Send + Sync>;
+static PREVIEW_CHECK: OnceLock<PreviewCheck> = OnceLock::new();
+/// The preview's frame, a retained `WKFrameInfo`; 0 before the first. WebKit finds the frame by
+/// the id in it wherever its page went since, until the frame is removed (seen in a real
+/// `WKWebView`, `tests/element_picker`).
+static PREVIEW: Mutex<usize> = Mutex::new(0);
 /// wry's `webView:decidePolicyForNavigationAction:decisionHandler:` before [`guard_frames`]
 /// replaced it.
 static NAVIGATION: OnceLock<usize> = OnceLock::new();
@@ -1037,7 +1048,9 @@ struct BlockHead {
 /// `on_navigation` cannot (it gets only the URL): wry's navigation delegate's
 /// `webView:decidePolicyForNavigationAction:decisionHandler:` is replaced by one that cancels
 /// what `check` (main frame, its URL now, the asking frame's URL, the URL it goes to) refuses
-/// and hands the rest to wry's, which still asks `on_navigation`. Only the first `check` is
+/// and hands the rest to wry's, which still asks `on_navigation`. The frame of an admitted one
+/// that `preview` (the asking frame's URL, the URL it goes to) says is the preview's is kept for
+/// [`ask_preview`], in the place of the one before it. Only the first `check` and `preview` are
 /// kept; false when the webview has no delegate with that method.
 ///
 /// # Safety
@@ -1045,8 +1058,10 @@ struct BlockHead {
 pub unsafe fn guard_frames(
     webview: *mut c_void,
     check: impl Fn(bool, &str, &str, &str) -> bool + Send + Sync + 'static,
+    preview: impl Fn(&str, &str) -> bool + Send + Sync + 'static,
 ) -> bool {
     let _ = FRAME_CHECK.set(Box::new(check));
+    let _ = PREVIEW_CHECK.set(Box::new(preview));
     // SAFETY: `WKWebView`'s `navigationDelegate`; the replacement keeps the method's own type
     // encoding (`replace`). Nil has no class.
     unsafe {
@@ -1111,12 +1126,193 @@ unsafe fn frame_admits(action: Id) -> bool {
             let source = object(action, selector(c"sourceFrame"));
             let source = text(object(source, selector(c"request")));
             let to = text(object(action, selector(c"request")));
-            FRAME_CHECK
+            let admitted = FRAME_CHECK
                 .get()
-                .is_some_and(|check| check(main, &current, &source, &to))
+                .is_some_and(|check| check(main, &current, &source, &to));
+            let preview = PREVIEW_CHECK.get().filter(|_| admitted && !main);
+            if preview.is_some_and(|preview| preview(&source, &to)) {
+                let kept = object(target, selector(c"retain"));
+                let old = std::mem::replace(&mut *kept_frame(), kept as usize);
+                message::<unsafe extern "C" fn(Id, Sel)>()(old as Id, selector(c"release"));
+            }
+            admitted
         };
         objc_autoreleasePoolPop(pool);
         admitted
+    }
+}
+
+fn kept_frame() -> std::sync::MutexGuard<'static, usize> {
+    PREVIEW.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// WebKit's private message that runs a script without a user gesture; the public one
+/// ([`ASK_FORCED`]) always gives it one.
+const ASK_QUIETLY: &CStr =
+    c"_evaluateJavaScript:withSourceURL:inFrame:inContentWorld:withUserGesture:completionHandler:";
+const ASK_FORCED: &CStr = c"evaluateJavaScript:inFrame:inContentWorld:completionHandler:";
+
+/// `NSOperatingSystemVersion`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SystemVersion {
+    major: isize,
+    minor: isize,
+    patch: isize,
+}
+
+/// How this macOS's WebKit can be asked about a page (38.14).
+pub fn preview_means() -> Means {
+    // SAFETY: `WKWebView`'s method, null when it has none; `NSProcessInfo`'s messages, with
+    // their signatures.
+    let (quietly, sonoma) = unsafe {
+        let class = objc_getClass(c"WKWebView".as_ptr());
+        let quietly = !class_getInstanceMethod(class, selector(ASK_QUIETLY)).is_null();
+        let object = message::<unsafe extern "C" fn(Id, Sel) -> Id>();
+        let info = objc_getClass(c"NSProcessInfo".as_ptr());
+        let info = object(info, selector(c"processInfo"));
+        let sonoma = SystemVersion {
+            major: 14,
+            minor: 0,
+            patch: 0,
+        };
+        let least = message::<unsafe extern "C" fn(Id, Sel, SystemVersion) -> Bool>();
+        let least = least(info, selector(c"isOperatingSystemAtLeastVersion:"), sonoma);
+        (quietly, least != NO)
+    };
+    means(quietly, sonoma)
+}
+
+/// [`preview_means`], from whether WebKit has [`ASK_QUIETLY`] and is macOS 14's or later: only
+/// there it takes the public message's gesture back (from an app linked with that SDK or later,
+/// as Hive is).
+fn means(quietly: bool, sonoma: bool) -> Means {
+    match (quietly, sonoma) {
+        (true, _) => Means::Quiet,
+        (false, true) => Means::Forced,
+        (false, false) => Means::None,
+    }
+}
+
+/// A script's completion block, `void (^)(id, NSError *)`: a literal without copy or dispose
+/// helpers, as [`Block`], which WebKit copies byte for byte and calls once.
+#[repr(C)]
+struct ScriptBlock {
+    isa: *const c_void,
+    flags: c_int,
+    reserved: c_int,
+    invoke: unsafe extern "C" fn(*const ScriptBlock, Id, Id),
+    descriptor: &'static Descriptor,
+    /// Freed by the block's one call.
+    done: *mut Reply,
+}
+
+static SCRIPT_BLOCK: Descriptor = Descriptor {
+    reserved: 0,
+    size: size_of::<ScriptBlock>() as c_ulong,
+    signature: c"v24@?0@8@16".as_ptr(),
+};
+
+/// Hands a script's answer over: its text (any other value is none), or the error's code.
+unsafe extern "C" fn script_answered(block: *const ScriptBlock, answer: Id, error: Id) {
+    // SAFETY: the box `ask_preview` gave this block, whose one call this is.
+    let done = unsafe { Box::from_raw((*block).done) };
+    // SAFETY: `NSObject`'s, `NSString`'s and `NSError`'s messages, nil answering nil and zero.
+    let given = unsafe {
+        if error.is_null() {
+            let is = message::<unsafe extern "C" fn(Id, Sel, Id) -> Bool>();
+            let string = objc_getClass(c"NSString".as_ptr());
+            let utf8 = message::<unsafe extern "C" fn(Id, Sel) -> *const c_char>();
+            let text = is(answer, selector(c"isKindOfClass:"), string) != NO;
+            let utf8 = text.then(|| utf8(answer, selector(c"UTF8String")));
+            let utf8 = utf8.filter(|utf8| !utf8.is_null());
+            Ok(utf8.map_or_else(String::new, |utf8| {
+                CStr::from_ptr(utf8).to_string_lossy().into_owned()
+            }))
+        } else {
+            Err(message::<unsafe extern "C" fn(Id, Sel) -> isize>()(
+                error,
+                selector(c"code"),
+            ))
+        }
+    };
+    // Nothing unwinds into WebKit.
+    let _ = catch_unwind(AssertUnwindSafe(|| done(given)));
+}
+
+/// Runs `script` in the preview's frame (38.14), in Hive's own content world or the page's, and
+/// hands its answer to `done`. Without a kept frame it is an error, never the main frame's: a nil
+/// frame would be that one. `means` is [`preview_means`]'s.
+///
+/// # Safety
+/// `webview` is a `WKWebView`, used on the main thread.
+pub unsafe fn ask_preview(
+    webview: *mut c_void,
+    means: Means,
+    world: World,
+    script: &str,
+    done: Reply,
+) {
+    // SAFETY: as the caller says; a class's name.
+    unsafe {
+        let worlds = objc_getClass(c"WKContentWorld".as_ptr());
+        ask_in(webview, worlds, means, world, script, done);
+    }
+}
+
+/// [`ask_preview`], with `WKContentWorld` as `worlds`.
+unsafe fn ask_in(webview: Id, worlds: Id, means: Means, world: World, script: &str, done: Reply) {
+    let frame = *kept_frame() as Id;
+    let script = CString::new(script).ok().filter(|_| !frame.is_null());
+    let Some(script) = script else {
+        return done(Err(FRAME_GONE));
+    };
+    // SAFETY: `WKContentWorld`'s and `WKWebView`'s messages, with their signatures; WebKit copies
+    // the block, whose box is its own from here; in a pool of their own.
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let world = match world {
+            World::Hive => message::<unsafe extern "C" fn(Id, Sel, Id) -> Id>()(
+                worlds,
+                selector(c"worldWithName:"),
+                ns_string(c"hive"),
+            ),
+            World::Page => {
+                message::<unsafe extern "C" fn(Id, Sel) -> Id>()(worlds, selector(c"pageWorld"))
+            }
+        };
+        let script = ns_string(&script);
+        let block = ScriptBlock {
+            isa: (&raw const _NSConcreteStackBlock).cast(),
+            flags: HAS_SIGNATURE,
+            reserved: 0,
+            invoke: script_answered,
+            descriptor: &SCRIPT_BLOCK,
+            done: Box::into_raw(Box::new(done)),
+        };
+        let block = &raw const block;
+        if means == Means::Quiet {
+            message::<unsafe extern "C" fn(Id, Sel, Id, Id, Id, Id, Bool, *const ScriptBlock)>()(
+                webview,
+                selector(ASK_QUIETLY),
+                script,
+                null_mut(),
+                frame,
+                world,
+                NO,
+                block,
+            );
+        } else {
+            message::<unsafe extern "C" fn(Id, Sel, Id, Id, Id, *const ScriptBlock)>()(
+                webview,
+                selector(ASK_FORCED),
+                script,
+                frame,
+                world,
+                block,
+            );
+        }
+        objc_autoreleasePoolPop(pool);
     }
 }
 
@@ -2777,10 +2973,14 @@ mod tests {
             assert_ne!(to, "tauri://panic", "a broken check");
             crate::frame_navigation(main, current, source, to, None)
         };
+        let preview =
+            |source: &str, to: &str| source.starts_with("tauri:") && to.contains(":20001");
         // A webview without a navigation delegate: not guarded.
-        assert!(!unsafe { guard_frames(webview, check) });
+        assert!(!unsafe { guard_frames(webview, check, preview) });
         NAV_DELEGATE.store(delegate as usize, SeqCst);
-        assert!(unsafe { guard_frames(webview, check) });
+        assert!(unsafe { guard_frames(webview, check, preview) });
+        let _turn = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        *kept_frame() = 0;
 
         #[repr(C)]
         struct Decision {
@@ -2810,6 +3010,7 @@ mod tests {
             (true, 0, "", app, "tauri://panic", false),
             (false, 0, page, page, dev, true),
         ] {
+            let kept = *kept_frame();
             TARGET.store(if framed { target as usize } else { 0 }, SeqCst);
             TARGET_MAIN.store(main, SeqCst);
             TARGET_REQUEST.store(request_for(current), SeqCst);
@@ -2827,6 +3028,150 @@ mod tests {
                 if handed { -1 } else { CANCEL },
                 "{case}"
             );
+            // The preview's frame is kept (38.14) once its first load by the app is admitted.
+            let kept = if (asking, to, handed) == (app, dev, true) {
+                target as usize
+            } else {
+                kept
+            };
+            assert_eq!(*kept_frame(), kept, "{case}");
         }
+    }
+
+    /// The kept frame is one for the process: its tests take turns.
+    static KEPT: Mutex<()> = Mutex::new(());
+
+    /// What the stand-in webview's script messages were given: which message, the script, the
+    /// frame, the gesture (-1: the public message, which has none), and what they answer.
+    static RAN: AtomicUsize = AtomicUsize::new(0);
+    static RAN_FRAME: AtomicUsize = AtomicUsize::new(0);
+    static RAN_WORLD: AtomicUsize = AtomicUsize::new(0);
+    static RAN_GESTURE: AtomicIsize = AtomicIsize::new(-1);
+    static GIVEN: AtomicUsize = AtomicUsize::new(0);
+    static GIVEN_ERROR: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn quietly(
+        this: Id,
+        name: Sel,
+        script: Id,
+        url: Id,
+        frame: Id,
+        world: Id,
+        gesture: Bool,
+        block: *const ScriptBlock,
+    ) {
+        assert!(url.is_null());
+        unsafe { forced(this, name, script, frame, world, block) };
+        RAN_GESTURE.store(gesture.into(), SeqCst);
+    }
+
+    unsafe extern "C" fn forced(
+        _: Id,
+        _: Sel,
+        script: Id,
+        frame: Id,
+        world: Id,
+        block: *const ScriptBlock,
+    ) {
+        let retain = message::<unsafe extern "C" fn(Id, Sel) -> Id>;
+        RAN.store(
+            unsafe { retain()(script, selector(c"retain")) } as usize,
+            SeqCst,
+        );
+        RAN_FRAME.store(frame as usize, SeqCst);
+        let world = unsafe { retain()(world, selector(c"retain")) };
+        RAN_WORLD.store(world as usize, SeqCst);
+        RAN_GESTURE.store(-1, SeqCst);
+        let (answer, error) = (GIVEN.load(SeqCst) as Id, GIVEN_ERROR.load(SeqCst) as Id);
+        unsafe { ((*block).invoke)(block, answer, error) };
+    }
+
+    #[test]
+    fn a_script_runs_in_the_kept_frame_alone_and_hands_its_answer_over() {
+        let webview = instance(
+            c"HiveScriptWebView",
+            &[
+                (ASK_QUIETLY, quietly as *const c_void, c"v@:@@@@c@?"),
+                (ASK_FORCED, forced as *const c_void, c"v@:@@@@?"),
+            ],
+        );
+        // WebKit itself starts on the main thread only (`tests/element_picker` asks it).
+        extern "C" fn named(_: Id, _: Sel, name: Id) -> Id {
+            assert_eq!(text_of(name), "hive");
+            string("Hive's")
+        }
+        extern "C" fn pages(_: Id, _: Sel) -> Id {
+            string("the page's")
+        }
+        let worlds = instance(
+            c"HiveContentWorlds",
+            &[
+                (c"worldWithName:", named as *const c_void, c"@@:@"),
+                (c"pageWorld", pages as *const c_void, c"@@:"),
+            ],
+        );
+        let ask = |means: Means, world: World, script: &str| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let done = Box::new(move |given| tx.send(given).unwrap());
+            // SAFETY: a stand-in for the webview, with the messages' signatures.
+            unsafe { ask_in(webview, worlds, means, world, script, done) };
+            rx.recv().unwrap()
+        };
+        let _turn = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        let frame = instance(c"HiveKeptFrame", &[]);
+        *kept_frame() = 0;
+        // No frame: an error, never a nil frame, which is the app's own page.
+        assert_eq!(ask(Means::Quiet, World::Hive, "1"), Err(FRAME_GONE));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let done = Box::new(move |given| tx.send(given).unwrap());
+        // SAFETY: as above, and nothing is asked.
+        unsafe { ask_preview(webview, Means::Quiet, World::Hive, "1", done) };
+        assert_eq!(rx.recv(), Ok(Err(FRAME_GONE)));
+        assert_eq!(RAN.load(SeqCst), 0);
+        *kept_frame() = frame as usize;
+
+        let text = string("{\"tag\":\"é\"}");
+        GIVEN.store(text as usize, SeqCst);
+        assert_eq!(
+            ask(Means::Quiet, World::Hive, "(1)"),
+            Ok("{\"tag\":\"é\"}".to_owned())
+        );
+        assert_eq!(text_of(RAN.load(SeqCst) as Id), "(1)");
+        assert_eq!(RAN_FRAME.load(SeqCst), frame as usize);
+        assert_eq!(RAN_GESTURE.load(SeqCst), 0, "without a user gesture");
+        assert_eq!(text_of(RAN_WORLD.load(SeqCst) as Id), "Hive's");
+        assert!(ask(Means::Quiet, World::Page, "2").is_ok());
+        assert_eq!(text_of(RAN_WORLD.load(SeqCst) as Id), "the page's");
+
+        assert!(ask(Means::Forced, World::Hive, "3").is_ok());
+        assert_eq!(text_of(RAN.load(SeqCst) as Id), "3");
+        assert_eq!(RAN_GESTURE.load(SeqCst), -1, "the public message");
+        assert_eq!(text_of(RAN_WORLD.load(SeqCst) as Id), "Hive's");
+        // Any other value is no text; a script with a NUL is none of Hive's.
+        GIVEN.store(number(3) as usize, SeqCst);
+        assert_eq!(ask(Means::Quiet, World::Hive, "4"), Ok(String::new()));
+        assert_eq!(ask(Means::Quiet, World::Hive, "\0"), Err(FRAME_GONE));
+        // WebKit's error, by its code.
+        let error = instance(
+            c"HiveScriptError",
+            &[(c"code", code as *const c_void, c"q@:")],
+        );
+        extern "C" fn code(_: Id, _: Sel) -> isize {
+            FRAME_GONE
+        }
+        GIVEN_ERROR.store(error as usize, SeqCst);
+        assert_eq!(ask(Means::Quiet, World::Hive, "5"), Err(FRAME_GONE));
+    }
+
+    #[test]
+    fn a_webkit_that_would_leave_a_gesture_in_the_page_is_not_asked() {
+        assert_eq!(means(true, true), Means::Quiet);
+        assert_eq!(means(true, false), Means::Quiet);
+        assert_eq!(means(false, true), Means::Forced);
+        assert_eq!(means(false, false), Means::None);
+        // This one (macOS 26 or later, here and in CI) can be asked.
+        #[link(name = "WebKit", kind = "framework")]
+        unsafe extern "C" {}
+        assert_ne!(preview_means(), Means::None);
     }
 }

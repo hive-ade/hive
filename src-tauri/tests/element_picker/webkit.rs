@@ -9,8 +9,12 @@ use std::path::PathBuf;
 use std::ptr::null_mut;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{mpsc, Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
+
+use hive_lib::picker::{Means, Picker, Preview, Reply};
+use hive_protocol::element::Ask;
+use serde_json::Value;
 
 pub type Id = *mut c_void;
 type Sel = *const c_void;
@@ -187,6 +191,8 @@ pub fn until<T>(what: &str, mut done: impl FnMut() -> Option<T>) -> T {
 static FRAMES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 /// How many file choosers WebKit asked for (each answered "cancelled").
 static CHOOSERS: AtomicUsize = AtomicUsize::new(0);
+/// The app's own picker, told of the preview's frames as the app tells it.
+pub static PICKER: Mutex<Option<Arc<Picker>>> = Mutex::new(None);
 /// The preview's address in the app's page.
 static PREVIEW: Mutex<String> = Mutex::new(String::new());
 
@@ -410,8 +416,15 @@ impl View {
         let check = |main: bool, current: &str, source: &str, to: &str| {
             hive_lib::frame_navigation(main, current, source, to, None)
         };
+        let preview = |source: &str, to: &str| {
+            let picker = PICKER
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            picker.is_some_and(|picker| picker.framed(source, to, None))
+        };
         // SAFETY: a `WKWebView`, on the main thread.
-        assert!(unsafe { hive_lib::macos::guard_frames(webview, check) });
+        assert!(unsafe { hive_lib::macos::guard_frames(webview, check, preview) });
         let window = if windowed() {
             show(webview, size)
         } else {
@@ -503,6 +516,30 @@ impl View {
         (given, at - start)
     }
 
+    /// Asks as the app does, its own code from the UI's question to its answer: `ask` about the
+    /// preview of `port`, off the main thread, the page asked on it (`main.rs`'s part).
+    pub fn pick(&self, desk: &Desk, port: u16, ask: Ask) -> Value {
+        let picker = Arc::clone(&desk.picker);
+        let (answered, answer) = mpsc::channel();
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build();
+            let answer = runtime.map(|runtime| runtime.block_on(picker.answer(port, ask)));
+            let _ = answered.send(answer);
+        });
+        let answer = until("the app's answer", || {
+            for (world, script, done) in desk.asked.try_iter() {
+                // SAFETY: the web view, on the main thread.
+                unsafe {
+                    hive_lib::macos::ask_preview(self.webview, desk.means, world, &script, done);
+                }
+            }
+            answer.try_recv().ok()
+        });
+        answer.unwrap_or_else(|error| panic!("{error}"))
+    }
+
     /// Ends the test: nothing was shown (unless the human asked for a window).
     pub fn close(self) {
         if self.window.is_null() {
@@ -526,6 +563,39 @@ impl View {
         send!(self.window, c"orderOut:", null_mut() => Id; ());
         send!(self.window, c"setContentView:", null_mut() => Id; ());
         send!(self.webview, c"release"; ());
+    }
+}
+
+/// A question on its way to the main thread.
+type Asked = (hive_lib::picker::World, String, Reply);
+
+/// The app's picker over a web view of the test's.
+pub struct Desk {
+    picker: Arc<Picker>,
+    asked: mpsc::Receiver<Asked>,
+    means: Means,
+}
+
+struct ToMain(mpsc::Sender<Asked>);
+
+impl Preview for ToMain {
+    fn run(&self, world: hive_lib::picker::World, script: String, done: Reply) {
+        let _ = self.0.send((world, script, done));
+    }
+}
+
+impl Desk {
+    /// The one the next view's frames are kept for, asking by `means`.
+    pub fn new(means: Means) -> Self {
+        let (tx, asked) = mpsc::channel();
+        let picker = Arc::new(Picker::new(means, ToMain(tx)));
+        let kept = Some(Arc::clone(&picker));
+        *PICKER.lock().unwrap_or_else(PoisonError::into_inner) = kept;
+        Self {
+            picker,
+            asked,
+            means,
+        }
     }
 }
 

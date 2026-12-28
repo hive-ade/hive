@@ -12,6 +12,7 @@ use bytes::{Buf, BufMut, Bytes, BytesMut};
 use serde::{Deserialize, Serialize};
 use tokio_util::codec::{Decoder, Encoder};
 
+pub mod element;
 pub mod keymap;
 pub mod multiplayer;
 pub mod plugin;

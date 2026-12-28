@@ -46,6 +46,7 @@ fn answer(mut stream: TcpStream, loads: &AtomicUsize) -> Option<()> {
         "/" | "/settings" => PAGE.to_owned(),
         "/gesture" => GESTURE.to_owned(),
         "/large" => large(),
+        "/components" => COMPONENTS.to_owned(),
         _ => String::new(),
     };
     let status = if body.is_empty() {
@@ -120,6 +121,24 @@ channel.port1.onmessage = () => {
 };
 channel.port2.postMessage(0);
 Object.defineProperty(document.getElementById('save'), '__svelte_meta', { get() { probe(); return {}; } });
+</script></body></html>"#;
+
+/// Elements with the private fields the frameworks' development builds leave on them, 20 px each:
+/// Svelte 5, Vue 3, React 18, React 19 (its stack in the page's module, then only in a library's),
+/// getters where the fields would be, and none.
+const COMPONENTS: &str = r#"<!DOCTYPE html><html><head><meta charset="utf-8">
+<style nonce="hive">body{margin:0} p{margin:0;height:20px}</style>
+</head><body data-load="LOAD"><p>1<p>2<p>3<p>4<p>5<p>6<p>7
+<script nonce="hive">
+const [svelte, vue, react18, react19, library, getters] = document.querySelectorAll('p');
+const stack = (path) => ({ stack: `Error\n    at jsxDEV (${location.origin}/node_modules/.vite/deps/react.js?v=1:9:9)\n    at ${location.origin}${path}` });
+svelte.__svelte_meta = { loc: { file: 'src/Card.svelte', line: 7, column: 2 } };
+vue.__vueParentComponent = { type: { __name: 'Card', __file: '/work/src/Card.vue' } };
+react18.__reactFiber$a1 = { _debugOwner: { type: function Save() {} }, _debugSource: { fileName: '/work/src/Save.jsx', lineNumber: 12 } };
+react19.__reactFiber$b2 = { _debugOwner: { type: { type: function Menu() {} } }, _debugStack: stack('/src/Menu.jsx?t=17:33:9') };
+library.__reactFiber$c3 = { _debugOwner: { type: { displayName: 'Icon' }, _debugStack: stack('/src/Menu.jsx:40:3') }, _debugStack: stack('/node_modules/icons/index.js:1:1') };
+const read = () => { document.body.dataset.read = 'yes'; return {}; };
+for (const name of ['__svelte_meta', '__vueParentComponent', '__reactFiber$d4']) Object.defineProperty(getters, name, { get: read });
 </script></body></html>"#;
 
 /// 20 000 elements, 50 to a row.

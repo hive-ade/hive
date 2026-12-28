@@ -1,16 +1,26 @@
-//! The four things step 0 asks, each in a web view of its own.
+//! The four things step 0 asks, and the feature's own code, each in a web view of its own.
 
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use hive_lib::picker::Means;
+use hive_protocol::element::{Ask, Step};
+use serde_json::{json, Value};
 
 use crate::server::Server;
-use crate::webkit::{until, Frame, Gesture, View, World, MAIN};
+use crate::webkit::{until, Desk, Frame, Gesture, View, World, MAIN};
 
 /// A test and its name.
 type Test = (&'static str, fn());
 
 pub const TESTS: &[Test] = &[
+    (
+        "the_app_answers_what_is_under_the_pointer",
+        the_app_answers_what_is_under_the_pointer,
+    ),
+    (
+        "the_app_answers_which_component_wrote_an_element",
+        the_app_answers_which_component_wrote_an_element,
+    ),
     (
         "a_kept_frame_answers_until_it_is_removed",
         a_kept_frame_answers_until_it_is_removed,
@@ -66,7 +76,7 @@ fn question(x: usize, y: usize) -> String {
     SCRIPT.replace("X, Y", &format!("{x}, {y}"))
 }
 
-fn json(text: &str) -> Value {
+fn parsed(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|error| panic!("{error}: {text:?}"))
 }
 
@@ -75,7 +85,7 @@ fn ask(view: &View, frame: Frame, gesture: Gesture) -> Result<Value, isize> {
     let answer = view
         .evaluate(frame, World::Hive, gesture, &question(10, 110))
         .0;
-    answer.map(|text| json(&text))
+    answer.map(|text| parsed(&text))
 }
 
 /// The first frame kept, once its page answers.
@@ -145,6 +155,16 @@ fn a_kept_frame_answers_until_it_is_removed() {
         button(answer) && answer["origin"] == elsewhere.as_str()
     });
 
+    // The app's own page is refused to the preview (R32.5.19): it stays where it was.
+    let app = "setTimeout(() => { location.href = 'tauri://localhost/index.html'; }, 0); ''";
+    run(&view, kept, app);
+    let refused = Instant::now();
+    while refused.elapsed() < Duration::from_millis(500) {
+        asked_until(&view, kept, "after the app's address", |answer| {
+            button(answer) && answer["origin"] == elsewhere.as_str()
+        });
+    }
+
     // As hot replacement does it: new elements in the same document, a new address by script.
     run(
         &view,
@@ -192,7 +212,7 @@ fn hives_world_runs_under_a_strict_csp() {
     assert_eq!(run(&view, frame, inline), "undefined");
     // Asked in the page's world, the page lies.
     assert_eq!(
-        json(&run(&view, frame, &question(10, 110)))["tag"],
+        parsed(&run(&view, frame, &question(10, 110)))["tag"],
         "forged"
     );
     // Hive's world runs, sees the element that is there and none of the page's objects.
@@ -213,7 +233,7 @@ fn hives_world_runs_under_a_strict_csp() {
     let form = view
         .evaluate(frame, World::Hive, Gesture::Forced, &script)
         .0;
-    let form = form.map(|text| json(&text)["selector"].clone());
+    let form = form.map(|text| parsed(&text)["selector"].clone());
     assert_eq!(form, Ok("html > body > form.settings".into()));
     // And the page sees nothing of Hive's world.
     let set = view
@@ -230,7 +250,7 @@ fn seen(view: &View, frame: Frame, gesture: Gesture) -> Value {
     let read = || {
         let script = "document.body?.dataset.seen ?? '{\"polls\":0}'";
         let text = view.evaluate(frame, World::Hive, gesture, script).0;
-        let seen = json(&text.unwrap_or_else(|code| panic!("WKError {code}")));
+        let seen = parsed(&text.unwrap_or_else(|code| panic!("WKError {code}")));
         (seen["polls"].as_u64().unwrap_or(0), seen)
     };
     let before = read().0;
@@ -363,7 +383,7 @@ fn a_question_answers_as_fast_as_the_mouse_moves() {
         for step in 0..300 {
             let script = question(3 + step * 2, 5 + step);
             let (answer, trip) = view.evaluate(frame, World::Hive, Gesture::Forced, &script);
-            let answer = answer.map(|text| json(&text)["tag"].is_string());
+            let answer = answer.map(|text| parsed(&text)["tag"].is_string());
             assert_eq!(answer, Ok(true), "{path}");
             trips.push(trip);
         }
@@ -374,4 +394,125 @@ fn a_question_answers_as_fast_as_the_mouse_moves() {
         assert!(late < Duration::from_millis(100), "{path}: p95 {late:?}");
         view.close();
     }
+}
+
+const fn point(x: f64, y: f64) -> Ask {
+    Ask::Point { x, y }
+}
+
+/// The app's own code end to end: its picker, its two scripts, the frame it keeps itself, and
+/// the message this macOS has; against the page that lies.
+fn the_app_answers_what_is_under_the_pointer() {
+    let means = hive_lib::macos::preview_means();
+    println!("this WebKit is asked: {means:?}");
+    let ways = if means == Means::Quiet {
+        vec![Means::Quiet, Means::Forced]
+    } else {
+        vec![means]
+    };
+    for means in ways {
+        let server = Server::start();
+        let desk = Desk::new(means);
+        let view = View::open(&format!("http://localhost:{}/", server.port));
+        first_frame(&view);
+        let port = server.port;
+        let page = format!("http://localhost:{port}/");
+        let button = json!({"element": {"tag": "button", "box": [0.0, 100.0, 200.0, 50.0], "picked": {
+            "page": page, "selector": "button#save", "matches": 1, "text": "Save", "hint": null,
+        }}});
+        assert_eq!(view.pick(&desk, port, point(10.0, 110.0)), button);
+        let selector = |answer: Value| answer["element"]["picked"]["selector"].clone();
+        let step = |to| selector(view.pick(&desk, port, Ask::Step { to }));
+        let card = "html > body > section.card";
+        assert_eq!(step(Step::Parent), card);
+        assert_eq!(step(Step::Previous), "html > body > form.settings");
+        // The form hides its own properties; there is nothing before it, so it stays.
+        assert_eq!(step(Step::Previous), "html > body > form.settings");
+        assert_eq!(step(Step::Next), card);
+        assert_eq!(step(Step::Child), "button#save");
+        assert_eq!(view.pick(&desk, port, Ask::Choose), button);
+        // Outside the page, and at another address than the shown one.
+        let nothing = json!({"element": null});
+        assert_eq!(view.pick(&desk, port, point(-5.0, 10.0)), nothing);
+        let moved = view.pick(&desk, port + 1, point(10.0, 110.0));
+        assert_eq!(moved, json!({"problem": "moved"}));
+        view.close();
+    }
+    // No server answers: no page to ask.
+    let desk = Desk::new(hive_lib::macos::preview_means());
+    let view = View::open("http://localhost:29999/");
+    until("the frame without a server", || {
+        view.frames().first().copied()
+    });
+    let none = until("the blank page's answer", || {
+        let answer = view.pick(&desk, 29_999, point(10.0, 10.0));
+        println!("no server: {answer}");
+        (answer == json!({"problem": "gone"})).then_some(answer)
+    });
+    assert_eq!(none, json!({"problem": "gone"}));
+    view.close();
+    // As fast as the pointer moves, on 20 000 elements.
+    let server = Server::start();
+    let desk = Desk::new(hive_lib::macos::preview_means());
+    let view = View::open(&format!("http://localhost:{}/large", server.port));
+    first_frame(&view);
+    let mut trips = Vec::new();
+    for at in 0..100 {
+        let start = Instant::now();
+        let answer = view.pick(&desk, server.port, point(3.0 + f64::from(at), 105.0));
+        trips.push(start.elapsed());
+        assert_eq!(answer["element"]["tag"], "span", "{answer}");
+        assert_eq!(answer["element"]["picked"]["matches"], 1);
+    }
+    trips.sort();
+    println!(
+        "/large, the app's own: median {:?}, p95 {:?}",
+        trips[50], trips[95]
+    );
+    assert!(
+        trips[95] < Duration::from_millis(250),
+        "p95 {:?}",
+        trips[95]
+    );
+    view.close();
+}
+
+/// The hint's script, in the page's own world, on elements marked as each framework's
+/// development build marks them; not one getter of the page's runs.
+fn the_app_answers_which_component_wrote_an_element() {
+    let means = hive_lib::macos::preview_means();
+    let server = Server::start();
+    let desk = Desk::new(means);
+    let view = View::open(&format!("http://localhost:{}/components", server.port));
+    let frame = first_frame(&view);
+    let hint = |y: f64| {
+        let shown = view.pick(&desk, server.port, point(5.0, y));
+        assert_eq!(shown["element"]["tag"], "p", "{shown}");
+        let chosen = view.pick(&desk, server.port, Ask::Choose);
+        chosen["element"]["picked"]["hint"].clone()
+    };
+    let hints: Vec<Value> = (0..7)
+        .map(|row| hint(f64::from(row) * 20.0 + 5.0))
+        .collect();
+    let said = |component: Value, file: &str, line: Value, used: bool| json!({"component": component, "file": file, "line": line, "used": used});
+    let expected = [
+        said(Value::Null, "src/Card.svelte", 7.into(), false),
+        said("Card".into(), "/work/src/Card.vue", Value::Null, false),
+        said("Save".into(), "/work/src/Save.jsx", 12.into(), false),
+        said("Menu".into(), "/src/Menu.jsx", Value::Null, false),
+        said("Icon".into(), "/src/Menu.jsx", Value::Null, true),
+        // Getters are not read, and nothing is known of a plain element.
+        Value::Null,
+        Value::Null,
+    ];
+    if means == Means::Quiet {
+        assert_eq!(hints, expected);
+    } else {
+        assert!(hints.iter().all(Value::is_null), "{hints:?}");
+    }
+    assert_eq!(
+        run(&view, frame, "document.body.dataset.read ?? 'no'"),
+        "no"
+    );
+    view.close();
 }

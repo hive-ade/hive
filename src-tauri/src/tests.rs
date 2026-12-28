@@ -234,8 +234,19 @@ fn a_file_s_frame_stays_in_the_scheme_and_only_the_scripts_frame_reaches_a_dev_s
         (true, "", "", dev, false),
         (true, app, app, "tauri://localhost/other", true),
         (false, "", app, page, true),
-        (false, "", app, "https://evil.com/", true),
-        (false, "not a url", "", "also not", true),
+        (true, app, app, "https://evil.com/", true),
+        // Any other frame: a file or a dev server as above, a blank page, and nothing else.
+        (false, "", app, "https://evil.com/", false),
+        (false, "not a url", "", "also not", false),
+        (false, "", app, "about:blank", true),
+        (false, dev, dev, "about:blank", true),
+        // Never the app itself, in a dev server's frame or one inside it (R32.5.19), nor a file.
+        (false, dev, dev, "tauri://localhost/", false),
+        (false, "", dev, "tauri://localhost/", false),
+        (false, "", app, "tauri://localhost/", false),
+        (false, dev, dev, page, false),
+        (false, "", dev, page, false),
+        (false, dev, app, page, false),
     ] {
         assert_eq!(
             frame_navigation(main, current, source, to, None),
@@ -7335,4 +7346,38 @@ async fn a_watched_tab_closed_unwatches_and_never_closes_the_drivers_terminal() 
     // One of its own still closes.
     hive.close_terminal(7).unwrap();
     assert_eq!(service.control().await, (7, Control::CloseTerminal));
+}
+
+#[tokio::test]
+async fn the_ui_is_told_of_the_element_picker_and_asks_through_its_command() {
+    struct Nothing;
+    impl picker::Preview for Nothing {
+        fn run(&self, _: picker::World, _: String, done: picker::Reply) {
+            done(Err(4));
+        }
+    }
+    let picker = std::sync::Arc::new(picker::Picker::new(picker::Means::Quiet, Nothing));
+    assert!(picker.framed("tauri://localhost/", "http://localhost:20001/", None));
+    let (channel, mut rx) = ui();
+    let hive = sh("exit 3").with_picker(picker);
+    hive.connect(channel);
+    let told = json!({"type": "element_picker", "ready": true});
+    assert_eq!(next(&mut rx).await, told);
+
+    let ask = json!({"port": 20001, "ask": {"kind": "point", "x": 1, "y": 2}, "onAnswer": "__CHANNEL__:7"});
+    let pick = |hive: Hive| {
+        let app = mock_builder()
+            .manage(hive)
+            .invoke_handler(tauri::generate_handler![pick_element])
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        invoke(&webview, "pick_element", ask.clone())
+    };
+    assert_eq!(pick(hive), Ok(Value::Null));
+    // Anywhere but on macOS.
+    let none = json!("this app cannot point at an element");
+    assert_eq!(pick(self::hive()), Err(none));
 }
