@@ -86,6 +86,9 @@ test("usage history: the smallest window, with long names and many projects (37.
     const [store, reduce] = ["/src/store.ts", "/src/reduce.ts"];
     const { useHive } = await import(/* @vite-ignore */ store);
     const { apply } = await import(/* @vite-ignore */ reduce);
+    // The mock answers one opening several times (half counted, then whole), each from a timer set
+    // on opening. This one is set after them, so it ends after them: none replaces what follows.
+    await new Promise((done) => setTimeout(done, 0));
     const shown = useHive.getState().usageHistory;
     const long = "a-very-long-name-with-no-place-to-break".repeat(4);
     const [first] = shown.projects;
