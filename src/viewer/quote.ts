@@ -1,3 +1,4 @@
+import type { Picked } from "../elementPicker";
 import type { HostMessage } from "../protocol";
 import type { PullThread } from "../pulls";
 import { showNotice, useHive } from "../store";
@@ -15,7 +16,9 @@ import { terminalIn } from "./target";
 /** Mirrors `hive_protocol::Quote`. */
 export type Quote =
   | { kind: "job_log"; job: string; workflow: string; run: number; url: string; log: string }
-  | { kind: "review_thread"; pull: number; thread: PullThread };
+  | { kind: "review_thread"; pull: number; thread: PullThread }
+  // An element of `worktree`'s previewed page, and the user's own note on it (38.14).
+  | { kind: "element"; worktree: string; picked: Picked; note: string };
 
 /** How long an answer is waited for (ms): a later one would take the user by surprise. */
 const LATE = 5000;
@@ -27,17 +30,37 @@ type Asked = {
   worktree: string;
   chosen: number | undefined;
   at: number;
+  /** Once it is pasted. */
+  pasted: (() => void) | undefined;
 };
 let asked: Asked | null = null;
+
+/** The last text asked to be shown before it is sent, and whom to show it. */
+let looked: { id: number; host: string | null; show: (text: string) => void } | null = null;
+
+/** Asks for `quote`'s text and hands it to `show`, until the function returned is called. */
+export function quoteText(quote: Quote, show: (text: string) => void): () => void {
+  const id = nextQueryId();
+  looked = { id, host: useHive.getState().host, show };
+  transport.quoteForAgent(id, quote).catch(() => {});
+  return () => {
+    if (looked?.id === id) looked = null;
+  };
+}
 
 /**
  * Asks the shown host's service for `quote`'s text, to paste into an agent of `worktree`: the one
  * of the terminal `chosen`, picked in the menu, else the target (28.21). A click before the last
- * one's answer takes its place, so a double click pastes once.
+ * one's answer takes its place, so a double click pastes once. `pasted` is called once it is.
  */
-export function sendQuote(worktree: string, quote: Quote, chosen?: number): void {
+export function sendQuote(
+  worktree: string,
+  quote: Quote,
+  chosen?: number,
+  pasted?: () => void,
+): void {
   const id = nextQueryId();
-  asked = { id, host: useHive.getState().host, worktree, chosen, at: performance.now() };
+  asked = { id, host: useHive.getState().host, worktree, chosen, at: performance.now(), pasted };
   // Not sent (the link is down): the transport says so.
   transport.quoteForAgent(id, quote).catch(() => {});
 }
@@ -57,10 +80,16 @@ function paste(ask: Asked, text: string): string | null {
 
 /** `quoted`: pastes the text, or says why not. */
 export function quoteAnswered(message: Extract<HostMessage, { type: "quoted" }>): void {
+  if (looked?.id === message.id && looked.host === (message.host ?? null)) {
+    looked.show(message.paste);
+    looked = null;
+    return;
+  }
   const ask = asked;
   // A host answers only what it was asked: another's text is not for this agent.
   if (ask?.id !== message.id || ask.host !== (message.host ?? null)) return;
   asked = null;
   const why = paste(ask, message.paste);
   if (why) showNotice("error", "Cannot send to the agent", why);
+  else ask.pasted?.();
 }

@@ -1009,8 +1009,14 @@ pub(super) async fn app_frame(
             account,
         }) => state.gh_identity(session, gh_config_dir, account),
         Ok(Control::QuoteForAgent { id, quote }) => {
-            let paste = crate::quote::for_agent(&quote);
-            state.reply(session, 0, &Control::Quoted { id, paste });
+            let (state, session, work) = (state.clone(), session.clone(), session.clone());
+            work.spawn(async move {
+                let paste = tokio::task::block_in_place(|| {
+                    let quote = crate::element::checked(&state.projects, &state.ports, quote);
+                    crate::quote::for_agent(&quote)
+                });
+                state.reply(&session, 0, &Control::Quoted { id, paste });
+            });
         }
         Ok(
             request @ (Control::ListPulls { .. }

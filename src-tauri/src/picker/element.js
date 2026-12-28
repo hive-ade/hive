@@ -56,8 +56,9 @@
   // among its kind when the plain one matches more than this element.
   const short = (name) => name && name.length <= 64;
   const plain = (at) => {
-    const classes = (attribute(at, "class") ?? "").split(/\s+/).filter(short).slice(0, 3);
-    return CSS.escape(nameOf(at)) + classes.map((name) => `.${CSS.escape(name)}`).join("");
+    const classes = new Set((attribute(at, "class") ?? "").split(/\s+/).filter(short));
+    const few = [...classes].slice(0, 3).map((name) => `.${CSS.escape(name)}`);
+    return CSS.escape(nameOf(at)) + few.join("");
   };
   const placed = (at) => {
     let place = 1;

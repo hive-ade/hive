@@ -491,7 +491,7 @@ fn the_app_answers_which_component_wrote_an_element() {
         let chosen = view.pick(&desk, server.port, Ask::Choose);
         chosen["element"]["picked"]["hint"].clone()
     };
-    let hints: Vec<Value> = (0..7)
+    let hints: Vec<Value> = (0..8)
         .map(|row| hint(f64::from(row) * 20.0 + 5.0))
         .collect();
     let said = |component: Value, file: &str, line: Value, used: bool| json!({"component": component, "file": file, "line": line, "used": used});
@@ -501,8 +501,10 @@ fn the_app_answers_which_component_wrote_an_element() {
         said("Save".into(), "/work/src/Save.jsx", 12.into(), false),
         said("Menu".into(), "/src/Menu.jsx", Value::Null, false),
         said("Icon".into(), "/src/Menu.jsx", Value::Null, true),
-        // Getters are not read, and nothing is known of a plain element.
+        // Getters are not read.
         Value::Null,
+        said("Real".into(), "/components", Value::Null, false),
+        // Nothing is known of a plain element.
         Value::Null,
     ];
     if means == Means::Quiet {

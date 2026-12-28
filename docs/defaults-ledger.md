@@ -993,3 +993,11 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 38.10 | Review threads: the newest 200 are asked for and 100 shown, 20 comments each and 512 KiB in all; the open ones first, then the outdated and the resolved, both folded. What is left out is counted, with a link to GitHub. | pending |
 | 38.10 | The review threads come after the pull request's details, in their own message: the details do not wait for them, and a failure (an old `gh`) shows in their section only. | pending |
 | 38.10 | `adapter::invisible` also drops U+E0100–U+E0FFF (the variation selectors that can hide text), everywhere it is used. | pending |
+| 38.14 | **For the human's checkpoint.** The preview's page is asked with a private message of WebKit's (`_evaluateJavaScript:…withUserGesture:…`), looked for at run time, so that the page never gets a user gesture. Where it is missing: the public one on macOS 14 and later, without the component and file hint; on an older macOS the button is disabled and says why. | pending |
+| 38.14 | The hinted file is written without an `@`, as "Its file, a guess" (or "Used in, a guess"), not `@src/Card.jsx` as the spike's example: a page could guess wrong on purpose, and an `@` would attach the file before the agent judged it. | pending |
+| 38.14 | Only a file git lists (tracked, or not ignored) is named, and none when two files could be the one meant. | pending |
+| 38.14 | The note goes after the quoted lines as the user's own words (one line, at most 1000 characters, an `@` in it kept). | pending |
+| 38.14 | The card shows the text the service made, whole, and Send waits for it. It stays open when the paste is refused, so the note is not lost. | pending |
+| 38.14 | A page that gives no answer within a second is said to give none, and nothing more is asked until it answers or the preview is reloaded. | pending |
+| 38.14 | The page cannot be scrolled while pointing: the layer takes the wheel. Scroll first, then point (the spike's). | pending |
+| 38.14 | `frame_navigation` lets a subframe go to a file, a dev server or `about:blank` only (R32.5.19); any other address, before left to the navigation guard, is refused there. | pending |

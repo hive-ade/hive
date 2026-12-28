@@ -320,6 +320,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return withNotice(s, "info", `Hive updated to v${m.version}`);
     case "translocated":
       return { translocated: true, ...(m.notice ? { modal: "translocated" as const } : {}) };
+    case "element_picker":
+      return { elementPicker: m.ready };
     case "update_failed":
       return {
         update: s.update && { phase: "ready", version: s.update.version },

@@ -3382,6 +3382,12 @@ pub enum Quote {
     },
     /// A review thread of the pull request `pull`.
     ReviewThread { pull: u64, thread: PullThread },
+    /// An element of `worktree`'s previewed page (38.14), and the user's own `note` on it.
+    Element {
+        worktree: String,
+        picked: element::Picked,
+        note: String,
+    },
 }
 
 /// A workflow run as the Actions view lists it (9.32).
@@ -8423,6 +8429,25 @@ mod tests {
                     run: 36,
                     url: String::new(),
                     log: "x".into(),
+                },
+            },
+            Control::QuoteForAgent {
+                id: 4,
+                quote: Quote::Element {
+                    worktree: "/w".into(),
+                    picked: element::Picked {
+                        page: "http://localhost:20000/".into(),
+                        selector: "button#save".into(),
+                        matches: 1,
+                        text: "Save".into(),
+                        hint: Some(element::Hint {
+                            component: Some("Save".into()),
+                            file: None,
+                            line: None,
+                            used: true,
+                        }),
+                    },
+                    note: String::new(),
                 },
             },
             Control::Quoted {

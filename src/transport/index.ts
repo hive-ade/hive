@@ -1,4 +1,5 @@
 import { isTauri } from "@tauri-apps/api/core";
+import type { PickAnswer, PickAsk } from "../elementPicker";
 import type { PushAt, WorkflowValue } from "../git";
 import type { HunkAsk } from "../hunks";
 import type {
@@ -206,6 +207,11 @@ export interface Transport {
   openPull(project: string, number: number): Promise<void>;
   /** The text to paste into an agent for someone else's words (38.10); answered by `quoted`. */
   quoteForAgent(id: number, quote: Quote): Promise<void>;
+  /**
+   * What is at a point of the page previewed at `port`, or beside the last element answered
+   * (38.14, macOS): answered within a second or two, by the app, never the service.
+   */
+  pickElement(port: number, ask: PickAsk): Promise<PickAnswer>;
   /**
    * Answered by `pull_done` (then `pull` and `pulls` again) or `pull_failed`; a checkout by
    * `worktree_created`. Ask before merging or closing.

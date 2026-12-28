@@ -28,3 +28,22 @@ test("the fake service quotes a log and a thread as the service does", () => {
     `${what}>\n> bob wrote:\n> > Why?\n> > Say.\n`,
   );
 });
+
+test("the fake service quotes an element of the preview, then the user's note", () => {
+  const picked = {
+    page: "http://localhost:20000/",
+    selector: "a#b",
+    matches: 1,
+    text: "",
+    hint: null,
+  };
+  const quote = { kind: "element", worktree: "/w", picked, note: "" } as const;
+  const what = `An element of the worktree's page in the browser preview, ${SAYS}> Page: http://localhost:20000/\n> Selector: a#b\n`;
+  expect(mockPaste(quote)).toBe(what);
+  const hint = { component: "B", file: "b.jsx", line: null, used: false };
+  expect(mockPaste({ ...quote, picked: { ...picked, text: "T", hint }, note: "big" })).toBe(
+    `${what}> Text: T\n> Component, as the page says: B\n> Its file, a guess: b.jsx\nNote: big\n`,
+  );
+  const plain = { ...hint, component: null, file: null };
+  expect(mockPaste({ ...quote, picked: { ...picked, hint: plain } })).toBe(what);
+});

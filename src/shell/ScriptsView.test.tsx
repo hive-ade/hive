@@ -156,6 +156,40 @@ test("Preview shows the dev server at a port of the block in a sandboxed frame, 
   list.mockRestore();
 });
 
+test("the preview's button points at the page's elements, on a macOS that can (38.14)", () => {
+  const list = spyOn(transport, "listScripts").mockResolvedValue();
+  show();
+  listed(scripts);
+  fireEvent.click(within(view()).getByRole("button", { name: "Preview" }));
+  const button = () =>
+    within(view()).queryByRole<HTMLButtonElement>("button", { name: "Point at an element" });
+  const layer = () =>
+    within(view()).queryByRole("button", { name: "Point at an element of the page" });
+  act(() => useHive.setState({ elementPicker: null }));
+  expect(button()).toBeNull();
+  act(() => apply({ type: "element_picker", ready: false }));
+  expect([button()?.disabled, button()?.title]).toEqual([
+    true,
+    "Pointing at an element needs macOS 14 or later",
+  ]);
+  act(() => apply({ type: "element_picker", ready: true }));
+  expect([button()?.disabled, button()?.title]).toEqual([false, "Point at an element"]);
+  const frame = view().querySelector("iframe");
+  fireEvent.click(button() as HTMLButtonElement);
+  expect(button()?.getAttribute("aria-pressed")).toBe("true");
+  // Over the same frame, which is not loaded again.
+  expect(view().querySelector("iframe")).toBe(frame);
+  fireEvent.keyDown(layer() as HTMLElement, { key: "Escape" });
+  expect(layer()).toBeNull();
+  // Another worktree's page is not pointed at.
+  fireEvent.click(button() as HTMLButtonElement);
+  expect(layer()).toBeTruthy();
+  act(() => select(shop.worktrees[0].id));
+  act(() => select(login.id));
+  expect(layer()).toBeNull();
+  list.mockRestore();
+});
+
 test("a remote space's dev server is not previewed: it is not on this Mac's localhost (26.18)", () => {
   const list = spyOn(transport, "listScripts").mockResolvedValue();
   show();

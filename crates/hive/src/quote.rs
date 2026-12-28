@@ -13,6 +13,7 @@
 //!   in the prompt, gets a space after it.
 //! - **Bounded** ([`TEXT_LIMIT`]), and a line of Hive's says where it was cut.
 
+use hive_protocol::element::Picked;
 use hive_protocol::{PullThread, Quote, ThreadLines};
 
 use crate::adapter::{clip, invisible};
@@ -35,7 +36,15 @@ pub enum Keep {
     End,
 }
 
-/// The text to paste for `quote`.
+/// Most characters of a page's selector, text and component name (38.14).
+const SELECTOR_LIMIT: usize = 512;
+const SHOWN_LIMIT: usize = 200;
+const COMPONENT_LIMIT: usize = 80;
+/// Most characters of the user's note on an element.
+const NOTE_LIMIT: usize = 1000;
+
+/// The text to paste for `quote`. An element's page and file are quoted as they are given:
+/// [`crate::element::checked`] first.
 pub fn for_agent(quote: &Quote) -> String {
     match quote {
         Quote::JobLog {
@@ -56,6 +65,7 @@ pub fn for_agent(quote: &Quote) -> String {
             )
         }
         Quote::ReviewThread { pull, thread } => review_thread(*pull, thread),
+        Quote::Element { picked, note, .. } => element(picked, note),
     }
 }
 
@@ -107,6 +117,55 @@ fn review_thread(pull: u64, thread: &PullThread) -> String {
     }
     let what = "A review thread of a GitHub pull request";
     quoted(what, &facts, &text, Keep::Start)
+}
+
+/// An element of the previewed page (38.14), then the user's own note in its place: after what
+/// is quoted, on a line that no quoted one can look like.
+fn element(picked: &Picked, note: &str) -> String {
+    // On one line, its spaces as they show: the page's line ends are not the text's.
+    let line = |text: &str, max: usize| {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        clip(&words.join(" "), max)
+    };
+    let hint = picked.hint.as_ref();
+    let file = hint.and_then(|hint| {
+        let at = hint.line.map(|line| format!(":{line}")).unwrap_or_default();
+        Some(format!("{}{at}", hint.file.as_ref()?))
+    });
+    let (written, used) = match hint.is_some_and(|hint| hint.used) {
+        true => (None, file),
+        false => (file, None),
+    };
+    let component = hint.and_then(|hint| hint.component.as_deref());
+    let matches = match picked.matches {
+        1 => String::new(),
+        0 => "not counted".to_owned(),
+        many => format!("{many} elements of the page, this is one"),
+    };
+    let facts = [
+        ("Page", line(&picked.page, FACT_LIMIT)),
+        ("Selector", line(&picked.selector, SELECTOR_LIMIT)),
+        ("Selector matches", matches),
+        ("Text", line(&picked.text, SHOWN_LIMIT)),
+        (
+            "Component, as the page says",
+            line(component.unwrap_or_default(), COMPONENT_LIMIT),
+        ),
+        ("Its file, a guess", written.unwrap_or_default()),
+        ("Used in, a guess", used.unwrap_or_default()),
+    ];
+    let facts = facts
+        .each_ref()
+        .map(|(name, value)| (*name, value.as_str()));
+    let what = "An element of the worktree's page in the browser preview";
+    let mut out = quoted(what, &facts, "", Keep::Start);
+    let note = line(note, NOTE_LIMIT);
+    if !note.is_empty() {
+        out.push_str("Note: ");
+        out.push_str(&note);
+        out.push('\n');
+    }
+    out
 }
 
 /// `text` from outside as a text to paste into an agent's prompt (see the module): a line of

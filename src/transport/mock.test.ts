@@ -106,6 +106,7 @@ test("welcomes the UI asynchronously", async () => {
     mockLayout(false),
     // Its plugins after the themes (31.2i).
     ...mockPlugins().messages(),
+    { type: "element_picker", ready: true },
     { type: "spaces", spaces: [space("default", "Default", [SHOP, API])], current: "default" },
     { type: "projects", projects: MOCK_REPOS.slice(0, 2) },
     {
@@ -613,6 +614,7 @@ test("a scenario fails the connection instead", async () => {
         "layout",
         "plugins",
         "plugin_problems",
+        "element_picker",
         "spaces",
         "projects",
         "session_usage",
@@ -629,6 +631,7 @@ test("a scenario fails the connection instead", async () => {
         "layout",
         "plugins",
         "plugin_problems",
+        "element_picker",
         "spaces",
         "projects",
         ...MOCK_STATES.flatMap(([, state]) => [

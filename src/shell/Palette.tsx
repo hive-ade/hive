@@ -13,6 +13,7 @@ import { openTurnHistory } from "../restore";
 import { runScript, worktreeScripts } from "../scripts";
 import { commandHolds, commandsOf, currentProject, goToAgent, jumpToAgent } from "../shortcuts";
 import {
+  askToPoint,
   codeKey,
   everyHost,
   type HiveState,
@@ -147,6 +148,19 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
         label: `Run ${script.name}`,
         detail: worktree.name,
         run: () => showOpenFailure(runScript(worktree.path, script)),
+      });
+    }
+    // An element of its page, to show an agent (38.14): its dev server is this Mac's.
+    const previewed = !place.project.folder && !onRemote(s) && listed?.port;
+    if (s.elementPicker && previewed) {
+      extra.push({
+        label: "Point at an element in the preview",
+        detail: worktree.name,
+        run: () => {
+          setPanelView("scripts");
+          setRightPanel("files");
+          askToPoint(worktree.path);
+        },
       });
     }
     // Its turns, to compare with or restore (37.13): the owner's; a plain folder has none.
