@@ -364,9 +364,10 @@ async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
     });
     let settings = hive::settings::new_install();
     let empty = std::ffi::OsStr::new("");
+    let languages = hive::code::languages::Languages::default();
     let Some(installed) = installed else {
         // Not installed: no server is found in a project without it either.
-        let found = hive::code::discover::find(&settings.code, "typescript", &root, empty);
+        let found = languages.find(&settings.code, "typescript", &root, empty);
         assert_eq!(found, None);
         eprintln!("TypeScript 7 is not installed: its server was not started");
         return;
@@ -382,7 +383,7 @@ async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
     .unwrap();
     let text = "export function hello() {}\nhello();\nhello();\n";
     std::fs::write(root.join("a.ts"), text).unwrap();
-    let found = hive::code::discover::find(&settings.code, "typescript", &root, empty);
+    let found = languages.find(&settings.code, "typescript", &root, empty);
     assert!(found.is_some_and(|f| f.args == ["--lsp", "--stdio"]));
     let (tx, mut statuses) = tokio::sync::mpsc::unbounded_channel();
     let (manager, driver) = hive::code::Manager::system(tx);

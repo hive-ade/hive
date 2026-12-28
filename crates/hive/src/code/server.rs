@@ -490,7 +490,7 @@ impl Running {
         }
     }
 
-    /// Adds `init` (a plugin's `server.init`, 38.21b) to what [`Running::start`] tells the
+    /// Adds `init` (`server.init` of a manifest of Hive's, 38.21b) to what [`Running::start`] tells the
     /// server; what Hive tells it itself ([`options`]) stays.
     pub fn tell(&self, init: &Map<String, Value>) {
         let mut told = init.clone();

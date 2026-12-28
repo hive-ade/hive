@@ -2719,7 +2719,8 @@ async fn settings_that_change_no_status_send_none() {
 }
 
 /// The language `plug` of the plugin `p` (38.21b), for `*.plug` files in folders with a
-/// `plug.json`, served by the fake server as `plug-ls` of `<dir>/bin`, told `init`.
+/// `plug.json`, served by the fake server as `plug-ls` of `<dir>/bin`, told `init` (which only
+/// a manifest of Hive's may say).
 fn plug(fixture: &Fixture) -> Languages {
     let bin = fixture.dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -2736,7 +2737,9 @@ fn plug(fixture: &Fixture) -> Languages {
                        "args": [log], "init": {"lint": true}},
         }],
     });
-    let (manifest, problems) = crate::plugins::manifest::parse(manifest.to_string().as_bytes());
+    let origin = crate::plugins::manifest::Origin::Shipped;
+    let bytes = manifest.to_string();
+    let (manifest, problems) = crate::plugins::manifest::parse_from(bytes.as_bytes(), origin);
     assert_eq!(problems, Vec::<String>::new());
     let plugged = languages::Plugged {
         plugin: "p".into(),

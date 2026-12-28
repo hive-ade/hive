@@ -355,9 +355,9 @@ async fn typescript_language_server_is_told_at_its_start_to_fetch_no_types() {
     }
 }
 
-/// A plugin's `init` (38.21b) goes with what Hive tells the server, and never in its place.
+/// A manifest's `init` (38.21b) goes with what Hive tells the server, and never in its place.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_plugins_init_is_told_at_the_start_and_never_undoes_what_hive_tells() {
+async fn a_manifests_init_is_told_at_the_start_and_never_replaces_an_option_of_hives() {
     let init = json!({"disableAutomaticTypingAcquisition": false, "lint": true});
     for (name, disabled) in [("typescript-language-server", true), ("deno", false)] {
         let dir = tempfile::tempdir().unwrap();

@@ -147,6 +147,41 @@ fn a_marker_picks_its_language_in_its_folder_and_below() {
     assert_eq!(vue.pick(&code, &other, "a.vue"), is("vue"));
 }
 
+#[test]
+fn no_link_out_of_the_worktree_picks_a_language() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, out) = (dir.path().join("w"), dir.path().join("out"));
+    let link = |to: &Path, at: &str| std::os::unix::fs::symlink(to, root.join(at)).unwrap();
+    let languages = languages(vec![deno()]);
+    let pick = |root: &Path, path: &str| languages.pick(&CodeSettings::default(), root, path);
+    let is = |id: &str| Some(id.to_owned());
+    touch(&out, "deno.json");
+    touch(&out, "sub/a.ts");
+    touch(&root, "a/b.ts");
+    // A linked marker is none, one inside the worktree neither.
+    link(&out.join("deno.json"), "a/deno.json");
+    assert_eq!(pick(&root, "a/b.ts"), is("typescript"));
+    touch(&root, "c/deno.jsonc");
+    link(&root.join("c/deno.jsonc"), "a/deno.jsonc");
+    assert_eq!(pick(&root, "a/b.ts"), is("typescript"));
+    // A folder linked out of it: neither its markers nor, for its files, those above the link.
+    link(&out, "linked");
+    assert_eq!(pick(&root, "linked/a.ts"), is("typescript"));
+    assert_eq!(pick(&root, "linked/sub/a.ts"), is("typescript"));
+    touch(&root, "deno.json");
+    assert_eq!(pick(&root, "linked/sub/a.ts"), is("typescript"));
+    assert_eq!(pick(&root, "a/b.ts"), is("deno"));
+    // One linked inside it is as any other, and a folder not there yet holds nothing.
+    std::fs::remove_file(root.join("deno.json")).unwrap();
+    link(&root.join("c"), "inner");
+    assert_eq!(pick(&root, "inner/a.ts"), is("deno"));
+    assert_eq!(pick(&root, "c/new/er/a.ts"), is("deno"));
+    // The worktree itself may be reached by a link.
+    let other = dir.path().join("other");
+    std::os::unix::fs::symlink(&root, &other).unwrap();
+    assert_eq!(pick(&other, "c/a.ts"), is("deno"));
+}
+
 fn languages_of(theirs: &[Plugged]) -> Languages {
     languages(theirs.to_vec())
 }

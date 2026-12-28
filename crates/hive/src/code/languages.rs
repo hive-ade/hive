@@ -126,14 +126,25 @@ fn usable(code: &CodeSettings, language: &Plugged) -> bool {
 
 /// The first of `marked` with a marker in the nearest folder above the file `path` that has
 /// one, `root` the last looked at. A marker only chooses among the languages in use: it never
-/// names a program.
+/// names a program. Nothing outside the worktree chooses: a linked marker is none, and a folder
+/// that a link takes outside `root` ends the search.
 fn marker<'l>(marked: &[&'l Plugged], root: &Path, path: &Path) -> Option<&'l Plugged> {
+    if marked.is_empty() {
+        return None;
+    }
+    let real = root.canonicalize().ok()?;
     // Never outside the worktree, whatever the path.
     let inside = (path.components()).all(|part| matches!(part, Component::Normal(_)));
     let folders = path.ancestors().skip(1).filter(|_| inside);
-    folders.map(|folder| root.join(folder)).find_map(|folder| {
-        let marks =
-            |l: &&&Plugged| (l.language.markers.iter()).any(|marker| folder.join(marker).is_file());
+    // A folder not on the disk (yet) holds none.
+    let folders = folders.filter_map(|folder| root.join(folder).canonicalize().ok());
+    let mut folders = folders.take_while(|folder| folder.starts_with(&real));
+    folders.find_map(|folder| {
+        let is_there = |marker: &String| {
+            let meta = std::fs::symlink_metadata(folder.join(marker));
+            meta.is_ok_and(|meta| meta.is_file())
+        };
+        let marks = |l: &&&Plugged| l.language.markers.iter().any(is_there);
         marked.iter().find(marks).copied()
     })
 }

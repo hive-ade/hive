@@ -25,12 +25,14 @@ const MARKER_TEXT_LIMIT: usize = 64;
 const LICENSE_LIMIT: usize = 128;
 /// The most bytes of `server.init`, as JSON.
 pub const INIT_LIMIT: usize = 4096;
-/// The most bytes of a path of `server.project`, `existing[].project` and `get`'s `program`.
+/// The most bytes of a path of `server.project`, `existing[].project` and `get`'s `program`, as
+/// the manifest writes it.
 const INNER_PATH_LIMIT: usize = 256;
 /// The most bytes of an archive (128 MiB) and of what it unpacks to (384 MiB).
 pub const SIZE_MAX: u64 = 134_217_728;
 pub const UNPACKED_MAX: u64 = 402_653_184;
-/// Stands for this machine's platform in a path of the project (`darwin-arm64`).
+/// Stands for this machine's platform in a path of the project (`darwin-arm64`), only in Hive's
+/// own manifests.
 pub const PLATFORM: &str = "{platform}";
 /// The `init` option that makes TypeScript run the commands a project's packages declare
 /// (spike §3.2): never sent.
@@ -42,7 +44,7 @@ pub(super) const SERVER_KEYS: &[&str] = &[
     "init", "get",
 ];
 pub(super) const NEED_KEYS: &[&str] = &["program", "name", "url"];
-pub(super) const EXISTING_KEYS: &[&str] = &["program", "args", "project", "check"];
+const EXISTING_KEYS: &[&str] = &["program", "args", "project", "check"];
 pub(super) const PLATFORM_KEYS: &[&str] =
     &["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"];
 pub(super) const GET_KEYS: &[&str] = &["url", "format", "size", "unpacked", "program", "sha256"];
@@ -86,10 +88,12 @@ pub struct LanguageServer {
     pub access: Access,
     pub needs: Vec<Need>,
     pub existing: Vec<Existing>,
-    /// The program inside the project to prefer, relative to it ([`PLATFORM`] in it stands for
-    /// this machine's).
+    /// The program inside the project to prefer, relative to it ([`PLATFORM`] in it, Hive's own
+    /// alone, stands for this machine's).
     pub project: Option<String>,
-    /// Its `initializationOptions`.
+    /// Its `initializationOptions`, only in Hive's own manifests: an option can name a program
+    /// to start (rust-analyzer's `cargo.buildScripts.overrideCommand`), which no `process`
+    /// grant would show.
     pub init: Option<Map<String, Json>>,
     /// Where it is downloaded from, by platform.
     pub get: BTreeMap<Platform, Get>,
@@ -112,7 +116,8 @@ pub struct Need {
     pub url: String,
 }
 
-/// A server the user may already have, started with `args`.
+/// A server the user may already have, started with `args`. All but `program` are only Hive's
+/// own manifests' to say: from elsewhere the server's `args`, no `project` and no `check`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Existing {
     /// Looked for on the login `PATH`.
@@ -257,13 +262,15 @@ impl Reader {
                 "{at}.access: only a server that comes with Hive may be \"read\": write \"project\""
             ));
         }
-        let project = self.inner(&format!("{at}.project"), map.get("project"));
+        let project = self.inner(&format!("{at}.project"), map.get("project"), origin);
+        let at_existing = format!("{at}.existing");
         let existing = self.list(
-            &format!("{at}.existing"),
+            &at_existing,
             map.get("existing"),
             EXISTING_LIMIT,
-            |read, at, value| read.existing(at, value, &args),
+            |read, at, value| read.existing(at, value, &args, origin),
         );
+        self.unique(&at_existing, existing.iter().map(|e| e.program.as_str()));
         let get = self.get(&format!("{at}.get"), map.get("get"), origin);
         // What is downloaded is shown with whose it is.
         let mut said = |key: &str, limit: usize| {
@@ -295,7 +302,9 @@ impl Reader {
             NEED_LIMIT,
             Self::need,
         );
-        let init = map.get("init").and_then(|value| self.init(at, value));
+        let init = map
+            .get("init")
+            .and_then(|value| self.init(at, value, origin));
         if existing.is_empty() && project.is_none() && get.is_empty() {
             self.problem(format!(
                 "{at} needs a program: \"get\", \"existing\" or \"project\""
@@ -386,20 +395,29 @@ impl Reader {
         program.map(str::to_owned)
     }
 
-    /// A server already there: its name, started with the server's `args`, or `{program, args,
-    /// project, check}`.
-    fn existing(&mut self, at: &str, value: &Json, args: &[String]) -> Option<Existing> {
-        let Json::Object(map) = value else {
-            return self.program(at, Some(value)).map(|program| Existing {
-                program,
-                project: None,
-                args: args.to_vec(),
-                check: false,
-            });
+    /// A server already there: its name, started with the server's `args`, or, in Hive's own
+    /// manifests alone, `{program, args, project, check}`.
+    fn existing(
+        &mut self,
+        at: &str,
+        value: &Json,
+        args: &[String],
+        origin: Origin,
+    ) -> Option<Existing> {
+        let map = match value {
+            Json::Object(map) if origin == Origin::Shipped => map,
+            name => {
+                return self.program(at, Some(name)).map(|program| Existing {
+                    program,
+                    project: None,
+                    args: args.to_vec(),
+                    check: false,
+                });
+            }
         };
         self.unknown(&format!("{at}."), map, EXISTING_KEYS);
         let program = self.program(&format!("{at}.program"), map.get("program"));
-        let project = self.inner(&format!("{at}.project"), map.get("project"));
+        let project = self.inner(&format!("{at}.project"), map.get("project"), origin);
         let args = match map.get("args") {
             None => args.to_vec(),
             own => self.args(at, own),
@@ -420,12 +438,15 @@ impl Reader {
     }
 
     /// A program's path inside the project: relative, no `..`, its last part a program's name;
-    /// [`PLATFORM`] may stand in the parts before.
-    fn inner(&mut self, at: &str, value: Option<&Json>) -> Option<String> {
+    /// in Hive's own manifests, [`PLATFORM`] may stand in the parts before.
+    fn inner(&mut self, at: &str, value: Option<&Json>, origin: Origin) -> Option<String> {
         let value = value?;
+        let plain = |path: &str| match origin {
+            Origin::Shipped => is_inner(&path.replace(PLATFORM, "x")),
+            _ => is_inner(path),
+        };
         let path = value.as_str().filter(|path| {
-            let name = path.rsplit('/').next().unwrap_or(path);
-            is_inner(&path.replace(PLATFORM, "x")) && is_program(name)
+            path.len() <= INNER_PATH_LIMIT && plain(path) && is_program(program_of(path))
         });
         if path.is_none() {
             self.problem(format!(
@@ -436,8 +457,15 @@ impl Reader {
         path.map(str::to_owned)
     }
 
-    /// `init`: an object of at most [`INIT_LIMIT`] bytes, without [`RUNS_COMMANDS`] anywhere.
-    fn init(&mut self, at: &str, value: &Json) -> Option<Map<String, Json>> {
+    /// `init`, in Hive's own manifests alone: an object of at most [`INIT_LIMIT`] bytes, without
+    /// [`RUNS_COMMANDS`] anywhere.
+    fn init(&mut self, at: &str, value: &Json, origin: Origin) -> Option<Map<String, Json>> {
+        if origin != Origin::Shipped {
+            self.problem(format!(
+                "{at}.init: only a server that comes with Hive may be told options: one can name a program to start"
+            ));
+            return None;
+        }
         let map = self.object(&format!("{at}.init"), value)?;
         if value.to_string().len() > INIT_LIMIT {
             self.problem(format!(
@@ -490,7 +518,7 @@ impl Reader {
                 &at_url,
                 map.get("url"),
                 is_file_url,
-                "a file already on this disk, file:///<path>: only plugins of Hive's list may download a program",
+                "file:///<path> of a file already on this disk, each part of letters, digits and . _ + - @, at most 256 characters: only plugins of Hive's list may download a program",
             ),
             _ => self.page(&at_url, map.get("url")),
         };
@@ -585,7 +613,7 @@ impl Existing {
     }
 }
 
-/// The program's name in the path `path` of a project.
+/// The program's name in the path `path` of a project: its last part.
 pub fn program_of(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
@@ -597,7 +625,8 @@ fn is_marker(name: &str) -> bool {
         && !matches!(name, "." | "..")
 }
 
-/// A relative path inside a folder: plain parts between `/`, none empty, `.` or `..`.
+/// A relative path inside a folder: plain parts between `/`, none empty, `.` or `..`, at most
+/// [`INNER_PATH_LIMIT`] bytes.
 fn is_inner(path: &str) -> bool {
     let part = |part: &str| {
         !matches!(part, "" | "." | "..")
@@ -609,17 +638,19 @@ fn is_inner(path: &str) -> bool {
 }
 
 /// An `https://` URL of plain characters whose host is a public name ([`is_host`]): no user,
-/// port or address, so what is shown is where it goes.
+/// port, address or `*.` (a permission's pattern), so what is shown is where it goes.
 fn is_page(url: &str) -> bool {
     let rest = url.strip_prefix("https://").unwrap_or_default();
     let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    is_https(url) && url.bytes().all(|b| b.is_ascii_graphic()) && is_host(host)
+    is_https(url)
+        && url.bytes().all(|b| b.is_ascii_graphic())
+        && is_host(host)
+        && !host.starts_with('*')
 }
 
 /// A `file:///<absolute path>` of plain parts.
 fn is_file_url(url: &str) -> bool {
-    url.strip_prefix("file:///")
-        .is_some_and(|path| url.len() <= URL_LIMIT && is_inner(path))
+    url.strip_prefix("file:///").is_some_and(is_inner)
 }
 
 /// 64 lower case hexadecimal digits.
