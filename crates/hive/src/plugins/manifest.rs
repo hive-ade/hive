@@ -7,6 +7,8 @@
 //! 31.2d commands, 31.2e layout, 31.2f–h code, views and status items): here they are read into
 //! typed fields with the checks of their shape, which those tasks extend.
 
+pub mod language;
+
 use std::collections::BTreeSet;
 
 use hive_protocol::CodeServerSetting;
@@ -15,14 +17,18 @@ use serde_json::{Map, Value as Json};
 
 use super::layout::{Known, RESERVED};
 use super::{ID_LIMIT, NAME_LIMIT, clip, is_id, quote};
+pub use language::{Language, Origin};
 
 /// The manifest's file name, at the plugin folder's root.
 pub const FILE: &str = "hive-plugin.json";
 /// The only manifest schema (`"schema": 1`).
 pub const SCHEMA: u64 = 1;
-/// The plugin API this Hive runs (`hive:plugin@1.0.0`, spike §8): a manifest's `api` names a
-/// major it supports and a minor at most this one's.
-pub const API: (u64, u64) = (1, 0);
+/// The plugin API this Hive runs (spike §8): a manifest's `api` names a major it supports and a
+/// minor at most this one's. 1.1 added the key `languages` alone (38.21b): the code's world is
+/// still `hive:plugin@1.0.0`, and a 1.0 plugin is read as before.
+pub const API: (u64, u64) = (1, 1);
+/// The API that added `languages`.
+const LANGUAGES_API: (u64, u64) = (1, 1);
 
 /// The most grammars, themes, language servers, commands, views, status items, layout changes
 /// and settings of one plugin.
@@ -75,6 +81,7 @@ pub struct Manifest {
     pub grammars: Vec<String>,
     pub themes: Vec<String>,
     pub servers: Vec<CodeServerSetting>,
+    pub languages: Vec<Language>,
     pub commands: Vec<Command>,
     pub views: Vec<View>,
     pub status: Vec<Status>,
@@ -212,8 +219,14 @@ impl Manifest {
     }
 }
 
-/// The manifest from `bytes`, with every problem; `None` when it is not a JSON object.
+/// The manifest from `bytes`, a folder's or a Git repository's, with every problem; `None` when
+/// it is not a JSON object.
 pub fn parse(bytes: &[u8]) -> (Option<Manifest>, Vec<String>) {
+    parse_from(bytes, Origin::Outside)
+}
+
+/// [`parse`], for a manifest from `origin`.
+pub fn parse_from(bytes: &[u8], origin: Origin) -> (Option<Manifest>, Vec<String>) {
     let mut read = Reader::manifest();
     let json: Json = match serde_json::from_slice(bytes) {
         Ok(json) => json,
@@ -283,6 +296,13 @@ pub fn parse(bytes: &[u8]) -> (Option<Manifest>, Vec<String>) {
         SERVER_LIMIT,
         |read, at, value| read.server(at, value, &permissions),
     );
+    let languages = read.languages(top.get("languages"), origin, &permissions);
+    if top.contains_key("languages") && api < LANGUAGES_API {
+        read.problem(format!(
+            "languages needs \"api\": \"{}.{}\"",
+            LANGUAGES_API.0, LANGUAGES_API.1
+        ));
+    }
     let views = read.list("views", top.get("views"), VIEW_LIMIT, Reader::view);
     let status = read.list("status", top.get("status"), STATUS_LIMIT, Reader::status);
     let commands = read.list(
@@ -324,6 +344,7 @@ pub fn parse(bytes: &[u8]) -> (Option<Manifest>, Vec<String>) {
         grammars,
         themes,
         servers,
+        languages,
         commands,
         views,
         status,
@@ -348,6 +369,7 @@ const TOP_KEYS: &[&str] = &[
     "grammars",
     "themes",
     "servers",
+    "languages",
     "commands",
     "views",
     "status",
@@ -371,10 +393,16 @@ const SECRET_KEYS: &[&str] = &["key", "type", "label"];
 
 /// Every key a manifest may hold, by where (`permissions.network`, `views[].icon`): what
 /// `docs/plugins.md` must name.
-pub const KEYS: [(&str, &[&str]); 14] = [
+pub const KEYS: [(&str, &[&str]); 20] = [
     ("", TOP_KEYS),
     ("permissions.", PERMISSION_KEYS),
     ("servers[].", SERVER_KEYS),
+    ("languages[].", language::LANGUAGE_KEYS),
+    ("languages[].server.", language::SERVER_KEYS),
+    ("languages[].server.needs[].", language::NEED_KEYS),
+    ("languages[].server.existing[].", language::EXISTING_KEYS),
+    ("languages[].server.get.", language::PLATFORM_KEYS),
+    ("languages[].server.get.*.", language::GET_KEYS),
     ("commands[].", COMMAND_KEYS),
     ("views[].", VIEW_KEYS),
     ("status[].", STATUS_KEYS),
@@ -502,10 +530,8 @@ impl Reader {
     /// `api`: `"<major>.<minor>"` that this Hive runs.
     fn api(&mut self, value: Option<&Json>) -> (u64, u64) {
         let Some(value) = value else {
-            self.problem(format!(
-                "api is missing: write \"api\": \"{}.{}\"",
-                API.0, API.1
-            ));
+            // The one every Hive reads.
+            self.problem("api is missing: write \"api\": \"1.0\"".into());
             return API;
         };
         let Some(api) = value.as_str().and_then(api) else {

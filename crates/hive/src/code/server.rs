@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -90,8 +90,8 @@ pub struct Running {
     exited: watch::Receiver<bool>,
     /// What it answered `initialize` it can do (30.2b–30.4c ask before they use a feature).
     capabilities: Mutex<Value>,
-    /// What it is told in `initialize` alone ([`options`]).
-    options: Option<Value>,
+    /// What it is told in `initialize` alone ([`options`], [`Running::tell`]).
+    options: Mutex<Option<Value>>,
 }
 
 /// What is written to a server: each message's text, `None` to close its input; at most
@@ -221,7 +221,7 @@ pub fn spawn(
         next: AtomicU64::new(1),
         exited,
         capabilities: Mutex::new(Value::Null),
-        options: options(&spec.program),
+        options: Mutex::new(options(&spec.program)),
     });
     tokio::spawn(write(stdin, to_write, out.queued.clone()));
     tokio::spawn(keep_log(stderr, log));
@@ -490,12 +490,22 @@ impl Running {
         }
     }
 
+    /// Adds `init` (a plugin's `server.init`, 38.21b) to what [`Running::start`] tells the
+    /// server; what Hive tells it itself ([`options`]) stays.
+    pub fn tell(&self, init: &Map<String, Value>) {
+        let mut told = init.clone();
+        let mut options = lock(&self.options);
+        if let Some(Value::Object(hives)) = options.take() {
+            told.extend(hives);
+        }
+        *options = Some(Value::Object(told));
+    }
+
     /// `initialize`, then `initialized`; on no answer (or an error) within `time`, the server is
     /// ended with why. Whether it takes incremental changes; `None` when it did not start.
     pub async fn start(&self, root: &str, time: Duration) -> Option<bool> {
-        let answer = self
-            .request("initialize", initialize(root, self.options.as_ref()), time)
-            .await;
+        let params = initialize(root, lock(&self.options).as_ref());
+        let answer = self.request("initialize", params, time).await;
         match answer {
             Ok(result) => {
                 self.notify("initialized", json!({}));

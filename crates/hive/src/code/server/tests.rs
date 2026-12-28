@@ -355,6 +355,24 @@ async fn typescript_language_server_is_told_at_its_start_to_fetch_no_types() {
     }
 }
 
+/// A plugin's `init` (38.21b) goes with what Hive tells the server, and never in its place.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugins_init_is_told_at_the_start_and_never_undoes_what_hive_tells() {
+    let init = json!({"disableAutomaticTypingAcquisition": false, "lint": true});
+    for (name, disabled) in [("typescript-language-server", true), ("deno", false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join(name);
+        std::os::unix::fs::symlink(fake_server(), &program).unwrap();
+        let (running, _, _) = started_as(program, dir.path(), &[]);
+        running.tell(init.as_object().unwrap());
+        assert_eq!(running.start("/w", SECOND).await, Some(true));
+        let first = log_lines(&dir.path().join("log")).remove(0);
+        let told = json!({"disableAutomaticTypingAcquisition": disabled, "lint": true});
+        assert_eq!(first["params"]["initializationOptions"], told, "{name}");
+        running.stop(SECOND).await;
+    }
+}
+
 /// A reader fed messages by hand, and what it tells and writes.
 fn reading() -> (
     Reading,

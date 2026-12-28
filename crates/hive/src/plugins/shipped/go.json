@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "api": "1.1",
+  "id": "go",
+  "name": "Go",
+  "version": "1.0.0",
+  "description": "Definitions, references, completion, types and errors in Go files, by gopls.",
+  "authors": ["Hive"],
+  "languages": [
+    {
+      "id": "go",
+      "name": "Go",
+      "files": ["*.go"],
+      "server": {
+        "name": "gopls",
+        "home": "https://go.dev/gopls",
+        "access": "project",
+        "existing": ["gopls"]
+      }
+    }
+  ]
+}

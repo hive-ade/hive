@@ -20,6 +20,7 @@ pub mod install;
 pub mod layout;
 pub mod manifest;
 pub mod secrets;
+pub mod shipped;
 pub mod shown;
 pub mod store;
 pub mod view;
@@ -39,8 +40,9 @@ use serde_json::Value as Json;
 
 use crate::changes::open_nonblocking;
 use crate::code::discover::PluginServer;
+use crate::code::languages::{Languages, Plugged};
 use crate::git::read_limited;
-pub use manifest::Manifest;
+pub use manifest::{Manifest, Origin};
 pub use store::{Entry, Installed};
 
 /// The most characters of a plugin's id (`^[a-z0-9][a-z0-9-]{0,47}$`).
@@ -141,6 +143,11 @@ impl Checked {
 
 /// Checks the plugin folder `folder`, reading nothing outside it and following no link.
 pub fn check(folder: &Path) -> Checked {
+    check_from(folder, Origin::Outside)
+}
+
+/// [`check`] of a folder from `origin`: what its `languages` may say depends on it (38.21b).
+pub fn check_from(folder: &Path, origin: Origin) -> Checked {
     let (mut problems, mut grammars) = (Vec::new(), Vec::new());
     let mut deep = false;
     let (files, whole) = walk(folder, &mut problems, &mut deep);
@@ -148,7 +155,7 @@ pub fn check(folder: &Path) -> Checked {
     // author sees its problems too), the declared files are not looked for.
     let (manifest, mut more) = if files.contains_key(manifest::FILE) || !whole {
         match read(&folder.join(manifest::FILE), MANIFEST_LIMIT) {
-            Ok(bytes) => manifest::parse(&bytes),
+            Ok(bytes) => manifest::parse_from(&bytes, origin),
             Err(e) => (None, vec![format!("{}: {e}", manifest::FILE)]),
         }
     } else {
@@ -441,6 +448,8 @@ pub struct Catalog {
     problems: Vec<PluginProblem>,
     /// The grammars of the plugins in use, as the app is sent them (31.2b).
     grammars: Vec<PluginGrammar>,
+    /// The languages of the plugins in use, then Hive's (38.21b).
+    languages: Languages,
     /// How many of `problems` are the plugins' own, as read: the others follow from which
     /// plugins are in use ([`Catalog::in_use`]).
     read: usize,
@@ -455,6 +464,7 @@ impl Catalog {
             plugins: Vec::new(),
             problems: problems.into_iter().map(|line| problem("", line)).collect(),
             grammars: Vec::new(),
+            languages: Languages::default(),
             read: 0,
         };
         // Loaded in place: always read (`plugins.json` holds at most PLUGIN_LIMIT), never
@@ -543,12 +553,13 @@ impl Catalog {
         catalog
     }
 
-    /// What follows from which plugins are in use, worked out again: the grammars used, and
-    /// the problems of those not used and of a layout change naming another plugin's element
+    /// What follows from which plugins are in use, worked out again: the grammars and languages
+    /// used, and the problems of those not used and of a layout change naming another plugin's element
     /// that no plugin in use has (31.2e).
     fn in_use(&mut self) {
         self.problems.truncate(self.read);
         self.use_grammars();
+        self.use_languages();
         let refused = layout::problems(self);
         self.problems.extend(refused);
     }
@@ -601,9 +612,41 @@ impl Catalog {
         self.grammars = used;
     }
 
+    /// The languages of the plugins in use (38.21b), by plugin id, each server with only the
+    /// programs the user granted (`process`, as [`Catalog::servers`]): one left with none is no
+    /// language in use, and one that is another's is not used, with a problem
+    /// ([`Languages::new`]).
+    fn use_languages(&mut self) {
+        let mut theirs = Vec::new();
+        for plugin in self.enabled() {
+            let declared = plugin.enabled().map(|m| m.languages.iter()).into_iter();
+            for language in declared.flatten() {
+                let mut language = language.clone();
+                language.server.keep(&plugin.granted().process);
+                if language.server.is_here() {
+                    theirs.push(Plugged {
+                        plugin: plugin.info.id.clone(),
+                        plugin_name: plugin.info.name.clone(),
+                        shipped: false,
+                        language,
+                    });
+                }
+            }
+        }
+        let (languages, refused) = Languages::new(theirs);
+        self.languages = languages;
+        let refused = refused.into_iter();
+        self.problems
+            .extend(refused.map(|(id, why)| problem(&id, why)));
+    }
+
     /// The plugin `id` of `dir`, checked, as `entry` installed it (none: copied by hand).
     fn plugin(&mut self, id: &str, dir: PathBuf, entry: Option<&Entry>) -> Plugin {
-        let checked = check(&dir);
+        let origin = match entry.map(|entry| &entry.source) {
+            Some(PluginSource::Dev { .. }) => Origin::Dev,
+            _ => Origin::Outside,
+        };
+        let checked = check_from(&dir, origin);
         let mut problems = checked.problems.clone();
         if let Some(read) = checked
             .manifest
@@ -734,6 +777,11 @@ impl Catalog {
         servers
     }
 
+    /// The languages in use: the plugins', then those that come with Hive (38.21b).
+    pub fn languages(&self) -> &Languages {
+        &self.languages
+    }
+
     /// The commands of the plugins in use as the keymap names them, `<plugin>.<id>` (31.2d),
     /// by plugin, each in its manifest's order.
     pub fn commands(&self) -> Vec<String> {
@@ -799,6 +847,7 @@ fn empty(id: &str) -> Manifest {
         grammars: Vec::new(),
         themes: Vec::new(),
         servers: Vec::new(),
+        languages: Vec::new(),
         commands: Vec::new(),
         views: Vec::new(),
         status: Vec::new(),
@@ -1145,6 +1194,7 @@ pub fn adds(manifest: &Manifest, code: bool) -> String {
         (manifest.grammars.len(), "grammar"),
         (manifest.themes.len(), "theme"),
         (manifest.servers.len(), "language server"),
+        (manifest.languages.len(), "language"),
         (manifest.commands.len(), "command"),
         (manifest.views.len(), "view"),
         (manifest.status.len(), "status item"),

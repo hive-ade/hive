@@ -1082,10 +1082,18 @@ fn code(code: &hive_protocol::CodeSettings) -> Result<(), String> {
 /// (`code.servers`) or a plugin's (31.2a, `servers`).
 pub fn server(at: &str, server: &hive_protocol::CodeServerSetting) -> Result<(), String> {
     language(&format!("{at}.language"), &server.language)?;
-    if server.files.is_empty() || server.files.len() > CODE_FILES {
+    code_files(at, &server.files)?;
+    long(&format!("{at}.program"), &server.program)?;
+    code_args(at, &server.args)
+}
+
+/// The file patterns `files` of `at`: 1 to [`CODE_FILES`], each `*.ext` or a file name (also a
+/// plugin's `languages`, 38.21b).
+pub fn code_files(at: &str, files: &[String]) -> Result<(), String> {
+    if files.is_empty() || files.len() > CODE_FILES {
         return Err(format!("{at}.files must hold 1 to {CODE_FILES} patterns"));
     }
-    for pattern in &server.files {
+    for pattern in files {
         text(&format!("{at}.files"), pattern)?;
         if pattern.contains('/') || pattern == "*" {
             return Err(format!(
@@ -1094,11 +1102,16 @@ pub fn server(at: &str, server: &hive_protocol::CodeServerSetting) -> Result<(),
             ));
         }
     }
-    long(&format!("{at}.program"), &server.program)?;
-    if server.args.len() > CODE_ARGS {
+    Ok(())
+}
+
+/// The arguments `args` of the program of `at`: at most [`CODE_ARGS`], each of at most
+/// [`CODE_TEXT`] bytes without control characters.
+pub fn code_args(at: &str, args: &[String]) -> Result<(), String> {
+    if args.len() > CODE_ARGS {
         return Err(format!("{at}.args must hold at most {CODE_ARGS} arguments"));
     }
-    for arg in &server.args {
+    for arg in args {
         if arg.len() > CODE_TEXT || arg.chars().any(char::is_control) {
             return Err(format!(
                 "{at}.args: {} is too long or holds control characters",
