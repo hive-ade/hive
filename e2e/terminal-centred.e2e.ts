@@ -15,6 +15,8 @@ async function open(page: Page, webgl = true) {
     .getByRole("navigation", { name: "Projects" })
     .getByRole("button", { name: "fix-login", exact: true })
     .click();
+  // Hive fits every terminal again once its own fonts are here: before this one is opened.
+  await page.evaluate(async () => void (await document.fonts.ready));
   await page.getByTitle("New terminal or file").click();
   await page.getByRole("menuitem", { name: "Terminal" }).click();
   await expect(
