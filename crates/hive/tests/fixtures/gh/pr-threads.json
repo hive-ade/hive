@@ -1,0 +1,51 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "reviewThreads": {
+          "totalCount": 5,
+          "pageInfo": { "hasPreviousPage": false, "startCursor": "Y3Vyc29yOnYyOpK0" },
+          "nodes": [
+            {
+              "id": "PRRT_1", "isResolved": true, "isOutdated": true, "path": "api/client.go", "diffSide": "RIGHT",
+              "line": null, "startLine": null, "originalLine": 12, "originalStartLine": 10,
+              "comments": { "totalCount": 1, "nodes": [
+                { "author": { "login": "octo-2" }, "body": "Rename this.", "createdAt": "2026-09-24T08:00:00Z", "url": "https://github.com/cli/cli/pull/14337#discussion_r1", "isMinimized": false }
+              ] }
+            },
+            {
+              "id": "PRRT_2", "isResolved": false, "isOutdated": true, "path": "api/client.go", "diffSide": "LEFT",
+              "line": null, "startLine": null, "originalLine": 40, "originalStartLine": null,
+              "comments": { "totalCount": 1, "nodes": [
+                { "author": { "login": "octo-2" }, "body": "Why was this removed?", "createdAt": "2026-09-24T08:10:00Z", "url": "https://github.com/cli/cli/pull/14337#discussion_r2", "isMinimized": false }
+              ] }
+            },
+            {
+              "id": "PRRT_3", "isResolved": false, "isOutdated": false, "path": "pkg/cmd/api/api.go", "diffSide": "RIGHT",
+              "line": 88, "startLine": 85, "originalLine": 80, "originalStartLine": 77,
+              "comments": { "totalCount": 23, "nodes": [
+                { "author": { "login": "octo-2" }, "body": "This leaks\r\nthe \u001b[31mhost\u202e.", "createdAt": "2026-09-24T09:00:00Z", "url": "https://github.com/cli/cli/pull/14337#discussion_r3", "isMinimized": false },
+                { "author": { "login": "spam" }, "body": "Buy now", "createdAt": "2026-09-24T09:01:00Z", "url": "https://github.com/cli/cli/pull/14337#discussion_r4", "isMinimized": true },
+                { "author": null, "body": "Agreed.", "createdAt": "2026-09-24T09:02:00Z", "url": "https://github.com/cli/cli/pull/14337#discussion_r5", "isMinimized": false }
+              ] }
+            },
+            {
+              "id": "PRRT_4", "isResolved": false, "isOutdated": false, "path": "README.md", "diffSide": "RIGHT",
+              "line": null, "startLine": null, "originalLine": null, "originalStartLine": null,
+              "comments": { "totalCount": 1, "nodes": [
+                { "author": { "login": "octo-3" }, "body": "Document it.", "createdAt": "2026-09-24T10:00:00Z", "url": "http://github.com/x", "isMinimized": false }
+              ] }
+            },
+            {
+              "id": "PRRT_5", "isResolved": false, "isOutdated": false, "path": "README.md", "diffSide": "RIGHT",
+              "line": 3, "startLine": null, "originalLine": 3, "originalStartLine": null,
+              "comments": { "totalCount": 1, "nodes": [
+                { "author": { "login": "spam" }, "body": "Buy now", "createdAt": "2026-09-24T10:05:00Z", "url": "https://github.com/cli/cli/pull/14337#discussion_r7", "isMinimized": true }
+              ] }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

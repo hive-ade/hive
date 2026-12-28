@@ -1,0 +1,27 @@
+# A pull request's review threads (TODO 38.10), a page at a time from the newest: `gh pr view`
+# has none. Sent by hive::github::threads.
+query($owner: String!, $name: String!, $number: Int!, $last: Int!, $before: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(last: $last, before: $before) {
+        totalCount
+        pageInfo { hasPreviousPage startCursor }
+        nodes {
+          id
+          isResolved
+          isOutdated
+          path
+          diffSide
+          line
+          startLine
+          originalLine
+          originalStartLine
+          comments(first: 20) {
+            totalCount
+            nodes { author { login } body createdAt url isMinimized }
+          }
+        }
+      }
+    }
+  }
+}

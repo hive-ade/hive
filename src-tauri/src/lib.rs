@@ -23,8 +23,8 @@ use hive_protocol::plugin::{PluginFrom, PluginPermission};
 use hive_protocol::{
     AccountDir, AgentMark, AgentState, CodeChange, Control, DiffBase, Frame, FrameCodec,
     FrameError, FrameType, GhAccount, HunkAsk, LineSide, NoteTarget, PullAction, PullForm, PushAt,
-    RestoreFrom, Resume, Role, RunAction, SessionTarget, Settings, Silence, SpaceEnv, TableEdit,
-    WorkflowValue, MAX_PAYLOAD, PROTOCOL_VERSION, READ_LIMIT,
+    Quote, RestoreFrom, Resume, Role, RunAction, SessionTarget, Settings, Silence, SpaceEnv,
+    TableEdit, WorkflowValue, MAX_PAYLOAD, PROTOCOL_VERSION, READ_LIMIT,
 };
 use serde_json::{json, Value};
 use tauri::http::Response;
@@ -3156,9 +3156,14 @@ impl Host {
         self.link().send(0, &Control::ListPulls { project, force })
     }
 
-    /// The answer arrives as `pull`.
+    /// The answer arrives as `pull`, then `pull_threads`.
     pub fn open_pull(&self, project: String, number: u64) -> Result<(), String> {
         self.link().send(0, &Control::OpenPull { project, number })
+    }
+
+    /// The text to paste into an agent for `quote` (38.10); arrives as `quoted` with `id`.
+    pub fn quote_for_agent(&self, id: u64, quote: Quote) -> Result<(), String> {
+        self.link().send(0, &Control::QuoteForAgent { id, quote })
     }
 
     /// The answer arrives as `pull_done` or `pull_failed` (a checkout: `worktree_created`).
@@ -3881,6 +3886,8 @@ const REMOTE_TO_UI: &[&str] = &[
     "symbols",
     "pulls",
     "pull",
+    "pull_threads",
+    "quoted",
     "pull_done",
     "pull_failed",
     "pull_ended",
@@ -5247,6 +5254,16 @@ pub mod commands {
         number: u64,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.open_pull(project, number)
+    }
+
+    #[tauri::command]
+    pub fn quote_for_agent(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: u64,
+        quote: Quote,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.quote_for_agent(id, quote)
     }
 
     #[tauri::command]
