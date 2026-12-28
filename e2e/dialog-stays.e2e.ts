@@ -123,7 +123,18 @@ for (const { width, height } of [
       });
       expect(unfolding).toEqual([TOP]);
       const unfolded = await box(dialog);
-      expect(unfolded.height).toBeGreaterThanOrEqual(before.height);
+      if (height === 1000) expect(unfolded.height).toBeGreaterThan(before.height);
+      else expect(unfolded.height).toBeGreaterThanOrEqual(before.height);
+
+      // The window made lower, then as it was, with every row unfolded.
+      const resizing = await tops(dialog, async () => {
+        await page.setViewportSize({ width, height: height - 100 });
+        await expect.poll(async () => (await box(dialog)).bottom).toBeLessThan(height - 100);
+        await whole(page, dialog);
+        await page.setViewportSize({ width, height });
+      });
+      expect(resizing).toEqual([TOP]);
+      expect(await box(dialog)).toEqual(unfolded);
 
       // Terminals that come, more than the window holds, and go.
       expect(await tops(dialog, () => shown(page, 20))).toEqual([TOP]);
