@@ -10,6 +10,9 @@ export default defineConfig({
   testDir: ".",
   testMatch: "*.e2e.ts",
   outputDir: "../target/e2e",
+  // Twice the slowest whole run seen (16.3 min on CI, 8 to 10 on the Mac).
+  globalTimeout: 30 * 60_000,
+  globalSetup: "./watchdog.ts",
   use: { baseURL: url, viewport: { width: 1440, height: 900 } },
   // The load test (1.11) and the files tree's (9.23) measure timing, so each runs after the
   // other specs (both browsers'), alone, on Chromium. CI (ci.yml's `e2e`) runs the two in a job

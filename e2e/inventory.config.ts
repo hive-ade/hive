@@ -15,6 +15,9 @@ export default defineConfig({
   testDir: "inventory",
   testMatch: "*.inv.ts",
   outputDir: "../target/inventory",
+  // An area takes 1 to 9 min, but an hour on a Mac loaded by other agents.
+  globalTimeout: 90 * 60_000,
+  globalSetup: "./watchdog.ts",
   fullyParallel: true,
   use: {
     baseURL: url,

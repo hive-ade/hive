@@ -10,6 +10,8 @@
 #     did not end reports, and when the issue closes (TODO 36.21)
 #   - new_mutants.py, the same: from which commit the mutants of what is new on `main` start, their
 #     shards and report; and that no gate's workflow runs a mutant (TODO 37.23)
+#   - e2e_clean.py, the same: it stops one worktree's Playwright processes and no other's, a run past
+#     its limit, and what a killed runner leaves
 #   - memwatch.sh reads the available memory, stops a process (by pid, with its group when it
 #     leads one) below its threshold, leaves it alone above, and never touches another run
 #   - energy.sh: its argument checks, and finding Hive's processes in and parsing canned `ps` and
@@ -367,6 +369,11 @@ done
 for flow in mutants-new mutants-full; do
   check "workflows: $flow runs them" "runs_mutants $flow"
 done
+
+# --- e2e_clean.py -------------------------------------------------------------------------------
+o=$(python3 scripts/test_e2e_clean.py 2>&1)
+check "e2e clean: scripts/test_e2e_clean.py" 'has "$o" "OK"'
+has "$o" OK || echo "$o"
 
 # --- energy.sh ----------------------------------------------------------------------------------
 for bad_args in "" "0" "abc" "5 6" "-1" "100000"; do

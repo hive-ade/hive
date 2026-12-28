@@ -14,6 +14,9 @@ export default defineConfig({
   testDir: ".",
   testMatch: "*.perf.ts",
   outputDir: "../target/perf/output",
+  // About 3 min, after a production build that may take up to 10 (`webServer`, below).
+  globalTimeout: 20 * 60_000,
+  globalSetup: "./watchdog.ts",
   workers: 1,
   use: { baseURL: url, viewport: { width: 1440, height: 900 } },
   projects: [

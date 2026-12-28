@@ -11,6 +11,8 @@ export default defineConfig({
   testDir: "inventory",
   testMatch: "motion*.inv.ts",
   outputDir: "../target/motion-tests",
+  globalTimeout: 90 * 60_000,
+  globalSetup: "./watchdog.ts",
   workers: 1,
   use: {
     baseURL: url,
