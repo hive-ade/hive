@@ -261,6 +261,8 @@ test("every token the rules use is defined, and every token defined is used", ()
     "--toast-life",
     "--drop",
     "--split",
+    // The room beside a terminal's centred text (38.23).
+    "--text-inset",
     "--depth",
     "--dialog-height",
     "--docs-width",

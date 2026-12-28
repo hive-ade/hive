@@ -121,6 +121,7 @@ The UI's face is **Atkinson Hyperlegible Next** (33.20, the human's Q6 of `docs/
 | `--duration-arrive`, `--duration-quick`, `--duration-busy`, `--duration-breath` | 140ms, 120ms, 1.2s, 2.8s | What the app brings arriving (a call's cell in the tree, on a tab and the bell's count, 33.23; a toast, 36.1), a dialog or the other toasts gliding into place and a toast fading, the indeterminate progress bar (33.1), the working cell's breath (33.20) |
 | `--ease-out` | `cubic-bezier(0.2, 0, 0, 1)` | Every finite motion's curve (33.23), a program's progress fill stepping too (over `--duration-quick`, 34.2) |
 | `--tab-h` / `--tab-min-w` | 30px / 96px | A tab's height on the strip (the open one is a pixel taller, joined to the pane) / the least width of a plain tab under load before the strip scrolls; a labelled or ended one keeps its chip and notes whole and is that much wider (34.2) |
+| `--split-pad` / `--terminal-scrollbar-out` | 14px / 7px | Beside each pane of a split, at the outer edges and on the divider's two sides / how far xterm's scrollbar is past its pane's edge: a terminal's text is centred in its pane, and what floats over it keeps to the text (`--text-inset`, 38.23) |
 | `--sidebar-w` | 264px | Sidebar width (resizable 200–440 in the prototype) |
 | `--right-w` | 380px | Right panel width (resizable 280–640), a 36px rail of view icons included (25.3). With the view closed only the rail shows, 36px wide, no icon selected (26.12). Tab order: the rail, then the X, then the view; closed, the rail alone |
 

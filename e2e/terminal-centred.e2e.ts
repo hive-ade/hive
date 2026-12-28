@@ -1,0 +1,309 @@
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import { mac, mod } from "./host";
+
+// 38.23: a terminal's text has the same room on its left and on its right, to within a pixel, at
+// any width, font size and pixel density; its columns are those that fit beside the scrollbar's
+// room, which stays by the edge, clear of the text; what floats over the terminal keeps to the text.
+
+/** The room xterm's fit keeps beside the columns for its scrollbar. */
+const SCROLLBAR = 14;
+
+/** Opens a terminal in fix-login, alone. */
+async function open(page: Page, url = "/") {
+  await page.goto(url);
+  await page
+    .getByRole("navigation", { name: "Projects" })
+    .getByRole("button", { name: "fix-login", exact: true })
+    .click();
+  await page.getByTitle("New terminal or file").click();
+  await page.getByRole("menuitem", { name: "Terminal" }).click();
+  await expect(page.locator(".terminal-pane:visible canvas").first()).toBeAttached();
+}
+
+/** Every terminal's font size, as Settings sets it. */
+const fontSize = (page: Page, size: number) =>
+  page.evaluate(async (size) => {
+    const [store, reduce] = ["/src/store.ts", "/src/reduce.ts"];
+    const { useHive } = await import(/* @vite-ignore */ store);
+    const { apply } = await import(/* @vite-ignore */ reduce);
+    const settings = structuredClone(useHive.getState().settings);
+    settings.terminal.font_size = size;
+    apply({ type: "settings", settings });
+  }, size);
+
+/**
+ * The room beside the text of `pane`, from what bounds it (the terminals' box, or the divider),
+ * its columns, and how many would fit beside the scrollbar's room.
+ */
+const room = (pane: Locator) =>
+  pane.evaluate((el, scrollbar) => {
+    const host = (el.closest(".terminal-host") as HTMLElement).getBoundingClientRect();
+    const share = Number(getComputedStyle(el).getPropertyValue("--split"));
+    const middle = host.left + host.width * share;
+    const side = (el as HTMLElement).dataset.pane;
+    const screen = (el.querySelector(".xterm-screen") as HTMLElement).getBoundingClientRect();
+    const canvas = el.querySelector(".xterm-screen canvas")?.getBoundingClientRect();
+    const width = Number.parseInt(getComputedStyle(el).width, 10);
+    return {
+      left: screen.left - (side === "right" ? middle : host.left),
+      right: (side === "left" ? middle : host.right) - screen.right,
+      drawn: canvas && canvas.left - screen.left,
+      text: screen.width,
+      fits: width - scrollbar,
+      whole: Math.abs(screen.left * devicePixelRatio - Math.round(screen.left * devicePixelRatio)),
+    };
+  }, SCROLLBAR);
+
+const columns = (pane: Locator) =>
+  pane.evaluate(async (el) => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    return terminal(Number((el as HTMLElement).dataset.terminal)).cols as number;
+  });
+
+/** Once `pane` is fitted: its two sides are equal, and no column that fits is left out. */
+async function centred(pane: Locator, what: string) {
+  const apart = async () => {
+    const r = await room(pane);
+    return Math.abs(r.left - r.right);
+  };
+  await expect.poll(apart, `${what}: the sides`).toBeLessThanOrEqual(1);
+  const [r, cols] = [await room(pane), await columns(pane)];
+  const cell = r.text / cols;
+  expect(cols, `${what}: the columns`).toBe(Math.max(2, Math.floor(r.fits / cell + 1e-6)));
+  expect(r.drawn, `${what}: drawn where it is`).toBe(0);
+  // On a whole device pixel: the text is drawn sharp.
+  expect(r.whole, `${what}: on a pixel`).toBeLessThan(0.02);
+  return { ...r, cols };
+}
+
+for (const deviceScaleFactor of [1, 1.5, 2]) {
+  test(`the text is centred at any width and font size (${deviceScaleFactor}x)`, async ({
+    browser,
+  }) => {
+    const page = await browser.newPage({
+      deviceScaleFactor,
+      viewport: { width: 1440, height: 900 },
+    });
+    await open(page);
+    const pane = page.locator(".terminal-pane:visible");
+    for (const size of [9, 13, 14, 20, 32]) {
+      await fontSize(page, size);
+      for (const width of [901, 1187, 1440, 1733]) {
+        await page.setViewportSize({ width, height: 900 });
+        await centred(pane, `${size}px in ${width}`);
+      }
+    }
+    await page.close();
+  });
+}
+
+test("both panes of a split are centred, wherever the divider is", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press(`${mod}+Shift+D`);
+  const panes = ["left", "right"].map((side) =>
+    page.locator(`.terminal-pane[data-pane="${side}"]:visible`),
+  ) as [Locator, Locator];
+  await expect(panes[1]).toBeVisible();
+  const divider = page.getByRole("separator", { name: "Resize the split terminals" });
+  for (const by of [0, -97, 151]) {
+    const box = await divider.boundingBox();
+    if (!box) throw new Error("no divider");
+    const [x, y] = [box.x + box.width / 2, box.y + 100];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + by, y, { steps: 4 });
+    await page.mouse.up();
+    for (const pane of panes) await centred(pane, `divider moved by ${by}`);
+  }
+});
+
+test("cells that change size with nothing else changing are centred again", async ({ page }) => {
+  await open(page);
+  const pane = page.locator(".terminal-pane:visible");
+  const before = await centred(pane, "at first");
+  // As on a display of another density (no page of Playwright's tells xterm of one): its cells
+  // are of other whole pixels, in the same pane and font.
+  await page.evaluate(async () => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    terminal(1).options.letterSpacing = 1;
+  });
+  await expect.poll(() => columns(pane)).toBeLessThan(before.cols);
+  await centred(pane, "wider cells");
+});
+
+test("a watched terminal is centred, scaled down or not", async ({ page }) => {
+  await page.goto("/?mock=shared");
+  const tree = page.getByRole("navigation", { name: "Projects" });
+  await tree
+    .getByRole("button", { name: /^Terminal \d+ alice$/ })
+    .first()
+    .click();
+  const pane = page.locator(".terminal-pane:visible");
+  await expect(pane.locator(".watched-label")).toBeVisible();
+  const scale = () =>
+    pane.locator(".xterm").evaluate((el) => new DOMMatrix(getComputedStyle(el).transform).a);
+  for (const [width, whole] of [
+    [1100, false],
+    [1900, true],
+  ] as const) {
+    await page.setViewportSize({ width, height: 1100 });
+    await expect.poll(async () => (await scale()) === 1).toBe(whole);
+    const apart = async () => {
+      const { left, right } = await room(pane);
+      return Math.abs(left - right);
+    };
+    await expect.poll(apart).toBeLessThanOrEqual(1);
+    // Whole in its pane, and its label ends where it does.
+    const box = await edges(pane, ".watched-label");
+    expect((await room(pane)).left).toBeGreaterThanOrEqual(16);
+    expect(box.right).toBeCloseTo(box.text.right, 0);
+    expect(box.scrollbar).toBeCloseTo(box.pane.right, 0);
+    // Over the screen, not under it. It takes no mouse, so it is hit only once it does.
+    const above = await pane.locator(".watched-label").evaluate((el: HTMLElement) => {
+      el.style.pointerEvents = "auto";
+      const { x, y, width, height } = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+      el.style.pointerEvents = "";
+      return hit === el;
+    });
+    expect(above).toBe(true);
+  }
+});
+
+/** The left and right of `over`, of the text of its pane, of the pane, and of the terminal's end. */
+const edges = (pane: Locator, over: string) =>
+  pane.evaluate((el, over) => {
+    const of = (selector: string) => {
+      const found = selector ? el.querySelector(selector) : el;
+      const { left, right } = (found as Element).getBoundingClientRect();
+      return { left, right };
+    };
+    return {
+      ...of(over),
+      text: of(".xterm-screen"),
+      pane: of(""),
+      scrollbar: of(".xterm-scrollable-element").right,
+    };
+  }, over);
+
+/** Fills the shown terminal with `lines` lines as wide as it is, and scrolls it a little up. */
+const fill = (page: Page, lines: number) =>
+  page.evaluate(async (lines) => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    const term = terminal(1);
+    const line = "abcdefghij".repeat(40).slice(0, term.cols);
+    await new Promise<void>((done) => term.write(`\r\n${line}`.repeat(lines), done));
+    term.scrollLines(-3);
+    return { line, cols: term.cols as number };
+  }, lines);
+
+const selection = (page: Page) =>
+  page.evaluate(async () => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    return terminal(1).getSelection() as string;
+  });
+
+test("the scrollbar is by the edge, clear of the text, and the mouse hits the cell it is over", async ({
+  page,
+}) => {
+  await open(page);
+  const pane = page.locator(".terminal-pane:visible");
+  await centred(pane, "at first");
+  const { line, cols } = await fill(page, 200);
+  const slider = pane.locator(".scrollbar.vertical > .slider");
+  const screen = await pane.locator(".xterm-screen").boundingBox();
+  const host = await page.locator(".terminal-host").boundingBox();
+  if (!screen || !host) throw new Error("no terminal on screen");
+  const row = screen.y + 200;
+  await page.mouse.move(screen.x + 50, row);
+  await expect(pane.locator(".scrollbar.vertical")).toHaveClass(/visible/);
+  const thumb = await slider.evaluate((el) => {
+    const [box, style] = [el.getBoundingClientRect(), getComputedStyle(el)];
+    return {
+      left: box.left + Number.parseFloat(style.borderLeftWidth),
+      right: box.right - Number.parseFloat(style.borderRightWidth),
+    };
+  });
+  expect(thumb.left - (screen.x + screen.width)).toBeGreaterThanOrEqual(6);
+  expect(host.x + host.width - thumb.right).toBeGreaterThan(0);
+  expect(host.x + host.width - thumb.right).toBeLessThanOrEqual(19);
+
+  // A drag selects the cells under it, from the first column and to the last, by the scrollbar.
+  const cell = screen.width / cols;
+  const drag = async (from: number, to: number) => {
+    await page.mouse.move(screen.x + from, row);
+    await page.mouse.down();
+    await page.mouse.move(screen.x + to, row, { steps: 4 });
+    await page.mouse.up();
+    return selection(page);
+  };
+  expect(await drag(1, cell * 6 - 1)).toBe(line.slice(0, 6));
+  expect(await drag(cell * (cols - 4) + 1, screen.width - 1)).toBe(line.slice(-4));
+  // The text's very last pixel is the terminal's, not the scrollbar's.
+  const last = { x: screen.x + screen.width - 1, y: row };
+  const hit = await page.evaluate(
+    ({ x, y }) => document.elementFromPoint(x, y)?.closest(".xterm-screen, .scrollbar")?.className,
+    last,
+  );
+  expect(hit).toContain("xterm-screen");
+});
+
+test("what floats over the terminal, and the shell's marks, line up with the text", async ({
+  page,
+}) => {
+  await open(page);
+  const pane = page.locator(".terminal-pane:visible");
+  await page.keyboard.type("true");
+  await page.keyboard.press("Enter");
+  await centred(pane, "at first");
+
+  // A command's mark is beside the text, inside the room.
+  await expect(pane.locator(".shell-mark")).toHaveCount(1);
+  const mark = await edges(pane, ".shell-mark");
+  expect(mark.text.left - mark.left).toBeCloseTo(6, 0);
+  expect(mark.left).toBeGreaterThanOrEqual(mark.pane.left);
+
+  // The search bar ends where the text does.
+  await page.keyboard.press(mac ? "Meta+F" : "Control+Shift+F");
+  await expect(pane.locator(".terminal-search")).toBeVisible();
+  const search = await edges(pane, ".terminal-search");
+  expect(search.right).toBeCloseTo(search.text.right, 0);
+  await page.keyboard.press("Escape");
+  await expect(pane.locator(".terminal-search")).toHaveCount(0);
+
+  // The resume card is as wide as the text.
+  await page.keyboard.type("claude");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".tree-row.agent")).toHaveCount(1);
+  await page.evaluate(async () => {
+    const [url, from] = ["/src/store.ts", "/src/transport/mockResume.ts"];
+    const { useHive } = await import(/* @vite-ignore */ url);
+    const { MOCK_TURN } = await import(/* @vite-ignore */ from);
+    const card = { expanded: false, asked: false, turn: MOCK_TURN };
+    useHive.setState({ resumeCards: { "mock-session-1": card } });
+  });
+  await expect(pane.locator(".resume-strip")).toBeVisible();
+  const card = await edges(pane, ".resume-strip");
+  expect(card.left).toBeCloseTo(card.text.left, 0);
+  expect(card.right).toBeCloseTo(card.text.right, 0);
+
+  // Who drives it, once a teammate does: the terminal is at the teammate's size.
+  await page.evaluate(async () => {
+    const [url, reduce] = ["/src/terminals.ts", "/src/reduce.ts"];
+    const { applyDriving, driveNote } = await import(/* @vite-ignore */ url);
+    const { apply } = await import(/* @vite-ignore */ reduce);
+    const who = { driver: "bob", driver_name: "Bob", you: false, terminal: 101 };
+    apply({ type: "driving", channel: 1, ...who, cols: 60, rows: 20 });
+    applyDriving(1);
+    driveNote(1);
+  });
+  await expect(pane.locator(".drive-note")).toBeVisible();
+  const note = await edges(pane, ".drive-note");
+  expect(note.right).toBeCloseTo(note.text.right, 0);
+  const { left, right } = await room(pane);
+  expect(Math.abs(left - right)).toBeLessThanOrEqual(1);
+});
