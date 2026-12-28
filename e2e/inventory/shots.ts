@@ -73,6 +73,10 @@ function keep(png: Buffer, path: string) {
   mkdirSync(dirname(path), { recursive: true });
   const run = spawnSync("cwebp", ["-quiet", "-lossless", "-z", "6", "-o", path, "--", "-"], {
     input: png,
+    // It has hung reading its input (35.1, 36.1). The call blocks the worker, so no test timeout
+    // would fire: without this limit the run never ends.
+    timeout: 30_000,
+    killSignal: "SIGKILL",
   });
   if (run.error || run.status !== 0) {
     throw new Error(`cwebp could not write ${path}: ${run.error ?? run.stderr.toString()}`);
