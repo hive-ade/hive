@@ -292,6 +292,11 @@ fn git_tells_what_changed() {
         "1 .M N... {ids} {one} {one} a b\0? new/x\0? nested/\0! ignored\0\
          1 .D N... 100644 100644 000000 {one} {one} gone\0\
          1 M. N... {ids} {one} {two} staged\0\
+         1 A. N... {ids} {one} {two} added\0\
+         1 A. N... {ids} {one} {two} d/.hive-restore-1.tmp\0\
+         1 AM N... {ids} {one} {two} .hive-restore-2.tmp\0\
+         1 M. N... {ids} {one} {two} .hive-restore-3.tmp\0\
+         ? .hive-restore-4.tmp\0\
          u UU N... 100644 {ids} {one} {two} {two} both ways\0\
          u UD N... 100644 100644 100644 000000 {one} {two} {two} theirs\0\0"
     );
@@ -304,6 +309,11 @@ fn git_tells_what_changed() {
         (b"new/x", Now::Changed),
         (b"gone", Now::Gone),
         (b"staged", Now::Staged),
+        (b"added", Now::Staged),
+        // What a restore set aside, only while it is no commit's.
+        (b"d/.hive-restore-1.tmp", Now::Gone),
+        (b".hive-restore-2.tmp", Now::Gone),
+        (b".hive-restore-3.tmp", Now::Staged),
         (b"both ways", Now::Changed),
         (b"theirs", Now::Gone),
     ];

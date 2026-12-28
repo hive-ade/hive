@@ -247,13 +247,17 @@ fn what_a_restore_set_aside_is_not_a_worktrees_work() {
         w.write(name, "sub/.hive-restore-12.tmp", name);
     }
     assert_eq!(w.run(), []);
-    run(&w.at("one"), &["add", "-A"]);
-    w.changed("one");
-    assert_eq!(w.run(), []);
+    // Staged in one, then in both.
+    for name in ["one", "two"] {
+        run(&w.at(name), &["add", "-A"]);
+        w.changed(name);
+        assert_eq!(w.run(), []);
+    }
     for name in ["one", "two"] {
         w.write(name, ".hive-restore-mine.tmp", name);
         w.changed(name);
     }
+    run(&w.at("one"), &["add", "-A"]);
     let mine = ".hive-restore-mine.tmp";
     let expected = [format!("one: two[{mine}]"), format!("two: one[{mine}]")];
     assert_eq!(w.found(), expected);

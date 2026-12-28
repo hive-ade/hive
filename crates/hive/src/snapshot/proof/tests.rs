@@ -313,15 +313,20 @@ fn files_are_read_so_many_bytes_at_a_time() {
         let line = |(i, &size): (usize, &u64)| (vec![b'a' + i as u8], size);
         sizes.iter().enumerate().map(line).collect()
     };
-    let cut = |sizes: &[u64]| -> Vec<String> {
-        let batches = batches(files(sizes), 10);
+    let cut_at = |sizes: &[u64], most: u64| -> Vec<String> {
+        let batches = batches(files(sizes), most);
         let text = |batch| String::from_utf8(batch).unwrap();
         batches.into_iter().map(text).collect()
     };
+    let cut = |sizes: &[u64]| cut_at(sizes, 10);
     assert_eq!(cut(&[]), [""; 0]);
     assert_eq!(cut(&[4, 5, 1, 1]), ["abc", "d"]);
     // One larger than a batch goes alone, or ends one.
     assert_eq!(cut(&[20, 0, 0, 9, 30, 1]), ["a", "bcde", "f"]);
+    // A turn's: small files share one git call, and 1 GiB ends it.
+    let mib = 1 << 20;
+    assert_eq!(cut_at(&[1, 4096, mib, 9], BATCH), ["abcd"]);
+    assert_eq!(cut_at(&[1023 * mib, mib - 1, 1, 9], BATCH), ["abc", "d"]);
 }
 
 #[test]
