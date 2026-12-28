@@ -237,6 +237,36 @@ fn two_worktrees_that_change_the_same_lines_conflict_and_nothing_of_theirs_chang
     assert!(w.objects() > 0);
 }
 
+/// What a restore sets aside in a worktree is Hive's (37.13), left there or staged by an agent's
+/// `git add -A`; once committed it is a file like any other, and so is one of another name.
+#[test]
+fn what_a_restore_set_aside_is_not_a_worktrees_work() {
+    let w = World::new(&["one", "two"]);
+    std::fs::create_dir(w.at("one").join("sub")).unwrap();
+    for name in ["one", "two"] {
+        w.write(name, "sub/.hive-restore-12.tmp", name);
+    }
+    assert_eq!(w.run(), []);
+    run(&w.at("one"), &["add", "-A"]);
+    w.changed("one");
+    assert_eq!(w.run(), []);
+    for name in ["one", "two"] {
+        w.write(name, ".hive-restore-mine.tmp", name);
+        w.changed(name);
+    }
+    let mine = ".hive-restore-mine.tmp";
+    let expected = [format!("one: two[{mine}]"), format!("two: one[{mine}]")];
+    assert_eq!(w.found(), expected);
+    for name in ["one", "two"] {
+        std::fs::remove_file(w.at(name).join(mine)).unwrap();
+        w.commit(name);
+        w.changed(name);
+    }
+    let both = "sub/.hive-restore-12.tmp";
+    let expected = [format!("one: two[{both}]"), format!("two: one[{both}]")];
+    assert_eq!(w.found(), expected);
+}
+
 #[test]
 fn the_main_branch_comes_first_with_its_own_uncommitted_work_and_is_not_marked() {
     let w = World::new(&["one", "two"]);

@@ -16,7 +16,7 @@ use super::diff::{Change, Diff, hashed, meet, sorted};
 use super::{Base, Files, Large, Limits, Merge, Name, Pair, Read, Since, Tip, pair};
 use crate::git::{self, Stdout, Watch};
 use crate::procs::{self, Source};
-use crate::snapshot::{Repo, Store, object_id};
+use crate::snapshot::{Repo, Store, object_id, set_aside};
 
 /// The longest a git call in the store may take, a merge included.
 pub(super) const CALL: Duration = Duration::from_secs(10);
@@ -705,7 +705,8 @@ pub(super) struct Uncommitted<'a> {
 }
 
 /// The files of `git status --porcelain=v2 -z --no-renames`'s output. An untracked repository (its
-/// path ends in a `/`: a worktree inside this one, or a clone) is none of its files.
+/// path ends in a `/`: a worktree inside this one, or a clone) is none of its files, nor is what a
+/// restore set aside there (37.13), even staged.
 pub(super) fn uncommitted(status: &[u8]) -> Vec<Uncommitted<'_>> {
     let entries = status.split(|&b| b == 0).filter_map(|entry| {
         // Where its mode in the worktree is, and its path: a changed file has three modes and two
@@ -714,19 +715,21 @@ pub(super) fn uncommitted(status: &[u8]) -> Vec<Uncommitted<'_>> {
             b'?' => {
                 let path = entry.get(2..)?;
                 let now = Now::Changed;
-                return (!path.ends_with(b"/")).then_some(Uncommitted { path, now });
+                let none = path.ends_with(b"/") || set_aside(path);
+                return (!none).then_some(Uncommitted { path, now });
             }
             b'1' => (5, 8),
             b'u' => (6, 10),
             _ => return None,
         };
         let fields: Vec<&[u8]> = entry.splitn(path + 1, |&b| b == b' ').collect();
+        let path = *fields.get(path)?;
         let now = match (fields.get(1)?, *fields.get(mode)?) {
             (_, b"000000") => Now::Gone,
+            (&[b'A', _], _) if set_aside(path) => Now::Gone,
             (&[_, b'.'], _) => Now::Staged,
             _ => Now::Changed,
         };
-        let path = fields.get(path)?;
         Some(Uncommitted { path, now })
     });
     entries.collect()

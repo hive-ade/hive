@@ -1143,13 +1143,14 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Whether `path`, ended by a NUL, is one only a restore writes (`disk::temp`), with its number: in
-/// no snapshot. Another name is the user's.
-fn set_aside(path: &[u8]) -> bool {
+/// Whether `path`, which a NUL may end, is one only a restore writes (`disk::temp`), with its
+/// number: in no snapshot, and no work of its worktree's. Another name is the user's.
+pub(crate) fn set_aside(path: &[u8]) -> bool {
+    let path = path.strip_suffix(b"\0").unwrap_or(path);
     let name = path.rsplit(|byte| *byte == b'/').next();
     let id = name
         .and_then(|name| name.strip_prefix(b".hive-restore-"))
-        .and_then(|name| name.strip_suffix(b".tmp\0"));
+        .and_then(|name| name.strip_suffix(b".tmp"));
     id.is_some_and(|id| !id.is_empty() && id.iter().all(u8::is_ascii_digit))
 }
 
