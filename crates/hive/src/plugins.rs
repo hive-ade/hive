@@ -554,8 +554,8 @@ impl Catalog {
     }
 
     /// What follows from which plugins are in use, worked out again: the grammars and languages
-    /// used, and the problems of those not used and of a layout change naming another plugin's element
-    /// that no plugin in use has (31.2e).
+    /// used, and the problems of those not used and of a layout change naming another plugin's
+    /// element that no plugin in use has (31.2e).
     fn in_use(&mut self) {
         self.problems.truncate(self.read);
         self.use_grammars();
