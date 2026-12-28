@@ -125,7 +125,7 @@ pub fn quoted(
     for (name, value) in facts {
         let value = clip(value, FACT_LIMIT);
         if !value.is_empty() {
-            out.push_str(&marked(&format!("{name}: {value}")));
+            out.push_str(&marked(format!("{name}: {value}")));
         }
     }
     let text = plain(text);

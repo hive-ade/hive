@@ -26,6 +26,7 @@ import type {
 import type { PullAction } from "../pulls";
 import type { RunAction } from "../runs";
 import type { Tray } from "../tray";
+import type { Quote } from "../viewer/quote";
 import { tauriTransport } from "./tauri";
 
 /**
@@ -201,8 +202,10 @@ export interface Transport {
    * a list under 2 minutes old again instead of asking GitHub.
    */
   listPulls(project: string, force: boolean): Promise<void>;
-  /** One pull request's details; answered by `pull`. */
+  /** One pull request's details; answered by `pull`, then its review threads, `pull_threads`. */
   openPull(project: string, number: number): Promise<void>;
+  /** The text to paste into an agent for someone else's words (38.10); answered by `quoted`. */
+  quoteForAgent(id: number, quote: Quote): Promise<void>;
   /**
    * Answered by `pull_done` (then `pull` and `pulls` again) or `pull_failed`; a checkout by
    * `worktree_created`. Ask before merging or closing.

@@ -87,6 +87,7 @@ const HOSTED = [
   "getGhIdentity",
   "listPulls",
   "openPull",
+  "quoteForAgent",
   "actOnPull",
   "createPull",
   "listWorkflows",

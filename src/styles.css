@@ -8221,6 +8221,52 @@ fieldset.new-account {
   color: var(--text);
 }
 
+/* A review thread (38.10), folding as a run's job does: its file's name and lines first, then its
+   folder, which gives way in a narrow panel. */
+.pull-thread-where {
+  display: flex;
+  flex: 1;
+  gap: var(--space-3);
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.pull-thread-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+
+.pull-thread[data-done] .pull-thread-name {
+  color: var(--text-2);
+}
+
+.pull-thread-lines {
+  flex: none;
+  margin-left: calc(-1 * var(--space-3));
+}
+
+.pull-thread-folder {
+  flex: 1 100 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-3);
+}
+
+.pull-thread .run-job-summary .session-meta {
+  flex: none;
+}
+
+/* Its comments under its name, past the caret. */
+.pulls .pull-thread-comments,
+.pull-thread details > .hint {
+  padding-left: var(--space-6);
+}
+
 button.link {
   padding: 0;
   color: var(--accent);
@@ -8327,6 +8373,7 @@ button.link:hover {
 /* 16.3: text buttons, sized by their text, not the right panel's 24 px icon width. */
 .run-log-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
   margin-left: var(--space-5);
 }
