@@ -139,19 +139,19 @@ pub struct Snapshots {
 
 /// The repository of a worktree, as git names it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Repo {
+pub(crate) struct Repo {
     /// Its common folder (`.git` of the main worktree).
-    common: PathBuf,
+    pub(crate) common: PathBuf,
     /// The worktree's own index (a linked worktree's is in `.git/worktrees/<name>`).
-    index: PathBuf,
+    pub(crate) index: PathBuf,
     /// `sha1` or `sha256`.
     format: String,
 }
 
 /// One repository's store: its folder under [`Snapshots`]'s root.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Store {
-    dir: PathBuf,
+pub(crate) struct Store {
+    pub(crate) dir: PathBuf,
 }
 
 /// What "since this turn" compares with: a kept snapshot of a worktree, with what listing
@@ -689,7 +689,7 @@ impl Since {
 
 impl Repo {
     /// The repository of the worktree at `dir`.
-    fn of(dir: &Path) -> io::Result<Self> {
+    pub(crate) fn of(dir: &Path) -> io::Result<Self> {
         let asked = [
             "rev-parse",
             "--path-format=absolute",
@@ -718,7 +718,7 @@ impl Repo {
 }
 
 impl Store {
-    fn bare(&self) -> PathBuf {
+    pub(crate) fn bare(&self) -> PathBuf {
         self.dir.join("store.git")
     }
 
@@ -732,7 +732,7 @@ impl Store {
     }
 
     /// The snapshot index of the worktree `id`.
-    fn index(&self, id: &str) -> PathBuf {
+    pub(crate) fn index(&self, id: &str) -> PathBuf {
         self.dir.join(format!("{:016x}.index", fnv(id.as_bytes())))
     }
 
@@ -787,7 +787,7 @@ impl Store {
     }
 
     /// Creates the store of `repo` (once) and names the repository's objects as its alternate.
-    fn create(&self, repo: &Repo) -> io::Result<()> {
+    pub(crate) fn create(&self, repo: &Repo) -> io::Result<()> {
         for dir in [&self.dir, &self.hooks()] {
             crate::mode::folder(std::fs::DirBuilder::new().recursive(true), 0o700).create(dir)?;
         }
@@ -813,7 +813,7 @@ impl Store {
 
     /// `git -C <dir>` with the repository's hooks and the split index turned off, fetching
     /// nothing ([`git::background`]: a snapshot is made on its own).
-    fn command(&self, dir: &Path) -> io::Result<Command> {
+    pub(crate) fn command(&self, dir: &Path) -> io::Result<Command> {
         let mut command = git::background(dir)?;
         let mut hooks = OsString::from("core.hooksPath=");
         hooks.push(self.hooks());
@@ -952,7 +952,12 @@ impl Store {
     }
 
     /// The tree of the worktree at `worktree` now, through `index`.
-    fn snapshot(&self, worktree: &Path, repo: &Repo, index: &Path) -> io::Result<String> {
+    pub(crate) fn snapshot(
+        &self,
+        worktree: &Path,
+        repo: &Repo,
+        index: &Path,
+    ) -> io::Result<String> {
         self.refresh(worktree, repo, index)?;
         let out = self.work(worktree, index, &args(&["write-tree"]))?;
         let tree = String::from_utf8_lossy(out.trim_ascii()).into_owned();
@@ -998,7 +1003,7 @@ impl Store {
     }
 
     /// The bytes of the store's objects.
-    fn size(&self) -> u64 {
+    pub(crate) fn size(&self) -> u64 {
         let mut size = 0;
         let mut folders = vec![self.objects()];
         while let Some(folder) = folders.pop() {
@@ -1082,7 +1087,7 @@ fn trim(turns: &mut Vec<Turn>, now_ms: u64, exists: impl Fn(&str) -> bool) -> Ve
 }
 
 /// Whether `text` is an object id: 40 or 64 hex digits.
-fn object_id(text: &str) -> bool {
+pub(crate) fn object_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 

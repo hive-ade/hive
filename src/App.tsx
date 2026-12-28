@@ -4,6 +4,7 @@ import { AddProjectDialog } from "./shell/AddProjectDialog";
 import { AgentMenu } from "./shell/AgentMenu";
 import { CloseAppDialog, confirmClose } from "./shell/CloseAppDialog";
 import { ConfirmDialog } from "./shell/ConfirmDialog";
+import { ConflictsDialog } from "./shell/Conflicts";
 import { ConnectionBlock } from "./shell/ConnectionBlock";
 import { FileMenu, FileNameDialog } from "./shell/FileMenu";
 import { LineMenu, LinePopover } from "./shell/LineAuthor";
@@ -99,6 +100,7 @@ export function App() {
         {modal === "new-pull" && !blocked && <NewPullDialog />}
         {modal === "push" && !blocked && <PushDialog />}
         {modal === "run-workflow" && !blocked && <RunWorkflowDialog />}
+        {modal === "conflicts" && !blocked && <ConflictsDialog />}
         {modal === "close-app" && <CloseAppDialog />}
         {modal === "update-app" && <CloseAppDialog updating />}
         {modal === "update-waiting" && <UpdateWaitingDialog />}

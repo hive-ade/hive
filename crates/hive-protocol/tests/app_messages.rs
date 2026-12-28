@@ -251,6 +251,7 @@ sort! {
         | BroughtBack
         | BringBackFailed
         | WorktreeStatus
+        | Conflicts
         | Files
         | Changes
         | Comments
@@ -866,6 +867,32 @@ fn samples() -> Vec<Control> {
         WorktreeStatus {
             path: s("/r"),
             status: None,
+        },
+        Conflicts {
+            project: s("/r"),
+            worktrees: vec![WorktreeConflicts {
+                path: s("/r/w"),
+                with: vec![ConflictWith {
+                    worktree: Some(s("/r/x")),
+                    name: s("x"),
+                    files: vec![s("a.rs")],
+                    more: 1,
+                    absent: vec![s("a.rs")],
+                    old: true,
+                }],
+                large: vec![ConflictWith {
+                    worktree: None,
+                    name: s("main"),
+                    files: vec![s("b.lock")],
+                    more: 0,
+                    absent: vec![],
+                    old: false,
+                }],
+                unchecked: vec![Unchecked {
+                    why: NotCompared::Size,
+                    others: 2,
+                }],
+            }],
         },
         Files {
             path: s("/r"),

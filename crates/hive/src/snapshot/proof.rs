@@ -171,7 +171,7 @@ impl Store {
     }
 
     /// What the blob `noted` ([`Store::prove`]'s) proves; nothing without one.
-    pub fn proof(&self, noted: Option<&str>) -> io::Result<Proof> {
+    pub(super) fn proof(&self, noted: Option<&str>) -> io::Result<Proof> {
         let Some(noted) = noted else {
             return Ok(Proof::default());
         };

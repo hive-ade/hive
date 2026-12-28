@@ -218,6 +218,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         mentions: withoutHost(s.mentions, m.host),
         // So do its silenced spaces (36.15).
         silences: {},
+        // So do its worktrees' conflicts (37.11).
+        conflicts: {},
         // So does its list of the user's notes (36.12).
         notes: withoutHost(s.notes, m.host),
         connection: {
@@ -694,6 +696,11 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       );
       return { projects: { ...s.projects, [p.id]: { ...p, worktrees } } };
     }
+    case "conflicts": {
+      const others = Object.entries(s.conflicts).filter(([, w]) => w.project !== m.project);
+      const found = m.worktrees.map((w) => [w.path, { ...w, project: m.project }] as const);
+      return { conflicts: Object.fromEntries([...others, ...found]) };
+    }
     case "rename_worktree_failed": {
       const { type: _, ...failure } = m;
       return patchDialog(s, { failure });
@@ -957,6 +964,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         agents: {},
         agentStates: {},
         subagentWorktrees: [],
+        conflicts: {},
         worktreeFiles: null,
         spaceAsked: [],
         // Their cards too (36.12); another host's agents still run.

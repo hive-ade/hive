@@ -816,6 +816,44 @@
     "status": null
   },
   {
+    "type": "conflicts",
+    "project": "/r",
+    "worktrees": [
+      {
+        "path": "/r/w",
+        "with": [
+          {
+            "worktree": "/r/x",
+            "name": "x",
+            "files": [
+              "a.rs"
+            ],
+            "more": 1,
+            "absent": [
+              "a.rs"
+            ],
+            "old": true
+          }
+        ],
+        "large": [
+          {
+            "worktree": null,
+            "name": "main",
+            "files": [
+              "b.lock"
+            ]
+          }
+        ],
+        "unchecked": [
+          {
+            "why": "size",
+            "others": 2
+          }
+        ]
+      }
+    ]
+  },
+  {
     "type": "files",
     "path": "/r",
     "files": [

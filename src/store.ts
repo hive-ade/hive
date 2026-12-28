@@ -106,6 +106,7 @@ import type {
   UsageHistory,
   ViewContent,
   Worktree,
+  WorktreeConflicts,
   WorktreeFiles,
   WorktreeScripts,
 } from "./protocol";
@@ -510,6 +511,7 @@ export type Modal =
   | "new-pull"
   | "push"
   | "run-workflow"
+  | "conflicts"
   | null;
 /**
  * A restore the user is asked about (37.13): of the worktree `path`, or of its one `file`, to
@@ -1010,6 +1012,11 @@ export type HiveState = {
   restoreAsked: RestoreAsked | null;
   /** The last restore, while its notice offers its Undo (37.13). */
   undoRestore: UndoRestore | null;
+  /**
+   * By worktree path: what it would conflict with if merged (37.11), and its project, whose next
+   * `conflicts` replaces it. One the service has nothing to say of is not here.
+   */
+  conflicts: Record<string, WorktreeConflicts & { project: string }>;
   /** By worktree path: the last `scripts` the service sent for it (23.4). */
   scripts: Record<string, WorktreeScripts>;
   /** By terminal id: the script it was opened to run (UI state, `src/scripts.ts`). */
@@ -1265,6 +1272,7 @@ export const initialState: HiveState = {
   turns: {},
   restoreAsked: null,
   undoRestore: null,
+  conflicts: {},
   scripts: {},
   scriptRuns: {},
   changesSeen: {},
@@ -1364,6 +1372,7 @@ export const HOST_FIELDS = [
   "commits",
   "turns",
   "restoreAsked",
+  "conflicts",
   "scripts",
   "file",
   "table",

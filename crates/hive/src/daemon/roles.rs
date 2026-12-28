@@ -395,6 +395,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::BroughtBack { .. }
         | Control::BringBackFailed { .. }
         | Control::WorktreeStatus { .. }
+        | Control::Conflicts { .. }
         | Control::Files { .. }
         | Control::Changes { .. }
         | Control::Comments { .. }
@@ -591,6 +592,8 @@ tables! {
             | PluginFailed | GetPluginLog | PluginLog
             | ListUninstall | Uninstall | ListAgents | AgentListed | AgentsListed | TerminalsKept
             | WatchTerminal | UnwatchTerminal
+            // Every worktree of a repository, a space's not shared too (37.11).
+            | Conflicts
             | SubagentWorktrees | SessionUsage | UsageAlert | AddProjectFailed | DirCreated
             | CreateDirFailed | RemoveProjectFailed | ClaudeLogins | GhAccounts | GhIdentity
             | GhIdentityFailed | Notice | PullDone | RunDone | RunFailed | Workflows

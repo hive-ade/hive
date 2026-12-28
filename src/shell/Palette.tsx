@@ -42,6 +42,7 @@ import { cursorAsk } from "../viewer/lineAuthor";
 import { commentsTarget, openComments, sendOpenComments } from "../viewer/review";
 import { isMac } from "../window";
 import { askRemoveProject } from "./ConfirmDialog";
+import { showConflicts } from "./Conflicts";
 import { BranchIcon } from "./icons";
 import { checkUpdates } from "./PluginsSettings";
 import {
@@ -154,6 +155,14 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
         label: "Turn history…",
         detail: worktree.name,
         run: () => openTurnHistory(worktree.path),
+      });
+    }
+    // What it would conflict with (37.11), as its mark in the sidebar opens it.
+    if (s.conflicts[worktree.path]) {
+      extra.push({
+        label: "Show conflicts",
+        detail: worktree.name,
+        run: () => showConflicts(worktree.path),
       });
     }
     // Its changes not seen yet (27.1), all marked at once: by any role, as themselves (29.17).

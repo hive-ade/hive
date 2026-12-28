@@ -298,6 +298,7 @@ export type ServiceMessage =
     }
   | { type: "bring_back_failed"; path: string; message: string }
   | { type: "worktree_status"; path: string; status: WorktreeStatus | null }
+  | { type: "conflicts"; project: string; worktrees: WorktreeConflicts[] }
   | ({ type: "files" } & WorktreeFiles)
   // A refused request, e.g. watching a worktree that is not followed. Not stored. `channel` is
   // the terminal it is about (its input refused past 4 MiB unread, Q17), shown as a toast; 0 or
@@ -665,6 +666,41 @@ export type WorktreeStatus = {
   behind: number | null;
   merged: boolean;
   last_commit_ms: number;
+};
+
+/**
+ * Mirrors `hive_protocol::WorktreeConflicts` (37.11): what the worktree at `path` would conflict
+ * with if both were merged; the files both changed that are too large to compare, which may
+ * conflict (absent: none); and the others it was not compared with, by reason (absent: none).
+ */
+export type WorktreeConflicts = {
+  path: string;
+  with: ConflictWith[];
+  large?: ConflictWith[];
+  unchecked?: Unchecked[];
+};
+
+/** Mirrors `hive_protocol::Unchecked`. */
+export type Unchecked = { why: NotCompared; others: number };
+
+/**
+ * Mirrors `hive_protocol::NotCompared`: git older than 2.38, files too large, too many of them,
+ * histories that cross, git failing or taking too long, or a turn that has not come yet.
+ */
+export type NotCompared = "git" | "size" | "many" | "history" | "failed" | "waiting";
+
+/**
+ * Mirrors `hive_protocol::ConflictWith`: a worktree, or a branch without one (null), its name, the
+ * files both changed, how many more there are (absent: none), those the marked worktree does not
+ * have (absent: none), and whether one of the two changed since (absent: no).
+ */
+export type ConflictWith = {
+  worktree: string | null;
+  name: string;
+  files: string[];
+  more?: number;
+  absent?: string[];
+  old?: boolean;
 };
 
 /** Mirrors `hive_protocol::Project`; `error` says why its worktrees could not be listed. */

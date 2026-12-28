@@ -177,10 +177,12 @@ impl State {
                     }
                 }))
             }
-            (EventKind::ToolFinished { tool: Some(tool) }, _)
+            (EventKind::ToolFinished { tool: Some(tool) }, worktree)
                 if snapshot::EDITS.contains(&tool.as_str()) =>
             {
                 snapshots.edited(&id);
+                // Compared with the others again (37.11).
+                worktree.inspect(|worktree| self.radar.touched(worktree));
                 None
             }
             (EventKind::SessionEnded { .. }, _) => Some(tokio::spawn(async move {
@@ -307,7 +309,7 @@ impl State {
     }
 
     /// Sent to a newly connected app right after `Welcome`, and to a reloaded UI (`Resync`):
-    /// every live agent and its state.
+    /// every live agent and its state, then the worktrees that would conflict (37.11).
     pub(super) async fn snapshot(&self) {
         let agents = self.agents.lock().await;
         for (id, agent) in agents.iter() {
@@ -319,6 +321,7 @@ impl State {
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
         self.owned_changed(&agents).await;
+        self.tell_conflicts().await;
     }
 
     /// Tells the live agent `id`, its state (without an alert), its title, its usage and its
@@ -466,6 +469,17 @@ mod tests {
             let turn = state.snapshots.take(&repo, &id, session, 1).unwrap();
             assert_eq!(turn.late, session == "edit", "{session}");
         }
+        // Only an edit in a worktree has the radar compare it again (37.11).
+        let woken = async || {
+            let wait = std::time::Duration::from_millis(20);
+            tokio::time::timeout(wait, state.radar.woken())
+                .await
+                .is_ok()
+        };
+        state.turn_snapshot("read", Some(&id), &tool("Read"));
+        assert!(!woken().await);
+        state.turn_snapshot("edit", Some(&id), &tool("Edit"));
+        assert!(woken().await);
         // An agent's title names its turns; one without a title is not named.
         let mut agents = state.agents.lock().await;
         let mut titled = Agent::new(1, Instant::now(), 0);

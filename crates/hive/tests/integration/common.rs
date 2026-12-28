@@ -483,13 +483,15 @@ impl Conn {
     /// [`Conn::theme_control`]), the plugins (31.2a: `plugins` and `plugin_problems`, and
     /// 31.2b's `plugin_grammars`, sent after the themes; see [`Conn::plugin_control`]) and the
     /// layout (31.2e: after them, and when saved settings change it; see
-    /// [`Conn::layout_control`]).
+    /// [`Conn::layout_control`]), and `conflicts` (37.11: sent by itself, seconds after a
+    /// worktree of a project with others changed; `daemon::conflicts` tests what it says).
     pub async fn any_control(&mut self) -> (u32, Control) {
         loop {
             let frame = self.next().await.expect("connection closed");
             match frame.to_control() {
                 Ok(
                     Control::WorktreeStatus { .. }
+                    | Control::Conflicts { .. }
                     | Control::Themes { .. }
                     | Control::Theme { .. }
                     | Control::Plugins { .. }

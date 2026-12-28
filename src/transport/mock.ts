@@ -334,6 +334,49 @@ export const MOCK_NOISE: ChangedFile[] = [
   change("src/checkout/shipping.test.ts", "added", 30, 0, null, "tests"),
   change("src/checkout/shipping.ts", "untracked", 42, 0),
 ];
+const SHOP_PATH = "/home/user/projects/shop";
+const inShop = (name: string) => `${SHOP_PATH}/.claude/worktrees/${name}`;
+
+/**
+ * What `?mock=conflicts` says of shop (37.11): fix-login would conflict with the main branch and
+ * with feat-checkout, which was not compared with one more; both changed a large lockfile; the
+ * main branch changed since.
+ */
+export const MOCK_CONFLICTS: Extract<ServiceMessage, { type: "conflicts" }> = {
+  type: "conflicts",
+  project: SHOP_PATH,
+  worktrees: [
+    {
+      path: inShop("fix-login"),
+      with: [
+        { worktree: SHOP_PATH, name: "main", files: ["src/auth/constants.ts"], old: true },
+        {
+          worktree: inShop("feat-checkout"),
+          name: "feat-checkout",
+          files: ["src/auth/constants.ts", "src/auth/session.ts"],
+        },
+      ],
+      large: [
+        {
+          worktree: inShop("feat-checkout"),
+          name: "feat-checkout",
+          files: ["package-lock.json"],
+        },
+      ],
+    },
+    {
+      path: inShop("feat-checkout"),
+      with: [
+        {
+          worktree: inShop("fix-login"),
+          name: "fix-login",
+          files: ["src/auth/constants.ts", "src/auth/session.ts"],
+        },
+      ],
+      unchecked: [{ why: "size", others: 1 }],
+    },
+  ],
+};
 
 /**
  * Another person's counts of seen files (29.17), by worktree: a teammate saw one of
@@ -2038,6 +2081,7 @@ export function createMockTransport(
       for (const m of mockStates()) later(m);
       later({ type: "subagent_worktrees", worktrees: [MOCK_OWN_WORKTREE] });
     }
+    if (scenario === "conflicts") later(MOCK_CONFLICTS);
     if (scenario === "shared") later({ type: "terminals", terminals: sharedHere(projects) });
     sendUsage(true);
   };

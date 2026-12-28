@@ -185,12 +185,17 @@ impl Paths {
         self.data.join("usage.json")
     }
 
-    /// The Claude sessions that ran in Hive's terminals when the app last closed.
+    /// Where the conflict radar's stores are (37.11): a cache.
+    pub fn radar(&self) -> PathBuf {
+        self.data.join("radar")
+    }
+
     /// Where the worktrees' turn snapshots are kept (27.2).
     pub fn snapshots(&self) -> PathBuf {
         self.data.join("snapshots")
     }
 
+    /// The Claude sessions that ran in Hive's terminals when the app last closed.
     pub fn open_sessions(&self) -> PathBuf {
         self.data.join("open-sessions.json")
     }
@@ -511,6 +516,7 @@ mod tests {
         assert_eq!(paths.ports(), PathBuf::from("/d/hive/ports.json"));
         assert_eq!(paths.offers(), PathBuf::from("/d/hive/offered-pulls.json"));
         assert_eq!(paths.usage(), PathBuf::from("/d/hive/usage.json"));
+        assert_eq!(paths.radar(), PathBuf::from("/d/hive/radar"));
         assert_eq!(
             paths.open_sessions(),
             PathBuf::from("/d/hive/open-sessions.json")

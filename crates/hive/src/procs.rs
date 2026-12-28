@@ -114,10 +114,30 @@ pub fn group_memory(source: Source, pgrp: i32) -> u64 {
     }
 }
 
+/// The memory of the process `pid` alone, in bytes: as [`group_memory`]'s on macOS, on Linux its
+/// own (`RssAnon`), without the files it has mapped; `None` when it cannot be told (always on
+/// native Windows).
+pub fn memory(source: Source, pid: u32) -> Option<u64> {
+    match source {
+        #[cfg(target_os = "macos")]
+        Source::System => crate::macos::footprint(pid),
+        #[cfg(windows)]
+        Source::System => None,
+        #[cfg(target_os = "linux")]
+        Source::System => memory(Source::Dir(Path::new("/proc")), pid),
+        Source::Dir(root) => size(&root.join(pid.to_string()).join("status"), "RssAnon:"),
+    }
+}
+
 /// The `VmRSS` of a `/proc/<pid>/status` file, in bytes.
 fn resident(status: &Path) -> Option<u64> {
+    size(status, "VmRSS:")
+}
+
+/// The size `field` gives in a `/proc/<pid>/status` file, in bytes.
+fn size(status: &Path, field: &str) -> Option<u64> {
     let text = std::fs::read_to_string(status).ok()?;
-    let line = text.lines().find_map(|line| line.strip_prefix("VmRSS:"))?;
+    let line = text.lines().find_map(|line| line.strip_prefix(field))?;
     let kib: u64 = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
     Some(kib.saturating_mul(1024))
 }
@@ -329,11 +349,16 @@ mod tests {
             std::fs::write(root.path().join(pid).join("status"), text).unwrap()
         };
         status("10", "Name:\tserver\nVmRSS:\t    2048 kB\nThreads: 1\n");
-        status("11", "VmRSS:\t1 kB\n");
+        status(
+            "11",
+            "VmRSS:\t1 kB\nRssAnon:\t       3 kB\nRssFile:\t1 kB\n",
+        );
         status("12", "VmRSS:\t999 kB\n");
         status("14", "VmRSS:\tlots kB\n");
         assert_eq!(group_memory(Source::Dir(root.path()), 10), 2049 * 1024);
         assert_eq!(group_memory(Source::Dir(root.path()), 99), 0);
+        assert_eq!(memory(Source::Dir(root.path()), 11), Some(3 * 1024));
+        assert_eq!(memory(Source::Dir(root.path()), 99), None);
         assert_eq!(resident(&root.path().join("12/stat")), None);
         status("12", "VmRSS:\t999 MB\n");
         assert_eq!(group_memory(Source::Dir(root.path()), 12), 0);
@@ -349,10 +374,13 @@ mod tests {
             .spawn()
             .unwrap();
         let pgrp = i32::try_from(child.id()).unwrap();
-        let memory = group_memory(Source::System, pgrp);
+        let (group, own) = (
+            group_memory(Source::System, pgrp),
+            memory(Source::System, child.id()),
+        );
         let _ = child.kill();
         let _ = child.wait();
-        assert!(memory > 0, "{memory}");
+        assert!(group > 0 && own.unwrap() > 0, "{group} {own:?}");
         #[cfg(target_os = "macos")]
         assert_eq!(crate::macos::group_memory(-1), 0);
     }
