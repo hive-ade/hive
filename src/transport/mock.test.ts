@@ -3462,3 +3462,17 @@ test("an agent's resume card, and notes that follow their worktree (36.12)", asy
     items: [],
   });
 });
+
+test("the fake page and the fake service answer about an element (38.14)", async () => {
+  const transport = createMockTransport();
+  const messages: ServiceMessage[] = [];
+  await transport.connect((m) => messages.push(m));
+  await tick();
+  const answer = await transport.pickElement(20_000, { kind: "point", x: 40, y: 100 });
+  const picked = "element" in answer ? answer.element?.picked : null;
+  if (!picked) throw new Error("no element");
+  await transport.quoteForAgent(4, { kind: "element", worktree: "/w", picked, note: "" });
+  await tick();
+  const paste = expect.stringContaining("> Selector: button#save\n");
+  expect(messages.at(-1)).toEqual({ type: "quoted", id: 4, paste });
+});

@@ -266,6 +266,28 @@ proptest! {
         harmless(&for_agent(&Quote::ReviewThread { pull: 7, thread }))?;
     }
 
+    #[test]
+    fn a_quoted_element_is_harmless(selector in hostile(), text in hostile(), name in hostile(), used: bool) {
+        let hint = Hint {
+            component: Some(name.clone()),
+            file: Some(name.clone()),
+            line: None,
+            used,
+        };
+        let picked = Picked {
+            page: name,
+            selector,
+            matches: 2,
+            text,
+            hint: Some(hint),
+        };
+        harmless(&for_agent(&Quote::Element {
+            worktree: "/w".into(),
+            picked,
+            note: String::new(),
+        }))?;
+    }
+
     /// Harmless text comes out as it was, but for its marks.
     #[test]
     fn plain_lines_are_quoted_as_they_are(lines in prop::collection::vec("[a-z!#/>][ -?A-~]{0,30}[a-z]", 1..20)) {
