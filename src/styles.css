@@ -3003,6 +3003,7 @@ div.media-view {
   flex: 0 1 auto;
   min-height: 0;
   overflow-y: auto;
+  scroll-padding-top: var(--field-h); /* the table's names, which stay over its rows */
 }
 
 .usage-choices {
@@ -4295,6 +4296,13 @@ button.chevron:hover {
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
   overflow: hidden;
+}
+
+/* One whose rows unfold keeps the top it opened at (38.24): it grows down to 24px from the window's
+   bottom, then its body scrolls, and folded again it is as it opened. */
+.dialog.unfolds {
+  margin-top: var(--dialog-top);
+  max-height: calc(100vh - var(--dialog-top) - var(--space-8));
 }
 
 /* With nothing in it focused the dialog itself holds the focus: it is not a control. */
