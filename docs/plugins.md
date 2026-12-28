@@ -66,7 +66,7 @@ Every install shows what the plugin adds and asks for each permission by name; n
 |---|---|
 | `$schema` | Anything: ignored, for editors that read it |
 | `schema` | `1`, the only manifest schema. Required |
-| `api` | The plugin API it was built for, `"<major>.<minor>"`: `"1.0"`. Required. See [Versions](#versions) |
+| `api` | The plugin API it was built for, `"<major>.<minor>"`: `"1.0"`, or `"1.1"` for a manifest with `languages`. Required. See [Versions](#versions) |
 | `id` | Lower case letters, digits and `-`, starting with a letter or a digit, at most 48 characters; never `titlebar`, `statusbar` or `panel`. Installed, it is the plugin's folder name. Required |
 | `name` | 1–64 characters. Required |
 | `version` | `MAJOR.MINOR.PATCH`, optionally `-pre.1`, at most 64 characters. Required |
@@ -83,6 +83,30 @@ Every install shows what the plugin adds and asks for each permission by name; n
 | `themes` | At most 16 files, `"themes/<name>.json"`: [Themes](#themes) |
 | `servers` | At most 8 language servers: [Language servers](#language-servers) |
 | `servers[].language`, `servers[].files`, `servers[].program`, `servers[].args` | As a `code.servers` entry of the settings |
+| `languages` | At most 8 languages, each with its server: [Languages](#languages). Needs `"api": "1.1"` |
+| `languages[].id` | An id, unique among the languages |
+| `languages[].name` | 1–64 characters: what Hive shows ("Rust") |
+| `languages[].files` | 1–32 file names or `*.ext` endings, as in `code.servers` |
+| `languages[].markers` | At most 8 file names (`"deno.json"`, no path, no `*`): the language then serves only the folders that hold one |
+| `languages[].server` | Its server. Required |
+| `languages[].server.name` | 1–64 characters. Required |
+| `languages[].server.access` | `"project"` or `"read"`. Required, with no default |
+| `languages[].server.args` | The server's arguments, at most 64, as in `code.servers` |
+| `languages[].server.existing` | At most 8 servers the user may already have, looked for in order: a program's name, started with the server's `args`, or an object |
+| `languages[].server.existing[].program` | A program's name, never a path. Required |
+| `languages[].server.existing[].args` | Its own arguments, in place of the server's |
+| `languages[].server.existing[].project` | Its path inside the project, looked for before the `PATH` (`".venv/bin/pyright-langserver"`) |
+| `languages[].server.existing[].check` | `true` when it is only there if its `--version` succeeds |
+| `languages[].server.project` | The server's path inside the project, looked for before `existing`: relative, no `..`, at most 256 bytes; `{platform}` in a folder's name stands for `darwin-arm64`, `linux-x64` and so on |
+| `languages[].server.init` | An object given to the server as `initializationOptions`, at most 4 KiB; `runExternalCode` is refused |
+| `languages[].server.needs` | At most 4 programs the server needs on the `PATH` |
+| `languages[].server.needs[].program`, `languages[].server.needs[].name`, `languages[].server.needs[].url` | The program's name, what it is of ("Rust"), and the `https://` page that says how to install it. All required |
+| `languages[].server.version`, `languages[].server.license`, `languages[].server.home` | At most 64 characters, at most 128, and an `https://` page of a public host. Required with `get` |
+| `languages[].server.team` | The Apple Team ID that signed its Mac program |
+| `languages[].server.get` | Where Hive downloads it from, by platform. Only for plugins of Hive's list |
+| `languages[].server.get.darwin-arm64`, `languages[].server.get.darwin-x64`, `languages[].server.get.linux-arm64`, `languages[].server.get.linux-x64` | That platform's archive, every key of it required |
+| `languages[].server.get.*.url`, `languages[].server.get.*.format`, `languages[].server.get.*.program` | Its `https://` address, `"gz"`, `"tar.gz"` or `"zip"`, and the program's path in it, relative and without `..` |
+| `languages[].server.get.*.size`, `languages[].server.get.*.unpacked`, `languages[].server.get.*.sha256` | The archive's bytes (at most 128 MiB), those it unpacks to (at most 384 MiB), and its SHA-256, 64 lower case hexadecimal digits |
 | `commands` | At most 64: [Commands](#commands) |
 | `commands[].id` | An id (as `id`), unique among the commands |
 | `commands[].label` | 1–64 characters |
@@ -150,6 +174,47 @@ Every install shows what the plugin adds and asks for each permission by name; n
 ### Language servers
 
 A `servers` entry is a `code.servers` entry of the settings: `language`, `files`, `program` (a name, never a path) and `args`. The program must be one `permissions.process` names, so the install dialog says it runs it. Every rule of code intelligence applies: found on the login `PATH` or in the project, never downloaded, started only in a project you allowed. A server of your own settings for the same language or files wins.
+
+### Languages
+
+A `languages` entry (plugin API 1.1) is a language: its files, and the server that gives them definitions, references, completion and errors. It is what Hive's own TypeScript, Rust, Python and Go are written in. It does more than `servers`: several programs that may serve it, the project's own first, and markers.
+
+```json
+{
+  "schema": 1,
+  "api": "1.1",
+  "id": "gleam",
+  "name": "Gleam",
+  "version": "1.0.0",
+  "permissions": { "process": ["gleam"] },
+  "languages": [
+    {
+      "id": "gleam",
+      "name": "Gleam",
+      "files": ["*.gleam"],
+      "server": { "name": "Gleam", "args": ["lsp"], "access": "project", "existing": ["gleam"] }
+    }
+  ]
+}
+```
+
+**Which language a file is**, in this order:
+
+1. The first server of your own settings (`code.servers`) whose files match, then of the plugins' `servers`.
+2. A marker: of the languages that take the file, the one whose marker is in the nearest folder above it, inside the worktree. A worktree can use Deno in one folder and TypeScript in another. Two in one folder: the plugin first by id.
+3. The first language without markers whose `files` match: the plugins' by id, then Hive's.
+
+So a plugin's language comes before Hive's for the same files, and a language with markers serves no file outside its folders. A language with the id or the name of one of Hive's, or of an earlier plugin's, is not used, with a problem. One that takes files of a language of Hive's you turned off (`code.off`) is not used either.
+
+**Which program serves it**: `project` in the project, then each of `existing`, in the project and then on the login `PATH`. It starts only in a project you allowed, as every server. Settings lists them with the plugin's name.
+
+**What a plugin from a folder or a Git repository may not do**, since a server is a program outside the WebAssembly sandbox:
+
+- `get` is refused: only plugins of Hive's list may download a program. A folder loaded with `hive plugin dev` may name a file already on this disk (`"url": "file:///…"`), so its shape can be tried; nothing downloads or starts it yet.
+- `access` is `"project"`: `"read"`, a server that works inside a sandbox, is only for what comes with Hive.
+- Every program of `existing` and the file name of every `project` path must be one `permissions.process` names, so the install dialog says the plugin runs it. One you did not grant is not looked for.
+
+No key says what a server may do: those sentences are Hive's own, chosen by `access`.
 
 ### Commands
 
@@ -562,3 +627,5 @@ Hive shows the install dialog ("Read files in your projects' worktrees"); once i
 ## Versions
 
 The manifest's `api` is the plugin API it was built for. Hive with plugin API 1.y runs every plugin of `1.x` with x ≤ y: a new host call or contribution is a new minor version, which an older plugin never sees. A plugin asking for a newer minor than the running Hive is refused at install ("needs Hive with plugin API 1.3"). Within 1.x nothing a plugin uses changes: a host call's signature, a type's fields, a view node's meaning, a layout id (an element that goes away keeps its id, doing nothing), a theme key or a permission. Limits may be raised within 1.x, never lowered.
+
+**1.1** added the key `languages`, and nothing else: the code's world is still `hive:plugin@1.0.0`, and a 1.0 plugin is read as before. A Hive with plugin API 1.0 does not load a 1.1 plugin: it lists it with "needs Hive with plugin API 1.1: this one runs 1.0". Write `"api": "1.1"` only with `languages`.
