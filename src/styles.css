@@ -2454,11 +2454,19 @@ div.media-view {
 }
 
 /* An SVG (38.22): checks under what it leaves transparent, so a dark or a light drawing shows on
-   any theme; a colour under them, or the theme's shows in the seams of a fractional size. */
+   any theme. Each layer draws two corners of a check; not a conic gradient, in which WebKit leaves
+   a pixel here and there to the theme. */
 .media-view .svg-image {
+  --corners: linear-gradient(
+    45deg,
+    var(--svg-check-alt) 25%,
+    transparent 0 75%,
+    var(--svg-check-alt) 0
+  );
   background:
-    repeating-conic-gradient(var(--svg-check) 0 25%, var(--svg-check-alt) 0 50%) 0 0 /
-    var(--space-6) var(--space-6) var(--svg-check);
+    var(--corners) 0 0 / var(--space-6) var(--space-6),
+    var(--corners) var(--space-3) var(--space-3) / var(--space-6) var(--space-6),
+    var(--svg-check);
 }
 
 /* A web page's frame (24.4: an HTML file's Preview, a dev server): white under the page, as a

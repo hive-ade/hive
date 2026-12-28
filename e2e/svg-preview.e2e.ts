@@ -200,6 +200,34 @@ test("svg preview: any size fits the view, one with no size of its own too", asy
   await page.screenshot({ path: "target/e2e/svg-preview-narrow.png" });
 });
 
+/**
+ * The colours in the checks at the image's left edge that are none of theirs. WebKit's conic
+ * gradient left some pixels to the theme, in a shot of the page but not in one of the image.
+ */
+async function strayColours(page: Page, image: Locator, shot: Buffer) {
+  const box = await image.boundingBox();
+  if (!box) throw new Error("not laid out");
+  const at = { png: shot.toString("base64"), x: Math.ceil(box.x), y: Math.ceil(box.y) };
+  return page.evaluate(
+    async ({ png, x, y, height }) => {
+      const picture = new Image();
+      picture.src = `data:image/png;base64,${png}`;
+      await picture.decode();
+      const context = new OffscreenCanvas(picture.width, picture.height).getContext("2d");
+      context?.drawImage(picture, 0, 0);
+      // Clear of the drawing and of the box's own fractional border.
+      const { data } = context?.getImageData(x + 2, y + 2, 40, height) ?? { data: [] };
+      const found = new Set<string>();
+      for (let i = 0; i < data.length; i += 4) {
+        const grey = data[i] as number;
+        if (grey < 0x70 || grey > 0x90) found.add([...data.slice(i, i + 3)].join());
+      }
+      return [...found];
+    },
+    { ...at, height: Math.floor(box.height) - 6 },
+  );
+}
+
 test("svg preview: dark and light drawings show on a dark and a light theme", async ({ page }) => {
   const app = await start(page);
   const line = (colour: string, y: number) =>
@@ -208,9 +236,9 @@ test("svg preview: dark and light drawings show on a dark and a light theme", as
   await expect(app.image).toBeVisible();
   for (const theme of ["hive-dark", "one-light"]) {
     await pickTheme(page, theme);
-    await expect(app.image).toHaveCSS("background-image", /conic-gradient\(/);
     await expectNoAxeViolations(page, [".file-view"]);
-    await page.screenshot({ path: `target/e2e/svg-preview-${theme}.png` });
+    const shot = await page.screenshot({ path: `target/e2e/svg-preview-${theme}.png` });
+    expect(await strayColours(page, app.image, shot)).toEqual([]);
   }
 });
 

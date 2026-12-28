@@ -250,7 +250,10 @@ test("Restart to update is filled with the primary's colours, AA at rest and hov
 });
 
 test("black and white drawings both show on an SVG's checks, whatever the theme (38.22)", () => {
-  const under = rules.find((d) => d.selector === ".media-view .svg-image")?.value ?? "";
+  const under = sheet
+    .filter((d) => d.selector === ".media-view .svg-image")
+    .map((d) => d.value)
+    .join();
   const names = new Set([...under.matchAll(/var\((--svg-[a-z-]+)\)/g)].map(([, name]) => name));
   const checks = [...names].map((name) => sheet.find((d) => d.property === name)?.value ?? "");
   expect(checks).toHaveLength(2);
