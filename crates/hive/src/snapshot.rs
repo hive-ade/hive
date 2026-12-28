@@ -541,7 +541,7 @@ impl Snapshots {
     /// caps drop them (37.13). What restores replaced longer than the age cap before `now_ms`
     /// goes too, in every repository: one with no more turns has no other time to.
     pub fn end(&self, session: &str, now_ms: u64) {
-        self.each_store(None, |store| {
+        self.each_store(None, &mut |store| {
             #[cfg(unix)]
             saves::sweep(&store.dir.join("saves"), now_ms);
             #[cfg(windows)]
@@ -558,7 +558,7 @@ impl Snapshots {
     /// Drops the turns of `worktrees`, removed, and what restores there replaced (37.13). Waits
     /// for no other repository's turn.
     pub fn forget(&self, worktrees: &[String]) {
-        self.each_store(Some(worktrees), |store| {
+        self.each_store(Some(worktrees), &mut |store| {
             for id in worktrees {
                 let _ = std::fs::remove_dir_all(store.saves(id));
             }
@@ -574,7 +574,7 @@ impl Snapshots {
     /// The worktree `from` is now `to` (4.5): its turns and what its restores replaced follow it.
     /// Waits for no other repository's turn.
     pub fn rename(&self, from: &str, to: &str) {
-        self.each_store(Some(&[from.to_owned()]), |store| {
+        self.each_store(Some(&[from.to_owned()]), &mut |store| {
             // Each whatever comes of the other.
             let turns = store.change(&mut |record| {
                 for turn in record.turns.iter_mut().filter(|t| t.worktree == from) {
@@ -592,7 +592,7 @@ impl Snapshots {
     /// that is gone, and every store that holds nothing (at start). What restores replaced goes
     /// by its age and its caps alone: a worktree may be on a drive that is not there now.
     pub fn sweep(&self, now_ms: u64) {
-        self.each_store(None, |store| {
+        self.each_store(None, &mut |store| {
             #[cfg(unix)]
             {
                 let all = store.dir.join("saves");
@@ -634,7 +634,7 @@ impl Snapshots {
     /// Runs `work` on every store, or only on those with something of the worktrees `of`, held:
     /// the turns of one whose repository is gone are dropped first, and one left with nothing is
     /// deleted.
-    fn each_store(&self, of: Option<&[String]>, mut work: impl FnMut(&Store) -> io::Result<()>) {
+    fn each_store(&self, of: Option<&[String]>, work: &mut dyn FnMut(&Store) -> io::Result<()>) {
         let Ok(dirs) = std::fs::read_dir(&self.root) else {
             return;
         };
