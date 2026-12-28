@@ -180,6 +180,12 @@ test("a short call over a long one is within the pointer's reach", async ({ page
     useHive.setState({ timeline: { ...timeline, sent } });
   });
   const short = dialog(page).locator(".timeline-plot li").first().locator("i").nth(60);
+  // The dialog is a few frames moving up as it grows: the bar's place is where it comes to rest.
+  await expect(async () => {
+    const before = await short.boundingBox();
+    await page.waitForTimeout(100);
+    expect(await short.boundingBox()).toEqual(before);
+  }).toPass();
   const box = await short.boundingBox();
   if (!box) throw new Error("no bar");
   expect(box.width).toBeLessThan(4);
