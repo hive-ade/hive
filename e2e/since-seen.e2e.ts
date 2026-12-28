@@ -33,9 +33,13 @@ async function changedSinceSeen(page: Page) {
   return { view, seen, since: view.getByRole("button", { name: "Since I saw it" }) };
 }
 
-/** Writes `line` at the end of the open file, as an agent would. */
-const addLine = (page: Page, line: string, listed = true) =>
-  page.evaluate(
+/**
+ * Writes `line` at the end of the open file, as an agent would. Once `listed`, it waits for the
+ * view to show it: the list of changes comes before the file's new text, and a line added to the
+ * old text would be refused, as the file changed.
+ */
+async function addLine(page: Page, line: string, listed = true) {
+  await page.evaluate(
     async ([line, listed]) => {
       const [store, service] = ["/src/store.ts", "/src/transport/index.ts"];
       const { useHive } = await import(/* @vite-ignore */ store);
@@ -47,6 +51,10 @@ const addLine = (page: Page, line: string, listed = true) =>
     },
     [line, listed] as const,
   );
+  if (!listed) return;
+  const lines = page.getByRole("region", { name: PATH }).locator(".cm-line");
+  await expect(lines.filter({ hasText: line })).toHaveCount(1);
+}
 
 for (const theme of ["hive-dark", "hive-light"]) {
   test(`diff: only what changed since a file was seen, by keyboard (${theme})`, async ({
