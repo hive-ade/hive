@@ -927,6 +927,7 @@ fn project_id_of(message: &Control) -> Option<&str> {
         | Control::CreateWorktreeFailed { project, .. }
         | Control::Pulls { project, .. }
         | Control::Pull { project, .. }
+        | Control::PullThreads { project, .. }
         | Control::PullFailed { project, .. }
         | Control::Runs { project, .. }
         | Control::Run { project, .. }

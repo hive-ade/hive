@@ -534,6 +534,12 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       if (shown?.project !== m.project || shown.number !== m.number) return {};
       return { openPull: { ...shown, detail: m.pull, error: m.error } };
     }
+    case "pull_threads": {
+      const shown = s.openPull;
+      if (shown?.project !== m.project || shown.number !== m.number) return {};
+      const { threads, more, error } = m;
+      return { openPull: { ...shown, threads: { threads, more, error } } };
+    }
     case "pull_done":
       return {
         pullBusy: null,
@@ -1039,6 +1045,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "definition":
     // A terminal's own query (36.19): `src/terminalPaths.ts` takes it.
     case "terminal_paths":
+    // Pasted into an agent's terminal (38.10): `quoteAnswered` takes it.
+    case "quoted":
     case "notification_clicked":
     case "quit_requested":
     case "menu":

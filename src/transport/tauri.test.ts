@@ -429,11 +429,14 @@ test("pull request actions call their commands", async () => {
   const calls = record();
   await tauriTransport.listPulls("/r", true);
   await tauriTransport.openPull("/r", 7);
+  const quote = { kind: "job_log", job: "t", workflow: "CI", run: 1, url: "", log: "x" } as const;
+  await tauriTransport.quoteForAgent(3, quote);
   await tauriTransport.actOnPull("/r", 7, { kind: "close" });
   await tauriTransport.createPull("/r/w", "T", "B", "main", true, null);
   expect(calls).toEqual([
     ["list_pulls", { project: "/r", force: true }],
     ["open_pull", { project: "/r", number: 7 }],
+    ["quote_for_agent", { id: 3, quote }],
     ["act_on_pull", { project: "/r", number: 7, action: { kind: "close" } }],
     [
       "create_pull",

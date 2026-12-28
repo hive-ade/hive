@@ -57,6 +57,7 @@ pub mod procs;
 pub mod projects;
 pub mod provenance;
 pub mod query;
+pub mod quote;
 pub mod registry;
 pub mod reminders;
 pub mod resources;

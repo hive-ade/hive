@@ -372,6 +372,7 @@ fn main() {
             commands::get_gh_identity,
             commands::list_pulls,
             commands::open_pull,
+            commands::quote_for_agent,
             commands::act_on_pull,
             commands::create_pull,
             commands::list_runs,

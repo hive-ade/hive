@@ -488,6 +488,40 @@
     "error": "m"
   },
   {
+    "type": "pull_threads",
+    "project": "/r",
+    "number": 1,
+    "threads": [
+      {
+        "id": "PRRT_1",
+        "path": "src/a.ts",
+        "lines": {
+          "from": 3,
+          "to": 4,
+          "old": false
+        },
+        "resolved": false,
+        "outdated": false,
+        "url": "https://github.com/o/r/pull/1#discussion_r1",
+        "comments": [
+          {
+            "author": "bob",
+            "body": "Why?",
+            "at": "2026-12-28T09:00:00Z"
+          }
+        ],
+        "more": 0
+      }
+    ],
+    "more": 2,
+    "error": null
+  },
+  {
+    "type": "quoted",
+    "id": 1,
+    "paste": "> text\n"
+  },
+  {
     "type": "pull_done",
     "project": "/r",
     "number": 1,

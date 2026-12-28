@@ -56,6 +56,7 @@ import { createMockHunks } from "./mockHunks";
 import { MOCK_MOVED, movedBlocks, movedTexts } from "./mockMoved";
 import { MOCK_EXAMPLE, mockPlugins } from "./mockPlugins";
 import { createMockPulls } from "./mockPulls";
+import { mockPaste } from "./mockQuote";
 import { mockResources } from "./mockResources";
 import { mockResume } from "./mockResume";
 import { refusedRule, ruleProblems } from "./mockRules";
@@ -2229,6 +2230,9 @@ export function createMockTransport(
     },
     listPulls: pulls.listPulls,
     openPull: pulls.openPull,
+    async quoteForAgent(id, quote) {
+      later({ type: "quoted", id, paste: mockPaste(quote) });
+    },
     async actOnPull(project, number, action) {
       // A checkout is a new worktree `pr-<number>`, as the service makes it.
       if (action.kind === "checkout") return this.createWorktree(project, `pr-${number}`, null);

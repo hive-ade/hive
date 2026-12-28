@@ -182,7 +182,8 @@ fn file(payload: &Value) -> Option<&str> {
 
 /// Control characters, and the format, separator and filler characters that would make shown text
 /// invisible or reorder it (zero-width, bidi controls, line/paragraph separators, BOM, soft hyphen,
-/// variation selectors, blank Hangul fillers, interlinear annotations, tags).
+/// variation selectors, blank Hangul fillers, interlinear annotations, tags and the rest of their
+/// plane's ignorable characters, which can hide a text in one an agent reads, 38.10).
 pub fn invisible(c: char) -> bool {
     c.is_control()
         || matches!(
@@ -199,7 +200,7 @@ pub fn invisible(c: char) -> bool {
                 | '\u{FEFF}'
                 | '\u{FFA0}'
                 | '\u{FFF9}'..='\u{FFFB}'
-                | '\u{E0000}'..='\u{E007F}'
+                | '\u{E0000}'..='\u{E0FFF}'
         )
 }
 
@@ -478,6 +479,8 @@ mod tests {
             '\u{FFFB}',
             '\u{E0000}',
             '\u{E007F}',
+            '\u{E0100}',
+            '\u{E0FFF}',
         ] {
             assert_eq!(clip(&format!("{c}{c}"), 5), "", "{:X}", c as u32);
             assert_eq!(clip(&format!("a{c}b"), 5), "ab", "{:X}", c as u32);

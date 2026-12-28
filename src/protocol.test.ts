@@ -179,6 +179,8 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
     no_remote: true,
   },
   pull: { project: true, number: true, pull: true, error: true },
+  pull_threads: { project: true, number: true, threads: true, more: true, error: true },
+  quoted: { id: true, paste: true },
   pull_done: { project: true, number: true, message: true },
   pull_failed: { project: true, number: true, message: true },
   pull_ended: { project: true, worktree: true, number: true, title: true, state: true },

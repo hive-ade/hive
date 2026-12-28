@@ -18,6 +18,10 @@ const VIEW: &str = concat!(
     "/tests/fixtures/gh/pr-view.json"
 );
 const MISSING: &str = include_str!("../../tests/fixtures/gh/pr-search-missing.json");
+const THREADS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/gh/pr-threads.json"
+);
 const HEAD: &str = "4a75987727d9a40c58546914e9fd74e6485b9443";
 
 fn worktree(id: &str, branch: &str) -> Worktree {
@@ -662,7 +666,11 @@ printf '%s\036' "$PWD" >> '{dir}/gh.log'
 [ "$3" = 13 ] && {{ echo 'GraphQL: Pull request is not mergeable' >&2; exit 1; }}
 [ "$3" = 15 ] && {{ head -c 5000 /dev/zero | tr '\0' e >&2; exit 1; }}
 case "$1 $2" in
-  "api graphql") [ -f '{dir}/fail' ] && {{ cat '{dir}/fail' >&2; exit 1; }}; cat '{SEARCH}' ;;
+  "api graphql") case "$*" in *reviewThreads*)
+      [ -f '{dir}/fail-threads' ] && {{ cat '{dir}/fail-threads' >&2; exit 1; }}
+      [ -f '{dir}/page' ] && {{ cat '{dir}/page'; exit; }}
+      cat '{THREADS}'; exit ;; esac
+    [ -f '{dir}/fail' ] && {{ cat '{dir}/fail' >&2; exit 1; }}; cat '{SEARCH}' ;;
   "pr view") cat '{VIEW}' ;;
   "pr create") git config --get core.fsmonitor > '{dir}/git-config'
     git config --get log.showSignature >> '{dir}/git-config'
@@ -959,6 +967,76 @@ fn only_followed_projects_are_asked_about() {
     assert_eq!(setup.calls().len(), 0);
 }
 
+/// 38.10: the threads are asked for once the details are sent, a page at a time and never past
+/// four; a failure of theirs leaves the details, and a failure of the details asks for none.
+#[cfg(unix)]
+#[test]
+fn threads_follow_the_details_a_few_pages_at_most() {
+    let setup = setup("https://github.com/o/r");
+    let dir = setup.tmp.path();
+    let open = |number| {
+        setup.answer(Control::OpenPull {
+            project: setup.id.clone(),
+            number,
+        })
+    };
+    let comments = json!({"totalCount": 1, "nodes": [{"body": "b"}]});
+    let list = json!({
+        "totalCount": 250,
+        "pageInfo": {"hasPreviousPage": true, "startCursor": "@older"},
+        "nodes": [{"id": "a", "path": "f", "comments": comments}, {"id": "b", "path": "f", "comments": comments}],
+    });
+    let page = json!({"data": {"repository": {"pullRequest": {"reviewThreads": list}}}});
+    std::fs::write(dir.join("page"), page.to_string()).unwrap();
+    let [
+        Control::Pull { error: None, .. },
+        Control::PullThreads {
+            threads,
+            more: 242,
+            error: None,
+            ..
+        },
+    ] = &open(7)[..]
+    else {
+        panic!()
+    };
+    let ids: String = threads.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, "abababab");
+    let calls = setup.calls();
+    assert_eq!(calls.len(), 5);
+    // The cursor as a raw string: `-F` would read a file for its `@`.
+    let cursor = |call: &[String]| call[call.len() - 3..call.len() - 1].join(" ");
+    assert_eq!(cursor(&calls[1]), "-f name=r");
+    for call in &calls[2..] {
+        assert_eq!(cursor(call), "-f before=@older");
+    }
+
+    let old = "gh: Field 'reviewThreads' doesn't exist on type 'PullRequest'";
+    std::fs::write(dir.join("fail-threads"), old).unwrap();
+    let failed = Control::PullThreads {
+        project: setup.id.clone(),
+        number: 7,
+        threads: Vec::new(),
+        more: 0,
+        error: Some(format!("gh api graphql failed: {old}")),
+    };
+    let replies = open(7);
+    assert!(matches!(&replies[0], Control::Pull { pull: Some(_), .. }));
+    assert_eq!(replies[1..], [failed]);
+
+    std::fs::remove_file(dir.join("gh.log")).unwrap();
+    let replies = open(13);
+    assert!(matches!(
+        &replies[..],
+        [Control::Pull {
+            pull: None,
+            error: Some(_),
+            ..
+        }]
+    ));
+    assert_eq!(setup.calls().len(), 1);
+}
+
 /// R32.2.5: merge, ready and close make no worktree, so they never wait for the turn of the
 /// worktree changes while GitHub answers.
 #[cfg(unix)]
@@ -1011,6 +1089,13 @@ fn details_and_actions_send_the_right_arguments() {
             number: 14337,
             ..
         },
+        Control::PullThreads {
+            number: 14337,
+            threads,
+            more: 0,
+            error: None,
+            ..
+        },
     ] = &open[..]
     else {
         panic!("{open:?}")
@@ -1018,21 +1103,39 @@ fn details_and_actions_send_the_right_arguments() {
     assert_eq!(pull.head, HEAD);
     // The recorded checks are cli/cli's runs, not o/r's: none opens in the Actions view.
     assert!(pull.checks.iter().all(|c| c.run.is_none()));
+    let ids: Vec<&str> = threads.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(ids, ["PRRT_3", "PRRT_4", "PRRT_2", "PRRT_1"]);
     let repo = "github.com/o/r";
     let id = setup.id.as_str();
-    assert_eq!(
-        setup.calls(),
-        [vec![
-            "pr",
-            "view",
-            "14337",
-            "--repo",
-            repo,
-            "--json",
-            VIEW_FIELDS,
-            id
-        ]]
-    );
+    let view = [
+        "pr",
+        "view",
+        "14337",
+        "--repo",
+        repo,
+        "--json",
+        VIEW_FIELDS,
+        id,
+    ];
+    let query = format!("query={}", include_str!("../pull_threads.graphql"));
+    let asked = [
+        "api",
+        "graphql",
+        "--hostname",
+        "github.com",
+        "-F",
+        "last=50",
+        "-F",
+        "number=14337",
+        "-f",
+        &query,
+        "-f",
+        "owner=o",
+        "-f",
+        "name=r",
+        id,
+    ];
+    assert_eq!(setup.calls(), [&view[..], &asked[..]]);
 
     let merge = PullAction::Merge {
         method: MergeMethod::Squash,
@@ -1055,7 +1158,8 @@ fn details_and_actions_send_the_right_arguments() {
         }
     ));
     assert!(matches!(&replies[2], Control::Pulls { error: None, .. }));
-    let calls = setup.calls();
+    // After the details and their threads.
+    let calls = &setup.calls()[1..];
     assert_eq!(
         calls[1],
         [

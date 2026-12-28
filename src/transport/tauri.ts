@@ -90,6 +90,7 @@ export const tauriTransport: Transport = {
   getGhIdentity: (ghConfigDir, account) => hosted("get_gh_identity", { ghConfigDir, account }),
   listPulls: (project, force) => hosted("list_pulls", { project, force }),
   openPull: (project, number) => hosted("open_pull", { project, number }),
+  quoteForAgent: (id, quote) => hosted("quote_for_agent", { id, quote }),
   actOnPull: (project, number, action) => hosted("act_on_pull", { project, number, action }),
   createPull: (worktree, title, body, base, draft, push) =>
     hosted("create_pull", { worktree, form: { title, body, base, draft, push } }),

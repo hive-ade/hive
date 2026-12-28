@@ -25,6 +25,7 @@ import { transport } from "./transport";
 import { completionAnswered } from "./viewer/completion";
 import { openTarget } from "./viewer/external";
 import { hoverAnswered } from "./viewer/hover";
+import { quoteAnswered } from "./viewer/quote";
 import { definitionAnswered, referencesAnswered } from "./viewer/references";
 
 /**
@@ -60,6 +61,7 @@ export function onMessage(received: HostMessage): void {
   if (message.type === "references") referencesAnswered(message);
   if (message.type === "definition") definitionAnswered(message);
   if (message.type === "terminal_paths") pathsAnswered(message);
+  if (message.type === "quoted") quoteAnswered(message);
   // An OS notification's click (13.5) or a pending agent chosen in the menu bar icon (17.22).
   if (message.type === "notification_clicked" || message.type === "tray_clicked") {
     goToClicked(message.agent);

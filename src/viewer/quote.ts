@@ -1,0 +1,66 @@
+import type { HostMessage } from "../protocol";
+import type { PullThread } from "../pulls";
+import { showNotice, useHive } from "../store";
+import { pasteToTerminal, terminal } from "../terminals";
+import { transport } from "../transport";
+import { nextQueryId } from "./codeSync";
+import { showAgentTerminal } from "./reference";
+import { terminalIn } from "./target";
+
+// 38.10: someone else's words (a failed job's log, a review thread) pasted into an agent's
+// terminal, the one the user picks (28.21), without Enter. The service alone makes the text
+// (`hive::quote`): marked as quoted, bounded, with nothing in it that a terminal or Claude Code
+// acts on. A new kind of outside text is a new `Quote`, here and in `hive_protocol`.
+
+/** Mirrors `hive_protocol::Quote`. */
+export type Quote =
+  | { kind: "job_log"; job: string; workflow: string; run: number; url: string; log: string }
+  | { kind: "review_thread"; pull: number; thread: PullThread };
+
+/** How long an answer is waited for (ms): a later one would take the user by surprise. */
+const LATE = 5000;
+
+/** The last question: whose agents its text goes to. */
+type Asked = {
+  id: number;
+  host: string | null;
+  worktree: string;
+  chosen: number | undefined;
+  at: number;
+};
+let asked: Asked | null = null;
+
+/**
+ * Asks the shown host's service for `quote`'s text, to paste into an agent of `worktree`: the one
+ * of the terminal `chosen`, picked in the menu, else the target (28.21). A click before the last
+ * one's answer takes its place, so a double click pastes once.
+ */
+export function sendQuote(worktree: string, quote: Quote, chosen?: number): void {
+  const id = nextQueryId();
+  asked = { id, host: useHive.getState().host, worktree, chosen, at: performance.now() };
+  // Not sent (the link is down): the transport says so.
+  transport.quoteForAgent(id, quote).catch(() => {});
+}
+
+/** Pastes `text` for what was asked, showing the agent's terminal; or why it is not pasted. */
+function paste(ask: Asked, text: string): string | null {
+  if (performance.now() - ask.at > LATE) return "the service took too long to answer";
+  const target = terminalIn(useHive.getState(), ask.worktree, ask.chosen);
+  if ("why" in target) return target.why;
+  showAgentTerminal(target.terminal);
+  // Without it, each line of the text would be an Enter.
+  if (!terminal(target.terminal)?.modes.bracketedPasteMode)
+    return "its terminal is not at a prompt that takes pasted text";
+  pasteToTerminal(target.terminal, text);
+  return null;
+}
+
+/** `quoted`: pastes the text, or says why not. */
+export function quoteAnswered(message: Extract<HostMessage, { type: "quoted" }>): void {
+  const ask = asked;
+  // A host answers only what it was asked: another's text is not for this agent.
+  if (ask?.id !== message.id || ask.host !== (message.host ?? null)) return;
+  asked = null;
+  const why = paste(ask, message.paste);
+  if (why) showNotice("error", "Cannot send to the agent", why);
+}

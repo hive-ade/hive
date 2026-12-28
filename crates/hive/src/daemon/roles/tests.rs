@@ -177,6 +177,19 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             Viewer,
         ),
         (
+            Control::QuoteForAgent {
+                id: 1,
+                quote: hive_protocol::Quote::JobLog {
+                    job: "test".into(),
+                    workflow: "CI".into(),
+                    run: 1,
+                    url: String::new(),
+                    log: "x".into(),
+                },
+            },
+            Owner,
+        ),
+        (
             Control::ActOnPull {
                 project: w(),
                 number: 1,
@@ -914,6 +927,8 @@ const SERVICE_MESSAGES: &[&str] = &[
     "Notice",
     "Pulls",
     "Pull",
+    "PullThreads",
+    "Quoted",
     "PullDone",
     "PullFailed",
     "PullEnded",

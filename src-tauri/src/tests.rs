@@ -23,6 +23,17 @@ fn push_at() -> PushAt {
     }
 }
 
+/// A failed job's log to paste into an agent (38.10).
+fn failed_job() -> Quote {
+    Quote::JobLog {
+        job: "test".into(),
+        workflow: "CI".into(),
+        run: 9,
+        url: "https://github.com/o/r/actions/runs/9/job/4".into(),
+        log: "1 fail".into(),
+    }
+}
+
 /// A UI control channel and what it received.
 fn ui() -> (Channel<Value>, mpsc::UnboundedReceiver<Value>) {
     let (tx, rx) = mpsc::unbounded_channel();
@@ -2032,6 +2043,10 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         number: 7,
     };
     assert_eq!(service.control().await, (0, open));
+    let quote = failed_job();
+    hive.quote_for_agent(3, quote.clone()).unwrap();
+    let ask = Control::QuoteForAgent { id: 3, quote };
+    assert_eq!(service.control().await, (0, ask));
     hive.act_on_pull("/r".into(), 7, PullAction::Close).unwrap();
     let act = Control::ActOnPull {
         project: "/r".into(),
@@ -2948,6 +2963,7 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     assert_eq!(hive.switch_gh_account(None, account), not_connected);
     assert_eq!(hive.list_pulls("/r".into(), false), not_connected);
     assert_eq!(hive.open_pull("/r".into(), 1), not_connected);
+    assert_eq!(hive.quote_for_agent(1, failed_job()), not_connected);
     assert_eq!(
         hive.act_on_pull("/r".into(), 1, PullAction::Ready),
         not_connected
@@ -3421,6 +3437,7 @@ fn commands_reach_the_managed_hive() {
             get_gh_identity,
             list_pulls,
             open_pull,
+            quote_for_agent,
             act_on_pull,
             create_pull,
             list_runs,
@@ -3600,6 +3617,7 @@ fn commands_reach_the_managed_hive() {
     let switch_gh = json!({"account": {"host": "h", "login": "me"}});
     let list_pulls = json!({"project": "/r", "force": false});
     let open_pull = json!({"project": "/r", "number": 7});
+    let quote_for_agent = json!({"id": 3, "quote": failed_job()});
     let act_on_pull = json!({"project": "/r", "number": 7, "action": {"kind": "checkout"}});
     let list_runs = json!({"project": "/r", "branch": "b", "force": false});
     let open_run = json!({"project": "/r", "run": 9});
@@ -3723,6 +3741,7 @@ fn commands_reach_the_managed_hive() {
         ("get_gh_identity", &switch_gh),
         ("list_pulls", &list_pulls),
         ("open_pull", &open_pull),
+        ("quote_for_agent", &quote_for_agent),
         ("act_on_pull", &act_on_pull),
         ("create_pull", &create_pull),
         ("list_runs", &list_runs),
@@ -3920,6 +3939,7 @@ fn commands_reach_the_managed_hive() {
         ("select_space", space),
         ("list_pulls", list_pulls),
         ("open_pull", open_pull),
+        ("quote_for_agent", quote_for_agent),
         ("act_on_pull", act_on_pull),
         ("create_pull", create_pull),
         ("list_runs", list_runs),
