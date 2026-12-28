@@ -2454,11 +2454,11 @@ div.media-view {
 }
 
 /* An SVG (38.22): checks under what it leaves transparent, so a dark or a light drawing shows on
-   any theme. */
+   any theme; a colour under them, or the theme's shows in the seams of a fractional size. */
 .media-view .svg-image {
   background:
     repeating-conic-gradient(var(--svg-check) 0 25%, var(--svg-check-alt) 0 50%) 0 0 /
-    var(--space-6) var(--space-6);
+    var(--space-6) var(--space-6) var(--svg-check);
 }
 
 /* A web page's frame (24.4: an HTML file's Preview, a dev server): white under the page, as a
