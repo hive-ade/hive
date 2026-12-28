@@ -30,9 +30,13 @@ const PROGRAM: [&str; 3] = ["bin", "shell", "hive-hooks.json"];
 
 /// What else Hive writes in its folder ([`Paths`]), and nothing else is removed from it: a
 /// `HIVE_HOME` naming another folder (`~/.claude`, a projects folder) loses nothing of its own.
-/// A name followed by a `.` and more is that file's own (`spaces.json.corrupt`, a `.tmp`).
-const DATA: [&str; 19] = [
+/// A name followed by a `.` and more is that file's own (`spaces.json.corrupt`), and so is what a
+/// write that was stopped left (`spaces.tmp`, `wrapper::write_atomic`). The integration tests fail
+/// on a file of the service's that is not here (`common::Env`).
+const DATA: [&str; 27] = [
     "settings.json",
+    // A new install's, before it has its name (`settings::write_new_install`).
+    "settings.new",
     "spaces.json",
     "projects.json",
     "ports.json",
@@ -48,12 +52,22 @@ const DATA: [&str; 19] = [
     "reminders.json",
     "silences.json",
     "notes.json",
+    "reviews.json",
+    "sharing.json",
+    // Each worktree's turns and what restores replaced (27.2, 37.13), who wrote each line (27.5)
+    // and the conflict radar's stores (37.11).
+    "snapshots",
+    "provenance",
+    "radar",
+    // The empty repository plain folders are listed with.
+    "plain.git",
     "shared",
     "accounts",
     // The user's themes (30.5c).
     "themes",
-    // The plugins and `plugins.json` (31.2a).
+    // The plugins and `plugins.json` (31.2a), and what they keep (31.2g).
     "plugins",
+    "plugins-data",
 ];
 
 /// Whether `entry` (of Hive's folder) is one of `names` or a file of one of them.
@@ -67,6 +81,9 @@ fn named(entry: &Path, names: &[&str]) -> bool {
             || name
                 .strip_prefix(*known)
                 .is_some_and(|rest| rest.starts_with('.'))
+            || known
+                .strip_suffix(".json")
+                .is_some_and(|stem| name.strip_prefix(stem) == Some(".tmp"))
     };
     names.iter().any(own)
 }
@@ -614,21 +631,42 @@ mod tests {
     fn every_file_of_the_services_own_data_is_listed() {
         let s = Setup::new(true);
         let own = [
-            "comments",
-            "mentions",
-            "reminders",
+            "comments.json",
+            "mentions.json",
+            "reminders.json",
+            "reviews.json",
+            "seen.json",
+            "sharing.json",
+            "silences.json",
+            "usage.json",
+            "usage-history.json",
+            // What a service killed while it wrote one of them left.
+            "spaces.tmp",
+            "settings.new",
+        ];
+        let folders = [
+            "plain.git",
+            "plugins-data",
+            "provenance",
+            "radar",
             "seen",
-            "silences",
-            "usage",
-            "usage-history",
+            "snapshots",
         ];
         for name in own {
-            std::fs::write(s.home().join(format!(".hive/{name}.json")), "{}").unwrap();
+            std::fs::write(s.home().join(".hive").join(name), "{}").unwrap();
         }
-        let listed = s.listed(&Choice::default());
-        for name in own {
-            let item = (format!("~/.hive/{name}.json"), Data);
+        for name in folders {
+            std::fs::create_dir(s.home().join(".hive").join(name)).unwrap();
+        }
+        let keep = Choice {
+            keep_data: true,
+            ..Choice::default()
+        };
+        let (listed, kept) = (s.listed(&Choice::default()), s.listed(&keep));
+        for name in own.into_iter().chain(folders) {
+            let item = (format!("~/.hive/{name}"), Data);
             assert!(listed.contains(&item), "{name}: {listed:?}");
+            assert!(kept.iter().all(|(path, _)| *path != item.0), "{name}");
         }
     }
 
