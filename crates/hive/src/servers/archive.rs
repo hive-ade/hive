@@ -64,7 +64,11 @@ fn verify(archive: &mut File, download: &Download) -> Result<(), ServerFailure> 
     }
     let mut hash = Sha256::new();
     // No more than was counted, should the file grow meanwhile.
-    io::copy(&mut archive.take(size), &mut Hash(&mut hash)).map_err(read)?;
+    let mut archive = archive.take(size);
+    let mut chunk = vec![0; CHUNK];
+    while let n @ 1.. = archive.read(&mut chunk).map_err(read)? {
+        hash.update(&chunk[..n]);
+    }
     let mut hex = String::new();
     for byte in hash.finalize() {
         hex.push_str(&format!("{byte:02x}"));
@@ -72,20 +76,6 @@ fn verify(archive: &mut File, download: &Download) -> Result<(), ServerFailure> 
     match hex == download.sha256 {
         true => Ok(()),
         false => Err(mismatch()),
-    }
-}
-
-/// A hash written to.
-struct Hash<'a>(&'a mut Sha256);
-
-impl Write for Hash<'_> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.update(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
     }
 }
 
@@ -221,7 +211,7 @@ impl<'a> Tree<'a> {
 
     fn folder(&mut self, name: &[u8]) -> Result<(), ServerFailure> {
         let path = self.names.add(name, true).map_err(|why| refused(&why))?;
-        self.make(&self.into.join(path))
+        self.make(path)
     }
 
     /// Writes the file `name` from `from`, stopping at the bytes the download may have.
@@ -229,31 +219,40 @@ impl<'a> Tree<'a> {
         let path = self.names.add(name, false).map_err(|why| refused(&why))?;
         let program = path == self.download.program;
         let target: PathBuf = self.into.join(path);
-        self.make(target.parent().unwrap_or(self.into))?;
+        self.make(path.rsplit_once('/').map_or("", |(folder, _)| folder))?;
         let mode = if program { 0o500 } else { 0o400 };
         let mut options = OpenOptions::new();
         let options = crate::mode::create(options.write(true).create_new(true), mode);
         let mut out = options.open(&target).map_err(|e| self.unwritten(&e))?;
         let mut chunk = vec![0; CHUNK];
-        loop {
-            let n = from.read(&mut chunk).map_err(|e| damaged(&e))?;
-            if n == 0 {
-                break;
-            }
-            self.left = self
-                .left
-                .checked_sub(n as u64)
+        // One byte more than it may have is enough to refuse it.
+        let mut from = from.take(self.left + 1);
+        while let n @ 1.. = from.read(&mut chunk).map_err(|e| damaged(&e))? {
+            self.left = (self.left.checked_sub(n as u64))
                 .ok_or_else(|| refused("it unpacks to more bytes than Hive's list says"))?;
             out.write_all(&chunk[..n]).map_err(|e| self.unwritten(&e))?;
+        }
+        if program {
+            // On the disk before it has a server's name: a power cut leaves no empty one.
+            out.sync_all().map_err(|e| self.unwritten(&e))?;
         }
         self.program |= program;
         Ok(())
     }
 
-    fn make(&self, folder: &Path) -> Result<(), ServerFailure> {
-        let mut builder = DirBuilder::new();
-        let builder = crate::mode::folder(builder.recursive(true), 0o700);
-        builder.create(folder).map_err(|e| self.unwritten(&e))
+    /// Makes the folder `folder` of the archive with those above it, never `into` or one above:
+    /// once `into` is deleted (by the start of a service after the one that ran this was killed)
+    /// nothing can be written any more.
+    fn make(&self, folder: &str) -> Result<(), ServerFailure> {
+        let mut at = self.into.to_owned();
+        for part in folder.split_terminator('/') {
+            at.push(part);
+            if !at.exists() {
+                let made = crate::mode::folder(&mut DirBuilder::new(), 0o700).create(&at);
+                made.map_err(|e| self.unwritten(&e))?;
+            }
+        }
+        Ok(())
     }
 
     fn unwritten(&self, why: &io::Error) -> ServerFailure {

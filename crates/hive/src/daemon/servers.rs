@@ -45,13 +45,14 @@ impl State {
         }
     }
 
-    /// Removes a server for the user of `session`, off the frame loop: an install on its way
-    /// ends first.
-    pub(super) fn remove_server(self: &Arc<Self>, session: &Arc<Session>, plugin: String) {
+    /// Removes a server for the user of `session`: begun here, in the order asked, and ended off
+    /// the frame loop, as an install on its way ends first.
+    pub(super) fn remove_server(self: &Arc<Self>, session: &Arc<Session>, plugin: &str) {
+        let removal = self.has_store().map(|()| self.server_store.remove(plugin));
         let (state, to) = (self.clone(), session.clone());
         session.spawn(async move {
-            let removed = match state.has_store() {
-                Ok(()) => state.server_store.remove(&plugin).await,
+            let removed = match removal {
+                Ok(removal) => removal.await,
                 Err(why) => Err(why),
             };
             if let Err(why) = removed {

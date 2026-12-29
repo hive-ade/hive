@@ -90,12 +90,14 @@ fn a_server_is_placed_recorded_and_removed() {
     at.place(&pin("1", "1"), "one").unwrap();
     assert_eq!(at.there(), (vec![ONE.to_owned()], 0));
     let installed = Installed {
+        name: "rust-analyzer".into(),
         version: "1".into(),
         folder: ONE.into(),
         program: "bin/server".into(),
         bytes: 3,
     };
     assert_eq!(at.store.installed("rust"), Some(installed.clone()));
+    assert_eq!(at.store.all(), [("rust".into(), installed.clone())].into());
     // Another service reads the same; the record and the folders are the user's alone.
     assert_eq!(Store::new(at.dir()).installed("rust"), Some(installed));
     let mode = |path: &str| {
@@ -174,6 +176,16 @@ fn a_damaged_server_is_told_and_installed_again() {
     assert_eq!(at.store.lease("rust").err(), Some(Missing::Damaged));
     fs::remove_file(&program).unwrap();
     assert_eq!(at.store.lease("rust").err(), Some(Missing::Damaged));
+    // One a power cut left without its bytes; Finder's own file is not one of them.
+    let set = |text: &str| {
+        fs::write(&program, text).unwrap();
+        fs::set_permissions(&program, PermissionsExt::from_mode(0o700)).unwrap();
+    };
+    set("on");
+    assert_eq!(at.store.lease("rust").err(), Some(Missing::Damaged));
+    set("one");
+    fs::write(program.with_file_name(".DS_Store"), "Finder's").unwrap();
+    assert!(at.store.lease("rust").is_ok());
     at.place(&pin("1", "1"), "two").unwrap();
     assert_eq!((at.text(), at.there().1), ("two".into(), 0));
 }
@@ -207,26 +219,209 @@ fn an_install_that_cannot_be_recorded_leaves_everything_as_it_was() {
 #[test]
 fn a_folder_that_cannot_be_moved_aside_fails_the_install() {
     let at = Fixture::new();
-    at.place(&pin("1", "1"), "one").unwrap();
-    let own = at.dir().join("rust");
-    let files = at.files("two");
-    fs::set_permissions(&own, PermissionsExt::from_mode(0o500)).unwrap();
     let one = pin("1", "1");
+    at.place(&one, "one").unwrap();
+    let files = at.files("two");
+    let lock = |folder: &Path, mode| {
+        fs::set_permissions(folder, PermissionsExt::from_mode(mode)).unwrap();
+    };
+    // The same build again, the store not writable: the first is not moved, nor touched.
+    lock(&at.dir(), 0o500);
     let placed = at.store.place((&one, HERE, &one.get[&HERE]), &files, 3);
+    lock(&at.dir(), 0o700);
     assert_eq!(placed.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(at.text(), "one");
+
     // A removal that cannot delete says what is left; the next start tries again.
+    let own = at.dir().join("rust");
+    lock(&own, 0o500);
     assert!(at.store.remove("rust").unwrap());
     assert_eq!(
         (at.store.left("rust"), at.store.installed("rust")),
         (3, None)
     );
-    fs::set_permissions(&own, PermissionsExt::from_mode(0o700)).unwrap();
+    lock(&own, 0o700);
     let next = Store::new(at.dir());
     next.sweep();
     assert_eq!((at.there(), next.left("rust")), ((vec![], 0), 0));
     // Installed again, nothing is left of it.
     at.place(&one, "one").unwrap();
     assert_eq!(at.store.left("rust"), 0);
+}
+
+#[test]
+fn what_a_removal_moved_aside_but_could_not_delete_is_told() {
+    let at = Fixture::new();
+    at.place(&pin("1", "1"), "one").unwrap();
+    // Its folder may be renamed; what is in it may not be deleted.
+    let bin = at.dir().join("rust").join(ONE).join("bin");
+    fs::set_permissions(&bin, PermissionsExt::from_mode(0o500)).unwrap();
+    assert!(at.store.remove("rust").unwrap());
+    assert_eq!((at.store.left("rust"), at.there()), (3, (vec![], 1)));
+    let hidden = folders(&at.dir()).next().unwrap();
+    fs::set_permissions(hidden.join("bin"), PermissionsExt::from_mode(0o700)).unwrap();
+    at.store.sweep();
+    assert_eq!(at.there(), (vec![], 0));
+}
+
+/// Every file and folder of `dir`, sorted, with the files' bytes.
+fn tree(dir: &Path) -> Vec<(PathBuf, u64)> {
+    let mut all = Vec::new();
+    let mut pending = vec![dir.to_owned()];
+    while let Some(at) = pending.pop() {
+        for (path, meta) in entries(&at) {
+            all.push((path.clone(), if meta.is_file() { meta.len() } else { 0 }));
+            if meta.is_dir() {
+                pending.push(path);
+            }
+        }
+    }
+    all.sort();
+    all
+}
+
+/// The user's own folder, which a link in the store's place names: it looks just like a store.
+fn theirs(at: &Fixture) -> PathBuf {
+    let theirs = at.tmp.path().join("theirs");
+    for folder in ["rust/src", ".get-1-1/files", "work/notes"].map(|f| theirs.join(f)) {
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("file"), "theirs").unwrap();
+    }
+    theirs
+}
+
+const LEFT_ALONE: &str = " is not a folder Hive made, so it is left alone";
+
+#[test]
+fn a_store_that_is_a_link_is_left_alone() {
+    let at = Fixture::new();
+    let theirs = theirs(&at);
+    // A record there names a server, and one is damaged: neither is read nor moved aside.
+    let one = serde_json::json!({"name": "x", "version": "1", "folder": "src",
+        "program": "file", "bytes": 6});
+    let good = serde_json::json!({"servers": {"rust": one}}).to_string();
+    std::os::unix::fs::symlink(&theirs, at.dir()).unwrap();
+    let pin = pin("1", "1");
+    let files = at.tmp.path().join("files/bin");
+    fs::create_dir_all(&files).unwrap();
+    crate::program::write_program(&files.join("server"), "one");
+    for record in [good.as_str(), "{"] {
+        fs::write(theirs.join(RECORD), record).unwrap();
+        let before = tree(&theirs);
+        at.store.sweep();
+        assert_eq!(
+            (at.store.all().len(), at.store.installed("rust")),
+            (0, None)
+        );
+        let what = (&pin, HERE, &pin.get[&HERE]);
+        let placed = at.store.place(what, files.parent().unwrap(), 3);
+        let refused = format!("{}{LEFT_ALONE}", at.dir().display());
+        for why in [
+            at.store.staging().unwrap_err(),
+            placed.unwrap_err(),
+            at.store.remove("rust").unwrap_err(),
+        ] {
+            assert_eq!(why.to_string(), refused);
+        }
+        let missing = at.store.lease("rust").err();
+        assert_eq!(missing, Some(Missing::Refused(refused)));
+        assert_eq!(tree(&theirs), before);
+    }
+    // Nor is a file in its place.
+    fs::remove_file(at.dir()).unwrap();
+    fs::write(at.dir(), "a file").unwrap();
+    assert!(at.store.staging().is_err());
+    // `~/.hive` itself may be a link: the store in it is a real folder.
+    let linked = at.tmp.path().join("linked");
+    std::os::unix::fs::symlink(&theirs, &linked).unwrap();
+    assert!(Store::new(linked.join("servers")).staging().is_ok());
+}
+
+#[test]
+fn a_plugins_folder_that_is_a_link_is_left_alone() {
+    let at = Fixture::new();
+    at.place(&pin("1", "1"), "one").unwrap();
+    let theirs = theirs(&at);
+    // With a folder of the very name the record has, held by a server since before.
+    let lease = at.store.lease("rust").ok().unwrap();
+    let own = at.dir().join("rust");
+    fs::rename(own.join(ONE), theirs.join(ONE)).unwrap();
+    fs::remove_dir(&own).unwrap();
+    std::os::unix::fs::symlink(&theirs, &own).unwrap();
+    let before = tree(&theirs);
+    let refused = format!("{}{LEFT_ALONE}", own.display());
+    let missing = at.store.lease("rust").err();
+    assert_eq!(missing, Some(Missing::Refused(refused.clone())));
+    for digit in ["1", "2"] {
+        let placed = at.place(&pin(digit, digit), "new").unwrap_err();
+        assert_eq!(placed.to_string(), refused);
+    }
+    let removed = at.store.remove("rust").unwrap_err();
+    assert_eq!(removed.to_string(), refused);
+    at.store.sweep();
+    // Nor through the last lease on a folder waiting to go.
+    let mut held = at.store.held();
+    held.outdated.insert(lease.folder().to_owned());
+    drop(held);
+    drop(lease);
+    assert_eq!(tree(&theirs), before);
+    assert!(own.symlink_metadata().unwrap().is_symlink());
+    // One further in: the version's own folder.
+    fs::remove_file(&own).unwrap();
+    fs::create_dir(&own).unwrap();
+    std::os::unix::fs::symlink(theirs.join(ONE), own.join(ONE)).unwrap();
+    let missing = at.store.lease("rust").err();
+    let refused = format!("{}{LEFT_ALONE}", own.join(ONE).display());
+    assert_eq!(missing, Some(Missing::Refused(refused)));
+    assert!(at.store.remove("rust").unwrap());
+    assert_eq!(tree(&theirs), before);
+}
+
+#[test]
+fn a_hidden_folder_that_is_there_already_is_never_used() {
+    let at = Fixture::new();
+    let theirs = theirs(&at);
+    let before = tree(&theirs);
+    let staged = at.store.staging().unwrap();
+    // The next names, planted: the tests of this process take some of them too.
+    let name = staged.file_name().unwrap().to_string_lossy().into_owned();
+    let (start, n) = name.rsplit_once('-').unwrap();
+    let n: u64 = n.parse().unwrap();
+    for next in n + 1..n + 2000 {
+        let planted = at.dir().join(format!("{start}-{next}"));
+        std::os::unix::fs::symlink(&theirs, planted).unwrap();
+    }
+    let refused = at.store.staging().unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(tree(&theirs), before);
+}
+
+#[test]
+fn a_folder_is_deleted_without_holding_the_lock() {
+    let at = Fixture::new();
+    at.place(&pin("1", "1"), "one").unwrap();
+    let lease = at.store.lease("rust").ok().unwrap();
+    // As many files as an archive may have: enough to be seen while they are deleted.
+    let own = at.dir().join("rust").join(ONE);
+    for folder in 0..40 {
+        let folder = own.join(format!("d{folder}"));
+        fs::create_dir(&folder).unwrap();
+        for file in 0..100 {
+            fs::write(folder.join(format!("f{file}")), "").unwrap();
+        }
+    }
+    at.store.remove("rust").unwrap();
+    let dropping = std::thread::spawn(move || drop(lease));
+    // Moved aside, and still there after the store answered: it did not wait for the deletion.
+    let mut answered = 0;
+    while !dropping.is_finished() {
+        let going = at.there().1 == 1;
+        at.store.installed("rust");
+        answered += u32::from(going && at.there().1 == 1);
+    }
+    dropping.join().unwrap();
+    assert!(answered > 0, "the store was held until its files were gone");
+    assert_eq!(at.there(), (vec![], 0));
 }
 
 #[test]
@@ -283,7 +478,7 @@ fn a_record_never_names_a_folder_outside_the_store() {
     ] {
         let json = |(plugin, folder, program): (&str, &str, &str)| {
             let one = serde_json::json!({
-                "version": "1", "folder": folder, "program": program, "bytes": 1,
+                "name": "x", "version": "1", "folder": folder, "program": program, "bytes": 1,
             });
             serde_json::json!({ "servers": { plugin: one } }).to_string()
         };

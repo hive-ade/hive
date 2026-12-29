@@ -995,3 +995,10 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 38.21a | A removal does not stop a server still running from the removed folder: its files go when it ends. The part that starts servers (38.21c) stops it first. | pending |
 | 38.21a | Progress is sent at most every 250 ms, to every app; a failed install's reason is kept in memory only, until the next try or the service ends. | pending |
 | 38.21a | The servers' messages are named `list_stored_servers`, `stored_servers`, `install_server`, `cancel_server`, `remove_server` and `stored_server`; a refusal is the plugins' `plugin_failed`. | pending |
+| 38.21a | `hive-plugins` now depends on `hive` in production, not only in its tests: its `fetch` checks and unpacks with the service's own code (`hive::servers`). By path alone, no version, so a release's new version resolves (`scripts/test-scripts.sh` checks it). | pending |
+| 38.21a | A server installed whose plugin Hive no longer lists stays listed, with only Remove; Hive never deletes it by itself. | pending |
+| 38.21a | The language servers' folder, a plugin's in it or a server's that is a link (or a file) is left alone: installs, starts and removals are refused with a sentence, and the cleaning at start skips it. `~/.hive` itself may be a link. | pending |
+| 38.21a | An Install asked while the same server is still being removed is refused with a sentence, not queued. | pending |
+| 38.21a | A service with no `hive-plugins` beside it (Linux, WSL) says it has no build of any server: it offers no Install. | pending |
+| 38.21a | An installed server whose folder holds fewer bytes than its record says (a power cut) counts as damaged: it is not started and must be installed again. More bytes are fine (Finder's `.DS_Store`). | pending |
+| 38.21a | When `codesign` is missing, too slow or fails itself, the install fails with "Hive could not check who signed the program", not "not signed by its publisher". | pending |

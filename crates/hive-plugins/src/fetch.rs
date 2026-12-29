@@ -143,7 +143,8 @@ impl Fetcher {
             .net
             .client(host, &addresses, url, self.wait(deadline))?;
         let asked = client.get(url.clone()).send();
-        asked.map_err(|e| net::failure(&e))
+        // Never its address, which may be a signed one, and would push the cause out of sight.
+        asked.map_err(|e| net::failure(&e.without_url()))
     }
 
     /// The longest to wait for the next step.
@@ -187,7 +188,7 @@ impl Fetcher {
         loop {
             let chunk = rx.recv_timeout(self.wait(deadline));
             let chunk = chunk.map_err(|_| self.said(&host, Refusal::Timeout))?;
-            let chunk = chunk.map_err(|e| self.said(&host, net::read_failure(e)))?;
+            let chunk = chunk.map_err(|e| self.said(&host, unread(e)))?;
             received += chunk.len() as u64;
             // Another file: more of it is not even written.
             if received > download.size {
@@ -206,6 +207,12 @@ impl Fetcher {
             }
         }
     }
+}
+
+/// Why the body could not be read, without its address.
+fn unread(error: std::io::Error) -> Refusal {
+    (error.downcast::<reqwest::Error>())
+        .map_or_else(net::read_failure, |e| net::failure(&e.without_url()))
 }
 
 /// One line of the output.
