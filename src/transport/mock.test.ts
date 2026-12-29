@@ -1192,6 +1192,55 @@ test("a held terminal comes back with its agent, or ends: its time over, ten new
   expect(await told(inside)).toEqual(["terminal_opened", true, false, "terminal_exited"]);
 });
 
+test("a worktree is archived and comes back in its project, its session no longer running (38.13)", async () => {
+  const messages: ServiceMessage[] = [];
+  const transport = createMockTransport("normal");
+  await transport.connect((m) => messages.push(m));
+  const [shop] = MOCK_REPOS;
+  const login = shop.worktrees[1] as Project["worktrees"][number];
+  await tick();
+  const answer = async <T extends ServiceMessage["type"]>(type: T, request: Promise<void>) => {
+    messages.length = 0;
+    await request;
+    await tick();
+    const found = messages.find((m) => m.type === type);
+    if (!found) throw new Error(`no ${type} in ${messages.map((m) => m.type)}`);
+    return found as Extract<ServiceMessage, { type: T }>;
+  };
+  const names = (project: Project) => project.worktrees.map((w) => w.name);
+  const main = await answer("archive_plan", transport.planArchive(shop.path));
+  expect(main.error).toBe(`${shop.path} is the project's main worktree`);
+  const plan = await answer("archive_plan", transport.planArchive(login.path));
+  expect(plan).toMatchObject({ branch: login.branch, error: null });
+  const gone = await answer(
+    "worktree_removed",
+    transport.archiveWorktree(login.path, plan.token, false),
+  );
+  expect(names(gone.project)).not.toContain(login.name);
+  const kept = messages.flatMap((m) => (m.type === "archives" ? m.archives : []))[0];
+  expect(kept).toMatchObject({ name: login.name, project: shop.id });
+  const back = await answer("archive_restore_plan", transport.planArchiveRestore(kept?.id ?? 0));
+  expect(back).toMatchObject({ path: login.path, branch: login.branch });
+  expect(back.resume).not.toBeNull();
+  const made = await answer(
+    "worktree_created",
+    transport.restoreArchive(back.id, back.path, back.branch),
+  );
+  expect([names(made.project).at(-1), made.path]).toEqual([login.name, login.path]);
+  // What ran there ended with it: its session goes on with no fork.
+  const resume = { id: back.resume as string, fork: false, typed: true, cwd: back.path };
+  messages.length = 0;
+  const id = await transport.resumeSession(resume, 80, 24, () => {});
+  await tick();
+  expect(messages.map((m) => m.type)).not.toContain("resume_session_failed");
+  expect(MOCK_INPUT.get(id)?.at(-1)).toBe(`claude --resume ${back.resume}`);
+  // A review is brought back or discarded instead.
+  await answer("worktree_created", transport.createReview(back.path));
+  const of = messages.flatMap((m) => (m.type === "worktree_created" ? [m.path] : []))[0] ?? "";
+  const refused = await answer("archive_plan", transport.planArchive(of));
+  expect(refused.error).toStartWith("This is a review");
+});
+
 test("a worktree renamed, or a project removed, ends the terminals held in it: closed, they are not in use", async () => {
   const messages: ServiceMessage[] = [];
   const transport = createMockTransport("normal", undefined, { hold: 60_000 });

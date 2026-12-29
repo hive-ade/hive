@@ -467,6 +467,12 @@ fn what_git_converts_or_was_told_not_to_see_is_kept_as_it_is() {
     write("b.id", "$Id$\n");
     write("c.up", "loud\n");
     write("d.up", "loud\n");
+    // Older than the index: git goes by its date, as for a file no one touched for a while.
+    let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+    let untouched = std::fs::File::options()
+        .write(true)
+        .open(s.path.join("c.up"));
+    untouched.unwrap().set_modified(old).unwrap();
     run(&s.path, &["config", "filter.up.clean", "tr a-z A-Z"]);
     run(&s.path, &["config", "filter.up.smudge", "tr A-Z a-z"]);
     run(&s.path, &["add", "."]);
@@ -484,6 +490,20 @@ fn what_git_converts_or_was_told_not_to_see_is_kept_as_it_is() {
     std::fs::remove_file(s.path.join("kept")).unwrap();
     let mut before = state(&s.path).0;
     let id = s.archive().unwrap();
+    // The untouched one is as git has it, for the user's filter to make again; the other is not.
+    let bundle = s.archives.dir(id).join(BUNDLE);
+    let scratch = s.archives.scratch(&s.root).unwrap();
+    let record = s.archives.read(id).unwrap();
+    let ids = (record.files.as_str(), record.staged.as_str());
+    scratch.load(&s.root, &bundle, ids).unwrap();
+    let blob = |name: &str| {
+        let bare = scratch.dir.join("git/store.git");
+        let object = format!("{}:{name}", record.files);
+        git::output(&bare, &["cat-file", "blob", &object], &[0]).unwrap()
+    };
+    assert_eq!(blob("c.up"), b"LOUD\n");
+    assert_eq!(blob("d.up"), b"Louder\n");
+    drop(scratch);
     s.restore(id).unwrap();
     before.insert("kept".into(), (0o100_644, b"kept\n".to_vec()));
     assert_eq!(state(&s.path).0, before);
