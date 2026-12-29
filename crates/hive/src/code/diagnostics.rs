@@ -118,6 +118,11 @@ pub(super) fn follow(doc: &mut Doc, changes: &[CodeChange]) {
     }
 }
 
+/// Whether `key`'s server is Hive's own copy.
+pub(super) fn copied(state: &State, key: &Key) -> bool {
+    (state.servers.get(key)).is_some_and(|server| server.stored.is_some())
+}
+
 /// The file's URI, as the service writes it.
 fn uri((worktree, path): &Id) -> String {
     lsp::uri(&PathBuf::from(worktree).join(path).to_string_lossy())
@@ -152,23 +157,35 @@ pub(super) fn decoded(uri: &str) -> Vec<u8> {
 
 impl Manager {
     /// Whether `language`'s diagnostics are shown (`code.diagnostics_off`).
-    fn diagnosing(state: &State, language: &str) -> bool {
+    pub(super) fn diagnosing(state: &State, language: &str) -> bool {
         !(state.settings.code.diagnostics_off.iter()).any(|off| off == language)
     }
 
     /// The open file `id`'s (`doc`'s) diagnostics, the pushed and the pulled (rust-analyzer
     /// pulls its own and pushes `cargo check`'s), at most [`CODE_DIAGNOSTICS`], sent to each
-    /// session that has it open, at its `seq`.
-    fn send_diagnostics(&self, id: &Id, doc: &mut Doc) {
+    /// session that has it open, at its `seq`; none of them, but why, when Hive's own `copy`
+    /// serves it and its project's TypeScript is older (38.21c), and nothing until that is known.
+    pub(super) fn send_diagnostics(&self, id: &Id, doc: &mut Doc, copy: bool) {
+        if copy && !doc.read {
+            doc.held = true;
+            return;
+        }
+        let hidden = doc.hidden.clone().filter(|_| copy);
+        let most = if hidden.is_some() {
+            0
+        } else {
+            CODE_DIAGNOSTICS
+        };
         let both = doc.pushed.iter().chain(&doc.pulled);
-        let items: Vec<CodeDiagnostic> = both.take(CODE_DIAGNOSTICS).cloned().collect();
-        doc.diagnosed = !items.is_empty();
+        let items: Vec<CodeDiagnostic> = both.take(most).cloned().collect();
+        doc.diagnosed = !items.is_empty() || hidden.is_some();
         for (&session, &seq) in &doc.sessions {
             let message = Control::CodeDiagnostics {
                 worktree: id.0.clone(),
                 path: id.1.clone(),
                 seq,
                 items: items.clone(),
+                hidden: hidden.clone(),
             };
             let _ = self.inner.out.send((Some(session), message));
         }
@@ -179,17 +196,18 @@ impl Manager {
     pub(super) fn unshow(&self, id: &Id, doc: &mut Doc) {
         doc.pushed.clear();
         doc.pulled.clear();
+        doc.held = false;
         if doc.diagnosed {
-            self.send_diagnostics(id, doc);
+            self.send_diagnostics(id, doc, false);
         }
     }
 
-    /// The diagnostics shown for `key`'s open files (of its language when `only_off`, those
+    /// The diagnostics shown, or held, for `key`'s open files (of its language when `only_off`, those
     /// turned off) are taken away: its server stopped, or they were turned off.
     pub(super) fn clear_diagnostics(&self, state: &mut State, key: &Key, only_off: bool) {
         let off = !Self::diagnosing(state, &key.1);
         let shown = (state.docs.iter_mut())
-            .filter(|((w, _), d)| *w == key.0 && d.language == key.1 && d.diagnosed);
+            .filter(|((w, _), d)| *w == key.0 && d.language == key.1 && (d.diagnosed || d.held));
         for (id, doc) in shown.filter(|_| !only_off || off) {
             self.unshow(id, doc);
         }
@@ -202,6 +220,7 @@ impl Manager {
         let mut params = params;
         let up = current(state, key, generation).is_some();
         let diagnosing = Self::diagnosing(state, &key.1);
+        let copy = copied(state, key);
         let wanted = decoded(params["uri"].as_str().unwrap_or_default());
         let version = params["version"].as_i64();
         let open = (state.docs.iter_mut()).find(|(id, d)| {
@@ -215,7 +234,7 @@ impl Manager {
             return;
         };
         doc.pushed = items(text, take(&mut params, "diagnostics"));
-        self.send_diagnostics(id, doc);
+        self.send_diagnostics(id, doc, copy);
     }
 
     /// The open file `id` changed at its server (opened, edited): its diagnostics are pulled
@@ -278,11 +297,13 @@ impl Manager {
         let full = answer["kind"] == "full";
         // Turned off meanwhile: nothing.
         let on = (state.docs.get(id)).is_some_and(|d| Self::diagnosing(&state, &d.language));
+        let language = state.docs.get(id).map(|d| d.language.clone());
+        let copy = language.is_some_and(|language| copied(&state, &(id.0.clone(), language)));
         let fresh = |d: &&mut Doc| full && on && d.version == version && d.synced;
         if let Some(doc) = state.docs.get_mut(id).filter(fresh) {
             let list = take(&mut answer, "items");
             doc.pulled = (doc.text.as_ref()).map_or_else(Vec::new, |text| items(text, list));
-            self.send_diagnostics(id, doc);
+            self.send_diagnostics(id, doc, copy);
         }
     }
 }
@@ -398,6 +419,7 @@ mod tests {
             path: "p".repeat(4096),
             seq: u64::MAX,
             items: vec![worst; CODE_DIAGNOSTICS],
+            hidden: None,
         };
         let size = serde_json::to_vec(&message).unwrap().len();
         assert!(size < hive_protocol::MAX_PAYLOAD, "{size}");

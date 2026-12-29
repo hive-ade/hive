@@ -23,6 +23,54 @@ use reqwest::header::LOCATION;
 
 use crate::net::{self, Net, Refusal, spawn};
 
+/// Unpacks the archive at `carried`, which the app carries (38.21c), as [`Fetcher::run`] does the
+/// one it downloaded: copied into the folder `into` first, so nothing changes it between its check
+/// against `download` and its unpacking there. Nothing is asked of the network.
+pub fn unpack(into: &Path, carried: &Path, download: &Download, said: &mut dyn Write) -> u8 {
+    end(copied(into, carried, download), said)
+}
+
+fn copied(into: &Path, carried: &Path, download: &Download) -> Result<u64, ServerFailure> {
+    // Either way it is not the file it should be, which a click then downloads.
+    let unusable = |why: &str| failed(Kind::Mismatch, format!("Hive's own copy of it {why}."));
+    let mut bytes = Vec::new();
+    // One byte more is already another file.
+    let read =
+        File::open(carried).and_then(|from| from.take(download.size + 1).read_to_end(&mut bytes));
+    read.map_err(|e| unusable(&format!("cannot be read: {e}")))?;
+    let mut file = made(into, download)?;
+    fill(&mut file, &bytes, download)?;
+    archive::unpack(&mut file, download, &into.join(FILES)).map_err(|why| match why.kind {
+        Kind::Mismatch => unusable("is not the file Hive's list names"),
+        _ => why,
+    })
+}
+
+/// Writes the archive's `bytes` to `file`.
+fn fill(file: &mut dyn Write, bytes: &[u8], download: &Download) -> Result<(), ServerFailure> {
+    let written = file.write_all(bytes);
+    written.map_err(|e| archive::unwritten(download, &e))
+}
+
+/// The new file the archive goes to, in the folder `into`.
+fn made(into: &Path, download: &Download) -> Result<File, ServerFailure> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    let file = hive::mode::private(&mut options).open(into.join(ARCHIVE));
+    file.map_err(|e| archive::unwritten(download, &e))
+}
+
+/// Says how it ended; the process's exit code.
+fn end(done: Result<u64, ServerFailure>, said: &mut dyn Write) -> u8 {
+    let (last, code) = match done {
+        Ok(bytes) => (Said::Unpacked(bytes), 0),
+        Err(why) => (Said::Failed(why), 1),
+    };
+    // Nobody left to tell.
+    let _ = say(said, &last);
+    code
+}
+
 /// The most redirects followed.
 pub const REDIRECTS: usize = 5;
 /// The longest a download may take.
@@ -70,13 +118,8 @@ impl Fetcher {
     /// (`files`), saying on `said` how it goes and how it ended; the process's exit code. What a
     /// failure leaves in `into` is the caller's to delete.
     pub fn run(&self, into: &Path, download: &Download, said: &mut dyn Write) -> u8 {
-        let (last, code) = match self.fetch(into, download, said) {
-            Ok(bytes) => (Said::Unpacked(bytes), 0),
-            Err(why) => (Said::Failed(why), 1),
-        };
-        // Nobody left to tell.
-        let _ = say(said, &last);
-        code
+        let done = self.fetch(into, download, said);
+        end(done, said)
     }
 
     fn fetch(
@@ -85,10 +128,7 @@ impl Fetcher {
         download: &Download,
         said: &mut dyn Write,
     ) -> Result<u64, ServerFailure> {
-        let mut options = OpenOptions::new();
-        options.read(true).write(true).create_new(true);
-        let file = hive::mode::private(&mut options).open(into.join(ARCHIVE));
-        let mut file = file.map_err(|e| archive::unwritten(download, &e))?;
+        let mut file = made(into, download)?;
         let deadline = Instant::now() + self.time;
         let answer = self.answer(&download.url, deadline)?;
         let last = Instant::now();

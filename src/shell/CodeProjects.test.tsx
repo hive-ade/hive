@@ -12,10 +12,13 @@ afterEach(() => {
   useHive.setState(initialState, true);
 });
 
-type Told = boolean | "before" | null;
+type Told = boolean | "before" | "limited" | null;
 
-const told = (allowed: Told) =>
-  allowed === "before" ? { allowed: null, before: true } : { allowed, before: false };
+const told = (told: Told) => ({
+  allowed: typeof told === "string" ? null : told,
+  before: told === "before",
+  limited: told === "limited",
+});
 
 const project = (rust: Told, go: Told, refused = false): CodeProject => ({
   id: "/p/shop",
@@ -35,6 +38,7 @@ test("a project's answers in a few words", () => {
   expect(answersText(project("before", "before"))).toBe(
     "Allowed for a server of your own: Rust, Go",
   );
+  expect(answersText(project("limited", null))).toBe("Limited to the project: Rust");
   expect(answersText(project(false, false, true))).toBe("No language allowed");
 });
 
@@ -81,4 +85,30 @@ test("each project's languages are allowed or not, one never asked about too", (
   act(() => useHive.setState({ settings: { ...DEFAULT_SETTINGS, projects: {} } }));
   expect(list).toHaveBeenCalledTimes(2);
   expect(within(screen.getByRole("region")).getAllByRole("listitem")).toHaveLength(3);
+});
+
+// 38.21c, §6.5: a server Hive limits by itself is not one that can run any program.
+test("a language Hive runs in its sandbox says so, once allowed as any other", () => {
+  spyOn(transport, "listCodeLanguages").mockImplementation(async () => {});
+  render(<CodeProjects />);
+  const tell = (...projects: CodeProject[]) =>
+    act(() => apply({ type: "code_languages", available: [], projects }));
+  const state = () => document.querySelector(".code-answer .code-project-state")?.textContent;
+  const limits = () => screen.queryByText(/macOS stops it from reading your other files/);
+  tell(project(null, null));
+  expect(limits()).toBeNull();
+  tell(project("limited", null), { ...project("limited", null), id: "/p/site" });
+  expect(limits()?.textContent).toStartWith("Rust: Hive's own server starts without asking.");
+  expect(state()).toBe("Limited to the project");
+  const answers = project("limited", true).languages.map((l) => ({ ...l, limited: true }));
+  tell({ ...project(null, null), languages: answers });
+  // The old answer is about a server of the user's own: Hive's stays limited (38.21c).
+  const before = project("before", "before").languages;
+  const old = "Allowed for a server of your own";
+  tell({ ...project(null, null), languages: before.map((l) => ({ ...l, limited: true })) });
+  expect(state()).toBe(`${old}; Hive's is limited to the project`);
+  expect(screen.getByText(`${old}; Hive's is limited to the project: Rust, Go`)).toBeTruthy();
+  tell({ ...project(null, null), languages: answers });
+  expect(limits()?.textContent).toStartWith("Rust and Go: ");
+  expect(screen.getByText("Allowed: Go · Limited to the project: Rust")).toBeTruthy();
 });

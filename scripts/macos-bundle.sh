@@ -37,7 +37,13 @@
 #       (CFBundleShortVersionString). They are data to codesign, sealed by the app's signature like
 #       any resource; a Mac cannot run them, so linux-remote.yml's smoke test is what runs them and
 #       checks their `--version`.
-#       The bundled fonts' licences are in Resources/licenses (TODO 36.8).
+#       The bundled fonts' licences are in Resources/licenses (TODO 36.8). TypeScript's archives are
+#       in Resources/servers, each the one its pin names, with their licence and notice (38.21c).
+#   macos-bundle.sh fetch-typescript <folder>
+#       TypeScript's published archives for both architectures, unchanged (TODO 38.21c): downloads
+#       what crates/hive/src/servers/pins.json names into <folder>/servers, checks each one's size
+#       and SHA-256, and takes their licence and notice out into <folder>/licenses. They are data to
+#       codesign: the programs inside keep Microsoft's signature.
 #   macos-bundle.sh smoke <Hive.app>
 #       CI only (it opens the app's window; a running Hive would take the launch over): the nested
 #       `hive` answers `--version` the same under both architectures, and the app's Intel slice starts
@@ -171,6 +177,44 @@ FONTS=src/assets/fonts
 # The remote Linux services the app carries (TODO 26.13): each name and its ELF e_machine.
 LINUX_BUILDS="hive-linux-x86_64:62 hive-linux-aarch64:183"
 
+# The servers Hive may download, and those the app carries (TODO 38.21c).
+PINS=${PINS:-crates/hive/src/servers/pins.json}
+TYPESCRIPT_PLATFORMS="darwin-arm64 darwin-x64"
+TYPESCRIPT_LICENCES="LICENSE:LICENSE-TypeScript.txt NOTICE.txt:NOTICE-TypeScript.txt"
+
+# pinned <platform> <key>: what TypeScript's pin says there.
+pinned() {
+  jq -er --arg platform "$1" --arg key "$2" '.[] | select(.plugin == "typescript") | .get[$platform][$key]' "$PINS" ||
+    die "$PINS has no $2 of TypeScript for $1"
+}
+
+# is_pinned <archive> <platform>: it is the file the pin names, by size and SHA-256.
+is_pinned() {
+  local size sha256
+  size=$(pinned "$2" size) || return 1
+  sha256=$(pinned "$2" sha256) || return 1
+  [ "$(wc -c <"$1" | tr -d ' ')" = "$size" ] && [ "$(shasum -a 256 "$1" | cut -d ' ' -f 1)" = "$sha256" ]
+}
+
+fetch_typescript() {
+  local folder=$1 platform archive url size licence
+  mkdir -p "$folder/servers" "$folder/licenses"
+  for platform in $TYPESCRIPT_PLATFORMS; do
+    archive=$folder/servers/typescript-$platform.tgz
+    url=$(pinned "$platform" url)
+    size=$(pinned "$platform" size)
+    curl -fsS --proto '=https' --retry 3 --max-time 600 --max-filesize "$size" -o "$archive" "$url" ||
+      die "cannot download $url"
+    is_pinned "$archive" "$platform" || { rm -f "$archive"; die "$url is not the file $PINS names"; }
+    echo "ok    $archive"
+  done
+  # The same in both archives (check compares each).
+  for licence in $TYPESCRIPT_LICENCES; do
+    tar -xzOf "$archive" "package/${licence%:*}" >"$folder/licenses/${licence#*:}" ||
+      die "no ${licence%:*} in $archive"
+  done
+}
+
 # le <file> <offset> <bytes>: the unsigned number stored there (little-endian, as `od` reads it on
 # the Macs and Linux machines this runs on).
 le() { od -An -tu"$3" -j "$2" -N "$3" "$1" | tr -d ' \n'; }
@@ -274,6 +318,17 @@ check() {
   local licence
   for licence in "$FONTS"/LICENSE-* "$FONTS"/README-*; do
     cmp -s "$licence" "$app/Contents/Resources/licenses/${licence##*/}" || die "no ${licence##*/} in $app"
+  done
+
+  local platform archive
+  for platform in $TYPESCRIPT_PLATFORMS; do
+    archive=$app/Contents/Resources/servers/typescript-$platform.tgz
+    [ -f "$archive" ] || die "no ${archive##*/} in $app"
+    is_pinned "$archive" "$platform" || die "${archive##*/} is not the file $PINS names"
+    for licence in $TYPESCRIPT_LICENCES; do
+      tar -xzOf "$archive" "package/${licence%:*}" | cmp -s - "$app/Contents/Resources/licenses/${licence#*:}" ||
+        die "no ${licence#*:} in $app, or not ${archive##*/}'s"
+    done
   done
 
   if [ -n "$option" ]; then
@@ -454,6 +509,7 @@ case ${1:-} in
   new-certificate) [ $# = 2 ] || die "usage: $0 new-certificate <new folder>"; new_certificate "$2" ;;
   import-certificate) [ $# = 2 ] || die "usage: $0 import-certificate <new keychain>"; import_certificate "$2" ;;
   sign-hive) [ $# = 2 ] || die "usage: $0 sign-hive <hive binary>"; sign_hive "$2" ;;
+  fetch-typescript) [ $# = 2 ] || die "usage: $0 fetch-typescript <folder>"; fetch_typescript "$2" ;;
   sign-plugins) [ $# = 2 ] || die "usage: $0 sign-plugins <hive-plugins binary>"; sign_plugins "$2" ;;
   release-notes) [ $# = 2 ] || die "usage: $0 release-notes <signing mode>"; release_notes "$2" ;;
   dsyms) [ $# = 3 ] || die "usage: $0 dsyms <Hive.app> <folder>"; dsyms "$2" "$3" ;;
@@ -464,5 +520,5 @@ case ${1:-} in
     [ $# -ge 2 ] && [ $# -le 4 ] || die "usage: $0 check <Hive.app> [--developer-id | --self-signed <SHA-1>]"
     check "$2" "${3:-}" "${4:-}"
     ;;
-  *) die "usage: $0 signing-mode | new-certificate <new folder> | import-certificate <new keychain> | sign-hive <hive binary> | sign-plugins <hive-plugins binary> | release-notes <signing mode> | check <Hive.app> [--developer-id | --self-signed <SHA-1>] | dsyms <Hive.app> <folder> | join-dsyms <arm64 folder> <x86_64 folder> <new folder> | check-updater <latest.json> | smoke <Hive.app>" ;;
+  *) die "usage: $0 signing-mode | new-certificate <new folder> | import-certificate <new keychain> | sign-hive <hive binary> | sign-plugins <hive-plugins binary> | fetch-typescript <folder> | release-notes <signing mode> | check <Hive.app> [--developer-id | --self-signed <SHA-1>] | dsyms <Hive.app> <folder> | join-dsyms <arm64 folder> <x86_64 folder> <new folder> | check-updater <latest.json> | smoke <Hive.app>" ;;
 esac

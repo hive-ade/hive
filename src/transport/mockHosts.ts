@@ -157,6 +157,7 @@ const HOSTED = [
   "createFolder",
   "openInEditor",
   "restartCodeServer",
+  "showCodeErrors",
   "getCodeLog",
 ] as const satisfies readonly (keyof Transport)[];
 

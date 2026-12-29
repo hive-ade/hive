@@ -175,6 +175,10 @@ pub(super) fn command(spec: &Spec, nice: Option<&std::path::Path>) -> Command {
             command.env("PATH", &spec.path);
         }
     }
+    // It would ask its publisher for a newer version at each start; Hive says when there is one.
+    if named(&spec.program) == Some("deno") {
+        command.env("DENO_NO_UPDATE_CHECK", "1");
+    }
     command
         .args(&spec.args)
         .current_dir(&spec.root)
@@ -667,11 +671,16 @@ fn setting(item: &Value) -> Value {
     }
 }
 
+/// The name `program` is known by.
+fn named(program: &std::path::Path) -> Option<&str> {
+    program.file_stem().and_then(|name| name.to_str())
+}
+
 /// `program`'s `initializationOptions`: none, but for `typescript-language-server`, which asks
 /// for no setting and takes the same switch here (37.21). By name, so for one the user's
 /// settings name too; never to another server (gopls complains of an option it does not know).
 fn options(program: &std::path::Path) -> Option<Value> {
-    match program.file_stem().and_then(|name| name.to_str()) {
+    match named(program) {
         Some("typescript-language-server") => {
             Some(json!({"disableAutomaticTypingAcquisition": true}))
         }

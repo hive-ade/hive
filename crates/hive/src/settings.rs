@@ -15,6 +15,7 @@ use hive_protocol::{
     check_host, check_login, keymap,
 };
 
+use crate::code::change::{self, Answers};
 use crate::git::read_limited;
 use crate::instructions;
 use crate::rules::{self, Rule};
@@ -393,6 +394,45 @@ impl Store {
         }
         check(&settings)?;
         self.save_in(&mut current, settings)
+    }
+
+    /// Writes the `answers` of the change of 38.21e ([`crate::code::change`]), each only where what
+    /// was said before still stands, then has `record` say it was done; whether the settings
+    /// changed. All or nothing: a file that was ignored stays the user's to mend, and when `record`
+    /// fails the settings are again what they were.
+    pub fn change_code(
+        &self,
+        answers: Answers,
+        record: &dyn Fn() -> Result<(), String>,
+    ) -> Result<bool, String> {
+        let mut current = self.current();
+        if let Some(ignored) = &current.1 {
+            return Err(ignored.clone());
+        }
+        let before = current.0.clone();
+        let mut settings = before.clone();
+        for (id, answers) in answers {
+            // One forgotten meanwhile gets none.
+            let mut project = settings.projects.get_mut(&id);
+            for (language, answer) in answers {
+                let project = project.as_mut().filter(|p| change::stands(p, &language));
+                project.map(|project| project.code_languages.insert(language, answer));
+            }
+        }
+        // Not written when nothing changes: a file is never made of the defaults.
+        let changes = settings != before;
+        if changes {
+            check(&settings)?;
+            self.save_in(&mut current, settings)?;
+        }
+        let Err(why) = record() else {
+            return Ok(changes);
+        };
+        let back = changes.then(|| self.save_in(&mut current, before));
+        match back.and_then(Result::err) {
+            Some(left) => Err(format!("{why}; and the settings stay changed: {left}")),
+            None => Err(why),
+        }
     }
 
     /// Removes the Claude account whose folder is `dir` (22.3), as [`Store::set_with`] would
@@ -3365,5 +3405,97 @@ mod tests {
         let dirs = store.instructions().into_iter().map(|s| s.config_dir);
         assert_eq!(dirs.collect::<Vec<_>>(), [a.as_str()]);
         assert!(!Path::new(&global).join("CLAUDE.md").exists());
+    }
+
+    #[test]
+    fn the_change_of_the_languages_answers_is_whole_or_nothing() {
+        use std::cell::Cell;
+        let (_tmp, store) = store();
+        let written = || std::fs::read_to_string(store.file()).ok();
+        let answers = |json: serde_json::Value| serde_json::from_value::<Answers>(json).unwrap();
+        let yes = || answers(serde_json::json!({"/r": {"rust": true}, "/gone": {"rust": true}}));
+        // Nothing to change: recorded, and no file is made of the defaults.
+        let recorded = Cell::new(0);
+        let record = || {
+            recorded.set(recorded.get() + 1);
+            Ok(())
+        };
+        assert_eq!(store.change_code(yes(), &record), Ok(false));
+        assert_eq!((recorded.get(), written()), (1, None));
+        let before = serde_json::json!({"projects": {
+            "/r": {"code": true, "code_languages": {"go": false, "zig": "later", "vue": "before"}},
+            "/no": {"code": false},
+        }});
+        std::fs::create_dir_all(store.file().parent().unwrap()).unwrap();
+        std::fs::write(store.file(), before.to_string()).unwrap();
+        let store = Store::load(store.file().to_owned());
+        let start = store.get().0;
+        let all = answers(serde_json::json!({
+            "/r": {"rust": true, "go": true, "zig": true, "vue": true, "py": "before"},
+            "/no": {"rust": true},
+        }));
+        // Not recorded: the settings are again what they were, in the file too.
+        let refuse = || Err("full".to_owned());
+        assert_eq!(store.change_code(all.clone(), &refuse), Err("full".into()));
+        assert_eq!(store.get().0, start);
+        assert_eq!(Store::load(store.file().to_owned()).get().0, start);
+        // Only where what was said before stands; the old answer stays for an older Hive.
+        assert_eq!(store.change_code(all.clone(), &record), Ok(true));
+        let kept = Store::load(store.file().to_owned()).get().0;
+        assert_eq!(kept, store.get().0);
+        assert_eq!(kept.projects["/r"].code, Some(true));
+        assert_eq!(
+            serde_json::json!(kept.projects["/r"].code_languages),
+            serde_json::json!({
+                "go": false, "py": "before", "rust": true, "vue": true, "zig": "later",
+            })
+        );
+        assert_eq!(kept.projects["/no"], start.projects["/no"]);
+        // A second time nothing changes, and a failure then has nothing to give back.
+        assert_eq!(store.change_code(all.clone(), &record), Ok(false));
+        assert_eq!(store.change_code(all, &refuse), Err("full".into()));
+        assert_eq!(store.get().0, kept);
+        // A file that was ignored is the user's to mend.
+        recorded.set(0);
+        std::fs::write(store.file(), "{").unwrap();
+        let broken = Store::load(store.file().to_owned());
+        assert!(broken.change_code(yes(), &record).is_err());
+        assert_eq!((recorded.get(), &*written().unwrap()), (0, "{"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn settings_that_cannot_be_written_are_not_changed_nor_the_change_recorded() {
+        let (tmp, store) = store();
+        let before = r#"{"projects": {"/r": {"code": true}}}"#;
+        std::fs::create_dir_all(tmp.path().join("hive")).unwrap();
+        std::fs::write(store.file(), before).unwrap();
+        let store = Store::load(store.file().to_owned());
+        let yes = || Answers::from([("/r".into(), [("rust".into(), true.into())].into())]);
+        let start = store.get().0;
+        let away = tmp.path().join("away");
+        // Its folder is gone, a file in its place.
+        let hide = || {
+            std::fs::rename(tmp.path().join("hive"), &away).unwrap();
+            std::fs::write(tmp.path().join("hive"), "").unwrap();
+        };
+        let recorded = std::cell::Cell::new(false);
+        let record = || {
+            recorded.set(true);
+            hide();
+            Err("full".to_owned())
+        };
+        hide();
+        let why = store.change_code(yes(), &record).unwrap_err();
+        assert!(!recorded.get());
+        assert!(why.starts_with("Cannot save "), "{why}");
+        assert_eq!(store.get().0, start);
+        // Nor what they were given back, when that is what fails: it is said.
+        std::fs::remove_file(tmp.path().join("hive")).unwrap();
+        std::fs::rename(&away, tmp.path().join("hive")).unwrap();
+        let why = store.change_code(yes(), &record).unwrap_err();
+        let said = "full; and the settings stay changed: Cannot save ";
+        assert!(why.starts_with(said), "{why}");
+        assert_eq!(store.get().0.projects["/r"].answer("rust"), Some(true));
     }
 }

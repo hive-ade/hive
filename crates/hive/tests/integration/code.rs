@@ -279,7 +279,7 @@ async fn a_server_outside_the_sandbox_is_told_of_no_change_on_disk() {
         plugin: false,
     }];
     let allowed = ProjectSettings {
-        code: Some(true),
+        code_languages: [("fake".to_owned(), true.into())].into(),
         ..Default::default()
     };
     settings.projects.insert(root.clone(), allowed);
@@ -350,7 +350,7 @@ async fn an_apps_files_are_closed_at_their_server_when_it_drops() {
         ..Default::default()
     }];
     let allowed = ProjectSettings {
-        code: Some(true),
+        code_languages: [("fake".to_owned(), true.into())].into(),
         ..Default::default()
     };
     settings.projects.insert(root.clone(), allowed);
@@ -383,7 +383,7 @@ async fn an_open_files_outline_is_its_servers_symbols() {
         ..Default::default()
     }];
     let allowed = ProjectSettings {
-        code: Some(true),
+        code_languages: [("fake".to_owned(), true.into())].into(),
         ..Default::default()
     };
     settings.projects.insert(root.clone(), allowed);
@@ -492,12 +492,14 @@ async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
     allowed.projects.insert(
         worktree.clone(),
         ProjectSettings {
-            code: Some(true),
+            code_languages: [("typescript".to_owned(), true.into())].into(),
             ..Default::default()
         },
     );
     let place = (worktree.as_str(), worktree.as_str(), "a.ts");
-    let opening = manager.open(1, place, Some(text.into()), &allowed).unwrap();
+    let opening = manager
+        .open(1, place, Some(text.into()), &manager.read(|| allowed))
+        .unwrap();
     let opened = manager.start(opening, empty.into());
     assert!(matches!(
         opened,
@@ -559,6 +561,89 @@ async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
     driving.abort();
 }
 
+/// The published server the app carries, in macOS's own sandbox (38.21c): it starts in a project
+/// never asked about, under Hive's profile, and says that project's errors. The same package as the
+/// repository's own dependency, which macos.yml installs.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn typescript_7s_own_server_reports_errors_in_the_real_sandbox_when_installed() {
+    let platform = hive::servers::Platform::here().unwrap();
+    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "../../node_modules/@typescript/typescript-{}",
+        platform.name()
+    ));
+    if !package.join("lib/tsc").is_file() {
+        eprintln!("TypeScript 7 is not installed: its server was not started");
+        return;
+    }
+    let json = std::fs::read(package.join("package.json")).unwrap();
+    let json: Value = serde_json::from_slice(&json).unwrap();
+    let pins = hive::servers::pins();
+    let pin = pins.iter().find(|pin| pin.plugin == "typescript").unwrap();
+    assert_eq!(json["version"], *pin.version);
+
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path().canonicalize().unwrap();
+    let copied = std::process::Command::new("/bin/cp")
+        .args(["-R", "--"])
+        .args([&package, &dir.join("package")])
+        .status();
+    assert!(copied.unwrap().success());
+    let [home, root] = ["home", "shop"].map(|name| dir.join(name));
+    std::fs::create_dir(&home).unwrap();
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("tsconfig.json"), "{}").unwrap();
+    let text = "const n: number = \"one\";\n";
+    std::fs::write(root.join("a.ts"), text).unwrap();
+
+    let (tx, mut told) = tokio::sync::mpsc::unbounded_channel();
+    let (manager, driver) = hive::code::Manager::system(tx);
+    let folder = dir.join("package");
+    manager.set_host(hive::code::Host {
+        stored: Box::new(move |plugin| {
+            assert_eq!(plugin, "typescript");
+            Ok(hive::code::Stored {
+                name: "TypeScript".into(),
+                program: folder.join("lib/tsc"),
+                folder: folder.clone(),
+                held: Box::new(()),
+            })
+        }),
+        sandbox: Some(hive::code::sandbox::Sandbox::new(
+            "/usr/bin/sandbox-exec".into(),
+            dir.join("cache"),
+            Some(home),
+        )),
+        ..Default::default()
+    });
+    let running = manager.clone();
+    let driving = tokio::spawn(async move { running.run(driver).await });
+    let worktree = root.to_string_lossy().into_owned();
+    let place = (worktree.as_str(), worktree.as_str(), "a.ts");
+    let never_asked = manager.read(hive::settings::new_install);
+    let opening = manager.open(1, place, Some(text.into()), &never_asked);
+    manager.start(opening.unwrap(), std::ffi::OsString::new());
+    let errors = tokio::time::timeout(TIMEOUT * 6, async {
+        loop {
+            match told.recv().await.unwrap().1 {
+                Control::CodeDiagnostics { items, hidden, .. } if !items.is_empty() => {
+                    break (items, hidden);
+                }
+                // Only a server in the sandbox runs here: any trouble with it asks.
+                Control::CodeStatus { state, message, .. } => {
+                    assert_ne!(state, CodeState::Ask, "{message:?}");
+                }
+                _ => {}
+            }
+        }
+    });
+    let (items, hidden) = errors.await.unwrap();
+    assert_eq!((items.len(), hidden), (1, None));
+    assert_eq!(items[0].code.as_deref(), Some("2322"));
+    manager.shutdown().await;
+    driving.abort();
+}
+
 /// The next `hover_info`, skipping other messages.
 async fn hover_info(app: &mut Conn) -> Control {
     loop {
@@ -587,7 +672,7 @@ async fn a_hover_is_answered_with_the_servers_markdown_or_nothing() {
         ..Default::default()
     }];
     let allowed = ProjectSettings {
-        code: Some(true),
+        code_languages: [("fake".to_owned(), true.into())].into(),
         ..Default::default()
     };
     settings.projects.insert(root.clone(), allowed);
@@ -652,7 +737,7 @@ async fn completions_and_an_items_docs_are_answered_from_the_server() {
         ..Default::default()
     }];
     let allowed = ProjectSettings {
-        code: Some(true),
+        code_languages: [("fake".to_owned(), true.into())].into(),
         ..Default::default()
     };
     settings.projects.insert(root.clone(), allowed);
@@ -795,7 +880,7 @@ async fn occurrences_are_asked_of_the_server_and_cancelled_by_their_id() {
         ..Default::default()
     }];
     let allowed = ProjectSettings {
-        code: Some(true),
+        code_languages: [("fake".to_owned(), true.into())].into(),
         ..Default::default()
     };
     settings.projects.insert(root.clone(), allowed);
@@ -873,7 +958,7 @@ async fn references_and_definitions_come_from_the_server_or_the_worktrees_text()
         ..Default::default()
     }];
     let allowed = ProjectSettings {
-        code: Some(true),
+        code_languages: [("fake".to_owned(), true.into())].into(),
         ..Default::default()
     };
     settings.projects.insert(root.clone(), allowed);

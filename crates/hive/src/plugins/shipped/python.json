@@ -4,7 +4,7 @@
   "id": "python",
   "name": "Python",
   "version": "1.0.0",
-  "description": "Definitions, references, completion, types and errors in Python files, by basedpyright or pyright.",
+  "description": "Definitions, references, completion, types and errors in Python files, by ty, or by your own basedpyright or pyright.",
   "authors": ["Hive"],
   "languages": [
     {
@@ -12,15 +12,23 @@
       "name": "Python",
       "files": ["*.py", "*.pyi"],
       "server": {
-        "name": "basedpyright",
-        "args": ["--stdio"],
-        "access": "project",
+        "name": "ty",
+        "license": "MIT",
+        "home": "https://docs.astral.sh/ty",
+        "args": ["server"],
+        "access": "read",
+        "told": true,
         "existing": [
           {
             "program": "basedpyright-langserver",
+            "args": ["--stdio"],
             "project": ".venv/bin/basedpyright-langserver"
           },
-          { "program": "pyright-langserver", "project": ".venv/bin/pyright-langserver" }
+          {
+            "program": "pyright-langserver",
+            "args": ["--stdio"],
+            "project": ".venv/bin/pyright-langserver"
+          }
         ]
       }
     }

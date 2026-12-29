@@ -6,6 +6,7 @@ import {
   MOCK_CODE_LOG,
   MOCK_CODE_SERVERS,
   MOCK_COMPLETIONS,
+  MOCK_HIDDEN,
   MOCK_HOVER,
   MOCK_LIBRARY,
   MOCK_LIBRARY_TEXT,
@@ -503,4 +504,18 @@ test("a remote host installs nothing and says what it refused", async () => {
     ["missing", "No Rust server: rust-analyzer not found on PATH", null, null],
     ["not_trusted", "Not allowed for this project", null, null],
   ]);
+});
+
+test("an older project's errors are hidden until they are asked for (38.21c)", async () => {
+  const { transport, messages } = await connected();
+  await transport.trustProject(shop.id, "typescript", true, null);
+  await transport.codeOpen(shop.id, "src/legacy.ts", "const x", null);
+  await tick();
+  const told = () => messages.filter((m) => m.type === "code_diagnostics");
+  const of = { type: "code_diagnostics", worktree: shop.id, path: "src/legacy.ts", seq: 0 };
+  expect<unknown[]>(told()).toEqual([{ ...of, items: [], hidden: MOCK_HIDDEN }]);
+  messages.length = 0;
+  await transport.showCodeErrors(shop.id, "typescript");
+  await tick();
+  expect<unknown[]>(told()).toEqual([{ ...of, items: mockDiagnostics("const x") }]);
 });

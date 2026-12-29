@@ -99,6 +99,8 @@ pub mod timeline;
 pub mod transcript;
 pub mod uninstall;
 pub mod usage_history;
+#[cfg(test)]
+mod waiting;
 pub mod watch;
 #[cfg(windows)]
 pub mod windows;
