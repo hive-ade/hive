@@ -293,7 +293,8 @@ export class Marks {
   inView(): Block | null {
     const buffer = this.term.buffer.active;
     if (buffer.viewportY === buffer.baseY) return this.blocks.filter((b) => b.ran).at(-1) ?? null;
-    const line = (b: Block) => promptLine(b) ?? (b.end?.place() ? this.startOf(b)?.row : null);
+    const line = (b: Block) =>
+      promptLine(b) ?? (b === this.running || b.end?.place() ? this.startOf(b)?.row : null);
     const placed = this.blocks.filter((b) => line(b) != null);
     const above = placed.filter((b) => (line(b) as number) <= buffer.viewportY);
     const found = above.at(-1) ?? placed[0];

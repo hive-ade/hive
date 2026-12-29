@@ -374,6 +374,14 @@ test("scrolled up over an output whose prompt is gone, it is that command's", as
     text: "x\nx\nx\nx\nx\nx\nx",
     missing: "dropped",
   });
+  // One that still runs, with no prompt to be placed by (Hive's zsh hooks mark none).
+  const { term: zsh, marks: bare } = open({ rows: 4 });
+  await write(zsh, `$ a\r\n${C}a\r\n${D()}$ y\r\n${C}${"y\r\n".repeat(9)}`);
+  zsh.scrollToLine(5);
+  expect(bare.output(bare.inView())).toBe("running");
+  zsh.scrollToLine(1);
+  expect(text(bare)).toBe("a");
+  zsh.dispose();
   // Above the first prompt, the first command.
   const { term: other, marks: greeted } = open({ rows: 3 });
   await write(other, `hello\r\nworld\r\n${ran("one\r\n")}${ran("two\r\n")}${A}$ `);
