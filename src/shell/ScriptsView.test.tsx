@@ -176,6 +176,8 @@ test("the preview's button points at the page's elements, on a macOS that can (3
   expect([button()?.disabled, button()?.title]).toEqual([false, "Point at an element"]);
   const frameOf = () => view().querySelector("iframe");
   const frame = frameOf();
+  // A click on it takes the focus from nothing.
+  expect(fireEvent.mouseDown(button() as HTMLButtonElement)).toBe(false);
   fireEvent.click(button() as HTMLButtonElement);
   expect(button()?.getAttribute("aria-pressed")).toBe("true");
   // Over the same frame, which is not loaded again.
@@ -202,6 +204,7 @@ test("the preview's button points at the page's elements, on a macOS that can (3
   expect(frameOf()).toBeTruthy();
   expect(layer()).toBeNull();
   // A page that goes on taking the keyboard is closed until it is no longer pointed at.
+  spyOn(document, "hasFocus").mockReturnValue(true);
   const waited = () => act(() => new Promise((done) => setTimeout(done, 5)));
   fireEvent.click(button() as HTMLButtonElement);
   await waited();
@@ -218,8 +221,9 @@ test("the preview's button points at the page's elements, on a macOS that can (3
   }
   expect(frameOf()).toBeNull();
   expect(within(view()).getByRole("status").textContent).toBe(
-    "The page keeps taking the keyboard, so it is closed until you leave.",
+    "The page took the keyboard, so it is closed until you leave.",
   );
+  spyOn(document, "hasFocus").mockRestore();
   fireEvent.keyDown(layer() as HTMLElement, { key: "Escape" });
   expect([layer(), frameOf() !== null]).toEqual([null, true]);
   // Asked from the palette before the ports are known: pointed at once they are.

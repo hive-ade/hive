@@ -1,10 +1,20 @@
-import { afterEach, expect, test } from "bun:test";
-import { keepKeys, TAKEN } from "./keepKeys";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { keepKeys, SPAN } from "./keepKeys";
 
 const made: HTMLElement[] = [];
 let stop = () => {};
+let taken = 0;
+let now = 0;
+beforeEach(() => {
+  taken = 0;
+  now = 1000;
+  spyOn(performance, "now").mockImplementation(() => now);
+  spyOn(document, "hasFocus").mockReturnValue(true);
+});
 afterEach(() => {
   stop();
+  spyOn(performance, "now").mockRestore();
+  spyOn(document, "hasFocus").mockRestore();
   for (const el of made.splice(0)) el.remove();
 });
 
@@ -15,53 +25,87 @@ function make<K extends keyof HTMLElementTagNameMap>(name: K): HTMLElementTagNam
   return el;
 }
 
-const settled = () => new Promise((done) => setTimeout(done, 5));
+const guard = (frame: HTMLIFrameElement, home: HTMLElement, limit = () => 3) => {
+  stop = keepKeys(frame, { home: () => home, limit, taken: () => taken++ });
+};
 
-/** The page focuses itself: the app's window loses the keys to the frame. */
-async function steal(frame: HTMLIFrameElement) {
-  frame.focus();
-  expect(document.activeElement).toBe(frame);
+/** The app's window loses the keys: to `frame`, unless it gave them back already. */
+async function steal(frame: HTMLElement | null) {
+  frame?.focus();
+  if (frame) expect(document.activeElement).toBe(frame);
   window.dispatchEvent(new Event("blur"));
-  await settled();
+  await new Promise((done) => setTimeout(done, 5));
 }
 
-test("the keys go back to what had them, and a page that goes on taking them is told of", async () => {
+test("the keys go back to what had them, else to their home", async () => {
   const [frame, note, send] = [make("iframe"), make("input"), make("button")];
-  let taken = 0;
   note.focus();
-  stop = keepKeys(
-    frame,
-    () => note,
-    () => taken++,
-  );
+  guard(frame, note);
   await steal(frame);
   expect(document.activeElement).toBe(note);
   send.focus();
   await steal(frame);
-  expect([document.activeElement, taken]).toEqual([send, 0]);
-  // What had them is gone (a menu): to its home.
+  expect(document.activeElement).toBe(send);
+  // What had them is gone: a menu.
   send.remove();
   await steal(frame);
-  expect([document.activeElement, taken]).toEqual([note, 1]);
-  for (let i = 0; i < TAKEN; i++) await steal(frame);
-  expect(taken).toBe(1);
+  expect(document.activeElement).toBe(note);
   stop();
   await steal(frame);
   expect(document.activeElement).toBe(frame);
 });
 
-test("the keys the page has at the start are taken; another app's are left alone", async () => {
-  const [frame, note, other] = [make("iframe"), make("input"), make("button")];
+test("thefts close together tell of the page, even of one that gives the keys back at once", async () => {
+  const [frame, note] = [make("iframe"), make("input")];
+  let limit = 3;
+  note.focus();
+  guard(frame, note, () => limit);
+  await steal(null);
+  await steal(null);
+  expect(taken).toBe(0);
+  await steal(null);
+  expect(taken).toBe(1);
+  // Far apart, each is a page that loads again and focuses its field.
+  taken = 0;
+  now += SPAN;
+  for (let i = 0; i < 5; i++) {
+    now += SPAN / 2;
+    await steal(frame);
+  }
+  expect(taken).toBe(0);
+  // Fewer are borne: the one that says so counts.
+  limit = 1;
+  now += SPAN;
+  await steal(frame);
+  expect(taken).toBe(1);
+  // Closed, it takes nothing any more.
+  frame.remove();
+  await steal(null);
+  expect(taken).toBe(1);
+});
+
+test("the keys the page has at the start are taken, and are no theft", async () => {
+  const [frame, note] = [make("iframe"), make("input")];
   frame.focus();
-  stop = keepKeys(
-    frame,
-    () => note,
-    () => {},
-  );
-  await settled();
-  expect(document.activeElement).toBe(note);
-  other.focus();
-  window.dispatchEvent(new Event("blur"));
-  await settled();
-  expect(document.activeElement).toBe(other);
+  guard(frame, note, () => 1);
+  expect([document.activeElement, taken]).toEqual([note, 0]);
+});
+
+test("another app, a dialog of the system's and a frame the user clicks in are no thieves", async () => {
+  const [frame, note, other] = [make("iframe"), make("input"), make("iframe")];
+  note.focus();
+  guard(frame, note, () => 1);
+  spyOn(document, "hasFocus").mockReturnValue(false);
+  await steal(null);
+  spyOn(document, "hasFocus").mockReturnValue(true);
+  const matches = other.matches.bind(other);
+  let hovered = true;
+  const match = (by: string) => (by.endsWith(":hover") ? hovered : matches(by));
+  spyOn(other, "matches").mockImplementation(match as typeof other.matches);
+  await steal(other);
+  expect([document.activeElement, taken]).toEqual([other, 0]);
+  // The page may give the keys to it, too, to hide: the pointer is not there.
+  hovered = false;
+  await steal(other);
+  expect([document.activeElement, taken]).toEqual([note, 1]);
 });

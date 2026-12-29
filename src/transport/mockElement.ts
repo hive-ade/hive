@@ -17,8 +17,8 @@ export function mockPage(): (port: number, ask: PickAsk) => PickAnswer {
         ask.x >= x && ask.x < x + w && ask.y >= y && ask.y < y + h;
       // The innermost one.
       at = PAGE.filter(inside).length - 1;
-    } else if (ask.kind === "step" && at !== null) {
-      at = Math.min(PAGE.length - 1, Math.max(0, at + step[ask.to]));
+    } else if (ask.kind === "step") {
+      at = Math.min(PAGE.length - 1, Math.max(0, (at ?? 0) + step[ask.to]));
     }
     const found = at === null ? undefined : PAGE[at];
     if (!found) return { element: null };

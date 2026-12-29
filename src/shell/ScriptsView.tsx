@@ -216,7 +216,7 @@ function DevServer(props: {
   const shown = props.port + props.at;
   const load = `${shown} ${props.loads}`;
   const frame = useRef<HTMLIFrameElement>(null);
-  // The load whose page goes on taking the keyboard from the pointing user: closed meanwhile.
+  // The load whose page took the keyboard from the pointing user: closed meanwhile.
   const [taken, setTaken] = useState<string | null>(null);
   if (taken !== null && (!pointing || taken !== load)) setTaken(null);
   // Its elements can be shown to an agent (38.14), on macOS. A teammate's Hive has no preview:
@@ -254,6 +254,8 @@ function DevServer(props: {
             aria-label="Point at an element"
             aria-pressed={pointing}
             disabled={!picker}
+            // The focus stays where it was, to go back there once the user leaves.
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => onPoint(!pointing)}
           >
             <CrosshairIcon {...ICON} />

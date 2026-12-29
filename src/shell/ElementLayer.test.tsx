@@ -27,6 +27,7 @@ afterEach(() => {
   globalThis.ResizeObserver = own;
   useHive.setState(initialState, true);
   spyOn(transport, "pickElement").mockRestore();
+  spyOn(document, "hasFocus").mockRestore();
   spyOn(transport, "quoteForAgent").mockRestore();
 });
 
@@ -43,6 +44,7 @@ const element = (picked: Picked): PickAnswer => ({
 
 /** The layer over a page that gives `answer`; what it was asked, and how often it was left. */
 function layer(answer: (ask: PickAsk) => PickAnswer, frame: HTMLIFrameElement | null = null) {
+  spyOn(document, "hasFocus").mockReturnValue(true);
   const asked: PickAsk[] = [];
   spyOn(transport, "pickElement").mockImplementation(async (_, ask) => {
     asked.push(ask);
@@ -52,14 +54,14 @@ function layer(answer: (ask: PickAsk) => PickAnswer, frame: HTMLIFrameElement | 
   spyOn(transport, "quoteForAgent").mockImplementation(async (...ask) => {
     quotes.push(ask);
   });
-  const left = { times: 0 };
+  const left = { times: 0, taken: 0 };
   const { unmount } = render(
     <ElementLayer
       worktree="/w"
       port={20_001}
       frame={{ current: frame }}
       taken={false}
-      onTaken={() => {}}
+      onTaken={() => left.taken++}
       onLeave={() => left.times++}
     />,
   );
@@ -153,26 +155,19 @@ test("the note goes with the element to the worktree's agent", async () => {
   expect(quotes[1]?.[1]).toEqual({ kind: "element", worktree: "/w", picked: save, note: "wider" });
 });
 
-test("Enter ends the note as Send to agent does, but not while a word is composed", async () => {
+test("Enter in the note sends nothing: only the button does", async () => {
   const { quotes, button } = layer(() => element(save));
+  useHive.setState({
+    agents: { a: { id: "a", terminal: 1, project: "/w", worktree: "/w", cwd: "/w" } },
+    tabs: [{ id: 1, kind: "terminal", title: "claude", worktree: "/w" }] as never,
+  });
   fireEvent.click(button, { detail: 0 });
   await settled();
+  act(() => quoteAnswered({ type: "quoted", id: quotes[0]?.[0] ?? 0, paste: "> a\n" }));
   const note = screen.getByRole("textbox", { name: "Note for the agent" });
-  // Nothing to send yet, nor to whom.
-  expect(fireEvent.keyDown(note, { key: "Enter" })).toBe(false);
-  expect(quotes).toHaveLength(1);
-  act(() => {
-    useHive.setState({
-      agents: { a: { id: "a", terminal: 1, project: "/w", worktree: "/w", cwd: "/w" } },
-      tabs: [{ id: 1, kind: "terminal", title: "claude", worktree: "/w" }] as never,
-    });
-    quoteAnswered({ type: "quoted", id: quotes[0]?.[0] ?? 0, paste: "> a\n" });
-  });
-  fireEvent.change(note, { target: { value: "wider" } });
-  expect(fireEvent.keyDown(note, { key: "Enter", isComposing: true })).toBe(true);
-  expect(quotes).toHaveLength(1);
   fireEvent.keyDown(note, { key: "Enter" });
-  expect(quotes[1]?.[1]).toEqual({ kind: "element", worktree: "/w", picked: save, note: "wider" });
+  fireEvent.keyDown(note, { key: "Enter", repeat: true });
+  expect(quotes).toHaveLength(1);
 });
 
 test("a text lost with the service is asked for again once it is back, the note kept", async () => {
@@ -246,7 +241,7 @@ test("a click takes no focus; left, it goes back to what had it unless it moved 
 test("the keys the page takes go back to the layer, then to the note", async () => {
   const frame = document.body.appendChild(document.createElement("iframe"));
   frame.tabIndex = 0;
-  const { button } = layer(() => element(save), frame);
+  const { button, left } = layer(() => element(save), frame);
   /** The page takes them from something that is gone since: a menu that closed. */
   const steal = async () => {
     const menu = document.body.appendChild(document.createElement("button"));
@@ -260,9 +255,12 @@ test("the keys the page takes go back to the layer, then to the note", async () 
   };
   await steal();
   expect(document.activeElement).toBe(button);
+  expect(left.taken).toBe(0);
   fireEvent.click(button, { detail: 0 });
   await settled();
   await steal();
   expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Note for the agent" }));
+  // Once is enough now.
+  expect(left.taken).toBe(1);
   frame.remove();
 });

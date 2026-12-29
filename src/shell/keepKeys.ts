@@ -1,42 +1,56 @@
-/** How often a page may take the keyboard before `taken` is told: a page loading again may once. */
-export const TAKEN = 3;
+/** Thefts of the keyboard count together within this long (ms). */
+export const SPAN = 5000;
+
+/** What shows another document, which then has the keys. */
+const FRAMES = "iframe, object, embed";
 
 /**
- * Keeps the keyboard in the app while `frame`'s page would take it (38.14): a page the user has
- * clicked in once may focus itself at any time, `inert` or not, and be given what is typed for
- * Hive. The focus goes back to what had it, or to `home` when that is gone. A key may still fall
- * between the two, so `taken` is told of a page that does it again and again, to close it.
+ * Keeps the keyboard in the app while `frame`'s page would take it: a page the user has clicked
+ * in once may focus itself at any time, `inert` or not, and be given what is typed for Hive. The
+ * focus goes back to what had it, or to `home` when that is gone.
+ *
+ * What is typed between the two still reaches the page, so `taken` is told once there are
+ * `limit` thefts within [`SPAN`], to close it. A page may hold the thread, read the keys that
+ * wait and give the focus back before anything here runs: so a theft is that the window lost the
+ * focus and the app still has it, not that the frame does.
  */
 export function keepKeys(
   frame: HTMLIFrameElement,
-  home: () => HTMLElement | null,
-  taken: () => void,
+  options: { home: () => HTMLElement | null; limit: () => number; taken: () => void },
 ): () => void {
   let last: Element | null = document.activeElement;
-  let times = 0;
+  let thefts: number[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
   const moved = (e: FocusEvent) => {
-    if (e.target !== frame) last = e.target as Element;
+    if (!(e.target as Element).matches(FRAMES)) last = e.target as Element;
   };
   const back = () => {
-    // The window lost the keys, not to the page: the user went to another app.
-    if (document.activeElement !== frame) return;
+    const now = document.activeElement as HTMLElement | null;
     // Left first: else the frame still gets the keys.
-    frame.blur();
-    const to = last?.isConnected && last !== frame && last !== document.body ? last : home();
+    if (now?.matches(FRAMES)) now.blur();
+    const to = last?.isConnected && !last.matches(`body, ${FRAMES}`) ? last : options.home();
     (to as HTMLElement | null)?.focus();
-    times++;
-    if (times === TAKEN) taken();
+  };
+  const lost = () => {
+    // Not to the page: another app has it, or a dialog or menu of the system's.
+    if (!frame.isConnected || !document.hasFocus()) return;
+    // Nor to it: the user clicked in another frame, where the pointer is.
+    const now = document.activeElement;
+    if (now !== frame && now?.matches(`:is(${FRAMES}):hover`)) return;
+    back();
+    const at = performance.now();
+    thefts = [...thefts.filter((theft) => at - theft < SPAN), at];
+    if (thefts.length >= options.limit()) options.taken();
   };
   // Not within the event: the frame is not yet the one with the focus.
   const left = () => {
     clearTimeout(timer);
-    timer = setTimeout(back);
+    timer = setTimeout(lost);
   };
   document.addEventListener("focusin", moved);
   window.addEventListener("blur", left);
-  // It may have them already.
-  left();
+  // The user was in the page: no theft.
+  if (document.activeElement === frame) back();
   return () => {
     clearTimeout(timer);
     document.removeEventListener("focusin", moved);

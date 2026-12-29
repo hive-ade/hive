@@ -7,6 +7,10 @@ test("the fake page answers what is at a point and beside it, a pick with its co
   // Nothing before the first point, nor outside the page.
   expect(ask(20_000, { kind: "choose" })).toEqual({ element: null });
   expect(ask(20_000, { kind: "point", x: -1, y: 0 })).toEqual({ element: null });
+  // The arrows alone start at its root.
+  expect(picked(mockPage()(20_000, { kind: "step", to: "child" }))?.selector).toBe(
+    "main > section.card",
+  );
   const save = picked(ask(20_000, { kind: "point", x: 40, y: 100 }));
   expect(save).toMatchObject({ selector: "button#save", text: "Save", hint: null });
   const card = picked(ask(20_000, { kind: "step", to: "parent" }));

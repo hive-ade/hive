@@ -20,7 +20,6 @@ import { plainText } from "../plainText";
 import { useHive } from "../store";
 import { quoteText, sendQuote } from "../viewer/quote";
 import { SendButton } from "../viewer/SendButton";
-import { composing } from "../window";
 import { keepKeys } from "./keepKeys";
 
 const STEPS: Record<string, PickStep> = {
@@ -38,7 +37,9 @@ function Outline({ element }: { element: ShownElement }) {
   return <span className="element-outline" style={{ left, top, width, height }} />;
 }
 
-const TAKEN = "The page keeps taking the keyboard, so it is closed until you leave.";
+const TAKEN = "The page took the keyboard, so it is closed until you leave.";
+/** How often it may while the user points: a page that loads again may focus a field of its own. */
+const THEFTS = 3;
 
 /** "3 matches" when the selector finds more than the element itself. */
 const matchesOf = ({ matches }: Picked) => (matches > 1 ? `${matches} matches` : null);
@@ -86,7 +87,6 @@ function PickedCard(props: { worktree: string; picked: Picked; onLeave: () => vo
   useEffect(() => {
     if (connected) return quoteText(elementQuote(worktree, picked, ""), setText);
   }, [worktree, picked, connected]);
-  const send = useRef<HTMLDivElement>(null);
   return (
     <section
       className="element-card"
@@ -103,22 +103,16 @@ function PickedCard(props: { worktree: string; picked: Picked; onLeave: () => vo
       <section className="element-paste" tabIndex={0} aria-label="Text for the agent">
         {text ?? "Preparing the text…"}
       </section>
-      <div ref={send} className="element-send">
+      <div className="element-send">
         <input
           type="text"
           // biome-ignore lint/a11y/noAutofocus: the pick leads here, from the keyboard too
           autoFocus
           aria-label="Note for the agent"
-          placeholder="Note (optional, Enter sends)"
+          placeholder="Note (optional)"
           maxLength={1000}
           value={note}
           onChange={(e) => setNote(e.target.value)}
-          onKeyDown={(e) => {
-            // It ends the note, as it ends a comment on a diff: Send to agent, or its menu.
-            if (e.key !== "Enter" || composing(e.nativeEvent)) return;
-            e.preventDefault();
-            send.current?.querySelector("button")?.click();
-          }}
         />
         <SendButton
           worktree={worktree}
@@ -139,8 +133,8 @@ function PickedCard(props: { worktree: string; picked: Picked; onLeave: () => vo
 /**
  * Pointing at an element of the page in the preview's `frame`, which lies under this layer and
  * gets no event while it is there (38.14). The layer is one button, so Enter, Space and a click
- * pick; the page itself is asked by the app, and cannot tell. `onTaken`: the page goes on taking
- * the keyboard, and is to be closed; `taken` says that it is.
+ * pick; the page itself is asked by the app, and cannot tell. `onTaken`: the page takes the
+ * keyboard, and is to be closed; `taken` says that it is.
  */
 export function ElementLayer(props: {
   worktree: string;
@@ -188,12 +182,15 @@ export function ElementLayer(props: {
     };
   }, []);
   const taken = useEffectEvent(() => props.onTaken());
+  // Once an element is picked the page is not needed, and what is typed is the note.
+  const limit = useEffectEvent(() => (picked ? 1 : THEFTS));
   useEffect(() => {
     // The note's field once there is one: the layer takes no key then.
     const home = () =>
       layer.current?.parentElement?.querySelector<HTMLElement>(".element-send input") ??
       layer.current;
-    if (frame.current) return keepKeys(frame.current, home, () => taken());
+    if (!frame.current) return;
+    return keepKeys(frame.current, { home, limit: () => limit(), taken: () => taken() });
   }, [frame]);
   const keys = (e: KeyboardEvent) => {
     const to = STEPS[e.key];

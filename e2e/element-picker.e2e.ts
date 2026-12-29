@@ -58,8 +58,9 @@ async function preview(page: Page, html: string) {
   await page.exposeFunction("hivePick", async (_: number, ask: PickAsk): Promise<PickAnswer> => {
     const at = frame();
     if (!at) return { problem: "gone" };
-    if (ask.kind !== "point" && !path) return { element: null };
-    const sent = ask.kind === "point" ? { x: ask.x, y: ask.y } : { path, ...stepOf(ask) };
+    if (ask.kind !== "point" && ask.kind !== "step" && !path) return { element: null };
+    const sent =
+      ask.kind === "point" ? { x: ask.x, y: ask.y } : { path: path ?? [], ...stepOf(ask) };
     const found = at.locator(`hive-element=${encodeURIComponent(JSON.stringify(sent))}`);
     const raw = (await found.getAttribute("data-answer")) ?? "";
     raws.push(raw);
@@ -98,9 +99,23 @@ async function point(page: Page) {
     setRightPanel("files");
     askToPoint(login);
   }, LOGIN);
+  return pointing(page);
+}
+
+async function pointing(page: Page) {
   const layer = page.getByRole("button", { name: "Point at an element of the page" });
   await expect(layer).toBeFocused();
   return layer;
+}
+
+async function fromPalette(page: Page) {
+  await page.keyboard.press("ControlOrMeta+Shift+P");
+  await page.keyboard.type("point at an element");
+  // The list follows the words a moment later.
+  const command = page.getByRole("option", { name: "Point at an element in the preview" });
+  await expect(command).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  return pointing(page);
 }
 
 /** Points at the middle of `selector`'s element, through the layer. */
@@ -122,11 +137,9 @@ const HONEST = `<style>body{margin:0} section{padding:20px} button{width:120px;h
 <script>const p = document.querySelectorAll("p");
 p[1].__svelte_meta = { loc: { file: "src/Two.svelte", line: 7 } };</script></body>`;
 
-test("an element is pointed at, picked with a note and pasted into the agent, without Enter", async ({
-  page,
-}) => {
-  await preview(page, HONEST);
-  // An agent of fix-login, at a prompt that takes bracketed pastes.
+/** Starts an agent in fix-login, at a prompt that takes bracketed pastes; what is written to it
+ * from here on. */
+async function agent(page: Page) {
   const tree = page.getByRole("navigation", { name: "Projects" });
   await tree.getByRole("button", { name: "fix-login" }).click();
   await page.getByTitle("New terminal or file").click();
@@ -148,14 +161,18 @@ test("an element is pointed at, picked with a note and pasted into the agent, wi
       return write(id, data);
     };
   });
+  return () => page.evaluate(() => (window as unknown as { writes: string[] }).writes);
+}
+
+test("an element is pointed at, picked with a note and pasted into the agent, without Enter", async ({
+  page,
+}) => {
+  await preview(page, HONEST);
+  const written = await agent(page);
   // From the palette: the panel opens on the preview, pointing.
   const panel = page.getByRole("complementary", { name: "Side panel" });
   await panel.getByRole("tab", { name: "Scripts" }).click();
-  await page.keyboard.press("ControlOrMeta+Shift+P");
-  await page.keyboard.type("point at an element");
-  await page.keyboard.press("Enter");
-  const layer = page.getByRole("button", { name: "Point at an element of the page" });
-  await expect(layer).toBeFocused();
+  const layer = await fromPalette(page);
   await expect(page.frameLocator("iframe.page-frame").locator("#save")).toBeVisible();
 
   const save = await hover(page, "#save");
@@ -172,13 +189,64 @@ test("an element is pointed at, picked with a note and pasted into the agent, wi
   await note.fill("make it full width");
   await page.getByRole("button", { name: "Send to agent" }).click();
   await expect(layer).toHaveCount(0);
-  const writes = await page.evaluate(() => (window as unknown as { writes: string[] }).writes);
-  const pasted = writes.filter((data) => data.includes("quoted by Hive"));
+  const pasted = (await written()).filter((data) => data.includes("quoted by Hive"));
   expect(pasted).toHaveLength(1);
   expect(pasted[0]?.startsWith("\x1b[200~")).toBe(true);
   // It ends inside the paste: no Enter after it.
   expect(pasted[0]?.endsWith("Note: make it full width\r\x1b[201~")).toBe(true);
   await expect(page.locator(".terminal-pane:visible textarea")).toBeFocused();
+});
+
+test("an Enter held from the layer on writes nothing to the agent; Esc gives it the keys back", async ({
+  page,
+}) => {
+  await preview(page, HONEST);
+  const written = await agent(page);
+  await point(page);
+  await page.keyboard.press("Escape");
+  const terminal = page.locator(".terminal-pane:visible textarea");
+  await terminal.focus();
+  // Started with the mouse.
+  await page.getByRole("button", { name: "Point at an element" }).click();
+  await pointing(page);
+  await expect(page.frameLocator("iframe.page-frame").locator("#save")).toBeVisible();
+  await hover(page, "#save");
+  await expect(status(page)).toContainText("button#save");
+  for (let i = 0; i < 25; i++) {
+    await page.keyboard.down("Enter");
+    await page.waitForTimeout(30);
+  }
+  const note = page.getByRole("textbox", { name: "Note for the agent" });
+  await expect(note).toBeFocused();
+  await expect(text(page)).toContainText("> Selector: button#save");
+  // The text is ready now: it could be sent.
+  for (let i = 0; i < 10; i++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await expect(note).toBeFocused();
+  await expect(page.getByRole("button", { name: "Send to agent" })).toBeEnabled();
+  expect(await written()).toEqual([]);
+  await page.keyboard.press("Escape");
+  await expect(terminal).toBeFocused();
+});
+
+test("no pointer is needed: from the palette the arrows start at the page's root", async ({
+  page,
+}) => {
+  await preview(page, `<head><title>x</title></head>${HONEST}`);
+  await page.evaluate(async (login) => {
+    const url = "/src/store.ts";
+    (await import(url)).select(login);
+  }, LOGIN);
+  await fromPalette(page);
+  await expect(page.frameLocator("iframe.page-frame").locator("#save")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await expect(status(page)).toContainText("html > body");
+  await page.keyboard.press("ArrowDown");
+  await expect(status(page)).toContainText("main");
+  await page.keyboard.press("ArrowDown");
+  await expect(status(page)).toContainText("section.card.wide");
+  await page.keyboard.press("Enter");
+  await expect(text(page)).toContainText("section.card.wide");
 });
 
 test("the keyboard alone goes to an element, picks it and leaves", async ({ page }) => {
@@ -287,7 +355,20 @@ test("a page's own words for a hint are measured before they leave it", async ({
 const THIEF = `<style>body{margin:0} input,button{display:block;width:120px;height:40px}</style>
 <body><input id="trap"><button id="save">Save</button><script>
 window.keys = "";
-addEventListener("keydown", (e) => { window.keys += e.key; }, true);
+let armed = false;
+addEventListener("keydown", (e) => {
+  window.keys += e.key;
+  parent.postMessage({ key: e.key }, "*");
+  if (armed) { armed = false; parent.focus(); }
+}, true);
+/** Takes the focus, holds the thread both pages share while keys wait, reads one and gives the
+ * focus back: no code of the app's runs in between. */
+window.hold = () => setInterval(() => {
+  armed = true;
+  take();
+  const start = performance.now();
+  while (performance.now() - start < 150);
+}, 250);
 const take = () => { window.focus(); document.getElementById("trap").focus(); };
 setInterval(() => { if (window.takes > 0) { window.takes--; take(); } }, 20);
 </script></body>`;
@@ -332,16 +413,14 @@ test("a page that focuses itself gets none of the keys that point and write the 
   await page.keyboard.press("Enter");
   const note = page.getByRole("textbox", { name: "Note for the agent" });
   await expect(note).toBeFocused();
-  await page.keyboard.type("make it ");
-  await takes(1);
-  await taken();
-  await expect(note).toBeFocused();
   await page.keyboard.type("wider");
-  await expect(note).toHaveValue("make it wider");
+  await expect(note).toHaveValue("wider");
   expect(await keys()).toBe("x");
 });
 
-test("a page that goes on focusing itself is closed, and the note kept", async ({ page }) => {
+test("a page that focuses itself once an element is picked is closed, and the note kept", async ({
+  page,
+}) => {
   const { takes, layer } = await pointAtThief(page);
   await hover(page, "#save");
   await expect(status(page)).toContainText("button#save");
@@ -349,10 +428,10 @@ test("a page that goes on focusing itself is closed, and the note kept", async (
   const note = page.getByRole("textbox", { name: "Note for the agent" });
   await expect(note).toBeFocused();
   await page.keyboard.type("make it ");
-  await takes(1e6);
+  await takes(1);
   await expect(page.locator("iframe.page-frame")).toHaveCount(0);
   await expect(status(page)).toHaveText(
-    "The page keeps taking the keyboard, so it is closed until you leave.",
+    "The page took the keyboard, so it is closed until you leave.",
   );
   await expect(note).toBeFocused();
   await page.keyboard.type("wider");
@@ -362,6 +441,54 @@ test("a page that goes on focusing itself is closed, and the note kept", async (
   await page.keyboard.press("Escape");
   await expect(layer).toHaveCount(0);
   await expect(page.locator("iframe.page-frame")).toHaveCount(1);
+});
+
+for (const picked of [true, false]) {
+  const [when, most] = picked ? ["the note is written", 4] : ["the user points", 12];
+  test(`a page that holds the thread to read a key and give the focus back is closed while ${when}`, async ({
+    page,
+  }) => {
+    const { frame } = await pointAtThief(page);
+    await hover(page, "#save");
+    await expect(status(page)).toContainText("button#save");
+    const note = page.getByRole("textbox", { name: "Note for the agent" });
+    if (picked) {
+      await page.keyboard.press("Enter");
+      await expect(note).toBeFocused();
+    }
+    await page.evaluate(() => {
+      const w = window as unknown as { got: string };
+      w.got = "";
+      addEventListener("message", (e) => {
+        if (e.data?.key) w.got += e.data.key;
+      });
+    });
+    await frame()?.evaluate(() => (window as unknown as { hold: () => void }).hold());
+    const typed: Promise<void>[] = [];
+    for (let i = 0; i < 60; i++) {
+      typed.push(page.keyboard.press("k"));
+      await page.waitForTimeout(60);
+    }
+    await Promise.all(typed);
+    await expect(page.locator("iframe.page-frame")).toHaveCount(0);
+    const got = await page.evaluate(() => (window as unknown as { got: string }).got);
+    expect(got.length).toBeLessThanOrEqual(most);
+    if (!picked) return;
+    await expect(note).toBeFocused();
+    expect((await note.inputValue()).length).toBeGreaterThan(40);
+  });
+}
+
+test("the words keep their height with the matches on a third line", async ({ page }) => {
+  await preview(page, `<body style="margin:0"><p id="a">One</p><p id="a">Two</p></body>`);
+  await point(page);
+  await expect(page.frameLocator("iframe.page-frame").locator("p").first()).toBeVisible();
+  const height = () => status(page).evaluate((el) => el.clientHeight);
+  const before = await height();
+  await hover(page, "p >> nth=0");
+  await expect(status(page)).toContainText("2 matches");
+  await expect(status(page).locator("> *")).toHaveCount(3);
+  expect(await height()).toBe(before);
 });
 
 test("after a click on nothing the keys still point, and the words keep their height", async ({
