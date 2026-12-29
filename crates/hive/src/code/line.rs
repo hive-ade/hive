@@ -6,12 +6,13 @@
 //!   as a whole starts nothing and is offered nothing.
 //! - **The offer** of Hive's server is made once for each language on this Mac, when its line is
 //!   first shown ([`Offers::make`]); it stays until "Not now", until the server is installed, or
-//!   until no file of the language is open.
+//!   until no file of the language was open for a minute.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use hive_protocol::servers::{ServerFailureKind, StoredServer};
 use hive_protocol::{CodeHelp, CodeLanguage, CodeState, Settings};
@@ -22,6 +23,8 @@ use crate::plugins::manifest::language::{Access, Need};
 
 /// The most characters of a project's name in a sentence.
 const PROJECT_NAME: usize = 64;
+/// How long an offer stands once no file of its language is open.
+const KEPT: Duration = Duration::from_secs(60);
 
 /// What was found when a server was looked for.
 pub(super) struct Looked {
@@ -72,15 +75,15 @@ pub(super) struct Offers {
     store: BTreeMap<String, StoredServer>,
     /// The languages offered on this Mac, now or before (`plugins.json`).
     made: BTreeSet<String>,
-    /// Those whose offer still stands.
-    standing: BTreeSet<String>,
+    /// Those whose offer still stands, and when the last file of each was closed.
+    standing: BTreeMap<String, Option<Instant>>,
 }
 
 impl Offers {
     /// `language`'s server is offered now.
     pub fn make(&mut self, language: &str) {
         if self.made.insert(language.to_owned()) {
-            self.standing.insert(language.to_owned());
+            self.standing.insert(language.to_owned(), None);
         }
     }
 
@@ -126,12 +129,18 @@ impl State {
             .collect()
     }
 
-    /// An offer stands only while a file of its language is open.
-    pub(super) fn end_offers(&mut self) {
+    /// An offer stands only while a file of its language is open, or was less than [`KEPT`] ago:
+    /// the editor closes one to show another.
+    pub(super) fn end_offers(&mut self, now: Instant) {
         let open: BTreeSet<&String> = self.docs.values().map(|doc| &doc.language).collect();
-        self.offers
-            .standing
-            .retain(|language| open.contains(language));
+        self.offers.standing.retain(|language, closed| {
+            let over = closed.is_some_and(|at| now.duration_since(at) >= KEPT);
+            *closed = match open.contains(language) {
+                true => None,
+                false => closed.or(Some(now)),
+            };
+            !over
+        });
     }
 
     /// The language is not allowed in the project: nothing is shown here, where Settings →
@@ -232,7 +241,7 @@ impl State {
             return Status::new(CodeState::Damaged, format!("{name}'s files are damaged"));
         }
         let offers = &self.offers;
-        let offered = offers.made.contains(language) && !offers.standing.contains(language);
+        let offered = offers.made.contains(language) && !offers.standing.contains_key(language);
         match offered {
             true => Status::new(CodeState::Missing, None),
             false => Status::new(

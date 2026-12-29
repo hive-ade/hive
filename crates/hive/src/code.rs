@@ -581,6 +581,7 @@ impl Manager {
         // No server is started for a file it may not see.
         let start = doc.text.is_some();
         state.docs.insert(id.clone(), doc);
+        state.end_offers(now);
         if !start {
             return Err(Box::new(unsupported(worktree, project, path)));
         }
@@ -1014,7 +1015,7 @@ impl Manager {
     }
 
     /// The session `session` no longer has `id` open; forgotten once no session has it, and
-    /// with the last file of its language what is offered for it (38.21d).
+    /// with the last file of its language, soon, what is offered for it (38.21d).
     fn leave(&self, state: &mut State, session: u64, id: &(String, String)) {
         let Some(doc) = state.docs.get_mut(id) else {
             return;
@@ -1022,7 +1023,7 @@ impl Manager {
         doc.sessions.remove(&session);
         if doc.sessions.is_empty() {
             self.forget_doc(state, &id.0, &id.1);
-            state.end_offers();
+            state.end_offers(self.now());
         }
     }
 
@@ -1128,7 +1129,7 @@ impl Manager {
             state.sent.remove(&key);
         }
         (state.looked).retain(|(worktree, _), _| followed.contains(worktree));
-        state.end_offers();
+        state.end_offers(self.now());
     }
 
     /// What `key`'s server answered `initialize` it can do, while it is up (30.2b–30.4c).

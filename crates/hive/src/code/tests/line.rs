@@ -235,7 +235,7 @@ async fn a_server_hive_can_install_is_offered_until_not_now_once_for_the_languag
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_offer_ends_with_its_last_file_and_one_made_before_is_not_made_again() {
+async fn an_offer_ends_a_minute_after_its_last_file_and_one_made_before_is_not_made_again() {
     let line = Line::offered(json!({}));
     assert_eq!(line.open(), offer());
     line.fixture.open("b.plug", "y");
@@ -244,12 +244,26 @@ async fn an_offer_ends_with_its_last_file_and_one_made_before_is_not_made_again(
     assert_eq!(line.open(), offer());
     line.manager().close(1, &w, "a.plug");
     line.manager().close(1, &w, "b.plug");
+    // The editor closes one file to show another.
+    let pass = |seconds| line.fixture.clock.advance(Duration::from_secs(seconds));
+    pass(59);
+    assert_eq!(line.open(), offer());
+    // Open, it stands however long; counted anew from each close.
+    pass(600);
+    assert_eq!(line.open(), offer());
+    line.manager().close(1, &w, "a.plug");
+    pass(59);
+    // A file of another language neither ends it nor keeps it.
+    line.fixture.open("a.fk", "x");
+    line.manager().close(1, &w, "a.fk");
+    pass(1);
     assert_eq!(line.open(), quiet());
 
     // Its worktree gone, as closed.
     let line = Line::offered(json!({}));
     assert_eq!(line.open(), offer());
     line.manager().retain(&HashSet::new());
+    line.fixture.clock.advance(Duration::from_secs(60));
     assert_eq!(line.open(), quiet());
 
     // Recorded in an earlier run.
