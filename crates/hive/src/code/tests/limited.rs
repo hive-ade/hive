@@ -1188,8 +1188,8 @@ async fn a_worktree_where_a_server_could_not_be_limited_is_named() {
     let fixture = Fixture::plugged(Access::Read, &[]);
     fixture.installed();
     let unlimited = || {
-        let askable = fixture.manager.askable(&fixture.settings).into_iter();
-        let fake = { askable }.find(|l| l.id == "fake").unwrap();
+        let mut askable = fixture.manager.askable(&fixture.settings).into_iter();
+        let fake = askable.find(|l| l.id == "fake").unwrap();
         (fake.limited, fake.unlimited)
     };
     fixture.open("a.fk", "x");
