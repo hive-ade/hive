@@ -1597,6 +1597,7 @@ impl State {
         self.watch_dev_plugins(catalog.watched()).await;
         catalog.set_stopped(&self.plugin_hosts.turned_off());
         let (themes, servers) = (catalog.themes(), catalog.servers());
+        let languages = catalog.languages().clone();
         let mut sent = self.plugins.lock().await;
         let before = sent.catalog().clone();
         let themed = before.themes() != themes;
@@ -1621,6 +1622,7 @@ impl State {
         // The servers follow at once: one whose plugin or grant is gone stops, and is never
         // started again (`code::Manager::settings_changed`).
         *self.plugin_servers_held() = servers;
+        self.code.set_languages(languages);
         self.code_settings();
         if themed {
             self.reload_themes().await;

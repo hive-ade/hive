@@ -2717,3 +2717,103 @@ async fn settings_that_change_no_status_send_none() {
     fixture.settings_changed();
     fixture.status(CodeState::Ready).await;
 }
+
+/// The language `plug` of the plugin `p` (38.21b), for `*.plug` files in folders with a
+/// `plug.json`, served by the fake server as `plug-ls` of `<dir>/bin`, told `init` (which only
+/// a manifest of Hive's may say).
+fn plug(fixture: &Fixture) -> Languages {
+    let bin = fixture.dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    if !bin.join("plug-ls").exists() {
+        std::os::unix::fs::symlink(fake_server(), bin.join("plug-ls")).unwrap();
+    }
+    let log = format!("log={}", fixture.log().display());
+    let manifest = json!({
+        "schema": 1, "api": "1.1", "id": "p", "name": "P", "version": "1.0.0",
+        "permissions": {"process": ["plug-ls"]},
+        "languages": [{
+            "id": "plug", "name": "Plug", "files": ["*.plug", "*.fk"], "markers": ["plug.json"],
+            "server": {"name": "plug-ls", "access": "project", "existing": ["plug-ls"],
+                       "args": [log], "init": {"lint": true}},
+        }],
+    });
+    let origin = crate::plugins::manifest::Origin::Shipped;
+    let bytes = manifest.to_string();
+    let (manifest, problems) = crate::plugins::manifest::parse_from(bytes.as_bytes(), origin);
+    assert_eq!(problems, Vec::<String>::new());
+    let plugged = languages::Plugged {
+        plugin: "p".into(),
+        plugin_name: "P".into(),
+        shipped: false,
+        language: manifest.unwrap().languages.remove(0),
+    };
+    let (languages, refused) = Languages::new(vec![plugged]);
+    assert_eq!(refused, []);
+    fixture.manager.set_languages(languages.clone());
+    let path = bin.into_os_string();
+    fixture.manager.settings_changed(&fixture.settings, path);
+    languages
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugins_language_serves_the_files_of_its_folders_in_an_allowed_project() {
+    let mut fixture = Fixture::new(&[]);
+    // Not told yet: a file of no language, marked or not.
+    std::fs::write(fixture.dir.path().join("w/plug.json"), "{}").unwrap();
+    assert_eq!(
+        state_of(&fixture.open("a.plug", "x")),
+        CodeState::Unsupported
+    );
+    let told = plug(&fixture);
+    assert_eq!(fixture.manager.languages(), told);
+    // `v` has no marker.
+    let unmarked = fixture.open_in("v", "a.plug", Some("x"));
+    assert_eq!(state_of(&unmarked), CodeState::Unsupported);
+    // Never before the project is allowed.
+    let w = fixture.worktree("w");
+    let allowed = fixture.settings.projects.remove(&w).unwrap();
+    assert_eq!(state_of(&fixture.open("a.plug", "x")), CodeState::Ask);
+    assert_eq!(fixture.manager.pids(), Vec::<u32>::new());
+    fixture.settings.projects.insert(w, allowed);
+    let opened = fixture.open("a.plug", "x");
+    let Control::CodeStatus {
+        language, message, ..
+    } = opened
+    else {
+        panic!("{opened:?}");
+    };
+    assert_eq!(language.as_deref(), Some("plug"));
+    assert_eq!(message.as_deref(), Some("Plug: starting…"));
+    fixture.status(CodeState::Ready).await;
+    // Told what its manifest says at its start.
+    let started = fixture.logged("initialize", 1).await;
+    assert_eq!(started[0]["initializationOptions"], json!({"lint": true}));
+    // The user's own server keeps its files, whatever the marker.
+    let mine = fixture.open("a.fk", "x");
+    assert!(matches!(mine, Control::CodeStatus { language: Some(l), .. } if l == "fake"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugins_server_stops_once_its_language_is_gone_and_stays_when_nothing_changed() {
+    let mut fixture = Fixture::new(&[]);
+    std::fs::write(fixture.dir.path().join("w/plug.json"), "{}").unwrap();
+    plug(&fixture);
+    fixture.open("a.plug", "x");
+    fixture.status(CodeState::Ready).await;
+    let running = fixture.manager.pids();
+    assert_eq!(running.len(), 1);
+    // The plugins read again, the same: the same server.
+    plug(&fixture);
+    assert_eq!(fixture.manager.pids(), running);
+    // Told, they are in use with the next change of the settings or file opened.
+    fixture.manager.set_languages(Languages::default());
+    assert_eq!(fixture.manager.languages(), Languages::default());
+    fixture.settings_changed();
+    assert_eq!(fixture.status(CodeState::Unsupported).await, None);
+    assert_eq!(fixture.manager.pids(), Vec::<u32>::new());
+    let w = fixture.worktree("w");
+    let restarted = fixture.manager.restart(&w, "plug");
+    let restarted = restarted.as_ref().map(state_of);
+    assert_eq!(restarted, Some(CodeState::Unsupported));
+    assert_eq!(fixture.logged("initialize", 1).await.len(), 1);
+}
