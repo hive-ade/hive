@@ -52,8 +52,8 @@ use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
-use crate::ring::Ring;
 use crate::plugins::manifest::language::Access;
+use crate::ring::Ring;
 use languages::{Languages, Plugged};
 use sandbox::{Confined, Sandbox};
 use server::{Event, Running};
@@ -99,14 +99,16 @@ pub struct Stored {
     pub held: Box<dyn Any + Send + Sync>,
 }
 
+/// Hive's own copy of a plugin's server, by the plugin's id; blocks on the disk.
+pub type Copies = Box<dyn Fn(&str) -> Option<Stored> + Send + Sync>;
+
 /// Where a worktree's files are, and the empty repository a folder project's are listed with
 /// (`Projects::tree`).
 pub type Tree = Box<dyn Fn(&str) -> std::io::Result<(PathBuf, Option<PathBuf>)> + Send + Sync>;
 
 /// What the service gives the servers (38.21b2).
 pub struct Host {
-    /// Hive's own copy of a plugin's server, by the plugin's id; blocks on the disk.
-    pub stored: Box<dyn Fn(&str) -> Option<Stored> + Send + Sync>,
+    pub stored: Copies,
     /// How a server is limited; `None` where it cannot be: every project is asked about.
     pub sandbox: Option<Sandbox>,
     pub tree: Tree,
@@ -716,7 +718,7 @@ impl Manager {
     fn unconfined(&self, state: &mut State, key: &Key, project: &str, why: &str) {
         let name = state.languages.name(&key.1);
         let message = format!(
-            "{name}'s server did not start limited to this project ({why}). Allowed, it runs without limits, as you"
+            "{name}'s server did not start limited to this project: {why}. Allowed, it runs without limits, as you"
         );
         state.unconfined.insert(key.clone(), message);
         self.remove(state, key);
@@ -742,7 +744,10 @@ impl Manager {
             Ok(May::Run) => {
                 let found = languages.find(&code, &key.1, Path::new(&key.0), &path);
                 let found = found.map(|found| (found, None));
-                let copy = || self.stored(own?).map(|(found, stored)| (found, Some(stored)));
+                let copy = || {
+                    self.stored(own?)
+                        .map(|(found, stored)| (found, Some(stored)))
+                };
                 let ready = |(found, stored)| Ready {
                     found,
                     stored,
@@ -765,8 +770,8 @@ impl Manager {
             }
             ready => ready.ok().flatten(),
         };
-        let ready = ready
-            .filter(|ready| same && state.serves(&key.1, &ready.found, language.as_ref()));
+        let ready =
+            ready.filter(|ready| same && state.serves(&key.1, &ready.found, language.as_ref()));
         let (Some(ready), Ok(may)) = (ready, may) else {
             self.publish(&mut state, key, project);
             return;

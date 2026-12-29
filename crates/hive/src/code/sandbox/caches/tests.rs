@@ -30,8 +30,7 @@ fn each_project_and_server_has_a_cache_of_its_own_which_only_the_user_opens() {
     let real = canonical(dir.path()).unwrap().join("servers");
     assert_eq!(
         shop,
-        real.join(folder("/dev/shop"))
-            .join("typescript/typescript")
+        real.join(folder("/dev/shop")).join("typescript/typescript")
     );
     for made in [&shop, shop.parent().unwrap(), &real] {
         use std::os::unix::fs::PermissionsExt;

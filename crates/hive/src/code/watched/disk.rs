@@ -179,4 +179,4 @@ impl Disk {
 
 #[cfg(test)]
 #[cfg(unix)]
-mod tests;
+pub(crate) mod tests;

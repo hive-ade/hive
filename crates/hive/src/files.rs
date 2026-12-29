@@ -1739,6 +1739,93 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn what_an_event_names_is_told_apart() {
+        let mut filter = Filter {
+            root: PathBuf::from("/w"),
+            git_dir: Some(PathBuf::from("/w/.git")),
+            dirs: BTreeSet::from(["".to_owned(), "src".to_owned()]),
+            ..Filter::default()
+        };
+        let event = |paths: &[&str]| {
+            let event = Event::new(EventKind::Any);
+            Ok(paths.iter().fold(event, |e, p| e.add_path(p.into())))
+        };
+        let named = |paths: &[&str], git, any| Touched {
+            paths: paths.iter().map(|&p| p.to_owned()).collect(),
+            git,
+            any,
+        };
+        let mut touched = Touched::default();
+        // Those that count alone.
+        filter.touch(&event(&["/w/a", "/w/src/b", "/w/target/x"]), &mut touched);
+        assert_eq!(touched, named(&["a", "src/b"], false, false));
+        filter.touch(&event(&["/w/.git/index", "/w/caf\u{e9}"]), &mut touched);
+        assert_eq!(touched, named(&["a", "caf\u{e9}", "src/b"], true, false));
+        // A name git may spell otherwise, a lost event, a rescan: any file.
+        filter.folded = true;
+        for lost in [
+            event(&["/w/caf\u{e9}"]),
+            event(&[]),
+            Err(notify::Error::generic("lost")),
+            event(&["/w/a"]).map(|e: Event| e.set_flag(notify::event::Flag::Rescan)),
+        ] {
+            let mut touched = named(&["a"], false, false);
+            filter.touch(&lost, &mut touched);
+            assert_eq!(touched, named(&[], false, true), "{lost:?}");
+        }
+        // As many as are kept, and one more.
+        let names: Vec<String> = (0..=MAX_TOUCHED).map(|n| format!("/w/{n}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut touched = Touched::default();
+        filter.touch(&event(&names[1..]), &mut touched);
+        assert_eq!((touched.paths.len(), touched.any), (MAX_TOUCHED, false));
+        filter.touch(&event(&names[..1]), &mut touched);
+        assert_eq!(touched, named(&[], false, true));
+    }
+
+    #[test]
+    fn an_event_that_does_not_fit_is_known_to_be_lost() {
+        let filter = Mutex::new(Filter {
+            root: PathBuf::from("/w"),
+            dirs: BTreeSet::from(["".to_owned()]),
+            ..Filter::default()
+        });
+        let (tx, _rx) = mpsc::channel(1);
+        let create = EventKind::Create(notify::event::CreateKind::File);
+        let send = || forward(Ok(Event::new(create).add_path("/w/a".into())), &filter, &tx);
+        send();
+        assert!(!lock(&filter).dropped);
+        send();
+        assert!(lock(&filter).dropped);
+    }
+
+    #[tokio::test]
+    async fn what_changed_is_kept_from_the_first_time_it_is_asked() {
+        let (_dir, root) = repo();
+        write(&root, "src/a.rs");
+        let mut watcher = Watcher::new(&root).unwrap();
+        assert_eq!(watcher.root(), root);
+        watcher.list().unwrap();
+        // What came before is not kept: the files panel never asks.
+        changes(&mut watcher, NEVER).await;
+        write(&root, "src/b.rs");
+        assert!(changes(&mut watcher, SOON).await);
+        assert_eq!(watcher.touched(), Touched::default());
+        changes(&mut watcher, NEVER).await;
+        watcher.touched();
+        write(&root, "src/c.rs");
+        assert!(changes(&mut watcher, SOON).await);
+        let touched = watcher.touched();
+        assert!(touched.paths.contains("src/c.rs"), "{touched:?}");
+        assert!(!touched.any);
+        assert_eq!(watcher.touched(), Touched::default());
+        // An event lost since: any file, once.
+        lock(&watcher.filter).dropped = true;
+        assert!(watcher.touched().any);
+        assert!(!watcher.touched().any);
+    }
+
+    #[test]
     fn an_empty_batch_leaves_the_watcher_alone() {
         let calls = std::cell::Cell::new(0);
         let apply = |_| -> Result<(), Box<notify::UpdatePathsError>> {

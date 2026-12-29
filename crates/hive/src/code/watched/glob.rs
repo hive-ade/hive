@@ -50,7 +50,10 @@ impl Glob {
             Name::Folders => 1,
             Name::Like(tokens) => 1 + tokens.len(),
         };
-        self.0.iter().map(|p| p.iter().map(size).sum::<usize>()).sum()
+        self.0
+            .iter()
+            .map(|p| p.iter().map(size).sum::<usize>())
+            .sum()
     }
 
     /// Whether it takes the path of these names.
@@ -268,7 +271,10 @@ mod tests {
         let pattern = format!("{}b", "*a".repeat(500));
         let start = std::time::Instant::now();
         assert!(!takes(&pattern, &"a".repeat(4000)));
-        assert!(!takes(&format!("{}x", "**/a/".repeat(500)), &"a/".repeat(1500)));
+        assert!(!takes(
+            &format!("{}x", "**/a/".repeat(500)),
+            &"a/".repeat(1500)
+        ));
         assert!(start.elapsed() < std::time::Duration::from_secs(5));
     }
 }

@@ -154,7 +154,10 @@ async fn never_asked_a_server_that_reads_starts_in_the_sandbox() {
 async fn never_asked_a_server_that_runs_programs_waits_for_the_answer() {
     let fixture = Fixture::plugged(Access::Project, &[]);
     let status = fixture.open("a.fk", "x");
-    assert_eq!((state_of(&status), message(&status)), (CodeState::Ask, QUESTION));
+    assert_eq!(
+        (state_of(&status), message(&status)),
+        (CodeState::Ask, QUESTION)
+    );
     fixture.nothing_started().await;
 }
 
@@ -168,7 +171,10 @@ async fn never_asked_where_nothing_limits_a_server_it_waits_for_the_answer() {
     ] {
         fixture.host(|host| host.sandbox = sandbox);
         let status = fixture.open("a.fk", "x");
-        assert_eq!((state_of(&status), message(&status)), (CodeState::Ask, QUESTION));
+        assert_eq!(
+            (state_of(&status), message(&status)),
+            (CodeState::Ask, QUESTION)
+        );
     }
     fixture.nothing_started().await;
 }
@@ -190,7 +196,10 @@ async fn never_asked_only_hives_own_copy_starts() {
     fixture.told(theirs);
     fixture.host(|host| host.stored = Box::new(|_| None));
     let status = fixture.open("a.fk", "x");
-    assert_eq!((state_of(&status), message(&status)), (CodeState::Ask, QUESTION));
+    assert_eq!(
+        (state_of(&status), message(&status)),
+        (CodeState::Ask, QUESTION)
+    );
     fixture.nothing_started().await;
     // With a copy, it is the copy that starts.
     fixture.host(|_| {});
@@ -207,11 +216,18 @@ async fn never_asked_only_hives_own_copy_starts() {
         args: named.args(&[]),
     }];
     let w = named.worktree("w");
-    let opened = named.manager.open(1, (&w, &w, "a.fk"), Some("x".into()), &settings);
+    let opened = named
+        .manager
+        .open(1, (&w, &w, "a.fk"), Some("x".into()), &settings);
     let status = named.manager.start(opened.ok().unwrap(), OsString::new());
-    assert_eq!((state_of(&status), message(&status)), (CodeState::Ask, QUESTION));
+    assert_eq!(
+        (state_of(&status), message(&status)),
+        (CodeState::Ask, QUESTION)
+    );
     named.nothing_started().await;
-    assert!(!own.with_extension("ran").exists() && !fixture.dir.path().join("w/own-ls.ran").exists());
+    assert!(
+        !own.with_extension("ran").exists() && !fixture.dir.path().join("w/own-ls.ran").exists()
+    );
 }
 
 /// Never asked, and turned off: off, not asked about.
@@ -233,12 +249,15 @@ async fn a_missing_sandbox_asks() {
     let mut fixture = Fixture::plugged(Access::Read, &[]);
     std::fs::remove_file(fixture.exec()).unwrap();
     let why = format!(
-        "Fake's server did not start limited to this project ({} is not there). \
+        "Fake's server did not start limited to this project: {} is not there. \
          Allowed, it runs without limits, as you",
         fixture.exec().display()
     );
     let status = fixture.open("a.fk", "x");
-    assert_eq!((state_of(&status), message(&status)), (CodeState::Ask, &*why));
+    assert_eq!(
+        (state_of(&status), message(&status)),
+        (CodeState::Ask, &*why)
+    );
     assert_eq!(fixture.status(CodeState::Ask).await, Some(why.clone()));
     // Nor when the settings change or the file is opened again.
     fixture.settings_changed();
@@ -255,8 +274,12 @@ async fn a_missing_sandbox_asks() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failing_sandbox_asks() {
     for (script, modes, why) in [
-        ("#!/bin/sh\nexit 65\n", &[][..], "it exited with 65"),
-        ("", &["crash-start"], "it exited with 3"),
+        (
+            "#!/bin/sh\nexit 65\n",
+            &[][..],
+            ": it ended (exit status: 65). Allowed",
+        ),
+        ("", &["crash-start"], ": it ended (exit status: 3). Allowed"),
     ] {
         let mut fixture = Fixture::plugged(Access::Read, modes);
         if !script.is_empty() {
@@ -264,17 +287,23 @@ async fn a_failing_sandbox_asks() {
         }
         fixture.open("a.fk", "x");
         let told = fixture.status(CodeState::Ask).await.unwrap();
-        assert!(told.starts_with("Fake's server did not start limited"), "{told}");
+        assert!(
+            told.starts_with("Fake's server did not start limited"),
+            "{told}"
+        );
         assert!(told.contains(why), "{told}");
         // Never again by itself, limited or not.
         let tries = fixture.limited();
         fixture.clock.advance(Duration::from_secs(120));
         assert_eq!(state_of(&fixture.open("a.fk", "x")), CodeState::Ask);
         tokio::time::sleep(Duration::from_millis(200)).await;
-        assert_eq!((fixture.manager.pids(), fixture.limited()), (Vec::new(), tries));
+        assert_eq!(
+            (fixture.manager.pids(), fixture.limited()),
+            (Vec::new(), tries)
+        );
         assert!(!fixture.log().exists());
         // A worktree no longer followed is forgotten with why.
-        fixture.manager.retain(&[]);
+        fixture.manager.retain(&HashSet::new());
         assert!(fixture.manager.state().unconfined.is_empty());
     }
 }
@@ -294,7 +323,10 @@ async fn a_server_that_cannot_be_spawned_in_the_sandbox_asks() {
     manager.stop(&mut manager.state(), &key, Phase::Starting);
     manager.spawn(&mut manager.state(), &key, now);
     let told = fixture.status(CodeState::Ask).await.unwrap();
-    assert!(told.starts_with("Fake's server did not start limited"), "{told}");
+    assert!(
+        told.starts_with("Fake's server did not start limited"),
+        "{told}"
+    );
     assert_eq!(fixture.manager.pids(), Vec::<u32>::new());
 }
 
@@ -317,14 +349,16 @@ async fn allowed_a_server_starts_without_the_sandbox() {
     assert_eq!(state_of(&fixture.open("a.fk", "x")), CodeState::Missing);
     let mut theirs = plugged(Access::Read, fixture.args(&[]));
     theirs.language.server.existing = vec![Existing {
-        program: fake_server().to_string_lossy().into_owned(),
+        program: "fake-lsp".into(),
         project: None,
         args: fixture.args(&["full"]),
         check: false,
     }];
     fixture.told(theirs);
     fixture.host(|_| {});
-    fixture.settings_changed();
+    // On the login `PATH`.
+    let bin = fake_server().parent().unwrap().as_os_str().to_owned();
+    (fixture.manager).settings_changed(&fixture.settings, bin);
     fixture.status(CodeState::Ready).await;
     let state = fixture.manager.state();
     let server = state.servers.values().next().unwrap();
@@ -438,7 +472,7 @@ async fn a_copy_in_use_is_held_until_its_process_ended() {
         fixture.open("a.fk", "x");
         fixture.status(CodeState::Ready).await;
         // Forgotten at once, but its process ends only when it is killed, after the grace.
-        fixture.manager.retain(&[]);
+        fixture.manager.retain(&HashSet::new());
         assert!(fixture.manager.state().servers.is_empty());
         assert!(!freed.load(Ordering::SeqCst));
         wait_for(|| freed.load(Ordering::SeqCst)).await;
@@ -454,12 +488,14 @@ async fn a_server_whose_cache_is_too_large_is_stopped() {
     let cache = fixture.cache();
     let kept = std::fs::File::create(cache.join("kept")).unwrap();
     // Its length alone: nothing is written to this disk.
-    kept.set_len(crate::code::sandbox::caches::LIMIT - 4096).unwrap();
+    kept.set_len(crate::code::sandbox::caches::LIMIT - 4096)
+        .unwrap();
     fixture.clock.advance(Duration::from_secs(11));
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(cache.join("kept").exists());
     assert_eq!(fixture.manager.pids().len(), 1);
-    kept.set_len(crate::code::sandbox::caches::LIMIT + 1).unwrap();
+    kept.set_len(crate::code::sandbox::caches::LIMIT + 1)
+        .unwrap();
     fixture.clock.advance(Duration::from_secs(11));
     let told = fixture.status(CodeState::Stopped).await;
     assert_eq!(
@@ -502,7 +538,11 @@ async fn on_a_mac_the_whole_way_works_in_the_real_sandbox() {
     fixture.host(|host| host.sandbox = Some(fixture.sandbox("/usr/bin/sandbox-exec".into())));
     let w = PathBuf::from(fixture.worktree("w"));
     crate::code::watched::disk::tests::repo(&w);
-    std::fs::write(w.join("register.json"), crate::code::watched::tests::REGISTER).unwrap();
+    std::fs::write(
+        w.join("register.json"),
+        crate::code::watched::tests::REGISTER,
+    )
+    .unwrap();
     // It may write its log only in its cache.
     let log = fixture.cache().join("log");
     let args = vec![

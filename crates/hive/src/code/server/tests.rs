@@ -377,6 +377,49 @@ async fn a_manifests_init_is_told_at_the_start_and_never_replaces_an_option_of_h
     }
 }
 
+/// The files a server registers (38.21b2) are told to the manager, all of them each time; what
+/// is past the limits is answered as an error, and nothing else is told.
+#[test]
+fn the_files_a_server_registers_are_handed_on() {
+    let (mut reading, mut events, mut written) = reading();
+    let mut ask = |method: &str, params: Value| {
+        reading.message(json!({"jsonrpc": "2.0", "id": 3, "method": method, "params": params}));
+        reply(&mut written)
+    };
+    let mut told = || match events.try_recv() {
+        Ok(Event::Watches {
+            key: k,
+            generation,
+            watches,
+        }) => {
+            assert_eq!((k, generation), (key(), 7));
+            Some(watches.is_empty())
+        }
+        _ => None,
+    };
+    let done = json!({"jsonrpc": "2.0", "id": 3, "result": null});
+    let files = |id: &str| {
+        let watchers = json!({"watchers": [{"globPattern": "**/*.ts"}]});
+        json!({"registrations": [
+            {"id": id, "method": "workspace/didChangeWatchedFiles", "registerOptions": watchers}
+        ]})
+    };
+    assert_eq!(ask("client/registerCapability", files("a")), done);
+    assert_eq!(told(), Some(false));
+    let other = json!({"registrations": [{"id": "b", "method": "textDocument/hover"}]});
+    assert_eq!(ask("client/registerCapability", other), done);
+    assert_eq!(told(), None);
+    let refused = ask("client/registerCapability", files(&"i".repeat(300)));
+    let error = json!({"code": -32602, "message": "the registration's id is too long"});
+    assert_eq!(refused, json!({"jsonrpc": "2.0", "id": 3, "error": error}));
+    assert_eq!(told(), None);
+    let gone = |id: &str| json!({"unregisterations": [{"id": id}]});
+    assert_eq!(ask("client/unregisterCapability", gone("b")), done);
+    assert_eq!(told(), None);
+    assert_eq!(ask("client/unregisterCapability", gone("a")), done);
+    assert_eq!(told(), Some(true));
+}
+
 /// A reader fed messages by hand, and what it tells and writes.
 fn reading() -> (
     Reading,

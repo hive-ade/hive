@@ -67,7 +67,11 @@ async fn files_made_written_and_deleted_are_told_of() {
     comes(&mut disk, &[("a.ts", Changed)]).await;
     // A folder gone is each of its files.
     std::fs::remove_dir_all(root.join("src")).unwrap();
-    comes(&mut disk, &[("src/b.ts", Deleted), ("src/deep/c.ts", Deleted)]).await;
+    comes(
+        &mut disk,
+        &[("src/b.ts", Deleted), ("src/deep/c.ts", Deleted)],
+    )
+    .await;
     std::fs::rename(root.join("z.ts"), root.join("y.ts")).unwrap();
     comes(&mut disk, &[("y.ts", Created), ("z.ts", Deleted)]).await;
 }
@@ -109,7 +113,10 @@ async fn each_file_is_told_of_once_by_what_it_is_now() {
         ..Touched::default()
     };
     let listing = disk.watcher.list().unwrap();
-    assert_eq!(disk.look(&any, Some(listing)), [("b.ts".to_owned(), Changed)]);
+    assert_eq!(
+        disk.look(&any, Some(listing)),
+        [("b.ts".to_owned(), Changed)]
+    );
     // Made and gone between two answers: nothing.
     assert_eq!(disk.look(&touched(&["never.ts"]), None), []);
     // A listing tells of one that no event named.
@@ -123,7 +130,10 @@ async fn each_file_is_told_of_once_by_what_it_is_now() {
     // A folder where a file was.
     std::fs::remove_file(root.join("d.ts")).unwrap();
     std::fs::create_dir(root.join("d.ts")).unwrap();
-    assert_eq!(disk.look(&touched(&["d.ts"]), None), [("d.ts".to_owned(), Deleted)]);
+    assert_eq!(
+        disk.look(&touched(&["d.ts"]), None),
+        [("d.ts".to_owned(), Deleted)]
+    );
 }
 
 /// Git failing (here its folder gone for a while) loses nothing: the next answer looks at all.
@@ -140,7 +150,10 @@ async fn a_listing_that_fails_is_made_up_for() {
     assert!(disk.again);
     std::fs::rename(&away, &git).unwrap();
     let changes = disk.changes();
-    assert!(changes.contains(&("a.ts".to_owned(), Changed)), "{changes:?}");
+    assert!(
+        changes.contains(&("a.ts".to_owned(), Changed)),
+        "{changes:?}"
+    );
     assert!(!disk.again);
 }
 
@@ -152,7 +165,9 @@ async fn files_written_while_it_started_are_told_of() {
     write(dir.path(), "new.ts", "1");
     let hour = Duration::from_secs(3600);
     let since = SystemTime::now() - hour;
-    let old = std::fs::File::options().write(true).open(dir.path().join("old.ts"));
+    let old = std::fs::File::options()
+        .write(true)
+        .open(dir.path().join("old.ts"));
     old.unwrap().set_modified(since - hour).unwrap();
     let (_, late) = Disk::new(dir.path(), None, since).unwrap();
     assert_eq!(late, [("new.ts".to_owned(), Changed)]);

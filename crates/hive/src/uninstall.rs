@@ -680,6 +680,27 @@ mod tests {
         }
     }
 
+    /// The language servers' caches (38.21b2): Hive makes them again, so they go whatever is kept.
+    #[test]
+    fn hives_own_cache_goes_with_the_data_or_without() {
+        let s = Setup::new(true);
+        for name in ["cache", "cache.mine"] {
+            std::fs::create_dir(s.home().join(".hive").join(name)).unwrap();
+        }
+        for keep_data in [false, true] {
+            let choice = Choice {
+                keep_data,
+                ..Choice::default()
+            };
+            let listed = s.listed(&choice);
+            let caches = listed
+                .iter()
+                .filter(|(p, _)| p.starts_with("~/.hive/cache"));
+            let caches: Vec<_> = caches.cloned().collect();
+            assert_eq!(caches, owned(&[("~/.hive/cache", Cache)]));
+        }
+    }
+
     #[test]
     fn a_folder_of_the_users_beside_one_of_hives_stays() {
         let s = Setup::new(true);

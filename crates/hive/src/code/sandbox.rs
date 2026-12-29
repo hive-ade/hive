@@ -60,7 +60,7 @@ impl Sandbox {
         Self::on(std::env::consts::OS, dir, remote)
     }
 
-    fn on(os: &str, dir: PathBuf, remote: bool) -> Option<Self> {
+    pub(super) fn on(os: &str, dir: PathBuf, remote: bool) -> Option<Self> {
         let home = std::env::var_os(crate::dirs::HOME).map(PathBuf::from);
         (os == "macos" && !remote).then(|| Self::new(EXEC.into(), dir, home))
     }
@@ -174,4 +174,4 @@ impl Confined {
 
 #[cfg(test)]
 #[cfg(unix)]
-mod tests;
+pub(crate) mod tests;

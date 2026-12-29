@@ -42,7 +42,10 @@ fn a_server_is_told_of_the_files_it_registered_alone() {
     assert_eq!(from("file:///r", "w/*.ts"), ["a.ts"]);
     assert_eq!(from("file:///l/w", "*.ts"), ["a.ts"]);
     assert_eq!(from("file:///r/w/src", "*.ts"), ["src/b.ts"]);
-    assert_eq!(from("file:///r/w/src", "**/*.ts"), ["src/b.ts", "src/deep/d.ts"]);
+    assert_eq!(
+        from("file:///r/w/src", "**/*.ts"),
+        ["src/b.ts", "src/deep/d.ts"]
+    );
     assert!(from("file:///r/other", "**").is_empty());
     let folder = json!({"uri": "file:///r/w", "name": "w"});
     let folder = of(json!({"baseUri": folder, "pattern": "*.ts"}));
@@ -98,16 +101,25 @@ fn registrations_add_up_and_go_by_their_id() {
 fn what_a_server_registers_is_bounded_and_refused_whole() {
     let mut watches = Watches::default();
     let many = |n: usize| json!(vec![json!({"globPattern": "*"}); n]);
-    assert_eq!(watches.register(&registration("a", many(PATTERNS))), Ok(true));
+    assert_eq!(
+        watches.register(&registration("a", many(PATTERNS))),
+        Ok(true)
+    );
     let full = watches.clone();
     let too_many = Err("too many files to watch");
     assert_eq!(watches.register(&registration("b", many(1))), too_many);
-    assert_eq!(watches.register(&registration("a", many(PATTERNS + 1))), too_many);
+    assert_eq!(
+        watches.register(&registration("a", many(PATTERNS + 1))),
+        too_many
+    );
     assert_eq!(watches, full);
     let mut watches = Watches::default();
     let long = |n: usize| json!([{"globPattern": "a".repeat(n)}]);
     let too_long = Err("a pattern of files is too long");
-    assert_eq!(watches.register(&registration("a", long(PATTERN_TEXT + 1))), too_long);
+    assert_eq!(
+        watches.register(&registration("a", long(PATTERN_TEXT + 1))),
+        too_long
+    );
     let braces = json!([{"globPattern": "{a,b}".repeat(20)}]);
     assert_eq!(watches.register(&registration("a", braces)), too_long);
     let id = "i".repeat(ID_TEXT + 1);
@@ -205,8 +217,12 @@ async fn a_server_that_registers_nothing_is_told_nothing() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(told(&fixture).is_empty());
     // Nor one beside another that did, nor in another worktree.
-    fixture.manager.tell(&fixture.worktree("w"), &w, &created(&["b.fk"]));
-    fixture.manager.tell(&fixture.worktree("v"), &w, &created(&["b.fk"]));
+    fixture
+        .manager
+        .tell(&fixture.worktree("w"), &w, &created(&["b.fk"]));
+    fixture
+        .manager
+        .tell(&fixture.worktree("v"), &w, &created(&["b.fk"]));
     fixture.logged("initialize", 1).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(told(&fixture).is_empty());
@@ -236,7 +252,10 @@ async fn a_worktree_that_cannot_be_watched_is_left() {
     fixture.status(CodeState::Ready).await;
     let ended = |fixture: &Fixture| {
         let state = fixture.manager.state();
-        state.watching.values().any(|watching| watching.0.is_finished())
+        state
+            .watching
+            .values()
+            .any(|watching| watching.0.is_finished())
     };
     wait_for(|| ended(&fixture)).await;
     assert_eq!(fixture.logged("textDocument/didOpen", 1).await.len(), 1);

@@ -99,16 +99,19 @@ impl Watches {
 
     /// Those of `changes`, in the worktree `root` (`real` once resolved), registered here.
     fn wanted<'c>(&self, (root, real): (&Path, &Path), changes: &'c [Change]) -> Vec<&'c Change> {
-        // Each pattern with where the worktree is from its folder, in names; one of a folder
-        // that is not above the worktree nor in it takes nothing.
-        let own = [root, real];
+        // Each pattern with where the worktree is from its folder, by either of its names; one
+        // of a folder that is not above the worktree nor in it takes nothing.
+        let roots = std::iter::once(root).chain((real != root).then_some(real));
         let patterns: Vec<(&Pattern, Place)> = (self.0.values().flatten())
-            .filter_map(|pattern| {
-                let place = match &pattern.base {
-                    None => Place::Above(Vec::new()),
-                    Some(base) => own.iter().find_map(|root| Place::of(base, root))?,
+            .flat_map(|pattern| {
+                let places: Vec<Place> = match &pattern.base {
+                    None => vec![Place::Above(Vec::new())],
+                    Some(base) => {
+                        let places = roots.clone().filter_map(|root| Place::of(base, root));
+                        places.collect()
+                    }
                 };
-                Some((pattern, place))
+                places.into_iter().map(move |place| (pattern, place))
             })
             .collect();
         let wants = |(name, kind): &&Change| {
@@ -266,4 +269,4 @@ impl Manager {
 
 #[cfg(test)]
 #[cfg(unix)]
-mod tests;
+pub(crate) mod tests;

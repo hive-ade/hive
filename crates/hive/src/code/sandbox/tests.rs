@@ -315,11 +315,11 @@ mod tried {
         assert!(cache.join("kept").is_file());
         // Another project's cache, and the profile, are not its own.
         let place = ("/dev/other", "python", "python");
-        let other = tried.setup.sandbox.confine(
-            tried.setup.stored("srv/probe"),
-            &tried.root,
-            place,
-        );
+        let other =
+            tried
+                .setup
+                .sandbox
+                .confine(tried.setup.stored("srv/probe"), &tried.root, place);
         let other = other.unwrap().cache;
         std::fs::write(other.join("kept"), "x").unwrap();
         tried.refused(&["read", text(&other.join("kept"))]);
@@ -357,7 +357,10 @@ mod tried {
             .spawn()
             .unwrap();
         let pid = other.id().to_string();
-        let got = [tried.inside(&["kill", &pid]), tried.outside(&["kill", &pid])];
+        let got = [
+            tried.inside(&["kill", &pid]),
+            tried.outside(&["kill", &pid]),
+        ];
         other.kill().unwrap();
         other.wait().unwrap();
         assert_eq!(got, ["refused", "ok"]);

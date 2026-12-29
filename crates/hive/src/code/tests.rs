@@ -80,13 +80,13 @@ impl FakeClock {
 
 /// A manager driven in the background, on a fake clock and memory, with the fake server for
 /// `*.fk` files (`modes` its arguments) in the allowed project `<dir>/w`.
-struct Fixture {
-    dir: tempfile::TempDir,
-    manager: Manager,
+pub(super) struct Fixture {
+    pub(super) dir: tempfile::TempDir,
+    pub(super) manager: Manager,
     out: mpsc::UnboundedReceiver<Out>,
     clock: FakeClock,
     memory: Arc<AtomicU64>,
-    settings: Settings,
+    pub(super) settings: Settings,
     driver: tokio::task::JoinHandle<()>,
 }
 
@@ -112,7 +112,7 @@ fn config() -> Config {
 }
 
 impl Fixture {
-    fn new(modes: &[&str]) -> Self {
+    pub(super) fn new(modes: &[&str]) -> Self {
         Self::with(modes, config())
     }
 
@@ -166,16 +166,16 @@ impl Fixture {
         dir.path().join(worktree).to_string_lossy().into_owned()
     }
 
-    fn worktree(&self, name: &str) -> String {
+    pub(super) fn worktree(&self, name: &str) -> String {
         Self::path_in(&self.dir, name)
     }
 
-    fn log(&self) -> PathBuf {
+    pub(super) fn log(&self) -> PathBuf {
         self.dir.path().join("log")
     }
 
     /// `code_open` of `path` in the worktree `w`, its project `w`.
-    fn open(&self, path: &str, text: &str) -> Control {
+    pub(super) fn open(&self, path: &str, text: &str) -> Control {
         self.open_in("w", path, Some(text))
     }
 
@@ -207,7 +207,7 @@ impl Fixture {
     }
 
     /// Waits (at most 10 s in all) for the status every app is sent with `state`; its message.
-    async fn status(&mut self, state: CodeState) -> Option<String> {
+    pub(super) async fn status(&mut self, state: CodeState) -> Option<String> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
             let next = tokio::time::timeout_at(deadline, self.out.recv()).await;
@@ -231,7 +231,7 @@ impl Fixture {
     }
 
     /// Waits until the server logged `count` messages of `method`; their params.
-    async fn logged(&self, method: &str, count: usize) -> Vec<Value> {
+    pub(super) async fn logged(&self, method: &str, count: usize) -> Vec<Value> {
         let log = self.log();
         let of = |lines: Vec<Value>| -> Vec<Value> {
             (lines.into_iter())
@@ -243,7 +243,7 @@ impl Fixture {
         of(log_lines(&log))
     }
 
-    fn settings_changed(&self) {
+    pub(super) fn settings_changed(&self) {
         self.manager
             .settings_changed(&self.settings, OsString::new());
     }
