@@ -172,6 +172,10 @@ sort! {
         | PluginRemove
         | PluginEnable
         | PluginGrant
+        | ListStoredServers
+        | InstallServer
+        | CancelServer
+        | RemoveServer
         | PluginCheckUpdates
         | GetPluginLog
         | RunPluginCommand
@@ -318,6 +322,8 @@ sort! {
         | PluginUpdates
         | PluginFailed
         | PluginLog
+        | StoredServers
+        | StoredServer
         | Layout
         | PluginGrammars
         | PluginCommandFailed
@@ -347,6 +353,30 @@ fn tree(
 
 fn s(text: &str) -> String {
     text.to_owned()
+}
+
+/// A server being updated after a failed try, some of an older one still on disk.
+fn stored_server() -> servers::StoredServer {
+    let version = |version: &str, bytes| servers::ServerVersion {
+        version: s(version),
+        bytes,
+    };
+    servers::StoredServer {
+        plugin: s("rust"),
+        name: s("rust-analyzer"),
+        offered: Some(version("2026-12-21", 9)),
+        installed: Some(version("2026-12-14", 20)),
+        update: true,
+        download: Some(servers::ServerDownload {
+            received: 3,
+            size: 9,
+        }),
+        failed: Some(servers::ServerFailure {
+            kind: servers::ServerFailureKind::Network,
+            message: s("m"),
+        }),
+        left: 5,
+    }
 }
 
 fn used() -> UsageTokens {
@@ -1616,6 +1646,12 @@ fn samples() -> Vec<Control> {
         PluginLog {
             id: s("dusk-pack"),
             text: m(),
+        },
+        StoredServers {
+            servers: vec![stored_server()],
+        },
+        StoredServer {
+            server: stored_server(),
         },
         Layout {
             slots: [(s("statusbar.left"), vec![s("statusbar.version")])].into(),

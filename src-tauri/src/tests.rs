@@ -2205,6 +2205,19 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
     hive.get_plugin_log("dusk".into()).unwrap();
     let log = Control::GetPluginLog { id: "dusk".into() };
     assert_eq!(service.control().await, (0, log));
+    // The servers' store (38.21a).
+    hive.list_stored_servers().unwrap();
+    assert_eq!(service.control().await, (0, Control::ListStoredServers));
+    let plugin = || "rust".to_owned();
+    hive.install_server(plugin()).unwrap();
+    let install = Control::InstallServer { plugin: plugin() };
+    assert_eq!(service.control().await, (0, install));
+    hive.cancel_server(plugin()).unwrap();
+    let cancel = Control::CancelServer { plugin: plugin() };
+    assert_eq!(service.control().await, (0, cancel));
+    hive.remove_server(plugin()).unwrap();
+    let remove = Control::RemoveServer { plugin: plugin() };
+    assert_eq!(service.control().await, (0, remove));
     // A plugin's command (31.2d) goes with its context.
     let (host, worktree) = (Some("gpu".to_owned()), Some("/r".to_owned()));
     hive.run_plugin_command("docker".into(), "restart".into(), host, worktree)
@@ -2974,6 +2987,10 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     assert_eq!(hive.plugin_grant("d".into(), files, true), not_connected);
     assert_eq!(hive.plugin_check_updates(), not_connected);
     assert_eq!(hive.get_plugin_log("d".into()), not_connected);
+    assert_eq!(hive.list_stored_servers(), not_connected);
+    assert_eq!(hive.install_server("d".into()), not_connected);
+    assert_eq!(hive.cancel_server("d".into()), not_connected);
+    assert_eq!(hive.remove_server("d".into()), not_connected);
     let run = hive.run_plugin_command("d".into(), "r".into(), None, None);
     assert_eq!(run, not_connected);
     assert_eq!(hive.show_plugin_views(Vec::new()), not_connected);
@@ -3441,6 +3458,10 @@ fn commands_reach_the_managed_hive() {
             plugin_grant,
             plugin_check_updates,
             get_plugin_log,
+            list_stored_servers,
+            install_server,
+            cancel_server,
+            remove_server,
             run_plugin_command,
             show_plugin_views,
             plugin_action
@@ -3752,6 +3773,10 @@ fn commands_reach_the_managed_hive() {
         ),
         ("plugin_check_updates", &json!({})),
         ("get_plugin_log", &json!({"id": "dusk"})),
+        ("list_stored_servers", &json!({})),
+        ("install_server", &json!({"plugin": "rust"})),
+        ("cancel_server", &json!({"plugin": "rust"})),
+        ("remove_server", &json!({"plugin": "rust"})),
         (
             "run_plugin_command",
             &json!({"plugin": "docker", "command": "restart", "shownHost": null, "worktree": "/r"}),

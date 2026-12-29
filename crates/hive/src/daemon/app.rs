@@ -818,6 +818,10 @@ pub(super) async fn app_frame(
         Ok(Control::PluginInstall { from }) => state.plugin_fetch(session, Fetch::Install(from)),
         Ok(Control::PluginCheckUpdates) => state.plugin_fetch(session, Fetch::Updates),
         Ok(Control::GetPluginLog { id }) => state.reply(session, 0, &state.plugin_log(id)),
+        Ok(Control::ListStoredServers) => state.reply(session, 0, &state.stored_servers()),
+        Ok(Control::InstallServer { plugin }) => state.install_server(session, &plugin),
+        Ok(Control::CancelServer { plugin }) => state.server_store.cancel(&plugin),
+        Ok(Control::RemoveServer { plugin }) => state.remove_server(session, &plugin),
         Ok(Control::PluginConfirm { review }) => {
             state.plugin_change(session, Change::Confirm(review)).await;
         }

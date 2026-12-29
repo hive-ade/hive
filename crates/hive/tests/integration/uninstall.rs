@@ -69,6 +69,9 @@ impl Home {
         }
         let shortcut = home.path(".local/bin/hive");
         std::os::unix::fs::symlink(home.path(".hive/bin/hive"), shortcut).unwrap();
+        // The language servers' folder, linked to the user's own: only the link ever goes, never
+        // what it names, neither as a service starts (38.21a) nor here.
+        std::os::unix::fs::symlink(home.path("src/shop"), home.path(".hive/servers")).unwrap();
         home
     }
 
@@ -138,6 +141,7 @@ fn expected(data: bool, accounts: bool) -> Vec<(&'static str, UninstallKind)> {
         items.extend([
             (".hive/plugins", Data),
             (".hive/ports.json", Data),
+            (".hive/servers", Data),
             // A new install's themes, written as it first starts (33.20).
             (".hive/settings.json", Data),
             (".hive/shared", Data),
