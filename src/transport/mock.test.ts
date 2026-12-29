@@ -3476,3 +3476,21 @@ test("the fake page and the fake service answer about an element (38.14)", async
   const paste = expect.stringContaining("> Selector: button#save\n");
   expect(messages.at(-1)).toEqual({ type: "quoted", id: 4, paste });
 });
+
+test("the text to paste into an agent answers the question that asked for it (38.10)", async () => {
+  const messages: ServiceMessage[] = [];
+  const transport = createMockTransport();
+  await transport.connect((m) => messages.push(m));
+  await tick();
+  messages.length = 0;
+  const quote = { kind: "job_log", job: "test", workflow: "CI", run: 1, url: "", log: "boom" };
+  await transport.quoteForAgent(7, quote as Parameters<typeof transport.quoteForAgent>[1]);
+  await tick();
+  expect(messages).toEqual([
+    {
+      type: "quoted",
+      id: 7,
+      paste: expect.stringContaining("> Job: test\n> Run: CI #1\n>\n> boom"),
+    },
+  ] as never);
+});
