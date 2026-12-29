@@ -734,6 +734,17 @@ export interface Transport {
   checkPluginUpdates(): Promise<void>;
   /** The last of plugin `id`'s log (its code's output); answered by `plugin_log`. */
   getPluginLog(id: string): Promise<void>;
+  /** The language servers Hive can download (38.21a); answered by `stored_servers`. */
+  listStoredServers(): Promise<void>;
+  /**
+   * Downloads and installs plugin `plugin`'s server, or updates it; only for a user's click.
+   * `stored_server` tells how it goes, `plugin_failed` why it did not start.
+   */
+  installServer(plugin: string): Promise<void>;
+  /** Stops the download of plugin `plugin`'s server; told by `stored_server`. */
+  cancelServer(plugin: string): Promise<void>;
+  /** Removes plugin `plugin`'s server; told by `stored_server`, or `plugin_failed`. */
+  removeServer(plugin: string): Promise<void>;
   /**
    * Runs the command `command` of the plugin `plugin` (31.2d), the local service's (plugins are
    * this Mac's), with where the user is as its context: `host` the shown host (null: this Mac)

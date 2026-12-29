@@ -62,6 +62,7 @@ import {
   sharedHere,
 } from "./mock";
 import { MOCK_EXAMPLE, mockPlugins } from "./mockPlugins";
+import { MOCK_SERVERS } from "./mockServers";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 import { HIVE_DARK, mockThemes, ONE_DARK } from "./mockThemes";
 import { MOCK_HISTORY } from "./mockTurns";
@@ -3376,6 +3377,22 @@ test("the plugin requests are answered by its plugins (31.2i)", async () => {
   expect(await after(() => transport.removePlugin("dusk"))).toMatchObject([
     { type: "plugins" },
     { type: "plugin_problems" },
+  ]);
+});
+
+test("the servers' store answers its requests (38.21a)", async () => {
+  const { transport, messages } = await connected();
+  messages.length = 0;
+  await transport.listStoredServers();
+  await transport.installServer("rust");
+  await transport.cancelServer("rust");
+  await transport.removeServer("rust");
+  await tick();
+  expect(messages).toMatchObject([
+    { type: "stored_servers", servers: MOCK_SERVERS },
+    { type: "stored_server", server: { plugin: "rust", download: { received: 0 } } },
+    { type: "stored_server", server: { plugin: "rust", download: null } },
+    { type: "plugin_failed", message: "rust-analyzer is not installed" },
   ]);
 });
 

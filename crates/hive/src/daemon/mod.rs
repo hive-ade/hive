@@ -26,6 +26,7 @@ mod reminding;
 mod resources;
 mod restoring;
 mod roles;
+mod servers;
 mod session;
 #[cfg(unix)]
 mod share;
@@ -252,6 +253,11 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
         plugins_dir,
         ..state
     });
+    // What the last service was downloading or deleting (38.21a), before anything is installed;
+    // a remote service has no servers of its own.
+    if state.plugins_dir.is_some() {
+        state.server_store.sweep();
+    }
     serve(listener, hold, terminated, state).await
 }
 
@@ -406,6 +412,7 @@ async fn serve(
         let timers = tokio::spawn(plugins::timers(state.clone()));
         [watch, tokio::spawn(plugins::drive(state.clone())), timers]
     });
+    let servers = tokio::spawn(servers::drive(state.clone()));
     let themes = match state.themes_dir() {
         Ok(dir) => {
             let watch = crate::theme::folder::Watch::new(&dir);
@@ -484,11 +491,13 @@ async fn serve(
     state.code.shutdown().await;
     // Every plugin's process too (31.2f).
     state.plugin_hosts.shutdown();
+    // And every download (38.21a): nothing is written in Hive's folder any more.
+    tokio::task::block_in_place(|| state.server_store.leave());
     let files = watches_left(&state).await;
     let dev_plugins = std::mem::take(&mut *state.plugin_watches.lock().await).into_values();
     state.radar.stop();
     let tasks = [
-        watcher, health, radar, registry, logs, provenance, texts, code, usage, plugins,
+        watcher, health, radar, registry, logs, provenance, texts, code, usage, plugins, servers,
     ];
     for task in tasks
         .into_iter()
@@ -792,6 +801,10 @@ struct State {
     >,
     /// The plugins' processes (31.2f): every call of a plugin's code goes through them.
     plugin_hosts: crate::plugins::host::Hosts,
+    /// The language servers Hive downloads (38.21a), in `~/.hive/servers`.
+    server_store: crate::servers::fetch::Servers,
+    /// Each change of one, until [`serve`] takes them.
+    servers_changed: Mutex<Option<mpsc::UnboundedReceiver<hive_protocol::servers::StoredServer>>>,
     /// The plugins turned off for their crashes, until [`serve`] takes them.
     plugins_off: std::sync::Mutex<Option<mpsc::UnboundedReceiver<crate::plugins::host::TurnedOff>>>,
     /// The followed worktree the owner's app shows, for the plugins' events (31.2g).
@@ -849,7 +862,12 @@ impl State {
         let program = crate::plugins::host::program();
         let program = program.unwrap_or_default();
         let (plugin_hosts, plugins_off) =
-            crate::plugins::host::Hosts::new(crate::plugins::host::Config::new(program));
+            crate::plugins::host::Hosts::new(crate::plugins::host::Config::new(program.clone()));
+        let (server_store, servers_changed) = crate::servers::fetch::Servers::new(
+            crate::servers::store::Store::new(crate::servers::store::dir(settings.file())),
+            crate::servers::pins(),
+            crate::servers::fetch::Config::new(program),
+        );
         #[cfg(unix)]
         let table: Option<Arc<dyn procs::Table>> = Some(Arc::new(procs::SystemTable));
         #[cfg(windows)]
@@ -959,6 +977,8 @@ impl State {
             code,
             code_driver: std::sync::Mutex::new(Some((code_driver, code_statuses))),
             plugin_hosts,
+            server_store,
+            servers_changed: Mutex::new(Some(servers_changed)),
             plugins_off: std::sync::Mutex::new(Some(plugins_off)),
             plugin_shown: Default::default(),
             plugin_views: Default::default(),
@@ -1013,6 +1033,20 @@ impl State {
         let (hosts, off) = crate::plugins::host::Hosts::new(config);
         self.plugin_hosts = hosts;
         self.plugins_off = std::sync::Mutex::new(Some(off));
+        self
+    }
+
+    /// The language servers of `servers` (tests), with what tells their changes.
+    #[cfg(all(test, unix))]
+    fn with_servers(
+        mut self,
+        (servers, changed): (
+            crate::servers::fetch::Servers,
+            mpsc::UnboundedReceiver<hive_protocol::servers::StoredServer>,
+        ),
+    ) -> Self {
+        self.server_store = servers;
+        self.servers_changed = Mutex::new(Some(changed));
         self
     }
 

@@ -2091,22 +2091,27 @@ dependencies = [
  "calamine",
  "clap",
  "csv",
+ "flate2",
  "futures-util",
  "hive-protocol",
  "libc",
  "libproc",
  "nix",
  "notify",
+ "proptest",
  "pty-process",
  "regex-syntax",
  "serde",
  "serde_json",
  "serde_norway",
+ "sha2 0.11.3",
  "sysinfo",
+ "tar",
  "tempfile",
  "tokio",
  "tokio-util",
  "windows-sys 0.101.0",
+ "zip",
 ]
 
 [[package]]
@@ -2143,12 +2148,14 @@ name = "hive-plugins"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "flate2",
  "hive",
  "hive-protocol",
  "nix",
  "reqwest",
  "rustls",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "tokio",
  "tokio-util",
@@ -3684,6 +3691,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "proptest"
+version = "1.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8530004ccb15eae51c7e40009fbe317f341f804db54dc033eec1c50be28cfa0"
+dependencies = [
+ "bitflags",
+ "chacha20",
+ "core_detect",
+ "num-traits",
+ "rand",
+ "rand_xorshift",
+ "regex-syntax",
+ "unarray",
+]
+
+[[package]]
 name = "pty-process"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3762,6 +3785,15 @@ name = "rand_core"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+
+[[package]]
+name = "rand_xorshift"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60aa6af80be32871323012e02e6e65f8a7cc7890931ae421d217ad8fe0df2ccf"
+dependencies = [
+ "rand_core",
+]
 
 [[package]]
 name = "raw-window-handle"
@@ -5350,6 +5382,12 @@ dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
 ]
+
+[[package]]
+name = "unarray"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eaea85b334db583fe3274d12b4cd1880032beab409c0d774be044d4480ab9a94"
 
 [[package]]
 name = "unicode-ident"

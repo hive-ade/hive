@@ -97,6 +97,9 @@ mod rules;
 mod scripts;
 #[cfg(unix)]
 #[cfg(test)]
+mod servers;
+#[cfg(unix)]
+#[cfg(test)]
 mod sharing;
 #[cfg(unix)]
 #[cfg(test)]

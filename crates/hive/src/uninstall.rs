@@ -70,6 +70,8 @@ const DATA: [&str; 28] = [
     // The plugins and `plugins.json` (31.2a), and what they keep (31.2g).
     "plugins",
     "plugins-data",
+    // The language servers Hive downloaded (38.21a).
+    "servers",
 ];
 
 /// Whether `entry` (of Hive's folder) is one of `names` or a file of one of them: Hive makes no
