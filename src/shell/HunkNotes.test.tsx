@@ -635,6 +635,19 @@ test("nothing is offered where there is nothing to stage", () => {
   }
 });
 
+test("an SVG's diff has its changes' buttons too (38.22)", () => {
+  const path = "src/a.svg";
+  const media = { mime: "image/svg+xml", token: "t", version: "1", url: "data:," };
+  act(() => setOpenFile({ worktree: at, path }));
+  list({ path });
+  answer({ path, media });
+  hunks({ path });
+  expect(names()).toEqual([STAGE_FIRST, STAGE_LAST]);
+  // As its image, it has none.
+  act(() => setRendered(true));
+  expect(names()).toEqual([]);
+});
+
 test("the palette stages and unstages the change at the cursor, or the next one", () => {
   const found = () =>
     paletteCommands(s())

@@ -37,10 +37,13 @@ export const toText = (content: string) => Text.of(content.split("\n"));
 /** Unsaved edits: the text differs from the one on disk (any text when there is no file). */
 export const isDirty = (b: EditBuffer) => (b.saved ? !b.doc.eq(b.saved) : b.doc.length > 0);
 
+/** The answer holds the file's text: it is there, no binary, and not too large. */
+export const hasText = (file: FileText) => file.content !== null && !file.binary && !file.too_large;
+
 /** A buffer for the answer, or null when it has no text to edit (gone, binary, too large). */
 export function startEdit(file: FileText): EditBuffer | null {
   // A file outside the worktree (30.3, Q5) is read-only: it never has a buffer to save.
-  if (file.content === null || file.binary || file.too_large || file.external) return null;
+  if (file.content === null || !hasText(file) || file.external) return null;
   const doc = toText(file.content);
   const { worktree, path, version } = file;
   const at = { saved: doc, conflict: null, saving: null, error: null, recheck: 0 };
