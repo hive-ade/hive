@@ -18,6 +18,7 @@ const VIEW: &str = concat!(
     "/tests/fixtures/gh/pr-view.json"
 );
 const MISSING: &str = include_str!("../../tests/fixtures/gh/pr-search-missing.json");
+#[cfg(unix)]
 const THREADS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/gh/pr-threads.json"

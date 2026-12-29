@@ -505,6 +505,7 @@
         "url": "https://github.com/o/r/pull/1#discussion_r1",
         "comments": [
           {
+            "id": "c",
             "author": "bob",
             "body": "Why?",
             "at": "2026-12-28T09:00:00Z"
