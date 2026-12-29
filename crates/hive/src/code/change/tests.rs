@@ -46,7 +46,7 @@ fn a_project_allowed_before_allows_each_language_whose_server_is_there() {
     let projects = json!({
         (yes.clone()): {"code": true, "code_languages": {"zig": "later"}},
         (py.clone()): {"code_languages": {
-            "python": "before", "rust": false, "go": "before", "typescript": "before",
+            "python": "before", "rust": false, "go": "before",
         }},
         (no.clone()): {"code": false, "code_languages": {"rust": "before"}},
         (never.clone()): {},
@@ -54,10 +54,11 @@ fn a_project_allowed_before_allows_each_language_whose_server_is_there() {
     let mut settings = settings(code, projects);
     // The plugins' `servers` are among those that ran. A newer Hive's answer is left as it is.
     settings.code.servers[0].plugin = true;
-    let on_mac = json!({"rust": true, "typescript": true});
+    // TypeScript's server is Hive's copy alone: it starts in the sandbox, or asks.
+    let on_mac = json!({"rust": true});
     assert_eq!(
         said(&settings, &bin),
-        json!({(yes.clone()): on_mac, (py.clone()): {"python": true, "typescript": true}})
+        json!({(yes.clone()): on_mac, (py.clone()): {"python": true}})
     );
     settings
         .projects
@@ -65,6 +66,7 @@ fn a_project_allowed_before_allows_each_language_whose_server_is_there() {
         .unwrap()
         .code_languages
         .clear();
+    program(&bin.join("typescript-language-server"), 0);
     let zig = json!({"rust": true, "typescript": true, "zig": true});
     assert_eq!(said(&settings, &bin)[&yes], zig);
     // Off, a language is given no answer: turned on later, it asks.
@@ -79,7 +81,7 @@ fn a_program_that_is_not_right_is_no_server() {
     let settings = settings(json!({}), json!({(root.clone()): {"code": true}}));
     program(&dir.path().join("bin/rust-analyzer"), 1);
     let said = said(&settings, &dir.path().join("bin"));
-    assert_eq!(said, json!({root: {"typescript": true}}));
+    assert_eq!(said, json!({root: {}}));
 }
 
 /// With TypeScript off, Deno's server, which takes the same files, is not turned on by the change.
@@ -90,8 +92,8 @@ fn denos_server_is_not_turned_on_where_typescript_is_off() {
     let bin = dir.path().join("bin");
     program(&bin.join("deno"), 0);
     let mut settings = settings(json!({}), json!({(root.clone()): {"code": true}}));
-    let both = json!({(root.clone()): {"deno": true, "typescript": true}});
-    assert_eq!(said(&settings, &bin), both);
+    let deno = json!({(root.clone()): {"deno": true}});
+    assert_eq!(said(&settings, &bin), deno);
     settings.code.off = vec!["typescript".into()];
     assert_eq!(said(&settings, &bin), json!({root: {}}));
 }
@@ -102,7 +104,7 @@ fn a_folder_that_is_not_there_keeps_what_was_said_of_what_it_may_hold() {
     let away = dir.path().join("away").to_string_lossy().into_owned();
     let settings = settings(json!({}), json!({(away.clone()): {"code": true}}));
     let nowhere = Path::new("/nowhere");
-    let kept = json!({"python": "before", "typescript": true});
+    let kept = json!({"python": "before", "typescript": "before"});
     assert_eq!(said(&settings, nowhere), json!({(away.clone()): kept}));
     // The user's own server is not looked for in a project.
     let mut own = settings.clone();
@@ -110,7 +112,7 @@ fn a_folder_that_is_not_there_keeps_what_was_said_of_what_it_may_hold() {
         {"language": "python", "files": ["*.py"], "program": "pyls"},
     ]))
     .unwrap();
-    assert_eq!(said(&own, nowhere), json!({away: {"typescript": true}}));
+    assert_eq!(said(&own, nowhere), json!({away: {"typescript": "before"}}));
 }
 
 /// A plugin's `languages` never ran under the one answer: it asks.
@@ -132,10 +134,7 @@ fn a_plugins_language_is_given_no_answer() {
     let path = dir.path().join("bin");
     let folders = |_: &str| vec![dir.path().to_owned()];
     let said = answers(&settings, &languages, path.as_os_str(), &folders, &|_| true);
-    assert_eq!(
-        json!(said),
-        json!({root: {"rust": true, "typescript": true}})
-    );
+    assert_eq!(json!(said), json!({root: {"rust": true}}));
 }
 
 #[test]

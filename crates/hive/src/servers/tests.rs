@@ -258,3 +258,37 @@ fn the_child_says_lines_of_json() {
         assert_eq!(serde_json::from_str::<Said>(json).unwrap(), said);
     }
 }
+
+#[test]
+fn a_version_is_older_by_its_numbers() {
+    for (is, than) in [
+        ("7.1.2", "7.1.10"),
+        ("7.9.0", "10.0.0"),
+        ("7.1", "7.1.2"),
+        ("2026-12-21", "2027-01-04"),
+    ] {
+        assert!(older(is, than) && !older(than, is), "{is} {than}");
+    }
+    for (is, than) in [("7.1.2", "7.1.2"), ("7.1.2-beta", "7.1.3"), ("7.1.2", "x")] {
+        assert!(!older(is, than), "{is} {than}");
+    }
+}
+
+/// What the service looks for beside it is what the release puts there (38.21c).
+#[test]
+fn the_macos_app_carries_typescript_for_both_kinds_of_mac_under_the_names_looked_for() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../src-tauri/tauri.release.macos.conf.json"
+    );
+    let config: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let resources = config["bundle"]["resources"].as_object().unwrap();
+    let named = resources
+        .values()
+        .filter_map(|to| to.as_str()?.strip_prefix("servers/"));
+    let mut named: Vec<_> = named.collect();
+    named.sort_unstable();
+    let looked = [Platform::DarwinArm64, Platform::DarwinX64];
+    let looked = looked.map(|platform| fetch::carried_name("typescript", platform));
+    assert_eq!(named, looked);
+}

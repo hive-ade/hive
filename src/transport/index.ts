@@ -544,6 +544,11 @@ export interface Transport {
    */
   restartCodeServer(worktree: string, language: string): Promise<void>;
   /**
+   * "Show errors" (38.21c): the diagnostics of the worktree's `language` files hidden for the
+   * project's older TypeScript are shown from now on; told by `code_diagnostics`.
+   */
+  showCodeErrors(worktree: string, language: string): Promise<void>;
+  /**
    * Whether `language`'s server may run in the project (30.2a, Q4; 38.21d), or with null every
    * one: refused, or no longer refused at once. Answered by `settings`. `on` is the project's
    * host (null: this Mac).

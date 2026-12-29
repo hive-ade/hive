@@ -75,7 +75,7 @@ async fn the_change_is_made_once_and_an_older_hive_finds_what_it_knew() {
     assert_eq!(state.code_view().projects[&shop].code, Some(true));
     assert_eq!(read(&state).await, Change::Made);
     // Off, Go has no answer. One off with no plugin is not offered later.
-    let answers = json!({"rust": true, "typescript": true});
+    let answers = json!({"rust": true});
     let kept = || json_of(dir, "settings.json")["projects"][&shop].clone();
     assert_eq!(kept()["code_languages"], answers);
     assert_eq!(kept()["code"], json!(true));
@@ -132,7 +132,7 @@ async fn a_plugins_server_that_ran_has_its_answer() {
     let (state, shop) = service(dir, Some(&text), Some(&plugins));
     assert_eq!(read(&state).await, Change::Made);
     let kept = &state.settings.get().0.projects[&shop];
-    let answers = json!({"typescript": true, "zig": true});
+    let answers = json!({"zig": true});
     assert_eq!(json!(kept.code_languages), answers);
     let recorded = json!({"languages_changed": true, "plugins": {"rust": entry}});
     assert_eq!(json_of(dir, "plugins.json"), recorded);
@@ -220,10 +220,11 @@ async fn a_file_that_cannot_be_used_leaves_everything_as_it_was() {
     assert_eq!(read(&state).await, Change::Failed);
     assert_eq!(file(dir, "plugins.json"), None);
     assert_eq!(file(dir, "settings.json").unwrap(), "{");
+    program(dir, "bin", "rust-analyzer");
     let (state, shop) = service(dir, Some(&text), None);
     assert_eq!(read(&state).await, Change::Made);
     let kept = &state.settings.get().0.projects[&shop];
-    assert_eq!(kept.answer("typescript"), Some(true));
+    assert_eq!(kept.answer("rust"), Some(true));
 }
 
 /// What an older Hive saves of both files (the keys it knows alone): the next start makes the
@@ -233,6 +234,7 @@ async fn after_an_older_hive_wrote_the_files_what_was_refused_stays_so() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     program(dir, "bin", "rust-analyzer");
+    program(dir, "bin", "pyright-langserver");
     let text = allowed(dir, json!({"off": ["go"]}));
     let (state, shop) = service(dir, Some(&text), None);
     assert_eq!(read(&state).await, Change::Made);
@@ -244,7 +246,7 @@ async fn after_an_older_hive_wrote_the_files_what_was_refused_stays_so() {
     // The old "allowed" went, said of nothing else.
     let kept = &json_of(dir, "settings.json")["projects"][&shop];
     assert_eq!(kept["code"], Value::Null);
-    let answers = json!({"rust": false, "typescript": true});
+    let answers = json!({"python": true, "rust": false});
     assert_eq!(kept["code_languages"], answers);
     let older = json!({"code": {"off": ["go"]}, "projects": {(shop.clone()): {"code": null}}});
     let (state, _) = service(dir, Some(&older.to_string()), Some(r#"{"plugins": {}}"#));

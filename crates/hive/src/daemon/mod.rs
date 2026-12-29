@@ -796,7 +796,7 @@ struct State {
     /// The language servers Hive downloads (38.21a), in `~/.hive/servers`.
     server_store: crate::servers::fetch::Servers,
     /// Each change of one, until [`serve`] takes them.
-    servers_changed: Mutex<Option<mpsc::UnboundedReceiver<hive_protocol::servers::StoredServer>>>,
+    servers_changed: Mutex<Option<mpsc::UnboundedReceiver<crate::servers::fetch::Changed>>>,
     /// The plugins turned off for their crashes, until [`serve`] takes them.
     plugins_off: std::sync::Mutex<Option<mpsc::UnboundedReceiver<crate::plugins::host::TurnedOff>>>,
     /// The followed worktree the owner's app shows, for the plugins' events (31.2g).
@@ -1025,7 +1025,7 @@ impl State {
         mut self,
         (servers, changed): (
             crate::servers::fetch::Servers,
-            mpsc::UnboundedReceiver<hive_protocol::servers::StoredServer>,
+            mpsc::UnboundedReceiver<crate::servers::fetch::Changed>,
         ),
     ) -> Self {
         self.server_store = servers;

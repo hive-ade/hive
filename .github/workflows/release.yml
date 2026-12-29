@@ -192,6 +192,8 @@ jobs:
           merge-multiple: true
       # An artifact keeps no file mode.
       - run: chmod 755 src-tauri/resources/hive-linux-*
+      # TypeScript's published archives, unchanged, by their pinned address and SHA-256 (TODO 38.21c).
+      - run: scripts/macos-bundle.sh fetch-typescript src-tauri/resources
       - run: bun install --frozen-lockfile
       # The frontend and the app binary of both architectures, joined, without signing anything.
       - run: bun tauri build --no-bundle --target universal-apple-darwin --config src-tauri/tauri.release.macos.conf.json

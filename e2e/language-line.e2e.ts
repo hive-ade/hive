@@ -143,6 +143,66 @@ for (const theme of ["one-dark", "one-light"]) {
   });
 }
 
+for (const theme of ["one-dark", "one-light"]) {
+  test(`errors hidden for an older TypeScript are shown when asked, by keyboard (${theme})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 640, height: 500 });
+    await page.goto("/");
+    await pickTheme(page, theme);
+    await select(page);
+    const view = await rustFile(page, "legacy.ts");
+    await hidePanel(page);
+    const line = view.locator(".code-status");
+    await line.getByRole("button", { name: "Allow", exact: true }).click();
+    await expect(line.getByRole("status")).toHaveText(
+      "Read with TypeScript 7; this project uses 5.9, so its errors are hidden.",
+    );
+    await expect(line.getByRole("button")).toHaveText(["Show errors"]);
+    // The line took no focus, says all of it in the smallest window, and nothing is marked.
+    await expect(line.locator(":focus")).toHaveCount(0);
+    expect(await line.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    await expectNoAxeViolations(page, [".code-status"]);
+    await line.getByRole("button", { name: "Show errors" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(line).toBeHidden();
+    await expect(view.locator(".cm-content")).toBeFocused();
+    // Another file of the project shows its own.
+    await page.keyboard.press(`${mod}+Shift+B`);
+    const other = await rustFile(page, "legacy-too.ts");
+    await expect(other.locator(".code-status")).toBeHidden();
+  });
+
+  test(`Settings says which server is limited to the project (${theme})`, async ({ page }) => {
+    await page.setViewportSize({ width: 640, height: 500 });
+    await page.goto("/");
+    await pickTheme(page, theme);
+    await page.keyboard.press(`${mod}+,`);
+    const dialog = page.getByRole("dialog", { name: "Settings" });
+    await dialog.getByRole("button", { name: "Plugins", exact: true }).click();
+    const section = dialog.getByRole("region", { name: "Language servers in your projects" });
+    await expect(section.getByText("Not asked yet").first()).toBeVisible();
+    const language = { language: "typescript", name: "TypeScript", allowed: null, before: false };
+    await say(page, {
+      type: "code_languages",
+      available: [],
+      projects: [
+        {
+          id: "/home/user/projects/shop",
+          name: "shop",
+          refused: false,
+          languages: [{ ...language, limited: true }],
+        },
+      ],
+    });
+    await expect(section).toContainText("TypeScript: Hive's own server starts without asking.");
+    await section.locator("summary").click();
+    await expect(section.locator(".code-answer")).toContainText("Limited to the project");
+    expect(await section.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+    await expectNoAxeViolations(page, [".code-projects"]);
+  });
+}
+
 test("Not now ends the offer for good; Cancel stops a download; the palette installs later", async ({
   page,
 }) => {

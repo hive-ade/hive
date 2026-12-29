@@ -67,7 +67,7 @@ Every install shows what the plugin adds and asks for each permission by name; n
 | `$schema` | Anything: ignored, for editors that read it |
 | `schema` | `1`, the only manifest schema. Required |
 | `api` | The plugin API it was built for, `"<major>.<minor>"`: `"1.0"`, or `"1.1"` for a manifest with `languages`. Required. See [Versions](#versions) |
-| `id` | Lower case letters, digits and `-`, starting with a letter or a digit, at most 48 characters; never `titlebar`, `statusbar` or `panel`. Installed, it is the plugin's folder name. Required |
+| `id` | Lower case letters, digits and `-`, starting with a letter or a digit, at most 48 characters; never `titlebar`, `statusbar` or `panel`; nor, for a plugin with `languages`, `typescript`, `python`, `rust` or `deno` (the plugins that come with Hive). Installed, it is the plugin's folder name. Required |
 | `name` | 1–64 characters. Required |
 | `version` | `MAJOR.MINOR.PATCH`, optionally `-pre.1`, at most 64 characters. Required |
 | `description` | At most 256 characters |

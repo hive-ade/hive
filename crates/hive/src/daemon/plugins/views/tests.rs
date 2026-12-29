@@ -31,7 +31,7 @@ fn install(dir: &Path, on: bool) {
     std::fs::write(folder.join("hive-plugin.json"), manifest.to_string()).unwrap();
     std::fs::write(folder.join("plugin.wasm"), b"\0asm").unwrap();
     let entry = json!({"enabled": on, "source": {"kind": "folder", "path": "/src/dusk"}});
-    let installed = json!({"plugins": {"dusk": entry}});
+    let installed = json!({"languages_changed": true, "plugins": {"dusk": entry}});
     std::fs::write(dir.join("plugins.json"), installed.to_string()).unwrap();
 }
 

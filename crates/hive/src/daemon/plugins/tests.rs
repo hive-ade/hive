@@ -172,7 +172,7 @@ async fn a_plugin_turned_off_for_its_crashes_gives_no_theme_server_grammar_or_el
     let entry = json!({"enabled": true, "source": {"kind": "folder", "path": "/src/dusk"},
         "granted": {"process": ["prisma-ls"]}});
     let moves = json!({"enabled": true, "source": {"kind": "folder", "path": "/src/mover"}});
-    let installed = json!({"plugins": {"dusk": entry, "mover": moves}});
+    let installed = json!({"languages_changed": true, "plugins": {"dusk": entry, "mover": moves}});
     std::fs::write(dir.path().join("plugins.json"), installed.to_string()).unwrap();
     let state = state(dir.path(), "dd bs=1 count=1 2>/dev/null >/dev/null; exit 3");
     state.reload_plugins().await;

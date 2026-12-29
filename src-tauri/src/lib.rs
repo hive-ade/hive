@@ -63,7 +63,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// from a translocated one. `xattr` (macOS) drops the copy's quarantine; where it is missing the
 /// failure is ignored. A `hive-plugins` beside the bundled `hive` (the macOS app's, 31.2f) is
 /// copied beside the installed one the same way, since the service runs plugins with the one
-/// beside its own program. Without either, `cargo install`'s (development).
+/// beside its own program. The language servers' archives beside it (`servers`, the macOS app's,
+/// 38.21c) are only linked to, 22 MB read once at most: the link is made anew when the app moved,
+/// and goes when the app has none. Without either, `cargo install`'s (development).
 ///
 /// Each copy has a stamp beside it (`<copy>.stamp`, R32.3.3): the size and modification time of
 /// the bundled file and of the copy, as `stat` (BSD, else GNU) gives them after the last copy.
@@ -100,6 +102,14 @@ if [ -n "$2" ]; then
   copy "$src" "$hive"
   plugins=${src%/*}/hive-plugins
   [ -f "$plugins" ] && copy "$plugins" "$hive-plugins"
+  servers=${src%/*}/servers link=${hive%/*}/servers
+  if [ -L "$link" ] || [ ! -e "$link" ]; then
+    if [ ! -d "$servers" ]; then
+      rm -f "$link"
+    elif [ "$(readlink "$link")" != "$servers" ]; then
+      ln -sfn "$servers" "$link"
+    fi
+  fi 2>/dev/null
 fi
 exec "$hive" bridge"#;
 
@@ -2807,6 +2817,12 @@ impl Host {
         self.link().send(0, &restart)
     }
 
+    /// "Show errors" (38.21c); told by `code_diagnostics`.
+    pub fn show_code_errors(&self, worktree: String, language: String) -> Result<(), String> {
+        let show = Control::ShowCodeErrors { worktree, language };
+        self.link().send(0, &show)
+    }
+
     /// The answer arrives as `settings` or `settings_failed`.
     pub fn trust_project(
         &self,
@@ -4693,6 +4709,17 @@ pub mod commands {
     ) -> Result<(), String> {
         hive.on(host.as_deref())?
             .restart_code_server(worktree, language)
+    }
+
+    #[tauri::command]
+    pub fn show_code_errors(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        worktree: String,
+        language: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?
+            .show_code_errors(worktree, language)
     }
 
     #[tauri::command]

@@ -1116,7 +1116,7 @@ export type HiveState = {
    * Each open file's diagnostics (30.4b, `code_diagnostics`) by `codeKey(worktree, path)`, at
    * the edit `seq` they are about.
    */
-  codeDiagnostics: Record<string, { seq: number; items: CodeDiagnostic[] }>;
+  codeDiagnostics: Record<string, { seq: number; items: CodeDiagnostic[]; hidden?: string }>;
   /** The last `code_languages` (38.21d), this Mac's: null until the palette or Settings asked. */
   codeLanguages: CodeLanguages | null;
   /** The plugins whose language server is being downloaded (38.21a). */

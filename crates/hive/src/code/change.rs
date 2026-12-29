@@ -2,7 +2,8 @@
 //! one "allowed" for every language (`projects.<id>.code` `true`, before 38.21d) becomes an answer
 //! for each language whose server is there, so what works goes on working without a question and a
 //! language added later asks. A project refused, a language turned off and an answer already given
-//! stay as they are; `code` itself too, for an older Hive opened afterwards.
+//! stay as they are; `code` itself too, for an older Hive opened afterwards. Hive's own copy of a
+//! server is not one that was there: it starts in the sandbox, or asks.
 //!
 //! Here is what the answers are; [`crate::settings::Store::change_code`] writes them, and
 //! `plugins.json` records that it was done ([`crate::plugins::store::changed`]).
@@ -16,9 +17,6 @@ use serde_json::Value;
 
 use super::discover;
 use super::languages::Languages;
-
-/// The language that comes with Hive, so is there in every project.
-const WITH_HIVE: &str = "typescript";
 
 /// The answers to write: for each project, by language, as `code_languages` has them.
 pub type Answers = BTreeMap<String, BTreeMap<String, Value>>;
@@ -58,9 +56,7 @@ pub fn answers(
         .filter(|id| !code.off.iter().any(|off| off == id))
         .collect();
     let on_path = |id: &str| languages.look(code, (id, None), path, may).is_some();
-    let everywhere: BTreeSet<&str> = (ids.iter().copied())
-        .filter(|id| *id == WITH_HIVE || on_path(id))
-        .collect();
+    let everywhere: BTreeSet<&str> = (ids.iter().copied()).filter(|id| on_path(id)).collect();
     // Nothing of a project runs.
     let in_folder = |id: &str, folder: &Path| {
         let found = languages.look(code, (id, Some(folder)), OsStr::new(""), &|_| false);

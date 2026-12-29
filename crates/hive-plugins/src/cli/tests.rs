@@ -76,6 +76,7 @@ fn anything_else_is_its_usage() {
         &["run", "x"],
         &["host", "a"],
         &["fetch"],
+        &["unpack", "a"],
     ] {
         assert_eq!(said(args), (2, usage.clone()), "{args:?}");
     }
@@ -100,6 +101,22 @@ fn fetch_takes_only_a_download_that_passes_its_checks() {
     // One that passes them is run: here its folder is not there, before anything is asked.
     let url = "https://registry.npmjs.org/a";
     let ran = said(&["fetch", "/none", "gz", "1", &sha, "1", "x", "--", url]);
+    assert_eq!(ran, (1, String::new()));
+    // The archive the app carries, the same way.
+    let refused = said(&["unpack", "/none", "/none.tgz", "gz"]);
+    assert_eq!(refused, (2, format!("not a download\n{USAGE}\n")));
+    let ran = said(&[
+        "unpack",
+        "/none",
+        "/none.tgz",
+        "gz",
+        "1",
+        &sha,
+        "1",
+        "x",
+        "--",
+        url,
+    ]);
     assert_eq!(ran, (1, String::new()));
 }
 

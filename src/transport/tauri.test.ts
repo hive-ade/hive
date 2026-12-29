@@ -215,6 +215,7 @@ test("terminal and project actions call their commands", async () => {
   // A file of a remote space: its host, whichever is shown.
   await tauriTransport.codeClose("/r", "a.ts", "gpu-box");
   await tauriTransport.restartCodeServer("/r", "rust");
+  await tauriTransport.showCodeErrors("/r", "typescript");
   await tauriTransport.trustProject("/r", "rust", true, null);
   await tauriTransport.trustProject("/r", null, false, "devbox");
   await tauriTransport.dismissCodeOffer("rust");
@@ -371,6 +372,7 @@ test("terminal and project actions call their commands", async () => {
     ],
     ["code_close", { worktree: "/r", path: "a.ts", host: "gpu-box" }],
     ["restart_code_server", { worktree: "/r", language: "rust" }],
+    ["show_code_errors", { worktree: "/r", language: "typescript" }],
     ["trust_project", { project: "/r", language: "rust", allowed: true, host: undefined }],
     ["trust_project", { project: "/r", language: undefined, allowed: false, host: "devbox" }],
     ["dismiss_code_offer", { language: "rust" }],

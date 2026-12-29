@@ -81,7 +81,7 @@ impl State {
                     let settings = self.settings.message(self.settings.get().0);
                     self.to_app(0, &settings).await;
                 }
-                let view = change::changed(self.code_view());
+                let view = self.code.read(|| change::changed(self.code_view()));
                 let login = crate::login_path::known().unwrap_or_default();
                 tokio::task::block_in_place(|| self.code.settings_changed(&view, login));
                 self.code_change.send_replace(Change::Made);

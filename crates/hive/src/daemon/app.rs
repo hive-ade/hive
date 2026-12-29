@@ -1489,6 +1489,9 @@ pub(super) async fn app_frame(
                 .trust_project(session, (project, language), allowed)
                 .await;
         }
+        Ok(Control::ShowCodeErrors { worktree, language }) => {
+            state.code.show_errors(&worktree, &language)
+        }
         Ok(Control::DismissCodeOffer { language }) => state.code.dismiss_offer(&language),
         Ok(Control::ListCodeLanguages) => state.list_code_languages(session),
         Ok(Control::GetCodeLog { worktree, language }) => {

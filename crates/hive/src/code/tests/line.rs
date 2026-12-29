@@ -9,6 +9,7 @@ use hive_protocol::servers::{
 };
 
 use super::*;
+use crate::servers::fetch::Changed;
 
 const OFFER: &str = "Plug can show definitions, references and errors here.";
 const SIZE: u64 = 14_628_291;
@@ -32,6 +33,11 @@ impl Line {
 
     /// As [`Line::new`], the service `remote`'s.
     fn on(more: Value, remote: Option<&str>) -> Self {
+        Self::of(more, remote, "macos")
+    }
+
+    /// As [`Line::on`], on the system `os`.
+    fn of(more: Value, remote: Option<&str>, os: &'static str) -> Self {
         let mut fixture = Fixture::new(&[]);
         fixture.settings.projects.clear();
         let mut server = json!({
@@ -68,12 +74,14 @@ impl Line {
                 let folder = program.parent().unwrap().to_owned();
                 let held = Box::new(());
                 Ok(Stored {
+                    name: "plug-ls".into(),
                     program,
                     folder,
                     held,
                 })
             }),
             remote: remote.map(str::to_owned),
+            os,
             folders: Box::new(move || lock(&followed).clone()),
             ..Host::default()
         });
@@ -125,7 +133,7 @@ impl Line {
 
     /// Tells the manager the settings and the `PATH`.
     fn changed(&self) {
-        (self.manager()).settings_changed(&self.fixture.settings, self.bin());
+        (self.manager()).settings_changed(&self.fixture.read(), self.bin());
     }
 
     /// The answer for `plug` in `w`.
@@ -145,8 +153,11 @@ impl Line {
 
     /// The store tells of `change`d `p`.
     fn stored(&mut self, change: impl FnOnce(&mut StoredServer)) {
+        let was = self.store.installed.is_some();
         change(&mut self.store);
-        self.manager().store_changed(self.store.clone());
+        let removed = was && self.store.installed.is_none();
+        let server = self.store.clone();
+        let _ = (self.manager().store_changed(Changed { server, removed })).recv();
     }
 
     /// `p`'s server is installed: its download done, its files there.
@@ -495,8 +506,14 @@ async fn a_server_only_a_command_installs_shows_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_that_reads_alone_is_asked_about_as_nothing_limits_it() {
-    for (remote, place) in [(None, "this Mac"), (Some("devbox"), "devbox")] {
-        let mut line = Line::on(json!({"access": "read"}), remote);
+    // Linux, WSL and Windows are no Mac.
+    for (remote, os, place) in [
+        (None, "macos", "this Mac"),
+        (None, "linux", "this computer"),
+        (None, "windows", "this computer"),
+        (Some("devbox"), "linux", "devbox"),
+    ] {
+        let mut line = Line::of(json!({"access": "read"}), remote, os);
         line.on_path("plug-ls");
         let question = format!(
             "Nothing limits Plug's server on {place}: it can read your files and run programs there, as you. Allow it in w?"
@@ -732,7 +749,7 @@ async fn nothing_of_a_project_never_asked_about_runs_even_to_be_checked() {
             false => line.bin(),
         };
         let changed = |line: &Line| {
-            (line.manager()).settings_changed(&line.fixture.settings, path.clone());
+            (line.manager()).settings_changed(&line.fixture.read(), path.clone());
         };
         changed(&line);
         assert_eq!(line.open(), ask(QUESTION));
@@ -767,7 +784,7 @@ async fn a_program_of_another_worktree_or_project_never_runs_unasked_nor_for_the
     let bin = line.bin().into_string().unwrap();
     let open = |project: &str| {
         let place = (w.as_str(), project, "a.plug");
-        let opening = (line.manager()).open(1, place, Some("x".into()), &line.fixture.settings);
+        let opening = (line.manager()).open(1, place, Some("x".into()), &line.fixture.read());
         status(line.manager().start(opening.ok().unwrap(), OsString::new()))
     };
     assert_eq!(open(&bin).state, CodeState::Ask);
@@ -831,6 +848,13 @@ async fn the_languages_to_install_are_those_with_no_server_here() {
     assert_eq!(available(&line), []);
     line.stored(|s| s.installed = None);
     assert_eq!(available(&line), plug);
+    // One the app installs by itself is not downloaded.
+    line.manager().set_host(Host {
+        carried: Box::new(|plugin| plugin == "p"),
+        ..Host::default()
+    });
+    assert_eq!(available(&line), []);
+    line.manager().set_host(Host::default());
     // The user's own server, by an entry of the settings or on the `PATH`.
     let mut mine = line.fixture.settings.code.servers[0].clone();
     mine.language = "plug".into();
@@ -848,6 +872,8 @@ async fn a_project_can_be_asked_about_the_settings_own_languages_and_every_plugi
         id: id.to_owned(),
         name: name.to_owned(),
         before,
+        limited: false,
+        unlimited: BTreeSet::new(),
     };
     let askable = line.manager().askable(&line.fixture.settings);
     assert_eq!(

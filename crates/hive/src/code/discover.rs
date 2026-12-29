@@ -330,11 +330,11 @@ fn executable(path: &Path) -> bool {
 }
 
 /// Whether `program` is in the folder `root`, by its name or by where it leads; one that cannot
-/// be told is.
+/// be told is. A folder that is gone, or not mounted, holds only what is under it by name.
 pub(super) fn inside(root: &Path, program: &Path) -> bool {
     let real = |path: &Path| path.canonicalize().ok();
-    program.starts_with(root)
-        || (real(program).zip(real(root))).is_none_or(|(program, root)| program.starts_with(root))
+    let root = (root, real(root).unwrap_or_else(|| root.to_owned()));
+    program.starts_with(root.0) || real(program).is_none_or(|program| program.starts_with(root.1))
 }
 
 /// The first line of `program --version`, run from the home folder (a rustup proxy reads a

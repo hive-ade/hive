@@ -453,6 +453,8 @@ export type ServiceMessage =
       path: string;
       seq: number;
       items: CodeDiagnostic[];
+      // Why the service shows none of them (38.21c: a project on a TypeScript below 7).
+      hidden?: string;
     }
   // The answer to `hover` `id` (30.4a): Markdown, empty when there is nothing to show. Handled by
   // `hoverAnswered` (src/viewer/hover.tsx), not stored.
@@ -1788,13 +1790,15 @@ export type CodeLanguage = { plugin: string; name: string; size: number };
 
 /**
  * Mirrors `hive_protocol::CodeAnswer`: `allowed` is null until the user answered; `before`: no
- * answer, but the project was allowed before 38.21d, for a server of the user's own alone.
+ * answer, but the project was allowed before 38.21d, for a server of the user's own alone;
+ * `limited`: until it is answered, Hive's own copy runs unasked, limited to the project (38.21c).
  */
 export type CodeAnswer = {
   language: string;
   name: string;
   allowed: boolean | null;
   before: boolean;
+  limited: boolean;
 };
 
 /** Mirrors `hive_protocol::CodeProject`; `refused`: every language at once. */

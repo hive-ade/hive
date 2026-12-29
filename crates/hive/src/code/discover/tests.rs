@@ -306,6 +306,9 @@ fn a_program_is_in_a_folder_by_its_name_or_by_where_it_leads() {
     assert!(inside(&other, &theirs));
     // One that is gone cannot be told.
     assert!(inside(&root, &bin.join("gone")));
+    // A folder that is gone, or not mounted, holds only what is under it by name.
+    let gone = dir.path().join("volume/shop");
+    assert!(!inside(&gone, &mine) && inside(&gone, &gone.join("bin/ls")));
 }
 
 #[test]
