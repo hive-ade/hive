@@ -381,7 +381,7 @@ async function openServer(page: Page) {
 
 /** Allows the project's language servers and waits for the file's to be ready. */
 async function allow(shown: Locator) {
-  await shown.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+  await shown.locator(".code-status").getByRole("button", { name: "Allow", exact: true }).click();
   await expect(shown.locator(".code-status")).toHaveAttribute("data-state", "ready");
 }
 
@@ -389,14 +389,10 @@ state(AREA, "the language server's line under the header", "/", async (page, sho
   const shown = await openServer(page);
   const status = shown.locator(".code-status");
   const line = () => part(page, shown, { height: 100 });
-  await expect(status.getByRole("status")).toHaveText(/runs this project's build tools/);
+  await expect(status.getByRole("status")).toHaveText(/can run this project's code/);
   await park(page);
   await shot("code-status-ask", await line(), 0);
-  await status.getByRole("button", { name: "Not now" }).click();
-  await expect(status.getByRole("status")).toHaveText("Not allowed for this project");
-  await park(page);
-  await shot("code-status-not-allowed", await line(), 0);
-  await status.getByRole("button", { name: "Allow" }).click();
+  await status.getByRole("button", { name: "Allow", exact: true }).click();
   await expect(status).toHaveAttribute("data-state", "ready");
   await expect(status.locator(".code-status-count")).toHaveText("1 error, 1 warning");
   await park(page);
@@ -409,6 +405,7 @@ state(AREA, "the language server's line under the header", "/", async (page, sho
     path: null,
     language: "typescript",
     progress: null,
+    help: null,
   };
   await say(page, { ...server, state: "starting", message: "TypeScript: starting…" });
   await expect(status).toHaveAttribute("data-state", "starting");
@@ -440,9 +437,46 @@ state(AREA, "the language server's line under the header", "/", async (page, sho
   await shot("code-status-log", log, 24);
 });
 
+state(AREA, "a server Hive can install, and what one lacks (38.21d)", "/", async (page, shot) => {
+  const shown = await openServer(page);
+  const status = shown.locator(".code-status");
+  await expect(status).toHaveAttribute("data-state", "ask");
+  const line = () => part(page, shown, { height: 100 });
+  const say_ = async (state: string, message: string, more: Record<string, unknown>) => {
+    await say(page, {
+      type: "code_status",
+      worktree: FIX_LOGIN,
+      project: "/home/user/projects/shop",
+      path: null,
+      language: "typescript",
+      state,
+      message,
+      progress: null,
+      ...more,
+    });
+    await expect(status).toHaveAttribute("data-state", state);
+    await park(page);
+    await shot(`code-status-${state.replace("_", "-")}`, await line(), 0);
+  };
+  const server = { kind: "server", plugin: "rust", size: 14_628_291, report: false };
+  await say_("offer", "Rust can show definitions, references and errors here.", { help: server });
+  await say_("installing", "Installing Rust", { help: server, progress: "6.1 of 14.6 MB" });
+  await say_("failed", "The download is not the file Hive's list names. It was deleted.", {
+    help: { ...server, report: true },
+  });
+  await say_("damaged", "Rust's files are damaged", { help: server });
+  await say_("needs_tool", "Rust needs cargo, which is not on your PATH.", {
+    help: { kind: "tool", name: "Rust", url: "https://www.rust-lang.org/tools/install" },
+  });
+  await say_("command", "No Go server: gopls not found on PATH", {
+    help: { kind: "command", command: "go install golang.org/x/tools/gopls@latest" },
+  });
+});
+
 state(AREA, "no server for the file's language", "/", async (page, shot) => {
   await worktree(page, "fix-login");
   const shown = await newFile(page, "main.rs");
+  await shown.locator(".code-status").getByRole("button", { name: "Not now" }).click();
   await expect(shown.locator(".code-status")).toHaveAttribute("data-state", "missing");
   await shown.locator(".cm-content").click();
   await page.keyboard.insertText('fn main() {\n    println!("hello, {}", 1 + 2);\n}\n');

@@ -1461,7 +1461,7 @@ state(AREA, "palette: searching, and the symbols of a file", "/", async (page, s
   await expect(dialog.locator(".picker-note")).toHaveText("No language server for this file");
   await shot("palette-outline-no-server", dialog, AROUND);
   await page.keyboard.press("Escape");
-  await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+  await view.locator(".code-status").getByRole("button", { name: "Allow", exact: true }).click();
   await expect(view.locator(".code-status").getByRole("status")).toHaveText("");
 
   dialog = await openPalette(page);

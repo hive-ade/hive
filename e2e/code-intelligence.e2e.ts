@@ -21,7 +21,7 @@ async function openServer(page: Page) {
 const closeServer = (page: Page) =>
   page.getByRole("button", { name: "Close file server.ts", exact: true }).click();
 
-test("code intelligence: the project is asked once, allowed, then managed in Settings", async ({
+test("code intelligence: the project is asked once, refused, then allowed in Settings", async ({
   page,
 }) => {
   await page.goto("/");
@@ -30,34 +30,44 @@ test("code intelligence: the project is asked once, allowed, then managed in Set
   const view = await openServer(page);
   const status = view.locator(".code-status");
   await expect(status.getByRole("status")).toHaveText(
-    "Code intelligence runs this project's build tools",
+    "TypeScript's server can run this project's code and any program, as you. Allow it in shop?",
   );
   await expectNoAxeViolations(page, [".code-status"]);
-  await status.getByRole("button", { name: "Not now" }).click();
-  await expect(status.getByRole("status")).toHaveText("Not allowed for this project");
-  await expect(status.getByRole("button", { name: "Not now" })).toBeHidden();
-  await status.getByRole("button", { name: "Allow" }).click();
-  // Indexing, then ready: nothing to say but the file's diagnostics (30.4b).
-  await expect(status.getByRole("status")).toHaveText("");
-  await expect(status.locator(".code-status-count")).toBeVisible();
+  // Refused: nothing here, only in Settings (38.21d).
+  await status.getByRole("button", { name: "Don't allow" }).click();
+  await expect(status).toBeHidden();
+  await closeServer(page);
+  await openServer(page);
+  await expect(view.locator(".cm-content")).toBeVisible();
+  await expect(status).toBeHidden();
 
-  // Settings → Code intelligence: the servers found, the project allowed.
+  // Settings → Code intelligence: the servers found.
   await page.keyboard.press(`${mod}+,`);
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Code intelligence" }).click();
   await expect(settings).toContainText("pyright 1.1.400");
   await expect(settings).toContainText("in each project's node_modules only");
-  await expect(settings.locator(".code-project")).toContainText("Allowed");
-  await expectNoAxeViolations(page, [".code-servers", ".code-project"]);
-  await settings.getByRole("button", { name: /^Revoke / }).click();
-  await expect(settings.locator(".code-project")).toContainText("Not allowed");
+  await expectNoAxeViolations(page, [".code-servers"]);
+  // Settings → Plugins: the projects' answers, by keyboard.
+  await settings.getByRole("button", { name: "Plugins", exact: true }).click();
+  const shop = settings.locator(".code-project").first();
+  await expect(shop.locator("summary")).toHaveText(/shop\s*Not allowed: TypeScript/);
+  await shop.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  const allow = shop.getByRole("button", { name: "Allow TypeScript in shop", exact: true });
+  await allow.focus();
+  await page.keyboard.press("Enter");
+  await expect(shop.locator("summary")).toHaveText(/shop\s*Allowed: TypeScript/);
+  await expect(allow).toBeFocused();
+  // One never asked about.
+  await shop.getByRole("button", { name: "Don't allow Go in shop" }).click();
+  await expect(shop.locator("summary")).toHaveText(/shop\s*Allowed: TypeScript · Not allowed: Go/);
+  await expectNoAxeViolations(page, [".code-projects"]);
   await page.keyboard.press("Escape");
   await expect(settings).toBeHidden();
-  await closeServer(page);
-  await openServer(page);
-  await expect(view.locator(".code-status").getByRole("status")).toHaveText(
-    "Not allowed for this project",
-  );
+  // Ready: nothing to say but the file's diagnostics (30.4b).
+  await expect(status.getByRole("status")).toHaveText("");
+  await expect(status.locator(".code-status-count")).toBeVisible();
 
   // A language turned off says so.
   await page.keyboard.press(`${mod}+,`);
@@ -82,7 +92,7 @@ test("diagnostics: marked in the gutter, underlined, explained over the text or 
   await tree.getByRole("button", { name: "fix-login" }).click();
   const view = await openServer(page);
   const status = view.locator(".code-status");
-  await status.getByRole("button", { name: "Allow" }).click();
+  await status.getByRole("button", { name: "Allow", exact: true }).click();
   // The fake server's: an error on the first characters, a warning over the second line.
   await expect(status.locator(".code-status-count")).toHaveText("1 error, 1 warning");
   await expect(view.locator(".cm-diagnosticGutter .cm-diagnostic-dot")).toHaveCount(2);
@@ -167,7 +177,7 @@ test("occurrences: text matches without a server, the server's once allowed, F7 
   await expect(count).toBeHidden();
   await expect(view.locator(".cm-occurrence")).toHaveCount(0);
 
-  await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+  await view.locator(".code-status").getByRole("button", { name: "Allow", exact: true }).click();
   // Ready: no state to say (the line keeps the file's diagnostics, 30.4b).
   await expect(view.locator(".code-status").getByRole("status")).toHaveText("");
   await onServer();
