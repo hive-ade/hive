@@ -456,11 +456,21 @@ fn what_the_app_carries_is_checked_and_unpacked_with_nothing_asked_of_the_networ
     assert_eq!(unpack(&none, &carried, &named, &mut out), 1);
     let said: Said = serde_json::from_slice(&out).unwrap();
     assert!(matches!(said, Said::Failed(why) if why.kind == Kind::Disk));
-    let (said, code, _) = said_of("three", &tmp.path().join("none"), &named);
-    let Said::Failed(why) = said else {
-        panic!("{said:?}");
-    };
-    assert_eq!((why.kind, code), (Kind::Mismatch, 1));
-    let start = "Hive's own copy of it cannot be read: ";
-    assert!(why.message.starts_with(start), "{}", why.message);
+    // Nor room for it.
+    let mut full: &mut [u8] = &mut [0; 3];
+    let why = fill(&mut full, &body, &named).unwrap_err();
+    assert_eq!(why.kind, Kind::Disk);
+    // Not there; there, but not to be read (a folder opens): neither is a full disk.
+    let folder = tmp.path().join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    for (into, carried) in [("three", tmp.path().join("none")), ("four", folder)] {
+        let (said, code, files) = said_of(into, &carried, &named);
+        let Said::Failed(why) = said else {
+            panic!("{said:?}");
+        };
+        assert_eq!((why.kind, code), (Kind::Mismatch, 1));
+        let start = "Hive's own copy of it cannot be read: ";
+        assert!(why.message.starts_with(start), "{}", why.message);
+        assert!(!files.with_file_name(ARCHIVE).exists());
+    }
 }
