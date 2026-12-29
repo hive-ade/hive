@@ -201,6 +201,10 @@ export class Marks {
     hook({ final: "r" }).csi(([top, bottom]) => this.regioned(Number(top), Number(bottom)));
     hook({ intermediates: "!", final: "p" }).csi(() => this.regioned(1, 0));
     hook({ final: "c" }).esc(() => this.reset());
+    // Insert mode is of both screens: set in a full-screen program's, it holds in this one again.
+    term.buffer.onBufferChange(({ type }) => {
+      if (type === "normal" && term.modes.insertMode) this.safely(() => this.sliding(true, true));
+    });
     term.onResize(() => {
       this.region = null;
     });
@@ -212,13 +216,13 @@ export class Marks {
 
   /**
    * Runs `act`, called from xterm's parser, where an error would stop the terminal for good: with
-   * one, what runs is not to be told, and the floor is the screen's end.
+   * one, no output so far is to be told, and the floor is the screen's end.
    */
   private safely(act: () => void): void {
     try {
       act();
     } catch {
-      if (this.running) this.forget(this.running);
+      for (const b of this.blocks) this.forget(b);
       this.moved = true;
     }
   }

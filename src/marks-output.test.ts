@@ -553,6 +553,19 @@ test("cells a program moves along a row do not carry older text into its output"
     expect(given(marks)).toBe('"gone"');
     term.dispose();
   }
+  // Set in a full-screen program's screen, it holds in the one it goes back to.
+  for (const [on, off] of [
+    ["\x1b[?1049h", "\x1b[?1049l"],
+    ["\x1b[?47h", "\x1b[?47l"],
+  ]) {
+    const { term, marks } = open({ rows: 12, cols: 60 });
+    await write(
+      term,
+      `${SECRET}${middle}${on}\x1b[4h${off}\r${".".repeat(20)}\x1b[4l\r\nbye\r\n${D()}${A}$ `,
+    );
+    expect(given(marks)).toBe('"gone"');
+    term.dispose();
+  }
   // Pulled left, the text after an output that ended in the middle of a row is none of it.
   for (const pull of ["\x1b[3P", "\x1b[3 @", "\x1b[3'~"]) {
     const { term, marks } = open({ rows: 12, cols: 60 });
@@ -575,9 +588,18 @@ test("no mark or sequence stops a terminal", async () => {
   term.write(`${A}$ cat x\r\n${C}\x1bc${"a".repeat(81)}\x1b[H\x1b[M\x1b[X${D()}`);
   await write(term, "LATER");
   expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("LATER");
-  // Whatever goes wrong in reading them: the text is unknown, and what comes next is drawn.
-  await write(term, `\r\n${SECRET}one\r\n`);
+  // Whatever goes wrong in reading them: no text is known any more, an older command's neither, and
+  // what comes next is drawn.
   for (const data of [D(), "\x1b[H\x1b[J"]) {
+    const bar = document.createElement("div");
+    const drawn = spyOn(term, "registerDecoration");
+    drawn.mockReturnValueOnce({
+      onRender: (draw: (el: HTMLElement) => void) => draw(bar),
+    } as never);
+    await write(term, `${"\r\n".repeat(24)}${ran("older\r\n")}`);
+    drawn.mockRestore();
+    expect(marks.output(marks.at(bar))).toMatchObject({ text: "older" });
+    await write(term, `${A}$ evil\r\n${C}one\r\n`);
     const broken = spyOn(term, "registerMarker").mockImplementation(() => {
       throw new Error("no marker");
     });
@@ -589,6 +611,7 @@ test("no mark or sequence stops a terminal", async () => {
     broken.mockRestore();
     cursor.mockRestore();
     expect(given(marks)).not.toContain('"text":"one"');
+    expect(marks.output(marks.at(bar))).toBe("gone");
     const row = term.buffer.active.baseY + term.buffer.active.cursorY;
     expect(term.buffer.active.getLine(row)?.translateToString(true)).toContain("still here");
   }
