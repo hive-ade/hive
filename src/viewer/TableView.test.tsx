@@ -447,8 +447,11 @@ test("a click selects a cell, the arrows move it within the table, Enter edits i
   const unselected = key(view(), { key: "ArrowDown" });
   expect(unselected).toBe(true);
   expect(selected()).toBeNull();
+  // Reached by Tab, Enter selects the first cell and edits nothing (38.16).
+  expect(view().tabIndex).toBe(0);
   key(view(), { key: "Enter" });
   expect(cellInput()).toBeNull();
+  expect(selected()).toEqual([0, 0]);
 
   fireEvent.click(at(1, 0));
   expect(selected()).toEqual([1, 0]);

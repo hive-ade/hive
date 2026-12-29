@@ -2594,6 +2594,11 @@ div.media-view {
   scroll-padding-top: 24px;
 }
 
+.table-view:focus-visible {
+  outline: var(--focus-w) solid var(--focus);
+  outline-offset: calc(-1 * var(--focus-w));
+}
+
 .table-grid {
   display: block;
   position: relative;
@@ -7040,6 +7045,8 @@ input[type="checkbox"]:focus-visible {
   gap: var(--space-3);
   min-width: 0;
   height: var(--row-file-h);
+  /* Each row is a button right over the next: WCAG 2.2's least target (38.16). */
+  min-height: 24px;
   margin: 0 var(--space-2);
   padding: 0 var(--space-4);
   border-radius: var(--radius);
@@ -7359,7 +7366,7 @@ button.result-file:hover,
 
 .session-file {
   width: 100%;
-  height: 22px;
+  height: 24px;
   overflow: hidden;
   display: flex;
   align-items: center;
