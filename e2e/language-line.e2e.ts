@@ -208,10 +208,10 @@ test("a question's buttons are reached in a pane narrow and low, the window at 2
   await page.goto("/");
   await select(page);
   const view = await rustFile(page);
-  await page.setViewportSize({ width: 720, height: 450 });
   const line = view.locator(".code-status");
   await line.getByRole("button", { name: "Install, 14.6 MB" }).click();
   await expect(line.getByRole("status")).toHaveText(QUESTION);
+  await page.setViewportSize({ width: 720, height: 450 });
   // A panel view opened over the file, as the user asked, leaves its pane a sliver.
   await page.getByRole("tab", { name: "References" }).click();
   for (const name of ["Allow", "Don't allow"]) {

@@ -1171,3 +1171,5 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 38.16 | A table file is a Tab stop; with no cell selected, Enter selects the first one and the arrows still scroll. | pending |
 | 38.16 | A prompt's bar is drawn again only when its status changes; it was written on every frame for each of the marks kept. | pending |
 | 38.16 | Tab skips buttons in the Mac app because the Mac's "Keyboard navigation" setting is off, its default (measured in a WKWebView: ⌥Tab reaches every control). Left to the setting, as 25.3 decided: no `tabindex` added. | pending |
+| 38.16 | The language line and a conflict's banner take at most 60 % of their pane's height, then scroll: in a sliver of a pane at 200 % zoom "Don't allow" was under the window's edge. | pending |
+| 38.16 | The app's axe checks (`e2e/axe.ts`) now ask for `target-size` by name: the rule is off in axe even with its tag, so 24 px had never been checked. | pending |
