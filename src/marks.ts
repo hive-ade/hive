@@ -163,7 +163,7 @@ export class Marks {
 
   constructor(private readonly term: Terminal) {
     term.parser.registerOscHandler(133, (data) => {
-      this.mark(parseMark(data));
+      this.safely(() => this.mark(parseMark(data)));
       return true;
     });
     // Each before xterm's own, which still runs (false). What moves or erases rows, first told to
@@ -172,12 +172,12 @@ export class Marks {
     const hook = (id: { prefix?: string; intermediates?: string; final: string }) => ({
       csi: (act: (params: (number | number[])[]) => void) =>
         term.parser.registerCsiHandler(id, (params) => {
-          act(params);
+          this.safely(() => act(params));
           return false;
         }),
       esc: (act: () => void) =>
         term.parser.registerEscHandler(id, () => {
-          act();
+          this.safely(act);
           return false;
         }),
     });
@@ -190,6 +190,14 @@ export class Marks {
     hook({ final: "M" }).esc(() => {
       if (this.term.buffer.active.cursorY === 0 || this.region) this.shifting(0);
     });
+    // What moves cells along rows: all of xterm's own that do.
+    hook({ final: "@" }).csi(() => this.sliding(true));
+    hook({ final: "P" }).csi(() => this.sliding(false));
+    hook({ intermediates: " ", final: "A" }).csi(() => this.sliding(true, true));
+    hook({ intermediates: " ", final: "@" }).csi(() => this.sliding(false, true));
+    hook({ intermediates: "'", final: "}" }).csi(() => this.sliding(true, true));
+    hook({ intermediates: "'", final: "~" }).csi(() => this.sliding(false, true));
+    hook({ final: "h" }).csi((modes) => modes.includes(4) && this.sliding(true, true));
     hook({ final: "r" }).csi(([top, bottom]) => this.regioned(Number(top), Number(bottom)));
     hook({ intermediates: "!", final: "p" }).csi(() => this.regioned(1, 0));
     hook({ final: "c" }).esc(() => this.reset());
@@ -200,6 +208,19 @@ export class Marks {
       ...this.blocks.flatMap(printed),
       ...(this.floor ? [this.floor] : []),
     ]);
+  }
+
+  /**
+   * Runs `act`, called from xterm's parser, where an error would stop the terminal for good: with
+   * one, what runs is not to be told, and the floor is the screen's end.
+   */
+  private safely(act: () => void): void {
+    try {
+      act();
+    } catch {
+      if (this.running) this.forget(this.running);
+      this.moved = true;
+    }
   }
 
   /** Where `spot` is, when it still is somewhere and that can be told. */
@@ -336,9 +357,13 @@ export class Marks {
       this.overwritten(at);
       return null;
     }
-    const start = this.places.keep(at);
     this.raise(at);
-    return start;
+    return this.pushed(at) ? null : this.places.keep(at);
+  }
+
+  /** In insert mode, what is before `at` on its row goes past it with each character written. */
+  private pushed(at: Place): boolean {
+    return at.col > 0 && this.term.modes.insertMode;
   }
 
   /** What comes next is written from `at` on: over the outputs that end after it. */
@@ -438,9 +463,12 @@ export class Marks {
     const anew = then === "top" || (start && before(then, start)) || to !== END;
     const old = run && isSpot(run.start) ? run.start : null;
     if (run && inside(start) && anew) {
-      run.start = then === "top" ? this.top() : this.places.keep(then);
-      run.cleared = true;
-      if (old) this.places.drop(old);
+      if (then !== "top" && this.pushed(then)) this.forget(run);
+      else {
+        run.start = then === "top" ? this.top() : this.places.keep(then);
+        run.cleared = true;
+        if (old) this.places.drop(old);
+      }
     }
     // With nothing left after it, what had moved there is gone too.
     const all = this.moved && to === END;
@@ -448,6 +476,31 @@ export class Marks {
     this.moved = this.moved && !all;
     const top = then === "top" ? this.top() : this.places.keep(then);
     this.setFloor(top === "top" ? null : top);
+  }
+
+  /**
+   * The cells of the cursor's row, or of the whole `screen`, are about to move along it, `right` or
+   * left: past where an output starts in the middle of a row, after a command line or older text,
+   * or to its left past where one ends. Those are not to be told any more.
+   */
+  private sliding(right: boolean, screen = false): void {
+    const at = this.cursor();
+    if (!at) return;
+    const from = { row: screen ? this.screen : at.row, col: 0 };
+    const to = { row: screen ? this.screen + this.term.rows : at.row + 1, col: 0 };
+    const inside = (spot: Start) => {
+      const place = isSpot(spot) ? this.where(spot) : null;
+      return !!place?.col && !before(place, from) && before(place, to);
+    };
+    if (this.running && inside(this.running.start)) this.forget(this.running);
+    for (let i = this.blocks.length - 1; i >= 0; i--) {
+      const b = this.blocks[i] as Block;
+      if (!b.end) continue;
+      const end = this.where(b.end);
+      // They are in order: the ones before end above these rows too.
+      if (end && !before(from, end)) return;
+      if (!end || inside(b.start) || (!right && inside(b.end))) this.forget(b);
+    }
   }
 
   /** The screen's first row as it stays when its rows go: after the scrollback's last one. */

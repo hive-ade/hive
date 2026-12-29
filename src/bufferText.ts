@@ -345,7 +345,8 @@ export function lastText(buffer: IBuffer, row: number): number {
  * root, then blanks up to the next row), which is no output.
  */
 export function outputEnd(buffer: IBuffer, at: Place): Place {
-  if (at.col > 0 || !wrapped(buffer, at.row)) return at;
+  // The first row may be a wrapped one, whose line began on rows that are gone.
+  if (at.col > 0 || at.row === 0 || !wrapped(buffer, at.row)) return at;
   const row = at.row - 1;
   const line = rowAt(buffer, row);
   for (let c = line.length - 1; c >= 0; c--) {

@@ -524,6 +524,80 @@ test("rows a program moves under its own start do not become its output", async 
   }
 });
 
+test("cells a program moves along a row do not carry older text into its output", async () => {
+  // At the SECRET's middle: what is after it goes, what is before stays, then is pushed right.
+  const middle = "\x1b[2;4H\x1b[J";
+  const again = `${D()}${middle}${C}`;
+  // Ended already, before the push and once more after it.
+  for (const start of [middle, again, `${again}x${D()}`, `${again}x${D()}${A}$ `]) {
+    for (const push of [
+      "\r\x1b[20@",
+      `\r\x1b[4h${".".repeat(20)}\x1b[4l`,
+      "\r\x1b[20'}",
+      "\x1b[20 A",
+      `\r\x1b[20@\x1b[2;4H${C}`,
+    ]) {
+      const { term, marks } = open({ rows: 12, cols: 60 });
+      await write(term, `${SECRET}${start}${push}\r\nbye\r\n${D()}${A}$ `);
+      expect(given(marks)).toBe('"gone"');
+      // The next command has its own.
+      await write(term, `\r\n${ran("mine\r\n")}${A}$ `);
+      expect(text(marks)).toBe("mine");
+      term.dispose();
+    }
+  }
+  // Insert mode was on before the start was there.
+  for (const start of [`\x1b[4h${middle}`, `${D()}${middle}\x1b[4h${C}`]) {
+    const { term, marks } = open({ rows: 12, cols: 60 });
+    await write(term, `${SECRET}${start}\r${".".repeat(20)}\x1b[4l\r\nbye\r\n${D()}${A}$ `);
+    expect(given(marks)).toBe('"gone"');
+    term.dispose();
+  }
+  // Pulled left, the text after an output that ended in the middle of a row is none of it.
+  for (const pull of ["\x1b[3P", "\x1b[3 @", "\x1b[3'~"]) {
+    const { term, marks } = open({ rows: 12, cols: 60 });
+    const bar = document.createElement("div");
+    const drawn = spyOn(term, "registerDecoration");
+    drawn.mockReturnValueOnce({
+      onRender: (draw: (el: HTMLElement) => void) => draw(bar),
+    } as never);
+    await write(term, `${A}$ one\r\n${C}abc${D()}${A}$ ${C}SECRET\r\n${D()}`);
+    expect(marks.output(marks.at(bar))).toMatchObject({ text: "abc" });
+    await write(term, `${A}$ evil\r\n${C}\x1b[2;1H${pull}\x1b[4;1H${D()}`);
+    expect(marks.output(marks.at(bar))).toBe("gone");
+    term.dispose();
+  }
+});
+
+test("no mark or sequence stops a terminal", async () => {
+  // The buffer's first row left as a wrapped one, and the end marked there.
+  const { term, marks } = open({ rows: 24, cols: 80, scrollback: 5000 });
+  term.write(`${A}$ cat x\r\n${C}\x1bc${"a".repeat(81)}\x1b[H\x1b[M\x1b[X${D()}`);
+  await write(term, "LATER");
+  expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("LATER");
+  // Whatever goes wrong in reading them: the text is unknown, and what comes next is drawn.
+  await write(term, `\r\n${SECRET}one\r\n`);
+  for (const data of [D(), "\x1b[H\x1b[J"]) {
+    const broken = spyOn(term, "registerMarker").mockImplementation(() => {
+      throw new Error("no marker");
+    });
+    const cursor = spyOn(term.buffer, "normal", "get").mockImplementation(() => {
+      throw new Error("no buffer");
+    });
+    term.write(data);
+    await write(term, "still here");
+    broken.mockRestore();
+    cursor.mockRestore();
+    expect(given(marks)).not.toContain('"text":"one"');
+    const row = term.buffer.active.baseY + term.buffer.active.cursorY;
+    expect(term.buffer.active.getLine(row)?.translateToString(true)).toContain("still here");
+  }
+  // Past what was on that screen, a command has its own again.
+  await write(term, `${"\r\n".repeat(24)}${ran("mine\r\n")}${A}$ `);
+  expect(text(marks)).toBe("mine");
+  term.dispose();
+});
+
 test("a command that starts over older text left below the cursor is not given it", async () => {
   const { term, marks } = open({ rows: 10, cols: 40 });
   await write(term, `${ran("SECRET=1\r\nSECRET=2\r\nSECRET=3\r\n\x1b[3A")}`);
@@ -596,6 +670,15 @@ test("whatever a program writes, an output holds no text of another command", as
             "\x1b[3J",
             "\x1b[?J",
             "\x1b[2K",
+            `\x1b[${few * 5}@`,
+            `\x1b[${few}P`,
+            `\x1b[${few * 5}'}`,
+            `\x1b[${few}'~`,
+            `\x1b[${few * 5} A`,
+            `\x1b[${few} @`,
+            "\x1b[4h",
+            "\x1b[4l",
+            "\r",
             `\x1b[${few}L`,
             `\x1b[${few}M`,
             `\x1b[${few}S`,
