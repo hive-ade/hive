@@ -371,6 +371,12 @@ impl Manager {
         }
     }
 
+    /// Whether `program` is in a followed project or one of its worktrees. Blocks.
+    pub(super) fn in_projects(&self, program: &Path) -> bool {
+        let folders = (self.host().folders)();
+        (folders.iter()).any(|folder| discover::inside(folder, program))
+    }
+
     /// The languages Hive can install a server for, with none found: neither its own copy nor
     /// one on the login `PATH` `path`. Blocks: a program found may be checked.
     pub fn available(&self, settings: &Settings, path: &OsString) -> Vec<CodeLanguage> {
@@ -391,8 +397,9 @@ impl Manager {
             .filter_map(|l| Some((l, offered(l)?)))
             .filter(|(l, _)| {
                 let id = l.language.id.as_str();
-                // No worktree: only what is on the `PATH` counts.
-                (languages.look(&settings.code, (id, None), path, false)).is_none()
+                // No worktree: only what is on the `PATH` counts, and of no project's answer.
+                let may = |program: &Path| !self.in_projects(program);
+                (languages.look(&settings.code, (id, None), path, &may)).is_none()
             })
             .map(|(_, language)| language)
             .collect()
@@ -416,27 +423,6 @@ impl Manager {
                 name: languages.name(id),
                 before,
             })
-            .collect()
-    }
-
-    /// The languages that `project`'s one "allowed" from before 38.21d stands for, but for
-    /// `refused`: those of its kind ([`Askable::before`]) with a server of the user's in the
-    /// project or on the login `PATH` `path`. Blocks, as [`Manager::available`].
-    pub fn covered(
-        &self,
-        settings: &Settings,
-        (project, refused): (&str, &str),
-        path: &OsString,
-    ) -> Vec<String> {
-        let Some(answers) = settings.projects.get(project) else {
-            return Vec::new();
-        };
-        let languages = self.languages();
-        let root = Some(Path::new(project));
-        (self.askable(settings).into_iter())
-            .filter(|l| l.before && l.id != refused && answers.before(&l.id))
-            .filter(|l| (languages.look(&settings.code, (&l.id, root), path, true)).is_some())
-            .map(|l| l.id)
             .collect()
     }
 }

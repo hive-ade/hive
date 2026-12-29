@@ -296,8 +296,9 @@ fn a_plugins_server_is_found_named_and_listed_as_its_manifest_says() {
     vue.language.server.args = vec!["--stdio".into()];
     let languages = languages_of(&[vue.clone()]);
     let code = CodeSettings::default();
-    let find =
-        |languages: &Languages| languages.look(&code, ("vue", Some(&root)), bin.as_os_str(), true);
+    let find = |languages: &Languages| {
+        languages.look(&code, ("vue", Some(&root)), bin.as_os_str(), &|_| true)
+    };
     assert_eq!(find(&languages), None);
     assert_eq!(languages.program(&code, "vue"), "vue-ls");
     write(&bin.join("vue-ls"));

@@ -3140,13 +3140,18 @@ pub struct ProjectSettings {
     /// Whether its language servers may run (30.2a, Q4: they run its build tools): the one
     /// answer for every language given before 38.21d. `Some(false)` wins over everything.
     pub code: Option<bool>,
-    /// The answer for each language, by its id (38.21d): `true` or `false`. Anything else (a
-    /// newer Hive's) is no answer, and is kept as it was written.
+    /// The answer for each language, by its id (38.21d): `true` or `false`, or
+    /// [`Self::BEFORE`]. Anything else (a newer Hive's) is no answer, and is kept as it was
+    /// written.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub code_languages: BTreeMap<String, serde_json::Value>,
 }
 
 impl ProjectSettings {
+    /// In `code_languages`: what [`Self::code`] `true` said of the language, once another one
+    /// was refused.
+    pub const BEFORE: &str = "before";
+
     /// Whether the user allowed `language`'s server here; `None` when never asked. The answer
     /// for every language given before 38.21d counts only as a refusal: what an old "allowed"
     /// covers is `hive::code`'s to say.
@@ -3160,7 +3165,9 @@ impl ProjectSettings {
     /// Whether the one "allowed" for every language given before 38.21d is still what stands
     /// for `language`, with no answer of its own.
     pub fn before(&self, language: &str) -> bool {
-        self.code == Some(true) && self.answer(language).is_none()
+        let kept = self.code_languages.get(language);
+        self.answer(language).is_none()
+            && (self.code == Some(true) || kept.is_some_and(|kept| *kept == Self::BEFORE))
     }
 }
 
@@ -7974,6 +7981,13 @@ mod tests {
         let before = ["rust", "python", "go", "deno"].map(|language| read.before(language));
         assert_eq!(before, [false, false, true, true]);
         assert!(!ProjectSettings::default().before("deno"));
+        // Or kept by name, once that one is gone: no yes of the language's own.
+        let kept = r#"{"code_languages":{"rust":"before","go":"after"}}"#;
+        let mut kept: ProjectSettings = serde_json::from_str(kept).unwrap();
+        assert_eq!((kept.answer("rust"), kept.before("rust")), (None, true));
+        assert!(!kept.before("go") && !kept.before("deno"));
+        kept.code = Some(false);
+        assert!(!kept.before("rust"));
         let written = serde_json::to_value(&read).unwrap();
         let asked: serde_json::Value = serde_json::from_str(text).unwrap();
         assert_eq!(written["code_languages"], asked["code_languages"]);

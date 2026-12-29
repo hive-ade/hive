@@ -484,9 +484,9 @@ test("a project allowed before each language had its answer: the user's servers 
   await tick();
   const states = lines(messages).map(([state]) => state);
   expect(states).toEqual(["indexing", "ready", "installing"]);
-  // One refused: the old answer goes, and stands by name for the user's own servers.
+  // One refused: the old answer goes, and what it said of each other language stays.
   await transport.trustProject(shop.id, "typescript", false, null);
-  expect(await told()).toEqual([false, null, true, null]);
+  expect(await told()).toEqual([false, "before", "before", "before"]);
 });
 
 test("a remote host installs nothing and says what it refused", async () => {

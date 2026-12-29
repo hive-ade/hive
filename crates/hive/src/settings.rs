@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use hive_protocol::{
     Account, AccountDir, AccountInstructions, ClaudeSettings, Control, DEFAULT_ACCOUNT, GhSettings,
-    HOST_LIMIT, InstructionsState, ProjectScripts, RemoteSettings, Settings, check_host,
-    check_login, keymap,
+    HOST_LIMIT, InstructionsState, ProjectScripts, ProjectSettings, RemoteSettings, Settings,
+    check_host, check_login, keymap,
 };
 
 use crate::git::read_limited;
@@ -348,10 +348,10 @@ impl Store {
     /// 38.21d), or without one whether the project is refused as a whole; the settings then in
     /// use. An answer for one language against the project's one answer for all (`code`) takes
     /// that one's place, and the `others` get by name what it said: every other language when
-    /// one is allowed where all were refused; when one is refused where all were allowed, only
-    /// those the old "allowed" stands for. So an older Hive, which reads `code` alone, asks.
-    /// The refusal of the project lifted, each language is asked about again: only what was
-    /// refused by name stays.
+    /// one is allowed where all were refused; when one is refused where all were allowed, those
+    /// the old "allowed" was about, never as a yes of their own ([`ProjectSettings::BEFORE`]).
+    /// So an older Hive, which reads `code` alone, asks. The refusal of the project lifted,
+    /// each language is asked about again: only what was refused by name stays.
     pub fn trust(
         &self,
         project: &str,
@@ -367,6 +367,10 @@ impl Store {
             Some(language) => {
                 if against {
                     entry.code = None;
+                    let said: serde_json::Value = match allowed {
+                        true => false.into(),
+                        false => ProjectSettings::BEFORE.into(),
+                    };
                     if allowed {
                         for answer in entry.code_languages.values_mut() {
                             *answer = false.into();
@@ -374,7 +378,7 @@ impl Store {
                     }
                     for other in others {
                         let answer = entry.code_languages.entry(other.clone());
-                        answer.or_insert((!allowed).into());
+                        answer.or_insert_with(|| said.clone());
                     }
                 }
                 (entry.code_languages).insert(language.to_owned(), allowed.into());
@@ -382,7 +386,8 @@ impl Store {
             None if !allowed => entry.code = Some(false),
             None if against => {
                 entry.code = None;
-                (entry.code_languages).retain(|_, answer| *answer != true);
+                (entry.code_languages)
+                    .retain(|_, answer| *answer != true && *answer != ProjectSettings::BEFORE);
             }
             None => {}
         }
@@ -1241,7 +1246,6 @@ fn text(name: &str, value: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hive_protocol::ProjectSettings;
 
     fn store() -> (tempfile::TempDir, Store) {
         let tmp = tempfile::tempdir().unwrap();
@@ -1819,9 +1823,15 @@ mod tests {
         store.trust("/r", Some("vue"), &others, false).unwrap();
         let project = written();
         assert_eq!(project["code"], serde_json::Value::Null);
-        let languages =
-            serde_json::json!({"go": {"until": 3}, "python": true, "rust": true, "vue": false});
+        let languages = serde_json::json!(
+            {"go": {"until": 3}, "python": "before", "rust": true, "vue": false}
+        );
         assert_eq!(project["code_languages"], languages);
+        // Refused as a whole and lifted: nothing that allowed is left.
+        store.trust("/r", None, &others, false).unwrap();
+        store.trust("/r", None, &others, true).unwrap();
+        let languages = serde_json::json!({"go": {"until": 3}, "vue": false});
+        assert_eq!(written()["code_languages"], languages);
     }
 
     #[test]

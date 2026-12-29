@@ -99,19 +99,25 @@ pub struct Stored {
 /// Hive's own copy of a plugin's server, by the plugin's id; blocks on the disk.
 pub type Copies = Box<dyn Fn(&str) -> Option<Stored> + Send + Sync>;
 
+/// The folders whose programs only a project's answer lets run.
+pub type Folders = Box<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
+
 /// What the service gives the servers.
 pub struct Host {
     pub stored: Copies,
     /// This computer's name when the service is a remote one (`devbox`).
     pub remote: Option<String>,
+    /// The folders of every followed project and of its worktrees; blocks (git may be asked).
+    pub folders: Folders,
 }
 
-/// No copy, on this Mac.
+/// No copy, on this Mac, and no project.
 impl Default for Host {
     fn default() -> Self {
         Self {
             stored: Box::new(|_| None),
             remote: None,
+            folders: Box::new(Vec::new),
         }
     }
 }
@@ -647,7 +653,14 @@ impl Manager {
             (code, state.path.clone(), languages, language, checks)
         };
         let root = Some(Path::new(&key.0));
-        let theirs = languages.look(&code, (&key.1, root), &path, checks);
+        // Nothing of this project runs unasked, nor of another one, wherever it was found.
+        let may = |program: &Path| {
+            let here = [Path::new(&key.0), Path::new(project)];
+            checks
+                || !(here.iter().any(|folder| discover::inside(folder, program))
+                    || self.in_projects(program))
+        };
+        let theirs = languages.look(&code, (&key.1, root), &path, &may);
         let theirs = theirs.map(|found| (found, None));
         let found = theirs.or_else(|| {
             let (found, stored) = self.stored(language.as_deref()?)?;

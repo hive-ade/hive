@@ -3,7 +3,7 @@
 //! lists. The owner's alone ([`super::roles`]); every app hears of each server's status.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hive_protocol::{
@@ -43,11 +43,17 @@ pub(super) async fn drive(state: Arc<State>) {
 const HOST_NAME: usize = 64;
 
 /// What this service gives the language servers: Hive's own copies (38.21a), of which a
-/// `remote` service has none, and its computer's name to ask with.
-pub(super) fn host(state: &State, remote: bool) -> Host {
+/// `remote` service has none, its computer's name to ask with, and the projects' folders.
+pub(super) fn host(state: &Arc<State>, remote: bool) -> Host {
+    let place = Arc::downgrade(state);
+    let folders = Box::new(move || {
+        let state = place.upgrade();
+        (state.map(|state| folders(&state.projects))).unwrap_or_default()
+    });
     if remote {
         return Host {
             remote: Some(host_name(Path::new("/proc/sys/kernel/hostname"))),
+            folders,
             ..Host::default()
         };
     }
@@ -61,7 +67,21 @@ pub(super) fn host(state: &State, remote: bool) -> Host {
             })
         }),
         remote: None,
+        folders,
     }
+}
+
+/// The folders of every followed project and its worktrees; a group's own only when its files
+/// are a project's.
+fn folders(projects: &Projects) -> Vec<PathBuf> {
+    let list = projects.list().into_iter();
+    list.filter(|project| project.folder || !project.group)
+        .flat_map(|project| {
+            let worktrees = project.worktrees.into_iter().map(|worktree| worktree.path);
+            std::iter::once(project.path).chain(worktrees)
+        })
+        .map(PathBuf::from)
+        .collect()
 }
 
 /// This computer's name, as Linux (the only remote hosts) has it in `file`.
@@ -217,24 +237,14 @@ impl State {
         (project, language): (String, Option<String>),
         allowed: bool,
     ) {
-        let refused = language.as_deref().filter(|_| !allowed);
-        // Only then is a server looked for.
-        let path = match refused {
-            Some(_) => discover::search_path(Some(self.users_path().await)),
-            None => Default::default(),
-        };
         let saved = tokio::task::block_in_place(|| {
             self.projects
                 .followed(&project)
                 .map_err(|err| err.to_string())?;
-            let settings = self.code_view();
-            let others = match refused {
-                Some(refused) => self.code.covered(&settings, (&project, refused), &path),
-                None => {
-                    let known = self.code.askable(&settings).into_iter();
-                    known.map(|l| l.id).collect()
-                }
-            };
+            // Those the project's one answer for every language is about.
+            let known = self.code.askable(&self.code_view()).into_iter();
+            let known = known.filter(|language| allowed || language.before);
+            let others: Vec<String> = known.map(|language| language.id).collect();
             self.settings
                 .trust(&project, language.as_deref(), &others, allowed)
         });

@@ -150,15 +150,14 @@ pub fn own<'s>(settings: &'s CodeSettings, language: &str) -> Option<&'s CodeSer
 
 impl Languages {
     /// The server for `language` in the worktree `root` (without one: on this computer), looked
-    /// for in the project and on `path` (the login `PATH`); `None` when none is there. Unless
-    /// the project is `allowed`, no program inside it runs, not even to be checked (38.21d):
-    /// one that `path` leads to neither.
+    /// for in the project and on `path` (the login `PATH`); `None` when none is there. A
+    /// program that is to be checked runs only if it `may` (38.21d): else it is as found.
     pub fn look(
         &self,
         settings: &CodeSettings,
         (language, root): (&str, Option<&Path>),
         path: &OsStr,
-        allowed: bool,
+        may: &dyn Fn(&Path) -> bool,
     ) -> Option<Server> {
         if let Some(own) = own(settings, language) {
             let program = absolute(&own.program, path)?;
@@ -173,8 +172,7 @@ impl Languages {
                 in_project.map(|(rel, root)| root.join(rel.replace(PLATFORM, &platform())));
             let on_path = || which(candidate.program, path).filter(|_| candidate.on_path);
             let program = in_project.filter(|p| executable(p)).or_else(on_path)?;
-            let runs = || allowed || !root.is_some_and(|root| inside(root, &program));
-            if candidate.check && runs() && version(&program).is_none() {
+            if candidate.check && may(&program) && version(&program).is_none() {
                 return None;
             }
             Some(Server {
@@ -317,7 +315,7 @@ fn executable(path: &Path) -> bool {
 
 /// Whether `program` is in the folder `root`, by its name or by where it leads; one that cannot
 /// be told is.
-fn inside(root: &Path, program: &Path) -> bool {
+pub(super) fn inside(root: &Path, program: &Path) -> bool {
     let real = |path: &Path| path.canonicalize().ok();
     program.starts_with(root)
         || (real(program).zip(real(root))).is_none_or(|(program, root)| program.starts_with(root))
@@ -407,7 +405,7 @@ fn name(language: &str) -> String {
 #[cfg(test)]
 #[cfg(unix)]
 fn find(settings: &CodeSettings, language: &str, root: &Path, path: &OsStr) -> Option<Server> {
-    Languages::default().look(settings, (language, Some(root)), path, true)
+    Languages::default().look(settings, (language, Some(root)), path, &|_| true)
 }
 
 #[cfg(test)]

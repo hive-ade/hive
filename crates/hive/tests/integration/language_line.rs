@@ -14,7 +14,12 @@ use crate::worktree::Repo;
 
 /// Starts `env`'s service with only the system's programs on the `PATH`, and an app.
 async fn start(env: &Env) -> (Daemon, Conn) {
-    let daemon = env.daemon_with(env.hive().env("PATH", "/usr/bin:/bin"));
+    start_on(env, "/usr/bin:/bin").await
+}
+
+/// [`start`], on the `PATH` `path`.
+async fn start_on(env: &Env, path: &str) -> (Daemon, Conn) {
+    let daemon = env.daemon_with(env.hive().env("PATH", path));
     (daemon, env.handshake(Role::App).await)
 }
 
@@ -221,6 +226,63 @@ async fn a_remote_service_offers_nothing_and_says_what_it_refused() {
     let (text, _) = message(reaches(&mut app, CodeState::NotTrusted).await);
     assert_eq!(text.as_deref(), Some("Not allowed for this project"));
     assert!(!repo.env.path("data/hive/plugins.json").exists());
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_on_the_path_in_a_worktree_of_the_project_does_not_run_unasked() {
+    let repo = Repo::new();
+    let root = repo.root.to_string_lossy().into_owned();
+    let other = repo.env.path("home/other");
+    repo.commit("a.rs", "");
+    repo.git(&["worktree", "add", "-q", &other.to_string_lossy()]);
+    let (bin, ran) = (other.join("bin"), repo.env.path("ran"));
+    std::fs::create_dir(&bin).unwrap();
+    let script = format!("#!/bin/sh\necho ran >> '{}'\nexit 1\n", ran.display());
+    crate::program::write_program(&bin.join("rust-analyzer"), script);
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let (mut daemon, mut app) = start_on(&repo.env, &path).await;
+    follow(&mut app, &root).await;
+    // From the main checkout, where the program is not; nor for the palette.
+    app.send(0, open(&root, "a.rs", "")).await;
+    reaches(&mut app, CodeState::Ask).await;
+    let (available, _) = languages(&mut app).await;
+    assert!(available.iter().all(|l| l.plugin != "rust"));
+    assert!(!ran.exists());
+    // Allowed, it is checked, and does not pass.
+    app.send(0, trust(&root, Some("rust"), true)).await;
+    wait_until(|| ran.exists());
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_language_refused_leaves_the_others_as_the_old_answer_had_them() {
+    let repo = Repo::new();
+    let root = repo.root.to_string_lossy().into_owned();
+    let file = repo.env.path("data/hive/settings.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let old = json!({"projects": {root.clone(): {"code": true}}});
+    std::fs::write(&file, old.to_string()).unwrap();
+    let (mut daemon, mut app) = start(&repo.env).await;
+    follow(&mut app, &root).await;
+    app.send(0, trust(&root, Some("go"), false)).await;
+    let (_, projects) = languages(&mut app).await;
+    assert_eq!(answers(&projects[0]), (false, None, Some(false)));
+    let before = |id: &str| {
+        let mut all = projects[0].languages.iter();
+        all.find(|l| l.language == id).unwrap().before
+    };
+    assert_eq!((before("rust"), before("go")), (true, false));
+    let written: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let project = &written["projects"][&root];
+    assert_eq!(project["code"], Value::Null);
+    let kept = &project["code_languages"];
+    assert_eq!(
+        (&kept["rust"], &kept["go"]),
+        (&json!("before"), &json!(false))
+    );
     drop(app);
     assert!(daemon.wait_exit().success());
 }

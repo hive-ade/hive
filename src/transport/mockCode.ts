@@ -231,8 +231,11 @@ function answerOf(settings: Settings, project: string, lang: string): boolean | 
 }
 
 /** Whether the one "allowed" from before 38.21d still stands for the language. */
-const isBefore = (settings: Settings, project: string, lang: string) =>
-  settings.projects[project]?.code === true && answerOf(settings, project, lang) === null;
+function isBefore(settings: Settings, project: string, lang: string): boolean {
+  const { code, code_languages } = settings.projects[project] ?? {};
+  const stands = code === true || code_languages?.[lang] === "before";
+  return stands && answerOf(settings, project, lang) === null;
+}
 
 /**
  * The fake service's code intelligence: `send` delivers a message later, `projectOf` names a
@@ -420,8 +423,8 @@ export function createMockCode(
       const { code, code_languages: kept = {} } = settings().projects[project] ?? {};
       const against = code === !allowed;
       if (lang !== null) {
-        const others = Object.keys(NAMES).filter((id) => allowed || OWN.includes(id));
-        const named = Object.fromEntries(others.map((id) => [id, !allowed]));
+        const said = allowed ? false : "before";
+        const named = Object.fromEntries(Object.keys(NAMES).map((id) => [id, said]));
         trusted(project, {
           ...(against && { code: null }),
           code_languages: {
@@ -432,8 +435,8 @@ export function createMockCode(
         });
       } else if (!allowed) trusted(project, { code: false });
       else if (against) {
-        const refused = Object.entries(kept).filter(([, answer]) => answer !== true);
-        trusted(project, { code: null, code_languages: Object.fromEntries(refused) });
+        const left = Object.entries(kept).filter(([, a]) => a !== true && a !== "before");
+        trusted(project, { code: null, code_languages: Object.fromEntries(left) });
       }
       // The open files' servers start or stop at once.
       tell({ project });
