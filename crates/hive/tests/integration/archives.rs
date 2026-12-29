@@ -65,6 +65,13 @@ async fn an_archived_worktree_outlives_its_branch_and_the_service_and_comes_back
     std::fs::write(at.join("README"), "changed").unwrap();
     std::fs::write(at.join("new"), "new").unwrap();
     app.open_terminal(1, at).await;
+    let project = root.clone();
+    let used = request(&mut app, Control::MeasureWorktrees { project }).await;
+    assert!(
+        matches!(&used, Control::WorktreeUse { path: of, idle: false, .. } if *of == path),
+        "{used:?}"
+    );
+    app.send(0, Control::StopMeasuring).await;
     let (token, changed) = plan(&mut app, &path).await;
     assert_eq!(changed, 2);
     let archive = |token: &str, force: bool| Control::ArchiveWorktree {

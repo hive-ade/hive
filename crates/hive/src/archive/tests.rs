@@ -569,6 +569,69 @@ fn what_cannot_be_kept_is_refused() {
 }
 
 #[test]
+fn a_folder_that_cannot_be_looked_into_is_refused() {
+    let s = setup();
+    let folder = s.path.join("d");
+    let mode = |mode| std::fs::set_permissions(&folder, PermissionsExt::from_mode(mode)).unwrap();
+    // Its tracked file is seen, but what else it has is not.
+    mode(0o100);
+    let err = s.archives.look(&s.root, &s.path).unwrap_err();
+    mode(0o755);
+    let why = "Hive could not look into every folder of this worktree";
+    assert_eq!(err.to_string(), why);
+    s.archives.look(&s.root, &s.path).unwrap();
+}
+
+#[test]
+fn a_worktree_without_an_index_and_outside_the_project_comes_back() {
+    let mut s = setup();
+    s.path = s.root.with_file_name("elsewhere");
+    let at = s.path.to_str().unwrap();
+    run(&s.root, &["worktree", "add", "-q", "-b", "out", at]);
+    let index = git::output(&s.path, &["rev-parse", "--git-path", "index"], &[0]).unwrap();
+    std::fs::remove_file(s.path.join(git::os_string(index.trim_ascii_end()))).unwrap();
+    let before = state(&s.path).0;
+    let id = s.archive().unwrap();
+    s.restore(id).unwrap();
+    assert_eq!(state(&s.path).0, before);
+    // Nothing is staged, as before: git has every file as deleted, and new.
+    let staged = git::output(&s.path, &["ls-files"], &[0]).unwrap();
+    assert_eq!(staged, b"");
+}
+
+#[test]
+fn a_file_is_deleted_with_the_folders_it_leaves_empty_and_never_through_a_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let at = tmp.path().join("w");
+    std::fs::create_dir_all(at.join("a/b/c")).unwrap();
+    for name in ["a/b/c/x", "a/y", "z"] {
+        std::fs::write(at.join(name), "").unwrap();
+    }
+    symlink("a", at.join("link")).unwrap();
+    let drop = |name: &str| save::drop_file(&at, Path::new(name)).unwrap();
+    drop("a/b/c/x");
+    assert!(!at.join("a/b").exists() && at.join("a/y").exists());
+    drop("link/y");
+    assert!(at.join("a/y").exists());
+    drop("a/none");
+    drop("z");
+    assert!(!at.join("z").exists());
+}
+
+#[test]
+fn the_files_named_at_once_fit_a_command_line() {
+    let sizes = |files: Vec<std::ffi::OsString>| {
+        let groups = save::groups(&files);
+        assert_eq!(groups.concat(), files);
+        groups.iter().map(|group| group.len()).collect::<Vec<_>>()
+    };
+    assert_eq!(sizes(vec![]), [0; 0]);
+    assert_eq!(sizes(vec!["a".into(); 1001]), [500, 500, 1]);
+    assert_eq!(sizes(vec!["a".into(); 500]), [500]);
+    assert_eq!(sizes(vec!["a".repeat(40 << 10).into(); 3]), [2, 1]);
+}
+
+#[test]
 fn a_worktree_changed_meanwhile_stays_and_so_does_its_archive() {
     let s = setup();
     change(&s.path);
@@ -784,6 +847,11 @@ fn what_cannot_be_read_is_said_and_the_rest_listed() {
     let error = s.archives.list().1.unwrap();
     assert!(error.ends_with("its record names no commit"), "{error}");
     assert_eq!(s.archives.project(id).unwrap(), s.root.to_str().unwrap());
+    // A file where its folder should be: said as it is, not as one deleted.
+    std::fs::remove_dir_all(&broken).unwrap();
+    std::fs::write(&broken, "").unwrap();
+    let error = s.archives.list().1.unwrap();
+    assert!(!error.contains("no longer there"), "{error}");
 
     let file = s.root.join("file");
     std::fs::write(&file, "").unwrap();

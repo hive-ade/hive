@@ -83,17 +83,14 @@ pub fn measure(dir: &Path, bounds: Bounds, stop: &dyn Fn() -> bool) -> Option<Us
             used.partial = true;
             continue;
         };
-        for entry in entries {
+        // Of the link itself, for a link; one gone meanwhile takes nothing.
+        let known = |entry: std::fs::DirEntry| Some((entry.metadata().ok()?, entry));
+        for (meta, entry) in entries.filter_map(Result::ok).filter_map(known) {
             read += 1;
             if read > bounds.entries || started.elapsed() >= bounds.time {
                 used.partial = true;
                 return Some(used);
             }
-            // Of the link itself, for a link; one gone meanwhile takes nothing.
-            let Some((entry, meta)) = entry.ok().and_then(|e| e.metadata().ok().map(|m| (e, m)))
-            else {
-                continue;
-            };
             used.changed_ms = used.changed_ms.max(changed_ms(&meta));
             if named_again(&meta).is_none_or(|file| linked.insert(file)) {
                 used.bytes += on_disk(&meta);

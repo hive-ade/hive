@@ -102,7 +102,7 @@ fn set(out: &[u8]) -> HashSet<Vec<u8>> {
 }
 
 /// `files` in groups that each fit a command line.
-fn groups(files: &[OsString]) -> Vec<&[OsString]> {
+pub(super) fn groups(files: &[OsString]) -> Vec<&[OsString]> {
     let mut groups = Vec::new();
     let (mut from, mut bytes) = (0, 0);
     for (at, file) in files.iter().enumerate() {
@@ -273,11 +273,8 @@ impl Scratch {
         }
         let index = self.dir.join("files.index");
         self.own(Some(&index), &["read-tree", whole], &[])?;
-        self.own(
-            Some(&index),
-            &["update-index", "-z", "--index-info"],
-            &lines,
-        )?;
+        let put = ["update-index", "-z", "--index-info"];
+        self.own(Some(&index), &put, &lines)?;
         id(&self.own(Some(&index), &["write-tree"], &[])?)
     }
 
@@ -528,7 +525,7 @@ impl Scratch {
 
 /// Deletes the file `name` of the new worktree at `at`, and the folders this leaves empty, never
 /// through a link; one that is not there already is as wanted.
-fn drop_file(at: &Path, name: &Path) -> io::Result<()> {
+pub(super) fn drop_file(at: &Path, name: &Path) -> io::Result<()> {
     let linked = |folder: &Path| at.join(folder).is_symlink();
     if name.ancestors().skip(1).any(linked) {
         return Ok(());

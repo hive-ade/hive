@@ -176,11 +176,11 @@ impl Archives {
     }
 
     fn read(&self, id: u64) -> io::Result<Record> {
-        let mut file =
-            std::fs::File::open(self.dir(id).join(RECORD)).map_err(|err| match err.kind() {
-                io::ErrorKind::NotFound => io::Error::other("This archive is no longer there"),
-                _ => err,
-            })?;
+        let file = std::fs::File::open(self.dir(id).join(RECORD));
+        if (file.as_ref()).is_err_and(|err| err.kind() == io::ErrorKind::NotFound) {
+            return Err(io::Error::other("This archive is no longer there"));
+        }
+        let mut file = file?;
         let record: Record = serde_json::from_slice(&read_limited(&mut file, RECORD_LIMIT)?)?;
         // As Hive wrote it: these go on git's command line.
         let commits = [&record.head, &record.files, &record.staged];

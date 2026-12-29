@@ -315,11 +315,9 @@ pub fn add_at(
     time: Duration,
     fill: &dyn Fn(&Path) -> io::Result<()>,
 ) -> io::Result<Vec<String>> {
-    let included = match path.starts_with(root) {
-        true => included_files(root, time)?,
-        // They are never copied out of the project.
-        false => Vec::new(),
-    };
+    // They are never copied out of the project (32.12).
+    let inside = path.starts_with(root);
+    let included = inside.then(|| included_files(root, time)).transpose()?;
     let mut args = vec![OsStr::new("worktree"), OsStr::new("add")];
     match head {
         // `-b` refuses an existing branch.
@@ -366,7 +364,8 @@ pub fn add_at(
         ));
     }
     let mut notes = Vec::new();
-    match copy_included(&cow::System, root, path, &included) {
+    let copy = |included: Vec<u8>| copy_included(&cow::System, root, path, &included);
+    match included.map_or(Ok(0), copy) {
         Ok(0) => {}
         Ok(copied) => notes.push(copied_note(copied)),
         Err(err) => {

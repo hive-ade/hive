@@ -243,11 +243,10 @@ impl State {
                         disk_use::measure(Path::new(&path), Bounds::default(), &|| !asked())?;
                     Some(state.used(path, &used, talked, hook::now_ms()))
                 });
-                // Asked no more: the others are not either.
-                let Some(reply) = measured.filter(|_| asked()) else {
-                    break;
-                };
-                state.reply(&session, 0, &reply);
+                // Asked no more: nothing is said, and the others stop as they start.
+                if let Some(reply) = measured.filter(|_| asked()) {
+                    state.reply(&session, 0, &reply);
+                }
             }
         });
     }
@@ -288,7 +287,8 @@ impl State {
 mod tests {
     use std::time::Duration;
 
-    use hive_protocol::{Archive, Frame};
+    use hive_protocol::Frame;
+    use serde_json::{Value, json};
     use tokio::sync::mpsc::UnboundedReceiver;
 
     use super::*;
@@ -330,11 +330,11 @@ mod tests {
         }
 
         /// Writes the log of the session `id` in the worktree, with `lines` after its first.
-        fn talked(&self, id: &str, lines: &[serde_json::Value]) {
+        fn talked(&self, id: &str, lines: &[Value]) {
             let logs = self.dirs.0.path().join("claude-projects");
             let logs = logs.join(sessions::normalized(&self.path));
             std::fs::create_dir_all(&logs).unwrap();
-            let first = serde_json::json!({
+            let first = json!({
                 "type": "user", "cwd": self.path, "message": {"content": "hi"}
             });
             let lines = std::iter::once(&first).chain(lines);
@@ -348,53 +348,30 @@ mod tests {
             frame.unwrap().unwrap().to_control().unwrap()
         }
 
-        async fn listed(&mut self) -> Vec<Archive> {
-            match self.next().await {
-                Control::Archives {
-                    archives,
-                    error: None,
-                } => archives,
-                other => panic!("{other:?}"),
-            }
+        /// The next message as the app reads it, which is of `kind`.
+        async fn answer(&mut self, kind: &str) -> Value {
+            let message = serde_json::to_value(self.next().await).unwrap();
+            assert_eq!(message["type"], kind, "{message}");
+            message
+        }
+
+        async fn listed(&mut self) -> Value {
+            let mut list = self.answer("archives").await;
+            assert_eq!(list["error"], Value::Null);
+            list["archives"].take()
         }
 
         /// The token, the session's title and the error of the worktree's plan.
-        async fn plan(&mut self) -> (String, Option<String>, Option<String>) {
+        async fn plan(&mut self) -> (String, Value, Value) {
             self.state.plan_archive(&self.session, self.path.clone());
-            match self.next().await {
-                Control::ArchivePlan {
-                    token,
-                    session,
-                    error,
-                    ..
-                } => (token, session, error),
-                other => panic!("{other:?}"),
-            }
+            let mut plan = self.answer("archive_plan").await;
+            let token = plan["token"].as_str().unwrap().to_owned();
+            (token, plan["session"].take(), plan["error"].take())
         }
 
         fn archive(&self, token: &str, force: bool) {
             let path = self.path.clone();
             (self.state).archive_worktree(&self.session, path, token.into(), force);
-        }
-
-        async fn back(&mut self, id: u64) -> Back {
-            self.state.plan_archive_restore(&self.session, id);
-            match self.next().await {
-                Control::ArchiveRestorePlan {
-                    path,
-                    branch,
-                    resume,
-                    notes,
-                    error: None,
-                    ..
-                } => Back {
-                    path,
-                    branch,
-                    resume,
-                    notes,
-                },
-                other => panic!("{other:?}"),
-            }
         }
     }
 
@@ -404,57 +381,53 @@ mod tests {
         std::fs::write(Path::new(&s.path).join("new"), "n").unwrap();
         s.talked("s-1", &[]);
         let (token, session, error) = s.plan().await;
-        assert_eq!((session.is_some(), error), (true, None));
+        assert_eq!((session.is_string(), error), (true, Value::Null));
         s.archive(&token, false);
-        match s.next().await {
-            Control::WorktreeRemoved { project, path } => {
-                assert_eq!((project.worktrees.len(), &path), (1, &s.path));
-            }
-            other => panic!("{other:?}"),
-        }
+        let gone = s.answer("worktree_removed").await;
+        assert_eq!(gone["path"], s.path);
+        assert_eq!(gone["project"]["worktrees"].as_array().unwrap().len(), 1);
         assert!(!Path::new(&s.path).exists());
         let archives = s.listed().await;
-        let [archive] = archives.as_slice() else {
-            panic!("{archives:?}");
-        };
-        assert_eq!((archive.name.as_str(), archive.changed), ("w", 1));
-        assert_eq!(archive.session, session);
-        let id = archive.id;
+        assert_eq!(archives.as_array().unwrap().len(), 1);
+        let archive = &archives[0];
+        assert_eq!(
+            (&archive["name"], &archive["changed"]),
+            (&json!("w"), &json!(1))
+        );
+        assert_eq!(archive["session"], session);
+        let id = archive["id"].as_u64().unwrap();
         s.state.list_archives(&s.session);
         assert_eq!(s.listed().await, archives);
-        let back = s.back(id).await;
-        assert_eq!(back.resume.as_deref(), Some("s-1"));
-        // Not as it would come back: nothing is made.
-        let to = (back.path.clone(), None);
-        s.state.restore_archive(&s.session, id, to);
-        let failed = s.next().await;
-        assert!(
-            matches!(&failed, Control::ArchiveFailed { id: of, .. } if *of == id),
-            "{failed:?}"
+        s.state.plan_archive_restore(&s.session, id);
+        let back = s.answer("archive_restore_plan").await;
+        assert_eq!(back["resume"], "s-1");
+        assert_eq!(
+            (&back["path"], &back["branch"]),
+            (&json!(s.path), &json!("w"))
         );
+        // Not as it would come back: nothing is made.
+        (s.state).restore_archive(&s.session, id, (s.path.clone(), None));
+        assert_eq!(s.answer("archive_failed").await["id"], id);
         assert_eq!(s.listed().await, archives);
         assert!(!Path::new(&s.path).exists());
-        let to = (back.path, back.branch);
-        s.state.restore_archive(&s.session, id, to);
-        match s.next().await {
-            Control::WorktreeCreated { project, path, .. } => {
-                assert_eq!((project.worktrees.len(), &path), (2, &s.path));
-            }
-            other => panic!("{other:?}"),
-        }
+        (s.state).restore_archive(&s.session, id, (s.path.clone(), Some("w".into())));
+        let made = s.answer("worktree_created").await;
+        assert_eq!(made["path"], s.path);
+        assert_eq!(made["project"]["worktrees"].as_array().unwrap().len(), 2);
         assert!(Path::new(&s.path).join("new").exists());
-        assert!(s.listed().await[0].restored_ms.is_some());
+        assert!(s.listed().await[0]["restored_ms"].is_u64());
         s.state.delete_archive(&s.session, id);
-        assert_eq!(s.listed().await, []);
+        assert_eq!(s.listed().await, json!([]));
         // Already gone: as the user wants it.
         s.state.delete_archive(&s.session, id);
-        assert_eq!(s.listed().await, []);
+        assert_eq!(s.listed().await, json!([]));
         s.state.plan_archive_restore(&s.session, id);
-        let gone = s.next().await;
-        assert!(
-            matches!(gone, Control::ArchiveRestorePlan { error: Some(_), .. }),
-            "{gone:?}"
-        );
+        let gone = s.answer("archive_restore_plan").await;
+        assert_eq!(gone["error"], "This archive is no longer there");
+        s.state.archives.leave();
+        s.state.delete_archive(&s.session, id);
+        let failed = s.answer("archive_failed").await;
+        assert_eq!(failed["message"], "Hive is being uninstalled");
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -462,29 +435,29 @@ mod tests {
         let mut s = Setup::new();
         let (token, session, _) = s.plan().await;
         // No session was ever there.
-        assert_eq!(session, None);
+        assert_eq!(session, Value::Null);
         // What is lost is not what the user saw.
         std::fs::write(Path::new(&s.path).join(".gitignore"), "new").unwrap();
         std::fs::write(Path::new(&s.path).join("new"), "n").unwrap();
         s.archive(&token, false);
-        let failed = s.next().await;
-        assert!(
-            matches!(&failed, Control::RemoveWorktreeFailed { path, .. } if *path == s.path),
-            "{failed:?}"
-        );
-        assert_eq!(s.listed().await, []);
+        assert_eq!(s.answer("remove_worktree_failed").await["path"], s.path);
+        assert_eq!(s.listed().await, json!([]));
         assert!(Path::new(&s.path).join("new").exists());
+        // A review, which is brought back or discarded.
+        let reviews = s.state.projects.reviews();
+        reviews.link(&s.root, &s.path, &s.root).unwrap();
+        let (_, _, error) = s.plan().await;
+        assert!(
+            error.as_str().unwrap().starts_with("This is a review"),
+            "{error}"
+        );
         // The main worktree, of which nothing else is told.
         s.path = s.root.clone();
         let (token, session, error) = s.plan().await;
-        assert_eq!((token.as_str(), session), ("", None));
-        assert!(error.is_some());
+        assert_eq!((token.as_str(), session), ("", Value::Null));
+        assert!(error.is_string());
         s.archive("", true);
-        let failed = s.next().await;
-        assert!(
-            matches!(failed, Control::RemoveWorktreeFailed { .. }),
-            "{failed:?}"
-        );
+        s.answer("remove_worktree_failed").await;
         assert!(Path::new(&s.root).join("a").exists());
     }
 
@@ -504,18 +477,16 @@ mod tests {
         s.state.settings.set(settings).unwrap();
         let (token, ..) = s.plan().await;
         s.archive(&token, false);
-        match s.next().await {
-            Control::RemoveWorktreeFailed { message, .. } => {
-                assert!(message.contains("refused"), "{message}");
-            }
-            other => panic!("{other:?}"),
-        }
+        let failed = s.answer("remove_worktree_failed").await;
+        assert!(
+            failed["message"].as_str().unwrap().contains("refused"),
+            "{failed}"
+        );
         assert!(Path::new(&s.path).exists());
         s.listed().await;
         let (token, ..) = s.plan().await;
         s.archive(&token, true);
-        let gone = s.next().await;
-        assert!(matches!(gone, Control::WorktreeRemoved { .. }), "{gone:?}");
+        s.answer("worktree_removed").await;
         assert!(!Path::new(&s.path).exists());
     }
 
@@ -527,40 +498,34 @@ mod tests {
         s.state
             .measure_worktrees(&s.session, "/not/followed".into());
         s.state.measure_worktrees(&s.session, s.root.clone());
-        match s.next().await {
-            Control::WorktreeUse {
-                path,
-                bytes,
-                partial,
-                last_use_ms,
-                idle,
-            } => {
-                assert_eq!((path, partial, idle), (s.path.clone(), false, false));
-                assert!(bytes >= 300_000, "{bytes}");
-                assert!(hook::now_ms() - last_use_ms < DAY, "{last_use_ms}");
-            }
-            other => panic!("{other:?}"),
-        }
+        let used = s.answer("worktree_use").await;
+        assert_eq!(
+            (&used["path"], &used["partial"]),
+            (&json!(s.path), &json!(false))
+        );
+        assert_eq!(used["idle"], false);
+        assert!(used["bytes"].as_u64().unwrap() >= 300_000, "{used}");
+        let last = used["last_use_ms"].as_u64().unwrap();
+        assert!(hook::now_ms() - last < DAY, "{used}");
         // Asked and taken back while another is measured: nothing comes.
-        let one = s.state.measuring.lock().await;
+        let state = s.state.clone();
+        let one = state.measuring.lock().await;
         s.state.measure_worktrees(&s.session, s.root.clone());
         s.session.measures.next();
         drop(one);
         s.state.list_archives(&s.session);
-        assert_eq!(s.listed().await, []);
-        let _done = s.state.measuring.lock().await;
+        assert_eq!(s.listed().await, json!([]));
+        let _done = state.measuring.lock().await;
         assert!(s.rx.try_recv().is_err());
     }
 
     /// Whether the worktree is idle `days` after now, and when it was last used, counted from now.
     fn idle(s: &Setup, used: &Used, talked: u64, days: u64) -> (bool, u64) {
         let now = hook::now_ms() + days * DAY;
-        match s.state.used(s.path.clone(), used, talked, now) {
-            Control::WorktreeUse {
-                last_use_ms, idle, ..
-            } => (idle, now.saturating_sub(last_use_ms) / DAY),
-            other => panic!("{other:?}"),
-        }
+        let told = s.state.used(s.path.clone(), used, talked, now);
+        let told = serde_json::to_value(told).unwrap();
+        let last = told["last_use_ms"].as_u64().unwrap();
+        (told["idle"].as_bool().unwrap(), (now - last) / DAY)
     }
 
     #[tokio::test]
