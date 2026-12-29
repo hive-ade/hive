@@ -221,7 +221,13 @@ fn harmless(out: &str) -> Result<(), TestCaseError> {
     prop_assert_eq!(odd, None);
     // Hive's line first; every other one is marked, or Hive's own.
     let (first, rest) = out.split_once('\n').unwrap();
-    prop_assert!(first.starts_with("A "));
+    let what = [
+        "A failed GitHub Actions job and the end of its log",
+        "A review thread of a GitHub pull request",
+        "An element of the worktree's page in the browser preview",
+    ];
+    let hives = what.map(|what| format!("{what}{}", SAYS.trim_end()));
+    prop_assert!(hives.iter().any(|line| line == first), "{first:?}");
     prop_assert!(rest.ends_with('\n'));
     for line in rest.lines() {
         prop_assert!(
@@ -267,7 +273,7 @@ proptest! {
     }
 
     #[test]
-    fn a_quoted_element_is_harmless(selector in hostile(), text in hostile(), name in hostile(), used: bool) {
+    fn a_quoted_element_is_harmless(selector in hostile(), text in hostile(), name in hostile(), note in hostile(), used: bool) {
         let hint = Hint {
             component: Some(name.clone()),
             file: Some(name.clone()),
@@ -281,11 +287,20 @@ proptest! {
             text,
             hint: Some(hint),
         };
-        harmless(&for_agent(&Quote::Element {
+        let quote = |note: &str| for_agent(&Quote::Element {
             worktree: "/w".into(),
-            picked,
-            note: String::new(),
-        }))?;
+            picked: picked.clone(),
+            note: note.into(),
+        });
+        let out = quote("");
+        harmless(&out)?;
+        // The note is one line after them, and a terminal acts on nothing in it either.
+        let noted = quote(&format!("n{note}"));
+        let line = noted.strip_prefix(out.as_str()).unwrap();
+        prop_assert!(line.starts_with("Note: n") && line.ends_with('\n'), "{line:?}");
+        let odd = line.trim_end_matches('\n').chars().find(|&c| invisible(c));
+        prop_assert_eq!(odd, None);
+        prop_assert_eq!(line.lines().count(), 1);
     }
 
     /// Harmless text comes out as it was, but for its marks.
