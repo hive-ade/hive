@@ -106,10 +106,10 @@ impl Glob {
             steps.take(token.size());
             is(token, c)
         };
-        let like = |name: &Name, text: &&[char]| match name {
-            Name::Like(tokens) => wild(tokens, text, &|t| *t == Token::Many, &one, steps),
-            Name::Folders => false,
+        let within = |tokens: &[Token], text: &[char]| {
+            wild(tokens, text, &|t| *t == Token::Many, &one, steps)
         };
+        let like = |name: &Name, text: &&[char]| matches!(name, Name::Like(tokens) if within(tokens, text));
         let takes = |names: &Vec<Name>| wild(names, path, &|n| *n == Name::Folders, &like, steps);
         self.0.iter().any(takes) || steps.none()
     }
@@ -369,8 +369,7 @@ mod tests {
         };
         let none = Room { kept: 0, text: 0 };
         assert_eq!(of(10, 6), (true, none));
-        assert_eq!(of(10, 5).0, false);
-        assert_eq!(of(9, 6).0, false);
+        assert!(!of(10, 5).0 && !of(9, 6).0);
         assert_eq!(of(11, 8), (true, Room { kept: 1, text: 2 }));
     }
 

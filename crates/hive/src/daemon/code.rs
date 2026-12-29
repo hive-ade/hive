@@ -459,6 +459,30 @@ mod tests {
         assert_eq!(seen(String::new()), Some(String::new()));
     }
 
+    /// What the servers' worktrees are watched and limited by: only those followed have files, and
+    /// no server has a copy of Hive's yet.
+    #[test]
+    fn the_servers_host_knows_the_followed_worktrees_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(&dir.path().join("hive"));
+        let host = host(&state, dir.path().join("cache"), true);
+        assert!(host.sandbox.is_none());
+        assert_eq!(
+            (host.stored)("typescript").err(),
+            Some(crate::code::NoCopy::NotInstalled)
+        );
+        let shop = crate::paths::canonical(dir.path()).unwrap().join("shop");
+        std::fs::create_dir(&shop).unwrap();
+        let name = shop.to_string_lossy().into_owned();
+        assert!((host.tree)(&name).is_err());
+        state.projects.add(&name).unwrap();
+        assert_eq!((host.tree)(&name).unwrap().0, shop);
+        // The service ended.
+        drop(state);
+        let gone = (host.tree)(&name).unwrap_err();
+        assert_eq!(gone.kind(), io::ErrorKind::NotConnected);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_files_diagnostics_go_to_its_session_alone_and_statuses_to_every_app() {
         let dir = tempfile::tempdir().unwrap();

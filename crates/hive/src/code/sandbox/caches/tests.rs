@@ -152,7 +152,7 @@ fn caches_go_with_their_project_and_their_plugin() {
 fn a_cache_that_cannot_be_counted_is_past_its_limit_and_still_goes() {
     use std::os::unix::fs::PermissionsExt;
     let (dir, caches) = caches(LIMIT);
-    let shut = |path: &Path| fs::set_permissions(path, fs::Permissions::from_mode(0)).unwrap();
+    let shut = |path: &Path| fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
     let open = || caches.open("/dev/shop", "python", "python").unwrap();
     let cache = open();
     fs::create_dir_all(cache.join("a/b")).unwrap();
