@@ -2543,7 +2543,8 @@ async fn a_pull_requests_details_never_wait_for_its_threads_and_both_are_kept() 
     let mut path = std::ffi::OsString::from(&bin);
     path.push(":");
     path.push(std::env::var_os("PATH").unwrap());
-    state.user_path.send_replace(Some(path));
+    let said = true;
+    (state.user_path).send_replace(Some(crate::wrapper::UserPath { path, said }));
     let (bob, mut bob_rx, _) = super::super::test_guest(&state, ShareRole::Viewer, None);
     let projects = Control::Projects {
         projects: state.projects.list(),

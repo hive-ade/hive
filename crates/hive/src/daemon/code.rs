@@ -7,14 +7,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hive_protocol::{
-    CODE_TEXT_LIMIT, CodeAnswer, CodeProject, CodeSource, CodeState, Control, ProjectSettings,
+    CODE_TEXT_LIMIT, CodeAnswer, CodeProject, CodeSource, CodeState, Control, Project,
+    ProjectSettings,
 };
 
 use super::State;
 use super::session::Session;
 use crate::code::references::{self, Kind, Located};
 use crate::code::sandbox::Sandbox;
-use crate::code::{Askable, Host, NoCopy, Stored, discover, outline};
+use crate::code::{Askable, Host, NoCopy, discover, outline};
 use crate::file;
 use crate::plugins::store;
 use crate::projects::Projects;
@@ -43,23 +44,22 @@ pub(super) async fn drive(state: Arc<State>) {
 /// The most characters of a computer's name shown.
 const HOST_NAME: usize = 64;
 
-/// What this service gives the language servers: Hive's own copies (38.21a), of which a
-/// `remote` service has none, its computer's name to ask with, the sandbox, in `cache`
-/// (`~/.hive/cache`), where it can limit them (38.21b2), and where each worktree's files and the
-/// projects' folders are.
+/// What this service gives the language servers: Hive's own copies, from its store (38.21a,
+/// 38.21c), of which a `remote` service has none, its computer's name to ask with, the sandbox,
+/// in `cache` (`~/.hive/cache`), where it can limit them (38.21b2), and where each worktree's
+/// files and the projects' folders are.
 pub(super) fn host(state: &Arc<State>, cache: PathBuf, remote: bool) -> Host {
-    let (place, tree) = (Arc::downgrade(state), Arc::downgrade(state));
-    let servers = (!remote).then(|| state.server_store.clone());
+    let state = Arc::downgrade(state);
+    let (store, app, tree) = (state.clone(), state.clone(), state.clone());
     let name = || host_name(Path::new("/proc/sys/kernel/hostname"));
     Host {
         stored: Box::new(move |plugin| {
-            let servers = servers.as_ref().ok_or(NoCopy::NotInstalled)?;
-            let lease = servers.lease(plugin)?;
-            Ok(Stored {
-                program: lease.program().to_owned(),
-                folder: lease.folder().to_owned(),
-                held: Box::new(lease),
-            })
+            let here = store.upgrade().filter(|_| !remote);
+            here.ok_or(NoCopy::NotInstalled)?.server_copy(plugin)
+        }),
+        carried: Box::new(move |plugin| {
+            let here = app.upgrade().filter(|_| !remote);
+            here.is_some_and(|state| state.server_carried(plugin))
         }),
         sandbox: Sandbox::here(cache, remote),
         tree: Box::new(move |worktree| {
@@ -67,11 +67,18 @@ pub(super) fn host(state: &Arc<State>, cache: PathBuf, remote: bool) -> Host {
             state.projects.tree(worktree)
         }),
         remote: remote.then(name),
+        os: std::env::consts::OS,
         folders: Box::new(move || {
-            let state = place.upgrade();
+            let state = state.upgrade();
             (state.map(|state| folders(&state.projects))).unwrap_or_default()
         }),
+        home: home(),
     }
+}
+
+/// The user's home folder.
+fn home() -> Option<PathBuf> {
+    std::env::var_os(crate::dirs::HOME).map(PathBuf::from)
 }
 
 /// The folders of every followed project and its worktrees; a group's own only when its files
@@ -79,12 +86,16 @@ pub(super) fn host(state: &Arc<State>, cache: PathBuf, remote: bool) -> Host {
 fn folders(projects: &Projects) -> Vec<PathBuf> {
     let list = projects.list().into_iter();
     list.filter(|project| project.folder || !project.group)
-        .flat_map(|project| {
-            let worktrees = project.worktrees.into_iter().map(|worktree| worktree.path);
-            std::iter::once(project.path).chain(worktrees)
-        })
-        .map(PathBuf::from)
+        .flat_map(|project| places(&project).collect::<Vec<_>>())
         .collect()
+}
+
+/// The folders of `project` and of its worktrees.
+pub(super) fn places(project: &Project) -> impl Iterator<Item = PathBuf> {
+    let worktrees = project.worktrees.iter().map(|worktree| &worktree.path);
+    std::iter::once(&project.path)
+        .chain(worktrees)
+        .map(PathBuf::from)
 }
 
 /// This computer's name, as Linux (the only remote hosts) has it in `file`.
@@ -123,14 +134,20 @@ fn is_refused(project: Option<&ProjectSettings>) -> bool {
 }
 
 /// The answers of a project with these settings for `languages`: each one's own, and whether the
-/// one "allowed" from before 38.21d still stands for it (`code::line` says for which server).
-fn answers(project: Option<&ProjectSettings>, languages: &[Askable]) -> Vec<CodeAnswer> {
+/// one "allowed" from before 38.21d still stands for it (`code::line` says for which server). Its
+/// folders are `places`: limited in all of them, or not said to be.
+fn answers(
+    project: Option<&ProjectSettings>,
+    places: &[PathBuf],
+    languages: &[Askable],
+) -> Vec<CodeAnswer> {
     (languages.iter())
         .map(|language| CodeAnswer {
             allowed: project.and_then(|project| project.answer(&language.id)),
             before: language.before && project.is_some_and(|p| p.before(&language.id)),
             language: language.id.clone(),
             name: language.name.clone(),
+            limited: language.limited && !places.iter().any(|p| language.unlimited.contains(p)),
         })
         .collect()
 }
@@ -179,7 +196,7 @@ impl State {
                 Box::new(Control::Error { message })
             };
             let project = place(&self.projects, &worktree, &path).map_err(error)?;
-            let settings = self.code_view();
+            let settings = self.code.read(|| self.code_view());
             let place = (worktree.as_str(), project.as_str(), path.as_str());
             self.code.open(session.id, place, seen(text), &settings)
         });
@@ -190,6 +207,7 @@ impl State {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
             let login = state.users_path().await;
+            state.code_change_tried().await;
             let reply = tokio::task::block_in_place(|| state.code.start(opening, login));
             state.reply(&session, 0, &reply);
             state.offered(&reply).await;
@@ -253,9 +271,10 @@ impl State {
             self.projects
                 .followed(&project)
                 .map_err(|err| err.to_string())?;
-            // Those the project's one answer for every language is about.
+            // Those the project's one answer for every language is about; an old "allowed", once
+            // changed (38.21e), is about none.
             let known = self.code.askable(&self.code_view()).into_iter();
-            let known = known.filter(|language| allowed || language.before);
+            let known = known.filter(|l| allowed || (l.before && !self.code_changed()));
             let others: Vec<String> = known.map(|language| language.id).collect();
             self.settings
                 .trust(&project, language.as_deref(), &others, allowed)
@@ -277,7 +296,7 @@ impl State {
         let state = self.clone();
         tokio::spawn(async move {
             let login = crate::login_path::known().unwrap_or_default();
-            let settings = state.code_view();
+            let settings = state.code.read(|| state.code_view());
             tokio::task::block_in_place(|| state.code.settings_changed(&settings, login));
         });
     }
@@ -473,6 +492,7 @@ impl State {
             let plugins = state.plugin_servers();
             let path = discover::search_path(Some(login));
             let languages = state.code.languages();
+            let path = languages.reach(None, &path, home().as_deref());
             let servers =
                 tokio::task::block_in_place(|| languages.list(&settings.code, &plugins, &path));
             state.reply(&session, 0, &Control::CodeServers { servers });
@@ -485,6 +505,7 @@ impl State {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
             let path = discover::search_path(Some(state.users_path().await));
+            state.code_change_tried().await;
             let settings = state.code_view();
             let reply = tokio::task::block_in_place(|| {
                 let languages = state.code.askable(&settings);
@@ -493,7 +514,10 @@ impl State {
                 let projects = projects.filter(|project| project.folder || !project.group);
                 let projects = projects.map(|project| CodeProject {
                     refused: is_refused(settings.projects.get(&project.id)),
-                    languages: answers(settings.projects.get(&project.id), &languages),
+                    languages: {
+                        let places: Vec<PathBuf> = places(&project).collect();
+                        answers(settings.projects.get(&project.id), &places, &languages)
+                    },
                     id: project.id,
                     name: project.name,
                 });
@@ -602,9 +626,10 @@ mod tests {
         let host = host(&state, dir.path().join("cache"), true);
         assert!(host.sandbox.is_none() && host.remote.is_some());
         assert_eq!((host.folders)(), Vec::<PathBuf>::new());
+        assert!(!(host.carried)("typescript"));
         assert_eq!(
             (host.stored)("typescript").err(),
-            Some(crate::code::NoCopy::NotInstalled)
+            Some(NoCopy::NotInstalled)
         );
         let shop = crate::paths::canonical(dir.path()).unwrap().join("shop");
         std::fs::create_dir(&shop).unwrap();
@@ -617,6 +642,8 @@ mod tests {
         drop(state);
         let gone = (host.tree)(&name).unwrap_err();
         assert_eq!(gone.kind(), io::ErrorKind::NotConnected);
+        let gone = (host.stored)("typescript").err();
+        assert_eq!(gone, Some(NoCopy::NotInstalled));
         assert_eq!((host.folders)(), Vec::<PathBuf>::new());
     }
 
@@ -635,6 +662,7 @@ mod tests {
             path: "a.rs".into(),
             seq: 2,
             items: Vec::new(),
+            hidden: None,
         };
         state.code_out((Some(one.id), diagnostics.clone())).await;
         assert_eq!(got(&mut one_rx), Some(diagnostics.clone()));
@@ -698,12 +726,7 @@ mod tests {
         assert!(!file.exists());
         drop(changing);
         let offered = || store::Installed::load(&file).0.offered;
-        for _ in 0..1000 {
-            if !offered().is_empty() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        crate::waiting::wait_for(|| !offered().is_empty()).await;
         assert_eq!(offered().into_iter().collect::<Vec<_>>(), ["rust"]);
         // A file that cannot be used stays as it is.
         std::fs::write(&file, "{").unwrap();
@@ -739,10 +762,12 @@ mod tests {
             id: id.into(),
             name: id.to_uppercase(),
             before,
+            limited: before,
+            unlimited: [PathBuf::from("/shop/failed")].into(),
         };
         let languages = [askable("rust", true), askable("zig", false)];
         let of = |project: Option<&ProjectSettings>| {
-            let answers = answers(project, &languages);
+            let answers = answers(project, &[], &languages);
             assert_eq!((&*answers[0].language, &*answers[0].name), ("rust", "RUST"));
             let of = |answer: &CodeAnswer| (answer.allowed, answer.before);
             (of(&answers[0]), of(&answers[1]))
@@ -750,6 +775,14 @@ mod tests {
         let (yes, no) = ((Some(true), false), (Some(false), false));
         let (none, before) = ((None, false), (None, true));
         assert_eq!(of(None), (none, none));
+        // Limited, but where that failed in one of the project's folders.
+        let limited = |places: &[&str]| {
+            let places: Vec<PathBuf> = places.iter().map(PathBuf::from).collect();
+            let answers = answers(None, &places, &languages);
+            (answers[0].limited, answers[1].limited)
+        };
+        assert_eq!(limited(&["/shop", "/shop/other"]), (true, false));
+        assert_eq!(limited(&["/shop", "/shop/failed"]), (false, false));
         let mut project = ProjectSettings::default();
         assert_eq!(of(Some(&project)), (none, none));
         assert!(!is_refused(Some(&project)) && !is_refused(None));

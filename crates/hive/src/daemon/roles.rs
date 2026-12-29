@@ -319,6 +319,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::CodeEdit { .. }
         | Control::CodeClose { .. }
         | Control::RestartCodeServer { .. }
+        | Control::ShowCodeErrors { .. }
         | Control::TrustProject { .. }
         | Control::GetCodeLog { .. }
         | Control::ListCodeServers
@@ -661,7 +662,7 @@ tables! {
             | SharingFailed | Diagnostics | Shared | UninstallList | Uninstalled
             | CodeOpen | CodeEdit | CodeClose | CodeStatus | RestartCodeServer | TrustProject
             | GetCodeLog | CodeLog | ListCodeServers | CodeServers | Hover | HoverInfo
-            | DismissCodeOffer | ListCodeLanguages | CodeLanguages
+            | DismissCodeOffer | ListCodeLanguages | CodeLanguages | ShowCodeErrors
             | FindOccurrences | Occurrences | CancelQuery | Outline | Symbols | FindReferences
             | References | FindDefinition | Definition | CodeDiagnostics | Complete | Completions
             | ResolveCompletion | CompletionDoc;

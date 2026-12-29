@@ -1573,7 +1573,8 @@
         "message": "mismatched types",
         "code": "E0308"
       }
-    ]
+    ],
+    "hidden": "Read with TypeScript 7"
   },
   {
     "type": "code_servers",
@@ -1607,7 +1608,8 @@
             "language": "rust",
             "name": "Rust",
             "allowed": null,
-            "before": true
+            "before": true,
+            "limited": false
           }
         ]
       }

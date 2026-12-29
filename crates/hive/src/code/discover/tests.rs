@@ -80,7 +80,9 @@ fn names_programs_and_language_ids_for_lsp() {
         ("a.jsx", "javascriptreact"),
     ] {
         assert_eq!(language_id("typescript", path), id, "{path}");
+        assert_eq!(language_id("deno", path), id, "{path}");
     }
+    assert_eq!(language_id("deno", "a.mts"), "typescript");
     assert_eq!(language_id("rust", "a.rs"), "rust");
     assert_eq!(language_id("zig", "Makefile"), "zig");
 }
@@ -133,7 +135,9 @@ fn versions_are_a_first_line_clipped_or_none_when_it_fails_or_hangs() {
     let slow = dir.path().join("slow");
     crate::program::write_program(&slow, "#!/bin/sh\nexec sleep 30\n");
     let start = Instant::now();
-    assert_eq!(version(&slow), None);
+    assert_eq!(check(&slow), Check::Unsaid);
+    assert_eq!(check(&dir.path().join("nothing")), Check::Unsaid);
+    assert_eq!(check(&failing), Check::Wrong);
     let took = start.elapsed();
     // Cut off, well before it would end on its own.
     assert!(
@@ -304,6 +308,9 @@ fn a_program_is_in_a_folder_by_its_name_or_by_where_it_leads() {
     assert!(inside(&other, &theirs));
     // One that is gone cannot be told.
     assert!(inside(&root, &bin.join("gone")));
+    // A folder that is gone, or not mounted, holds only what is under it by name.
+    let gone = dir.path().join("volume/shop");
+    assert!(!inside(&gone, &mine) && inside(&gone, &gone.join("bin/ls")));
 }
 
 #[test]
@@ -343,7 +350,7 @@ fn settings_list_every_server_found_or_not_with_its_version() {
         plugin("gone", "Gone", own("nix", &["*.nix"], "nil")),
     ];
     let list = list(&settings, &plugins, bin.as_os_str());
-    assert_eq!(list.len(), 1 + 2 + 3 + 1 + 2 + 1);
+    assert_eq!(list.len(), 1 + 2 + 3 + 1 + 2 + 1 + 1);
     // The settings' own first, then the plugins', each saying whose.
     let programs: Vec<&str> = list.iter().take(4).map(|s| s.program.as_str()).collect();
     assert_eq!(programs, ["zls", "prisma-ls", "nil", "tsc"]);
@@ -463,7 +470,8 @@ const BEFORE: &[(&str, &str, &[&str], &[Before])] = &[
 fn hives_own_servers_start_as_the_table_before_them_said() {
     let languages = Languages::default();
     let languages: Vec<&Language> = languages.iter().map(|l| &l.language).collect();
-    assert_eq!(languages.len(), BEFORE.len());
+    // Deno came after them (38.21e).
+    assert_eq!(languages.len(), BEFORE.len() + 1);
     for (language, (id, name, extensions, servers)) in languages.iter().zip(BEFORE) {
         assert_eq!((&*language.id, &*language.name), (*id, *name));
         let files: Vec<String> = extensions.iter().map(|ext| format!("*.{ext}")).collect();
@@ -548,4 +556,29 @@ fn a_listing_runs_the_version_of_one_program_once() {
     // Another listing asks again: it may have been updated.
     listed();
     assert_eq!(runs(), 2);
+}
+
+/// `gopls` is where `go install` puts it when no shell config says so (38.21e), after the `PATH`.
+#[test]
+fn a_server_is_looked_for_in_its_tools_own_folder_of_the_home_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let (home, bin) = (dir.path().join("home"), dir.path().join("bin"));
+    let languages = Languages::default();
+    let reach = |id: Option<&str>, home: Option<&Path>| languages.reach(id, bin.as_os_str(), home);
+    let both = std::env::join_paths([&bin, &home.join("go/bin")]).unwrap();
+    assert_eq!(reach(Some("go"), Some(&home)), both);
+    assert_eq!(reach(None, Some(&home)), both);
+    assert_eq!(reach(Some("rust"), Some(&home)), bin);
+    assert_eq!(reach(Some("go"), None), bin);
+    let odd = dir.path().join("a:b");
+    assert_eq!(reach(Some("go"), Some(&odd)), bin);
+    let gopls = script(&home, "go/bin/gopls", "v0.25.0", 0);
+    let look = |id: &str| {
+        let path = reach(Some(id), Some(&home));
+        let found = languages.look(&CodeSettings::default(), (id, None), &path, &|_| true);
+        found.map(|found| found.program)
+    };
+    assert_eq!(look("go"), Some(gopls));
+    let first = script(&bin, "gopls", "v0.24.0", 0);
+    assert_eq!(look("go"), Some(first));
 }

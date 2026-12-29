@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -22,6 +22,7 @@ use super::languages::Plugged;
 use super::{Key, Manager, May, State, Status, discover, starting};
 use crate::plugins::manifest::language::{Access, Need};
 use crate::ring::Ring;
+use crate::servers::fetch::Changed;
 
 /// The most characters of a project's name in a sentence.
 const PROJECT_NAME: usize = 64;
@@ -43,7 +44,9 @@ pub(super) struct Looked {
     /// Whether it could not start limited to its project: it is not tried again until it is
     /// looked for again ("Restart", a copy installed).
     pub unconfined: bool,
-    /// Why it did not start, or why Hive's own copy cannot be used.
+    /// Why Hive's own copy cannot be used: its folder is not Hive's own.
+    pub refused: Option<String>,
+    /// That, or why it did not start.
     pub log: Option<Arc<Mutex<Ring>>>,
 }
 
@@ -76,6 +79,11 @@ pub struct Askable {
     /// Whether the one answer for every language given before 38.21d is about it too: the
     /// user's own of the settings and Hive's ([`Looked::was_there`]).
     pub before: bool,
+    /// Whether Hive's own copy of it runs limited in a project never asked: there is one, or it
+    /// comes with the app ([`super::Host::carried`]).
+    pub limited: bool,
+    /// The worktrees where that failed: nothing limits it there, and the user is asked.
+    pub unlimited: BTreeSet<PathBuf>,
 }
 
 /// The servers Hive can install, and the languages one was offered for.
@@ -123,14 +131,14 @@ impl State {
         }
         let name = self.languages.name(&key.1);
         if looked.found.is_none() {
-            return Err(self.absent(key, &name));
+            return Err(self.absent(key, &name, looked.refused.as_deref()));
         }
         if self.answer(&key.1, project, looked) == Some(true) {
             return Ok(May::Run);
         }
         match looked.copy && self.limits(&key.1) && !looked.unconfined {
             true => Ok(May::Read),
-            false => Err(self.question(key, project, (&name, looked.unconfined))),
+            false => Err(self.question(key, project, (&name, looked))),
         }
     }
 
@@ -142,8 +150,7 @@ impl State {
     /// Whether Hive's own copy of `language`'s server can be limited to a project never asked
     /// about it: it only reads, and there is a sandbox.
     pub(super) fn limits(&self, language: &str) -> bool {
-        let reads = |l: &Arc<Plugged>| l.language.server.access == Access::Read;
-        self.confines && self.language(language).is_some_and(reads)
+        self.confines && self.language(language).is_some_and(|l| l.reads())
     }
 
     /// Whether a program of `project` may run to be checked while `language`'s server is looked
@@ -240,14 +247,24 @@ impl State {
         }
     }
 
-    /// The question about `key`'s server in `project`; `unconfined`: it could not be limited.
-    fn question(&self, key: &Key, project: &str, (name, unconfined): (&str, bool)) -> Status {
+    /// The question about `key`'s server in `project`, as `looked` found it. Only Hive's own copy
+    /// is known to do no more than its manifest says: any other may run the project's code.
+    fn question(&self, key: &Key, project: &str, (name, looked): (&str, &Looked)) -> Status {
+        let unconfined = looked.unconfined;
         let folder = Path::new(project).file_name().unwrap_or_default();
         let shop = crate::adapter::clip(&folder.to_string_lossy(), PROJECT_NAME);
         let access = self.language(&key.1).map(|l| l.language.server.access);
-        let does = match access {
+        let failed = match unconfined {
+            true => format!("macOS could not limit {name}'s server. "),
+            false => String::new(),
+        };
+        let does = match access.filter(|_| looked.copy) {
             Some(Access::Read) => {
-                let place = self.remote.as_deref().unwrap_or("this Mac");
+                let here = match self.os {
+                    "macos" => "this Mac",
+                    _ => "this computer",
+                };
+                let place = self.remote.as_deref().unwrap_or(here);
                 format!(
                     "Nothing limits {name}'s server on {place}: it can read your files and run programs there, as you."
                 )
@@ -256,12 +273,15 @@ impl State {
         };
         Status {
             help: unconfined.then_some(CodeHelp::Unconfined),
-            ..Status::new(CodeState::Ask, format!("{does} Allow it in {shop}?"))
+            ..Status::new(
+                CodeState::Ask,
+                format!("{failed}{does} Allow it in {shop}?"),
+            )
         }
     }
 
     /// No server of `key` was found: what Hive can do about it.
-    fn absent(&self, key: &Key, name: &str) -> Status {
+    fn absent(&self, key: &Key, name: &str, refused: Option<&str>) -> Status {
         let program = self.languages.program(&self.settings.code, &key.1);
         // No server known for it at all (its entry gone): as a file of no language.
         if program.is_empty() {
@@ -279,7 +299,7 @@ impl State {
             };
             return Status {
                 help: Some(help),
-                ..self.offer(&key.1, name, server)
+                ..self.offer(&key.1, name, (server, refused))
             };
         }
         match &language.language.server.setup {
@@ -295,7 +315,12 @@ impl State {
 
     /// Hive can install `server` for `language`: its download, how the last one ended, the
     /// offer, or nothing once it was offered.
-    fn offer(&self, language: &str, name: &str, server: &StoredServer) -> Status {
+    fn offer(
+        &self,
+        language: &str,
+        name: &str,
+        (server, refused): (&StoredServer, Option<&str>),
+    ) -> Status {
         if let Some(download) = server.download {
             let mb = |bytes: u64| format!("{:.1}", bytes as f64 / 1e6);
             let (received, size) = (mb(download.received), mb(download.size));
@@ -306,6 +331,10 @@ impl State {
         }
         if let Some(failed) = &server.failed {
             return Status::new(CodeState::Failed, failed.message.clone());
+        }
+        if let Some(why) = refused {
+            let message = format!("Hive cannot use its copy of {name}'s server: {why}");
+            return Status::new(CodeState::Failed, message);
         }
         if server.installed.is_some() {
             return Status::new(CodeState::Damaged, format!("{name}'s files are damaged"));
@@ -351,18 +380,20 @@ impl Manager {
     }
 
     /// A server of the store changed: every app hears what changed for its open files. One that
-    /// was just installed starts where it is allowed, and one removed stops.
-    pub fn store_changed(&self, server: StoredServer) {
-        let ended = {
+    /// was just installed starts where it is allowed, and one removed stops. What is there
+    /// instead is looked for apart, since that may wait for the install these changes are of; what
+    /// is returned closes once it is done.
+    pub fn store_changed(&self, changed: Changed) -> std::sync::mpsc::Receiver<()> {
+        let (server, gone) = (changed.server, changed.removed);
+        let again = {
             let mut state = self.state();
             let open = state.open();
             let before: Vec<Status> = (open.iter())
                 .map(|(key, project)| self.current(&mut state, key, project))
                 .collect();
             let plugin = server.plugin.clone();
-            let gone = server.installed.is_none();
             // Taken: its removal does not make the offer again.
-            if !gone {
+            if server.installed.is_some() {
                 let State {
                     languages, offers, ..
                 } = &mut *state;
@@ -371,8 +402,10 @@ impl Manager {
                 }
             }
             let was = (state.offers.store).insert(plugin.clone(), server.clone());
+            // For who is looking for one now ([`Manager::look`]).
+            state.removals += u64::from(gone);
             let changed = was.is_none_or(|was| {
-                was.installed != server.installed
+                gone || was.installed != server.installed
                     || (was.download.is_some() && server.download.is_none())
             });
             let of = |language: &Option<Arc<Plugged>>| {
@@ -397,7 +430,8 @@ impl Manager {
                 let found = looked.is_some_and(|l| l.found.is_some() && !l.copy) && !first;
                 let served = found || state.servers.contains_key(&key);
                 let theirs = state.language(&key.1).is_some_and(|l| l.plugin == plugin);
-                let changed = changed || looked.is_none();
+                // One on its way says so when it has ended.
+                let changed = (changed || looked.is_none()) && server.download.is_none();
                 if changed && theirs && !served && state.sought(&key, &project) {
                     again.push((key, project, before));
                 } else if self.current(&mut state, &key, &project) != before {
@@ -406,17 +440,11 @@ impl Manager {
             }
             again
         };
-        for (key, project, before) in ended {
-            self.ensure(&key, &project);
-            let mut state = self.state();
-            if self.current(&mut state, &key, &project) != before {
-                self.publish(&mut state, &key, &project);
-            }
-        }
+        self.look_each(again)
     }
 
     /// Whether `program` is in a followed project or one of its worktrees. Blocks.
-    pub(super) fn in_projects(&self, program: &Path) -> bool {
+    pub fn in_projects(&self, program: &Path) -> bool {
         let folders = (self.host().folders)();
         (folders.iter()).any(|folder| discover::inside(folder, program))
     }
@@ -425,6 +453,7 @@ impl Manager {
     /// one on the login `PATH` `path`. Blocks: a program found may be checked.
     pub fn available(&self, settings: &Settings, path: &OsString) -> Vec<CodeLanguage> {
         let languages = self.languages();
+        let home = self.host().home.clone();
         let offered = |l: &Arc<Plugged>| {
             let state = self.state();
             let (server, size) = state.offers.installable(l)?;
@@ -437,22 +466,51 @@ impl Manager {
                 size,
             })
         };
+        let host = self.host();
         (languages.iter())
             .filter_map(|l| Some((l, offered(l)?)))
+            // One the app installs by itself has nothing to download.
+            .filter(|(l, _)| !(host.carried)(&l.plugin))
             .filter(|(l, _)| {
                 let id = l.language.id.as_str();
                 // No worktree: only what is on the `PATH` counts, and of no project's answer.
                 let may = |program: &Path| !self.in_projects(program);
-                (languages.look(&settings.code, (id, None), path, &may)).is_none()
+                let path = languages.reach(Some(id), path, home.as_deref());
+                (languages.look(&settings.code, (id, None), &path, &may)).is_none()
             })
             .map(|(_, language)| language)
             .collect()
     }
 
+    /// Whether the store has `plugin`'s server.
+    fn installed(&self, plugin: &str) -> bool {
+        let state = self.state();
+        let server = state.offers.store.get(plugin);
+        server.is_some_and(|server| server.installed.is_some())
+    }
+
     /// The languages whose server a project can be asked about: the settings' own first, then
-    /// those in use.
+    /// those in use. Blocks on the disk.
     pub fn askable(&self, settings: &Settings) -> Vec<Askable> {
         let languages = self.languages();
+        let host = self.host();
+        let limited = |id: &str| {
+            // Off, it does not run at all.
+            if settings.code.off.iter().any(|off| off == id) {
+                return false;
+            }
+            let language = languages.get(&settings.code, id);
+            language.is_some_and(|l| {
+                let limits = self.state().confines && l.shipped && l.reads();
+                limits && (self.installed(&l.plugin) || (host.carried)(&l.plugin))
+            }) && discover::own(&settings.code, id).is_none()
+        };
+        let unlimited = |id: &str| {
+            let state = self.state();
+            let failed = state.looked.iter().filter(|(_, looked)| looked.unconfined);
+            let of = failed.filter(|((_, language), _)| language == id);
+            of.map(|((worktree, _), _)| worktree.into()).collect()
+        };
         let own = settings
             .code
             .servers
@@ -466,6 +524,8 @@ impl Manager {
                 id: id.clone(),
                 name: languages.name(id),
                 before,
+                limited: limited(id),
+                unlimited: unlimited(id),
             })
             .collect()
     }

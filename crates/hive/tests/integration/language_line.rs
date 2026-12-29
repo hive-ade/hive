@@ -169,7 +169,14 @@ async fn a_server_hive_installed_asks_starts_once_allowed_and_stops_when_removed
     let store = repo.env.path("data/hive/servers/installed.json");
     std::fs::write(store, record).unwrap();
 
-    let (mut daemon, mut app) = start(&repo.env).await;
+    // What it needs (38.21e): looked for, never run by Hive.
+    let bin = repo.env.path("bin");
+    std::fs::create_dir(&bin).unwrap();
+    for tool in ["cargo", "rustc"] {
+        crate::program::write_program(&bin.join(tool), "#!/bin/sh\nexit 1\n");
+    }
+    let (mut daemon, mut app) =
+        start_on(&repo.env, &format!("{}:/usr/bin:/bin", bin.display())).await;
     follow(&mut app, &root).await;
     let after = match installable(&mut app).await {
         true => CodeState::Offer,
@@ -257,6 +264,7 @@ async fn a_program_on_the_path_in_a_worktree_of_the_project_does_not_run_unasked
     assert!(daemon.wait_exit().success());
 }
 
+/// Where the change of the settings (38.21e) could not be made: `plugins.json` cannot be read.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_language_refused_leaves_the_others_as_the_old_answer_had_them() {
     let repo = Repo::new();
@@ -265,6 +273,7 @@ async fn a_language_refused_leaves_the_others_as_the_old_answer_had_them() {
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     let old = json!({"projects": {root.clone(): {"code": true}}});
     std::fs::write(&file, old.to_string()).unwrap();
+    std::fs::write(file.with_file_name("plugins.json"), "{").unwrap();
     let (mut daemon, mut app) = start(&repo.env).await;
     follow(&mut app, &root).await;
     app.send(0, trust(&root, Some("go"), false)).await;
@@ -283,6 +292,119 @@ async fn a_language_refused_leaves_the_others_as_the_old_answer_had_them() {
         (&kept["rust"], &kept["go"]),
         (&json!("before"), &json!(false))
     );
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// The change of the settings from before (38.21e): in a project allowed before, a plugin's
+/// `servers` entry and a language of Hive's go on without a question; what comes later asks.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_ran_under_the_old_answer_goes_on_and_what_comes_later_asks() {
+    let repo = Repo::new();
+    let env = &repo.env;
+    let root = repo.root.to_string_lossy().into_owned();
+    let bin = env.path("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::rename(fake_server(env), bin.join("fake-lsp")).unwrap();
+    // The user's shell, which says the `PATH` it has.
+    let shell = "#!/bin/sh\nprintf '%s\\n' \"$PATH\"\n";
+    crate::program::write_program(&bin.join("fish"), shell);
+    let plugin = env.path("data/hive/plugins/fakes");
+    std::fs::create_dir_all(&plugin).unwrap();
+    let manifest = json!({
+        "schema": 1, "api": "1.0", "id": "fakes", "name": "Fakes", "version": "1.0.0",
+        "permissions": {"process": ["fake-lsp"]},
+        "servers": [{"language": "fake", "files": ["*.fk"], "program": "fake-lsp"}],
+    });
+    std::fs::write(plugin.join("hive-plugin.json"), manifest.to_string()).unwrap();
+    let entry = json!({
+        "enabled": true, "source": {"kind": "folder", "path": "/src/fakes"},
+        "granted": {"process": ["fake-lsp"]},
+    });
+    let plugins = env.path("data/hive/plugins.json");
+    let installed = json!({"plugins": {"fakes": entry}});
+    std::fs::write(&plugins, installed.to_string()).unwrap();
+    let file = env.path("data/hive/settings.json");
+    let old = json!({"projects": {root.clone(): {"code": true}}});
+    std::fs::write(&file, old.to_string()).unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let read = |file: &std::path::Path| -> Value {
+        serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+    };
+    // Again at the second start, which writes neither file.
+    let mut settled = None;
+    for _ in 0..2 {
+        let (mut daemon, mut app) = start_on(env, &path).await;
+        follow(&mut app, &root).await;
+        app.send(0, open(&root, "a.fk", "x")).await;
+        loop {
+            if let Control::CodeStatus { state, .. } = app.control().await.1 {
+                assert!(!matches!(state, CodeState::Ask | CodeState::NotTrusted));
+                if state == CodeState::Ready {
+                    break;
+                }
+            }
+        }
+        let kept = &read(&file)["projects"][&root];
+        assert_eq!(kept["code"], json!(true));
+        let answers = json!({"fake": true, "typescript": "before"});
+        assert_eq!(kept["code_languages"], answers);
+        assert_eq!(read(&plugins)["languages_changed"], json!(true));
+        // Go's server came since.
+        std::fs::copy(bin.join("fake-lsp"), bin.join("gopls")).unwrap();
+        app.send(0, open(&root, "a.go", "x")).await;
+        reaches(&mut app, CodeState::Ask).await;
+        drop(app);
+        assert!(daemon.wait_exit().success());
+        let written = (
+            std::fs::read(&file).unwrap(),
+            std::fs::read(&plugins).unwrap(),
+        );
+        assert_eq!(settled.get_or_insert(written.clone()), &written);
+        std::fs::remove_file(bin.join("gopls")).unwrap();
+    }
+}
+
+/// The next `code_diagnostics`: how many, and why they are hidden.
+async fn errors(app: &mut Conn) -> (usize, Option<String>) {
+    loop {
+        if let Control::CodeDiagnostics { items, hidden, .. } = app.control().await.1 {
+            return (items.len(), hidden);
+        }
+    }
+}
+
+/// Hive's copy of TypeScript's server (a fake one) in a project whose own TypeScript is older
+/// (38.21c).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_projects_errors_are_shown_once_the_user_asks() {
+    let repo = Repo::new();
+    let root = repo.root.to_string_lossy().into_owned();
+    let folder = (repo.env).path("data/hive/servers/typescript/darwin-arm64-000000000000");
+    std::fs::create_dir_all(&folder).unwrap();
+    let fake = fake_server(&repo.env);
+    let script = format!("#!/bin/sh\nexec '{}' push=2\n", fake.display());
+    crate::program::write_program(&folder.join("tsc"), script);
+    let copy = json!({"name": "TypeScript", "version": "7.0.0", "folder": "darwin-arm64-000000000000",
+                      "program": "tsc", "bytes": 3});
+    let record = json!({"servers": {"typescript": copy}}).to_string();
+    std::fs::write(repo.env.path("data/hive/servers/installed.json"), record).unwrap();
+    let package = repo.root.join("node_modules/typescript");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("package.json"), r#"{"version": "5.9.3"}"#).unwrap();
+
+    let (mut daemon, mut app) = start(&repo.env).await;
+    follow(&mut app, &root).await;
+    app.send(0, trust(&root, Some("typescript"), true)).await;
+    app.send(0, open(&root, "a.ts", "abc\ndef\n")).await;
+    let why = "Read with TypeScript 7; this project uses 5.9, so its errors are hidden.";
+    assert_eq!(errors(&mut app).await, (0, Some(why.into())));
+    let show = Control::ShowCodeErrors {
+        worktree: root.clone(),
+        language: "typescript".into(),
+    };
+    app.send(0, show).await;
+    assert_eq!(errors(&mut app).await, (2, None));
     drop(app);
     assert!(daemon.wait_exit().success());
 }

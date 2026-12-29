@@ -114,14 +114,14 @@ fn a_server_is_placed_recorded_and_removed() {
     drop(lease);
     assert_eq!(at.there().0.len(), 1);
 
-    assert!(at.store.remove("rust").unwrap());
+    assert!(at.store.remove("rust", false).unwrap());
     assert!(!at.dir().join("rust").exists());
     assert_eq!(at.there(), (vec![], 0));
     assert_eq!(
         (at.store.installed("rust"), at.store.left("rust")),
         (None, 0)
     );
-    assert!(!at.store.remove("rust").unwrap());
+    assert!(!at.store.remove("rust", false).unwrap());
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn a_removed_server_still_running_keeps_its_files_until_it_ends() {
     let at = Fixture::new();
     at.place(&pin("1", "1"), "one").unwrap();
     let lease = at.store.lease("rust").ok().unwrap();
-    assert!(at.store.remove("rust").unwrap());
+    assert!(at.store.remove("rust", false).unwrap());
     assert_eq!(at.store.lease("rust").err(), Some(Missing::NotInstalled));
     assert!(lease.program().exists());
     drop(lease);
@@ -157,7 +157,7 @@ fn a_removed_server_still_running_keeps_its_files_until_it_ends() {
     // Installed again meanwhile: its folder is in use again, and stays.
     at.place(&pin("1", "1"), "one").unwrap();
     let lease = at.store.lease("rust").ok().unwrap();
-    at.store.remove("rust").unwrap();
+    at.store.remove("rust", false).unwrap();
     at.place(&pin("1", "1"), "again").unwrap();
     drop(lease);
     assert_eq!(at.text(), "again");
@@ -210,7 +210,7 @@ fn an_install_that_cannot_be_recorded_leaves_everything_as_it_was() {
         assert!(at.place(&pin(version, digit), "new").is_err());
         assert_eq!(at.there(), (vec![ONE.to_owned()], 0));
     }
-    assert!(at.store.remove("rust").is_ok_and(|removed| !removed));
+    assert!(at.store.remove("rust", false).is_ok_and(|removed| !removed));
     fs::remove_dir(&blocked).unwrap();
     fs::write(&blocked, record).unwrap();
     assert_eq!(at.text(), "one");
@@ -235,7 +235,7 @@ fn a_folder_that_cannot_be_moved_aside_fails_the_install() {
     // A removal that cannot delete says what is left; the next start tries again.
     let own = at.dir().join("rust");
     lock(&own, 0o500);
-    assert!(at.store.remove("rust").unwrap());
+    assert!(at.store.remove("rust", false).unwrap());
     assert_eq!(
         (at.store.left("rust"), at.store.installed("rust")),
         (3, None)
@@ -256,7 +256,7 @@ fn what_a_removal_moved_aside_but_could_not_delete_is_told() {
     // Its folder may be renamed; what is in it may not be deleted.
     let bin = at.dir().join("rust").join(ONE).join("bin");
     fs::set_permissions(&bin, PermissionsExt::from_mode(0o500)).unwrap();
-    assert!(at.store.remove("rust").unwrap());
+    assert!(at.store.remove("rust", false).unwrap());
     assert_eq!((at.store.left("rust"), at.there()), (3, (vec![], 1)));
     let hidden = folders(&at.dir()).next().unwrap();
     fs::set_permissions(hidden.join("bin"), PermissionsExt::from_mode(0o700)).unwrap();
@@ -319,7 +319,7 @@ fn a_store_that_is_a_link_is_left_alone() {
         for why in [
             at.store.staging().unwrap_err(),
             placed.unwrap_err(),
-            at.store.remove("rust").unwrap_err(),
+            at.store.remove("rust", false).unwrap_err(),
         ] {
             assert_eq!(why.to_string(), refused);
         }
@@ -356,7 +356,7 @@ fn a_plugins_folder_that_is_a_link_is_left_alone() {
         let placed = at.place(&pin(digit, digit), "new").unwrap_err();
         assert_eq!(placed.to_string(), refused);
     }
-    let removed = at.store.remove("rust").unwrap_err();
+    let removed = at.store.remove("rust", false).unwrap_err();
     assert_eq!(removed.to_string(), refused);
     at.store.sweep();
     // Nor through the last lease on a folder waiting to go.
@@ -373,7 +373,7 @@ fn a_plugins_folder_that_is_a_link_is_left_alone() {
     let missing = at.store.lease("rust").err();
     let refused = format!("{}{LEFT_ALONE}", own.join(ONE).display());
     assert_eq!(missing, Some(Missing::Refused(refused)));
-    assert!(at.store.remove("rust").unwrap());
+    assert!(at.store.remove("rust", false).unwrap());
     assert_eq!(tree(&theirs), before);
 }
 
@@ -410,7 +410,7 @@ fn a_folder_is_deleted_without_holding_the_lock() {
             fs::write(folder.join(format!("f{file}")), "").unwrap();
         }
     }
-    at.store.remove("rust").unwrap();
+    at.store.remove("rust", false).unwrap();
     let dropping = std::thread::spawn(move || drop(lease));
     // Moved aside, and still there after the store answered: it did not wait for the deletion.
     let mut answered = 0;
@@ -525,10 +525,43 @@ fn nothing_is_written_once_closed() {
     let refused = [
         placed.err(),
         at.store.staging().err(),
-        at.store.remove("rust").err(),
+        at.store.remove("rust", false).err(),
     ];
     for refused in refused {
         assert_eq!(refused.unwrap().to_string(), "Hive is being uninstalled");
     }
     assert_eq!(at.there().0, [ONE]);
+}
+
+#[test]
+fn a_removed_server_is_remembered_until_one_is_installed() {
+    let at = Fixture::new();
+    // Nothing to remove: nothing was.
+    assert!(!at.store.remove("rust", false).unwrap());
+    assert!(!at.store.removed("rust"));
+    at.place(&pin("1", "1"), "one").unwrap();
+    assert!(!at.store.removed("rust"));
+    at.store.remove("rust", false).unwrap();
+    assert!(at.store.removed("rust"));
+    assert!(!at.store.removed("deno"));
+    // Across starts too.
+    let next = Store::new(at.dir());
+    next.sweep();
+    assert!(next.removed("rust"));
+    at.place(&pin("2", "2"), "two").unwrap();
+    assert!(!at.store.removed("rust"));
+    // A name that is no plugin's is not kept.
+    let record = r#"{"servers": {}, "removed": ["../x", "rust"]}"#;
+    fs::write(at.dir().join(RECORD), record).unwrap();
+    let next = Store::new(at.dir());
+    assert!(next.removed("rust") && !next.removed("../x"));
+}
+
+#[test]
+fn a_removal_that_stopped_the_first_install_is_remembered() {
+    let at = Fixture::new();
+    assert!(!at.store.remove("rust", true).unwrap());
+    assert!(at.store.removed("rust"));
+    let mode = fs::metadata(at.dir()).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
 }

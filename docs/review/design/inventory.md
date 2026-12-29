@@ -621,6 +621,7 @@ Spec: `e2e/inventory/editor.inv.ts`. “same” means the path of the row above,
 | editor-164 | Its files damaged | `/` → fix-login → panel Files → `src/server.ts` → injected `code_status` (`damaged`) | [dark](inventory/editor/code-status-damaged-dark.webp) · [light](inventory/editor/code-status-damaged-light.webp) |
 | editor-165 | The program it needs is not on the `PATH`: how to install it / Check again | `/` → fix-login → panel Files → `src/server.ts` → injected `code_status` (`needs_tool`) | [dark](inventory/editor/code-status-needs-tool-dark.webp) · [light](inventory/editor/code-status-needs-tool-light.webp) |
 | editor-166 | A server Hive does not download: its command, Copy / Check again | `/` → fix-login → panel Files → `src/server.ts` → injected `code_status` (`command`) | [dark](inventory/editor/code-status-command-dark.webp) · [light](inventory/editor/code-status-command-light.webp) |
+| editor-167 | Errors hidden, the project's TypeScript being older than Hive's: why, Show errors | `/` → fix-login → panel Files → `src/server.ts` → Allow → injected `code_diagnostics` (`hidden`) | [dark](inventory/editor/code-status-errors-hidden-dark.webp) · [light](inventory/editor/code-status-errors-hidden-light.webp) |
 
 ### Find and replace
 

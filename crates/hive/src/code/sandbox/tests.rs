@@ -33,6 +33,7 @@ impl Setup {
 
     fn stored(&self, program: &str) -> Arc<Stored> {
         Arc::new(Stored {
+            name: "fake-ls".into(),
             program: self.at(program),
             folder: self.at("srv"),
             held: Box::new(()),
@@ -78,6 +79,7 @@ fn a_limited_server_is_started_with_its_real_paths_as_parameters_and_an_environm
     // Behind a link, as a folder in macOS's `/tmp` is.
     std::os::unix::fs::symlink(setup.at("srv"), setup.at("link")).unwrap();
     let stored = Arc::new(Stored {
+        name: "fake-ls".into(),
         program: setup.at("link/ls"),
         folder: setup.at("link"),
         held: Box::new(()),

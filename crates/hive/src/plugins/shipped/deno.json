@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "api": "1.1",
+  "id": "deno",
+  "name": "Deno",
+  "version": "1.0.0",
+  "description": "Definitions, references, completion, types and errors in the TypeScript and JavaScript files of a Deno project, by Deno's own server.",
+  "authors": ["Hive"],
+  "languages": [
+    {
+      "id": "deno",
+      "name": "Deno",
+      "files": ["*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"],
+      "markers": ["deno.json", "deno.jsonc"],
+      "server": {
+        "name": "Deno",
+        "license": "MIT",
+        "home": "https://docs.deno.com",
+        "args": ["lsp"],
+        "access": "project",
+        "told": true,
+        "existing": ["deno"]
+      }
+    }
+  ]
+}
