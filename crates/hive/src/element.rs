@@ -203,23 +203,33 @@ mod tests {
         let asked = element(&worktree, page.clone(), "/src/Card.jsx");
         let kept = element(&worktree, page.clone(), "web/src/Card.jsx");
         assert_eq!(checked(&projects, &ports, asked), kept);
+        // A page that hints at nothing is given no hint.
+        let mut plain = kept;
+        if let Quote::Element { picked, .. } = &mut plain {
+            picked.hint = None;
+        }
+        assert_eq!(checked(&projects, &ports, plain.clone()), plain);
 
-        let without = |quote: Quote| {
-            let Quote::Element { picked, .. } = checked(&projects, &ports, quote) else {
-                panic!("another quote");
-            };
-            let hint = picked.hint.unwrap();
-            assert_eq!(hint.component.as_deref(), Some("Card"));
-            (picked.page, hint.file)
+        // The rest of it stays: only the page and the file are left out.
+        let without = |mut quote: Quote| {
+            if let Quote::Element { picked, .. } = &mut quote {
+                picked.page.clear();
+                picked.hint.as_mut().unwrap().file = None;
+            }
+            quote
         };
         let other = "http://localhost:80/".to_owned();
+        let foreign = element(&worktree, other, "/etc/passwd");
         assert_eq!(
-            without(element(&worktree, other, "/etc/passwd")),
-            (String::new(), None)
+            checked(&projects, &ports, foreign.clone()),
+            without(foreign)
         );
         // A folder Hive does not follow has neither, and is given no ports.
         let stranger = element("/nowhere", page, "/src/Card.jsx");
-        assert_eq!(without(stranger), (String::new(), None));
+        assert_eq!(
+            checked(&projects, &ports, stranger.clone()),
+            without(stranger)
+        );
         assert!(
             !fs::read_to_string(at("ports.json"))
                 .unwrap()
