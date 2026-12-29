@@ -529,14 +529,18 @@ fn a_repository_over_tracked_files_and_what_is_no_file_are_named() {
 #[test]
 fn a_file_its_filter_changes_or_cannot_make_again_is_kept_whole() {
     let s = setup();
-    s.write(".gitattributes", "*.nb filter=strip\n*.big filter=lfs\n");
+    s.write(
+        ".gitattributes",
+        "*.nb filter=strip\n*.big filter=pointer\n",
+    );
     // As nbstripout: git has less than the disk.
     run(&s.path, &["config", "filter.strip.clean", "grep -v OUTPUT"]);
     run(&s.path, &["config", "filter.strip.smudge", "cat"]);
     // As Git LFS once its content was pruned: git has a pointer, and cannot make the file.
-    run(&s.path, &["config", "filter.lfs.clean", "wc -c"]);
-    run(&s.path, &["config", "filter.lfs.smudge", "false"]);
-    run(&s.path, &["config", "filter.lfs.required", "true"]);
+    // Not named `lfs`: the machine's own git config may have that one, which would win.
+    run(&s.path, &["config", "filter.pointer.clean", "wc -c"]);
+    run(&s.path, &["config", "filter.pointer.smudge", "false"]);
+    run(&s.path, &["config", "filter.pointer.required", "true"]);
     let old = std::time::SystemTime::now() - Duration::from_secs(3600);
     for (name, text) in [("a.nb", "cell\nOUTPUT precious\n"), ("a.big", "content\n")] {
         s.write(name, text);
@@ -550,6 +554,11 @@ fn a_file_its_filter_changes_or_cannot_make_again_is_kept_whole() {
     assert_eq!(s.lost(), []);
     let id = s.archive().unwrap();
     s.restore(id).unwrap();
+    // Git was told no size or time of either, whenever they were written: its next look reads
+    // them through their filters, and finds them unchanged.
+    let entries = ["ls-files", "--debug", "a.big", "a.nb"];
+    let entries = String::from_utf8(git::output(&s.path, &entries, &[0]).unwrap()).unwrap();
+    assert_eq!(entries.matches("size: 0\t").count(), 2, "{entries}");
     assert_eq!(state(&s.path), before);
 }
 
