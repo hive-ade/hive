@@ -1004,3 +1004,16 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 38.21a | A removal does not stop a server still running from the removed folder: its files go when it ends. The part that starts servers (38.21c) stops it first. | pending |
 | 38.21a | Progress is sent at most every 250 ms, to every app; a failed install's reason is kept in memory only, until the next try or the service ends. | pending |
 | 38.21a | The servers' messages are named `list_stored_servers`, `stored_servers`, `install_server`, `cancel_server`, `remove_server` and `stored_server`; a refusal is the plugins' `plugin_failed`. | pending |
+| 38.21d | `projects.<id>.code: true` (the one answer from before) covers only the servers it was about: the settings' own and those of Hive's languages found on the `PATH` or in the project. A copy Hive installed since, or another plugin's language, asks. The key is not rewritten: §9's change of the settings is 38.21e's. | pending |
+| 38.21d | A language allowed in a project refused as a whole (`code: false`) lifts the refusal for that language alone: `code` goes and every other language known then is refused by name. An older Hive opened afterwards does not know those refusals and asks again. | pending |
+| 38.21d | One language refused in a project with `code: true` is not seen by an older Hive, which would start its server. | pending |
+| 38.21d | The offer stays for every file of its language until "Not now" or until no such file is open (a closed file is an answer too), then never comes back by itself. | pending |
+| 38.21d | A refused project shows no line on this Mac; on a remote host it still says "Not allowed for this project" with Allow, because the app shows a host's answers nowhere else. | pending |
+| 38.21d | A failed install's line has no way to dismiss it: it goes with the next try, a server found, or when the service ends. | pending |
+| 38.21d | "Report it" (a download that is not what Hive's list names, a refused archive, a wrong publisher) opens the repository's new issue page with nothing filled in. | pending |
+| 38.21d | The program a server needs (`needs`) is checked only for Hive's own copy and other plugins' languages, never for a server that ran before 38.21d. | pending |
+| 38.21d | The command shown for a language Hive does not download is a new manifest key, `server.setup` (at most 256 characters), only in Hive's own manifests; from a remote host's service it is not shown. | pending |
+| 38.21d | A remote host is named in the question by its own hostname (`/proc/sys/kernel/hostname`, at most 64 characters), else "this host". | pending |
+| 38.21d | In a project never asked about, a server is looked for to know whether to ask or to offer, and no program inside the project runs for it. | pending |
+| 38.21d | A language turned off in Settings is not offered; in a project never asked about, its file asks as before. | pending |
+| 38.21d | The sizes show in decimal megabytes (14.6 MB), as the design writes them. | pending |

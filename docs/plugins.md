@@ -95,6 +95,7 @@ Every install shows what the plugin adds and asks for each permission by name; n
 | `languages[].server.existing` | At most 8 programs the user may already have, by name, never a path, each once: looked for in order on the login `PATH`, started with the server's `args` |
 | `languages[].server.project` | The server's path inside the project, looked for before `existing`: relative, no `..`, at most 256 characters: letters, digits and `._+-@` between `/` |
 | `languages[].server.init` | Only for what comes with Hive: the options the server is told at its start (`initializationOptions`) |
+| `languages[].server.setup` | Only for what comes with Hive: the command that installs the server, at most 256 characters, which the editor shows to copy when there is none |
 | `languages[].server.needs` | At most 4 programs the server needs on the `PATH` |
 | `languages[].server.needs[].program`, `languages[].server.needs[].name`, `languages[].server.needs[].url` | The program's name, what it is of ("Rust"), and the `https://` page that says how to install it. All required |
 | `languages[].server.version`, `languages[].server.license`, `languages[].server.home` | At most 64 characters, at most 128, and an `https://` page of a public host. Required with `get` |
@@ -208,7 +209,7 @@ So a plugin's language comes before Hive's for the same files, and a language wi
 
 - `get` is refused: only plugins of Hive's list may download a program. A folder loaded with `hive plugin dev` may name a file already on this disk (`"url": "file:///…"`, a path of letters, digits and `._+-@` between `/`, at most 256 characters), so its shape can be tried; nothing downloads or starts it yet.
 - `access` is `"project"`: `"read"`, a server that works inside a sandbox, is only for what comes with Hive.
-- `init` is refused: a server's options can name a program to start (rust-analyzer's `cargo.buildScripts.overrideCommand`), one that no permission would show.
+- `init` is refused: a server's options can name a program to start (rust-analyzer's `cargo.buildScripts.overrideCommand`), one that no permission would show. So is `setup`: a command to paste into a terminal.
 - Every program of `existing` and the file name of `project` must be one `permissions.process` names, so the install dialog says the plugin runs it. One you did not grant is not looked for.
 
 No key says what a server may do: those sentences are Hive's own, chosen by `access`.
