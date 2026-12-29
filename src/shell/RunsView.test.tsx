@@ -249,7 +249,8 @@ test("a failed run re-runs all or its failed jobs and shows its failed job's log
   // Sent to an agent of the worktree on its branch (38.10), as shown.
   const send = () =>
     within(body).queryByRole<HTMLButtonElement>("button", { name: "Send to agent" });
-  const ask = spyOn(transport, "quoteForAgent").mockResolvedValue();
+  // Never sent, so that no wait for its answer outlives the test.
+  const ask = spyOn(transport, "quoteForAgent").mockRejectedValue("not connected");
   expect([send()?.disabled, send()?.title]).toEqual([true, "No agent in this worktree"]);
   const worktree = failed.worktree;
   act(() =>

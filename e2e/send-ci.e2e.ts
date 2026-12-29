@@ -110,7 +110,9 @@ test("an agent not at a prompt gets nothing, and Hive says why", async ({ page }
   await row(page).locator(".pull-badge").click();
   const threads = page.getByRole("region", { name: "Review threads (4)" });
   await threads.getByRole("button", { name: "Send to agent: README.md" }).click();
-  await expect(page.getByText(/Cannot send to the agent: Hive has not seen the program/)).toBeVisible();
+  await expect(
+    page.getByText(/Cannot send to the agent: Hive has not seen the program/),
+  ).toBeVisible();
   expect((await writes()).filter(([, text]) => text.includes("quoted by Hive"))).toEqual([]);
 });
 

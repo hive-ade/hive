@@ -62,7 +62,8 @@ test("the threads show by file and line; the resolved and outdated ones are fold
 });
 
 test("a thread goes to an agent of the pull request's worktree, by a click", () => {
-  const ask = spyOn(transport, "quoteForAgent").mockResolvedValue();
+  // Never sent, so that no wait for its answer outlives the test.
+  const ask = spyOn(transport, "quoteForAgent").mockRejectedValue("not connected");
   const [first] = threads as [PullThread];
   const view = render(<PullThreads open={found([first])} worktree={null} />);
   const send = () =>
