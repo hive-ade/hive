@@ -230,6 +230,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::ActOnPull { .. }
         | Control::CreatePull { .. }
         | Control::ActOnRun { .. }
+        // What is pasted into an agent (38.10): the owner's agents take the owner's words.
+        | Control::QuoteForAgent { .. }
+        | Control::ShowQuote { .. }
         | Control::ListWorkflows { .. }
         | Control::RunWorkflow { .. }
         | Control::GetPushTarget { .. }
@@ -389,6 +392,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::Notice { .. }
         | Control::Pulls { .. }
         | Control::Pull { .. }
+        | Control::PullThreads { .. }
+        | Control::Quoted { .. }
+        | Control::QuoteShown { .. }
         | Control::PullDone { .. }
         | Control::PullFailed { .. }
         | Control::PullEnded { .. }
@@ -580,8 +586,8 @@ tables! {
             WorktreeCreated | WorktreeRemoved | WorktreeRenamed | BroughtBack | ProjectAdded
             | ProjectCreated;
         ProjectId:
-            Branches | WorktreeNameValidated | CreateWorktreeFailed | Pulls | Pull | PullFailed
-            | Runs | Run | JobLog | ProjectRemoved;
+            Branches | WorktreeNameValidated | CreateWorktreeFailed | Pulls | Pull | PullThreads
+            | PullFailed | Runs | Run | JobLog | ProjectRemoved;
         Sessions: Sessions;
         SessionFiles: SessionFiles;
         Terminals: Terminals;
@@ -593,7 +599,7 @@ tables! {
             | SilenceSpace | Silences
             | CreateDir | CreateSpace | UpdateSpace | DeleteSpace | SelectSpace | ListClaudeLogins
             | ListGhAccounts | SwitchGhAccount | GetGhIdentity | ListPulls | OpenPull | ActOnPull
-            | CreatePull | ListRuns | OpenRun | OpenJobLog | ActOnRun | ListWorkflows | RunWorkflow
+            | QuoteForAgent | Quoted | ShowQuote | QuoteShown | CreatePull | ListRuns | OpenRun | OpenJobLog | ActOnRun | ListWorkflows | RunWorkflow
             | ListHunks | ApplyHunk | FileHunks
             | StageFiles | Commit | GetPushTarget | Push | ListBranches | ValidateWorktreeName
             | CreateWorktree | CreateIssueWorktree | RemoveWorktree | RenameWorktree | CreateReview

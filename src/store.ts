@@ -753,6 +753,11 @@ export type HiveState = {
   updateChecking: boolean;
   /** macOS runs Hive from a read-only copy (17.10): the update button explains the fix instead. */
   translocated: boolean;
+  /** Whether an element of the previewed page can be pointed at (38.14): null anywhere but on
+   * macOS, false on one too old. */
+  elementPicker: boolean | null;
+  /** The worktree whose preview is to start pointing at its elements (38.14), until it does. */
+  pointAsked: string | null;
   /** Whether the OS lets Hive notify (17.19), as the app last said (`notification_permission`). */
   notificationPermission: NotificationPermission;
   /** What macOS lets programs in Hive's terminals do (25.5), as the app last said. */
@@ -1220,6 +1225,8 @@ export const initialState: HiveState = {
   update: null,
   updateChecking: false,
   translocated: false,
+  elementPicker: null,
+  pointAsked: null,
   notificationPermission: "unknown",
   terminalPermissions: { screenRecording: "unknown", accessibility: "unknown" },
   rightPanel: "files",
@@ -2185,6 +2192,9 @@ export const showFailure = <T>(action: Promise<T>, what = ""): Promise<T> => {
 export const clearAddProjectError = () => useHive.setState({ addProjectError: null });
 export const setRightPanel = (rightPanel: RightPanel) => useHive.setState({ rightPanel });
 export const toggleSidebar = () => useHive.setState((s) => ({ sidebarShown: !s.sidebarShown }));
+/** Has the Scripts tab of `pointAsked` point at an element of its page (38.14); null: it does. */
+export const askToPoint = (pointAsked: string | null) => useHive.setState({ pointAsked });
+
 export const setPanelView = (panelView: PanelView) =>
   useHive.setState({ panelView, panelViewOpened: panelView });
 /** A rail's icon (26.12): shows `panelView`, opening the panel's view when it is closed. */

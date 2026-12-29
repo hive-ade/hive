@@ -600,6 +600,24 @@ fn a_files_hunks_are_capped_and_what_is_said_of_them_clipped() {
 }
 
 #[test]
+fn a_pull_requests_threads_are_capped_with_their_comments() {
+    assert_eq!(THREADS, 2100);
+    let sent = |kind: &str, comments: usize| {
+        let thread =
+            json!({"path": "p".repeat(PATH + 1), "comments": vec![json!({"body": "b"}); comments]});
+        json!({"type": kind, "threads": [thread, {"path": "a"}]})
+    };
+    let mut most = sent("pull_threads", THREADS - 2);
+    assert_eq!(check(&mut most), Ok(()));
+    assert_eq!(most["threads"][0]["path"], format!("{}…", "p".repeat(PATH)));
+    let over = "sent 2101 review threads and comments, over the 2100 the app takes".to_owned();
+    let mut more = sent("pull_threads", THREADS - 1);
+    assert_eq!(check(&mut more), Err(over));
+    // Only in its own message.
+    assert_eq!(check(&mut sent("pull", THREADS - 1)), Ok(()));
+}
+
+#[test]
 fn moved_blocks_are_capped_by_their_lines_and_their_paths_clipped() {
     assert_eq!(MOVED, 100_000);
     let moved = |lines: &[u64]| {

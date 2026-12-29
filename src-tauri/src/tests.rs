@@ -23,6 +23,19 @@ fn push_at() -> PushAt {
     }
 }
 
+/// A failed job's log to paste into an agent (38.10).
+fn failed_job() -> Quote {
+    Quote::JobLog {
+        job: "test".into(),
+        workflow: "CI".into(),
+        run: 9,
+        branch: "main".into(),
+        event: "push".into(),
+        url: "https://github.com/o/r/actions/runs/9/job/4".into(),
+        log: "1 fail".into(),
+    }
+}
+
 /// A UI control channel and what it received.
 fn ui() -> (Channel<Value>, mpsc::UnboundedReceiver<Value>) {
     let (tx, rx) = mpsc::unbounded_channel();
@@ -234,8 +247,22 @@ fn a_file_s_frame_stays_in_the_scheme_and_only_the_scripts_frame_reaches_a_dev_s
         (true, "", "", dev, false),
         (true, app, app, "tauri://localhost/other", true),
         (false, "", app, page, true),
-        (false, "", app, "https://evil.com/", true),
-        (false, "not a url", "", "also not", true),
+        (true, app, app, "https://evil.com/", true),
+        // Any other frame: a file or a dev server as above, a blank page, and nothing else.
+        (false, "", app, "https://evil.com/", false),
+        (false, "not a url", "", "also not", false),
+        (false, "", app, "about:blank", true),
+        (false, dev, dev, "about:blank", true),
+        // Never the app itself, in a dev server's frame or one inside it (R32.5.19), nor a file.
+        (false, dev, dev, "tauri://localhost/", false),
+        (false, "", dev, "tauri://localhost/", false),
+        (false, "", app, "tauri://localhost/", false),
+        (false, dev, dev, page, false),
+        (false, "", dev, page, false),
+        (false, dev, app, page, false),
+        // A blank frame inside a dev server's page, driven by its script.
+        (false, "about:blank", "about:blank", page, false),
+        (false, "", "", page, false),
     ] {
         assert_eq!(
             frame_navigation(main, current, source, to, None),
@@ -2384,7 +2411,11 @@ async fn a_terminals_own_requests_go_on_its_channel() {
         query: 8,
         texts: vec!["a.rs:4".into()],
     };
-    for (id, request) in [(2, find), (1, Control::TakeBack)] {
+    let quote = Control::QuoteForAgent {
+        id: 3,
+        quote: failed_job(),
+    };
+    for (id, request) in [(2, find), (1, Control::TakeBack), (2, quote)] {
         hive.terminal_request(id, &request).unwrap();
         assert_eq!(service.control().await, (id, request));
     }
@@ -3483,6 +3514,8 @@ fn commands_reach_the_managed_hive() {
             get_gh_identity,
             list_pulls,
             open_pull,
+            quote_for_agent,
+            show_quote,
             act_on_pull,
             create_pull,
             list_runs,
@@ -3582,6 +3615,11 @@ fn commands_reach_the_managed_hive() {
     assert_eq!(invoke(&webview, "ask_to_drive", one), not_connected);
     let texts = json!({"id": 1, "query": 8, "texts": ["a.rs:4"]});
     assert_eq!(invoke(&webview, "find_paths", texts.clone()), not_connected);
+    let quote = json!({"id": 1, "query": 3, "quote": failed_job()});
+    assert_eq!(
+        invoke(&webview, "quote_for_agent", quote.clone()),
+        not_connected
+    );
     let attach = json!({"id": 1, "onData": "__CHANNEL__:2"});
     assert_eq!(
         invoke(&webview, "attach_terminal", attach),
@@ -3672,6 +3710,7 @@ fn commands_reach_the_managed_hive() {
     let act_on_pull = json!({"project": "/r", "number": 7, "action": {"kind": "checkout"}});
     let list_runs = json!({"project": "/r", "branch": "b", "force": false});
     let open_run = json!({"project": "/r", "run": 9});
+    let show_quote = json!({"id": 3, "quote": failed_job()});
     let open_job_log = json!({"project": "/r", "job": 4});
     let act_on_run =
         json!({"project": "/r", "run": 9, "action": {"kind": "cancel"}, "branch": null});
@@ -3804,6 +3843,7 @@ fn commands_reach_the_managed_hive() {
         ("create_pull", &create_pull),
         ("list_runs", &list_runs),
         ("open_run", &open_run),
+        ("show_quote", &show_quote),
         ("open_job_log", &open_job_log),
         ("act_on_run", &act_on_run),
         ("list_workflows", &list_workflows),
@@ -3915,6 +3955,7 @@ fn commands_reach_the_managed_hive() {
         Ok(Value::Null)
     );
     assert_eq!(invoke(&webview, "find_paths", texts), Ok(Value::Null));
+    assert_eq!(invoke(&webview, "quote_for_agent", quote), Ok(Value::Null));
     assert_eq!(
         invoke(&webview, "list_projects", json!({})),
         Ok(Value::Null)
@@ -4005,6 +4046,7 @@ fn commands_reach_the_managed_hive() {
         ("create_pull", create_pull),
         ("list_runs", list_runs),
         ("open_run", open_run),
+        ("show_quote", show_quote),
         ("open_job_log", open_job_log),
         ("act_on_run", act_on_run),
         ("list_workflows", list_workflows),
@@ -7427,4 +7469,54 @@ async fn a_watched_tab_closed_unwatches_and_never_closes_the_drivers_terminal() 
     // One of its own still closes.
     hive.close_terminal(7).unwrap();
     assert_eq!(service.control().await, (7, Control::CloseTerminal));
+}
+
+#[tokio::test]
+async fn the_ui_is_told_of_the_element_picker_and_asks_through_its_command() {
+    struct Nothing;
+    impl picker::Preview for Nothing {
+        fn run(&self, _: picker::World, _: String, done: picker::Reply) {
+            done(Err(4));
+        }
+    }
+    let picker = std::sync::Arc::new(picker::Picker::new(picker::Means::Quiet, Nothing));
+    assert!(picker.framed("tauri://localhost/", "http://localhost:20001/", None));
+    let (channel, mut rx) = ui();
+    let hive = sh("exit 3").with_picker(picker);
+    hive.connect(channel);
+    let told = json!({"type": "element_picker", "ready": true});
+    assert_eq!(next(&mut rx).await, told);
+
+    let ask = json!({"port": 20001, "ask": {"kind": "point", "x": 1, "y": 2}, "onAnswer": "__CHANNEL__:7"});
+    let app = |hive: Hive| {
+        mock_builder()
+            .manage(hive)
+            .invoke_handler(tauri::generate_handler![pick_element])
+            .build(mock_context(noop_assets()))
+            .unwrap()
+    };
+    let pick = |app: &tauri::App<tauri::test::MockRuntime>| {
+        let webview = tauri::WebviewWindowBuilder::new(app, "main", Default::default())
+            .build()
+            .unwrap();
+        invoke(&webview, "pick_element", ask.clone())
+    };
+    let mac = app(hive);
+    assert_eq!(pick(&mac), Ok(Value::Null));
+    // What the page answered goes to the UI's channel.
+    let (answers, mut answered) = ui();
+    let point = hive_protocol::element::Ask::Point { x: 1.0, y: 2.0 };
+    let asked = loop {
+        let told = pick_element(mac.state(), 20001, point, answers.clone());
+        assert_eq!(told, Ok(()));
+        // Busy: the question before it is still on its way.
+        let told = next(&mut answered).await;
+        if told != json!({"problem": "busy"}) {
+            break told;
+        }
+    };
+    assert_eq!(asked, json!({"problem": "failed"}));
+    // Anywhere but on macOS.
+    let none = json!("this app cannot point at an element");
+    assert_eq!(pick(&app(self::hive())), Err(none));
 }

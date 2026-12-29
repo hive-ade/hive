@@ -440,6 +440,33 @@ test("the turn history of the shown worktree opens, without a shortcut (37.13)",
   expect([modal, modalWorktree]).toEqual(["turn-history", fixLogin.path]);
 });
 
+test("pointing at an element is offered where there is a preview, and opens it (38.14)", () => {
+  open();
+  act(() => useHive.setState({ selection: fixLogin.id, rightPanel: null }));
+  const port = (port: number | null) =>
+    act(() => apply({ type: "scripts", path: fixLogin.path, scripts: [], problems: [], port }));
+  const label = "Point at an element in the preview";
+  const command = () => paletteCommands(useHive.getState()).find((c) => c.label === label);
+  port(20_010);
+  act(() => apply({ type: "element_picker", ready: true }));
+  const offered = command();
+  expect([offered?.detail, offered?.keys]).toEqual([fixLogin.name, undefined]);
+  // No ports, another machine's, a macOS too old, and no macOS at all.
+  port(null);
+  expect(command()).toBeUndefined();
+  port(20_010);
+  act(() => useHive.setState({ host: "gpu-box" }));
+  expect(command()).toBeUndefined();
+  act(() => useHive.setState({ host: null, elementPicker: false }));
+  expect(command()).toBeUndefined();
+  act(() => useHive.setState({ elementPicker: null }));
+  expect(command()).toBeUndefined();
+  act(() => offered?.run());
+  const { rightPanel, panelView, pointAsked } = useHive.getState();
+  expect([rightPanel, panelView, pointAsked]).toEqual(["files", "scripts", null]);
+  expect(screen.getByRole("button", { name: "Point at an element of the page" })).toBeTruthy();
+});
+
 test("Send open comments shows once the shown worktree has some and an agent", () => {
   open();
   const comment = {

@@ -117,6 +117,8 @@ const OWNERS = [
   "silenceSpace",
   "switchGhAccount",
   "actOnPull",
+  "quoteForAgent",
+  "showQuote",
   "createPull",
   "runWorkflow",
   "push",

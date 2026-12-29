@@ -81,13 +81,15 @@ for (const panelWidth of [280, 640]) {
       const fit = await picker.evaluate((trigger, label) => {
         if (label) (trigger.querySelector(".select-value") as HTMLElement).textContent = label;
         const bar = trigger.closest(".pulls-bar") as HTMLElement;
+        const panel = bar.closest(".pulls") as HTMLElement;
         const box = bar.getBoundingClientRect();
         const inner = box.left + Number.parseFloat(getComputedStyle(bar).paddingLeft);
         const self = trigger.getBoundingClientRect();
         const other = (bar.querySelector(".ghost.icon") as HTMLElement).getBoundingClientRect();
         const middle = (r: DOMRect) => r.top + r.height / 2;
         return {
-          width: Math.round(box.width),
+          panel: panel.offsetWidth,
+          bar: Math.round(box.width) - panel.clientWidth,
           height: box.height <= 33 && self.height === other.height,
           inside: self.left >= inner && self.right <= other.left && other.right <= box.right,
           aligned: Math.abs(middle(self) - middle(other)) <= 0.5,
@@ -95,8 +97,9 @@ for (const panelWidth of [280, 640]) {
         };
       }, label);
       expect(fit).toEqual({
-        // The panel's border and the rail's 36 px (25.3).
-        width: panelWidth - 1 - 36,
+        // The panel's border and the rail's 36 px (25.3); the bar has all its scrollbar leaves.
+        panel: panelWidth - 1 - 36,
+        bar: 0,
         height: true,
         inside: true,
         aligned: true,

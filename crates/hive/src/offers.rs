@@ -143,6 +143,7 @@ mod tests {
             review: None,
             checks: None,
             updated_at: String::new(),
+            fork: false,
             worktree: worktree.map(Into::into),
         }
     }

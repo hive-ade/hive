@@ -378,6 +378,7 @@ The input half is R32.1.3 (`docs/review/service-core.md`), filed there as robust
   - No exploit was found: only Hive's own `dist` code runs there, the dev page is cross-origin, `src/` has no `message` listener, and Tauri's scripts are main-frame only. Any future URL-driven sink in the app would be reachable from it.
 - **Proposed change:** in `frame_navigation`, admit only `file(to) || dev(to)` (and `about:blank`) for subframes. Add the `tauri://localhost/` rows to the test.
 - **Risk:** low. **Effort:** S. **Behaviour:** same.
+- **Closed by 38.14 (2026-12-28)** as proposed: `frame_navigation` admits for a subframe a dev server, `about:blank`, or a file when the app itself asks for it; so a dev server's frame, and any blank one its page makes, no file either.
 
 ### R32.5.20 Capabilities and CSP wider than needed (P3, traced)
 

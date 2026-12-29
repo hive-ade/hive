@@ -1,6 +1,6 @@
 import type { PushAt } from "../git";
 import type { ServiceMessage } from "../protocol";
-import type { PullAction, PullDetail, PullRepo, PullSummary } from "../pulls";
+import type { PullAction, PullDetail, PullRepo, PullSummary, PullThread } from "../pulls";
 
 const SHOP = "/home/user/projects/shop";
 const REPO: PullRepo = {
@@ -93,6 +93,46 @@ const detail = (summary: PullSummary): PullDetail => ({
   files: [{ path: "src/login.ts", additions: 12, deletions: 3 }],
 });
 
+const thread = (id: number, extra: Partial<PullThread>): PullThread => ({
+  id: `PRRT_${id}`,
+  path: "src/auth/login.ts",
+  lines: { from: 12, to: 14, old: false },
+  resolved: false,
+  outdated: false,
+  url: `${REPO.url}/pull/12#discussion_r${id}`,
+  comments: [
+    { id: "PRRC_1", author: "octo-reviewer", body: "Rename this.", at: "2026-09-27T09:00:00Z" },
+    { id: "PRRC_2", author: "mock-work", body: "Done.", at: "2026-09-27T09:30:00Z" },
+  ],
+  more: 0,
+  ...extra,
+});
+
+/**
+ * The review threads (38.10) by pull request, as the service orders them: #12 has one of each
+ * kind; the others none, but #9, whose GitHub is too old to tell.
+ */
+export const MOCK_THREADS: Record<number, PullThread[]> = {
+  12: [
+    thread(3, {
+      comments: [
+        {
+          id: "PRRC_3",
+          author: "octo-reviewer",
+          body: 'This loses the page asked for:\n\n```ts\nredirect("/")\n```\n\nSee @src/auth/session.ts.',
+          at: "2026-09-27T09:00:00Z",
+        },
+      ],
+      more: 2,
+    }),
+    thread(4, { path: "README.md", lines: null, url: null }),
+    thread(2, { lines: { from: 40, to: 40, old: true }, outdated: true }),
+    thread(1, { resolved: true, outdated: true }),
+  ],
+};
+const OLD_GITHUB =
+  "gh api graphql failed: gh: Field 'reviewThreads' doesn't exist on type 'PullRequest'";
+
 /**
  * The pull requests side of the mock transport: lists, details and actions as the service
  * answers them (`later` sends a message). `holder` names the project of a worktree.
@@ -131,6 +171,10 @@ export function createMockPulls(
     },
     async openPull(project: string, number: number) {
       sendPull(project, number);
+      if (!find(project, number)) return;
+      const threads = structuredClone(MOCK_THREADS[number] ?? []);
+      const error = number === 9 ? OLD_GITHUB : null;
+      later({ type: "pull_threads", project, number, threads, more: 0, error });
     },
     /** Every action but a checkout (a new worktree, made by the transport). */
     act(project: string, number: number, action: Exclude<PullAction, { kind: "checkout" }>) {

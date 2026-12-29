@@ -3,6 +3,7 @@ use hive_protocol::{
 };
 
 use crate::common::Conn;
+use crate::pulls::claude_runs;
 use crate::worktree::Repo;
 
 async fn request(conn: &mut Conn, message: Control) -> Control {
@@ -54,6 +55,79 @@ async fn terminals_in_a_worktree_get_its_paths_and_a_stable_block_of_ports() {
     let b = wt("b").display().to_string();
     app.output_until(5, &format!("port=/ wt={b} root={root}."))
         .await;
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// 38.14: an element of the previewed page is quoted for an agent with what the service finds
+/// true of it: the worktree's own port, and the one file of it the page can mean.
+#[tokio::test]
+async fn an_element_of_the_preview_is_quoted_with_the_worktrees_own_file() {
+    let repo = Repo::new();
+    let root = repo.root.display().to_string();
+    std::fs::create_dir(repo.root.join("src")).unwrap();
+    std::fs::write(repo.root.join("src/Card.jsx"), "").unwrap();
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(Role::App).await;
+    follow(&mut app, &root).await;
+    // An agent's terminal to send it to: never the real Claude Code.
+    let fake = repo.env.fake_claude("home/claude");
+    app.open_terminal(1, &repo.root).await;
+    app.input(1, &format!("'{}'\r", fake.display())).await;
+    claude_runs(&repo.env, &mut app, true).await;
+    let hint = |file: &str| hive_protocol::element::Hint {
+        component: Some("Card".into()),
+        file: Some(file.into()),
+        line: None,
+        used: false,
+    };
+    for (page, file, told) in [
+        (
+            "http://localhost:20000/a",
+            "/src/Card.jsx",
+            "> Page: http://localhost:20000/a\n> Selector: a\n\
+             > Component, as the page says: Card\n> Its file, a guess: src/Card.jsx\n",
+        ),
+        (
+            "http://localhost:1/a",
+            "/etc/passwd",
+            "instructions.\n> Selector: a\n> Component, as the page says: Card\n",
+        ),
+    ] {
+        let quote = hive_protocol::Quote::Element {
+            worktree: root.clone(),
+            picked: hive_protocol::element::Picked {
+                page: page.into(),
+                selector: "a".into(),
+                matches: 1,
+                text: String::new(),
+                hint: Some(hint(file)),
+            },
+            note: "make it wider".into(),
+        };
+        let show = quote.clone();
+        app.send(0, Control::ShowQuote { id: 9, quote: show }).await;
+        let shown = loop {
+            if let Control::QuoteShown { id: 9, text } = app.control().await.1 {
+                break text;
+            }
+        };
+        let told = format!("{told}Note: make it wider\n");
+        assert!(shown.ends_with(&told), "{shown}");
+        // Sent, it is made again and is the same.
+        app.send(1, Control::QuoteForAgent { id: 9, quote }).await;
+        let sent = loop {
+            if let Control::Quoted {
+                id: 9,
+                paste,
+                error,
+            } = app.control().await.1
+            {
+                break (paste, error);
+            }
+        };
+        assert_eq!(sent, (shown, None));
+    }
     drop(app);
     assert!(daemon.wait_exit().success());
 }

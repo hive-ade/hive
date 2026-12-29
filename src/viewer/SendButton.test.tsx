@@ -56,6 +56,25 @@ test("with one agent it sends there at once, never to the active plain terminal"
   expect(screen.queryByRole("menu")).toBeNull();
 });
 
+test("a held Enter's repeats open no menu and pick nothing", () => {
+  useHive.setState({ ...ready, agents: { a: agent("a", 2), b: agent("b", 3) } });
+  const { send, button: b } = button();
+  const repeat = (el: HTMLElement) => {
+    fireEvent.keyDown(el, { key: "Enter", repeat: true });
+    fireEvent.click(el);
+    fireEvent.keyUp(el, { key: "Enter" });
+  };
+  repeat(b);
+  expect(screen.queryByRole("menu")).toBeNull();
+  fireEvent.click(b);
+  const [first] = screen.getAllByRole("menuitem") as [HTMLElement];
+  repeat(first);
+  expect(send).not.toHaveBeenCalled();
+  expect(savedPick(wt)).toBeNull();
+  fireEvent.click(first);
+  expect(send).toHaveBeenCalledWith(2);
+});
+
 test("with several a menu lists them, the last picked first, and the pick is remembered", () => {
   useHive.setState({
     ...ready,

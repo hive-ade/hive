@@ -108,6 +108,7 @@ test("welcomes the UI asynchronously", async () => {
     mockLayout(false),
     // Its plugins after the themes (31.2i).
     ...mockPlugins().messages(),
+    { type: "element_picker", ready: true },
     { type: "spaces", spaces: [space("default", "Default", [SHOP, API])], current: "default" },
     { type: "projects", projects: MOCK_REPOS.slice(0, 2) },
     {
@@ -615,6 +616,7 @@ test("a scenario fails the connection instead", async () => {
         "layout",
         "plugins",
         "plugin_problems",
+        "element_picker",
         "spaces",
         "projects",
         "session_usage",
@@ -631,6 +633,7 @@ test("a scenario fails the connection instead", async () => {
         "layout",
         "plugins",
         "plugin_problems",
+        "element_picker",
         "spaces",
         "projects",
         ...MOCK_STATES.flatMap(([, state]) => [
@@ -3539,4 +3542,37 @@ test("an agent's resume card, and notes that follow their worktree (36.12)", asy
     type: "notes",
     items: [],
   });
+});
+
+test("the fake page and the fake service answer about an element (38.14)", async () => {
+  const transport = createMockTransport();
+  const messages: ServiceMessage[] = [];
+  await transport.connect((m) => messages.push(m));
+  await tick();
+  const answer = await transport.pickElement(20_000, { kind: "point", x: 40, y: 100 });
+  const picked = "element" in answer ? answer.element?.picked : null;
+  if (!picked) throw new Error("no element");
+  await transport.showQuote(4, { kind: "element", worktree: "/w", picked, note: "" });
+  await tick();
+  const text = expect.stringContaining("> Selector: button#save\n");
+  expect(messages.at(-1)).toEqual({ type: "quote_shown", id: 4, text });
+});
+
+test("the text to paste into an agent answers the question that asked for it (38.10)", async () => {
+  const messages: ServiceMessage[] = [];
+  const transport = createMockTransport();
+  await transport.connect((m) => messages.push(m));
+  await tick();
+  messages.length = 0;
+  const quote = { kind: "job_log", job: "test", workflow: "CI", run: 1, branch: "b", log: "boom" };
+  await transport.quoteForAgent(7, quote as Parameters<typeof transport.quoteForAgent>[1], 1);
+  await tick();
+  expect(messages).toEqual([
+    {
+      type: "quoted",
+      id: 7,
+      paste: expect.stringContaining("> Job: test\n> Run: CI #1\n> Branch: b\n>\n> boom"),
+      error: null,
+    },
+  ] as never);
 });
