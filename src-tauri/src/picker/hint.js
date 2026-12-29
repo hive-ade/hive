@@ -5,7 +5,9 @@
 //
 // Private fields, which any release may change: whatever is missing gives nothing. A property is
 // read from its descriptor, so no getter of the page runs, and Hive asks without a user gesture,
-// so what else of the page's might run (a proxy, a replaced built-in) cannot use one.
+// so what else of the page's might run (a proxy, a replaced built-in) cannot use one. What it
+// answers is measured with the language's own operators, which no page can replace, before
+// WebKit copies it: a page's own `JSON.stringify` may give gigabytes, or throw them.
 (ask) => {
   const own = (of, name) => {
     if (of === null || (typeof of !== "object" && typeof of !== "function")) return undefined;
@@ -14,13 +16,15 @@
   const text = (value, most) =>
     typeof value === "string" && value !== "" && value.length <= most ? value : null;
   const line = (value) => (Number.isSafeInteger(value) && value > 0 ? value : null);
-  const hint = (component, file, at, used) =>
-    JSON.stringify({
+  const hint = (component, file, at, used) => {
+    const out = JSON.stringify({
       component: text(component, 80),
       file: text(file, 4096),
       line: text(file, 4096) && line(at),
       used,
     });
+    return typeof out === "string" && out.length <= 16384 ? out : "";
+  };
   const nameOf = (type) => own(type, "displayName") ?? own(type, "name");
 
   // The file a stack's first frame of the page's own code was served from: the module's path,
@@ -67,6 +71,6 @@
     if (written) return hint(component, written, null, false);
     return hint(component, served(own(own(owner, "_debugStack"), "stack")), null, true);
   } catch {
-    return hint(null, null, null, false);
+    return "";
   }
 }

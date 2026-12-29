@@ -13,6 +13,8 @@ pub enum Ask {
     Point { x: f64, y: f64 },
     /// The one beside the last element answered, which stays when there is none.
     Step { to: Step },
+    /// The last element answered: where it is now.
+    Again,
     /// The last element answered, again, with the component that wrote it.
     Choose,
 }
@@ -34,6 +36,8 @@ pub enum Problem {
     Gone,
     /// The page is at another address than the one shown.
     Moved,
+    /// The last element answered is not there any more: the page was loaded again, or changed.
+    Changed,
     /// It took too long.
     Slow,
     /// The question before this one is still unanswered.

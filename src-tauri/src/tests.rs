@@ -258,6 +258,9 @@ fn a_file_s_frame_stays_in_the_scheme_and_only_the_scripts_frame_reaches_a_dev_s
         (false, dev, dev, page, false),
         (false, "", dev, page, false),
         (false, dev, app, page, false),
+        // A blank frame inside a dev server's page, driven by its script.
+        (false, "about:blank", "about:blank", page, false),
+        (false, "", "", page, false),
     ] {
         assert_eq!(
             frame_navigation(main, current, source, to, None),
@@ -7385,19 +7388,35 @@ async fn the_ui_is_told_of_the_element_picker_and_asks_through_its_command() {
     assert_eq!(next(&mut rx).await, told);
 
     let ask = json!({"port": 20001, "ask": {"kind": "point", "x": 1, "y": 2}, "onAnswer": "__CHANNEL__:7"});
-    let pick = |hive: Hive| {
-        let app = mock_builder()
+    let app = |hive: Hive| {
+        mock_builder()
             .manage(hive)
             .invoke_handler(tauri::generate_handler![pick_element])
             .build(mock_context(noop_assets()))
-            .unwrap();
-        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .unwrap()
+    };
+    let pick = |app: &tauri::App<tauri::test::MockRuntime>| {
+        let webview = tauri::WebviewWindowBuilder::new(app, "main", Default::default())
             .build()
             .unwrap();
         invoke(&webview, "pick_element", ask.clone())
     };
-    assert_eq!(pick(hive), Ok(Value::Null));
+    let mac = app(hive);
+    assert_eq!(pick(&mac), Ok(Value::Null));
+    // What the page answered goes to the UI's channel.
+    let (answers, mut answered) = ui();
+    let point = hive_protocol::element::Ask::Point { x: 1.0, y: 2.0 };
+    let asked = loop {
+        let told = pick_element(mac.state(), 20001, point, answers.clone());
+        assert_eq!(told, Ok(()));
+        // Busy: the question before it is still on its way.
+        let told = next(&mut answered).await;
+        if told != json!({"problem": "busy"}) {
+            break told;
+        }
+    };
+    assert_eq!(asked, json!({"problem": "failed"}));
     // Anywhere but on macOS.
     let none = json!("this app cannot point at an element");
-    assert_eq!(pick(self::hive()), Err(none));
+    assert_eq!(pick(&app(self::hive())), Err(none));
 }

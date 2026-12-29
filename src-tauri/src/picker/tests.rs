@@ -43,6 +43,16 @@ fn button(path: &[u32]) -> Value {
     }})
 }
 
+/// What is kept of [`button`]'s answer.
+fn kept(path: &[u32]) -> Current {
+    Current {
+        page: "/settings".into(),
+        path: path.to_vec(),
+        tag: "button".into(),
+        selector: "button#save".into(),
+    }
+}
+
 fn shown(hint: Value) -> Value {
     json!({"element": {"tag": "button", "box": [1.5, 2.0, 30.0, 4.0], "picked": {
         "page": "http://localhost:20001/settings", "selector": "button#save", "matches": 1,
@@ -96,6 +106,7 @@ fn the_ui_asks_with_numbers_and_names_only() {
         assert_eq!(json!(to), name);
         assert!(ELEMENT.contains(&format!("{name}: ")));
     }
+    assert_eq!(ask(json!({"kind": "again"})), Some(Ask::Again));
     assert_eq!(ask(json!({"kind": "choose"})), Some(Ask::Choose));
     assert_eq!(
         ask(json!({"kind": "point", "x": "1);alert(", "y": 0})),
@@ -131,7 +142,7 @@ fn only_the_frame_the_app_opens_at_a_dev_server_is_the_previews() {
 async fn an_element_is_answered_at_a_point_then_beside_it_then_with_its_component() {
     let (picker, mut asked) = open(Means::Quiet);
     // Nothing answered yet to step from or choose.
-    for ask in [Ask::Choose, Ask::Step { to: Step::Next }] {
+    for ask in [Ask::Choose, Ask::Again, Ask::Step { to: Step::Next }] {
         assert_eq!(
             picker.clone().answer(PORT, ask).await,
             json!({"element": null})
@@ -143,12 +154,21 @@ async fn an_element_is_answered_at_a_point_then_beside_it_then_with_its_componen
     assert_eq!(questions, [(World::Hive, json!({"x": 10.0, "y": 20.5}))]);
 
     let step = Ask::Step { to: Step::Parent };
-    let answer = vec![Ok(button(&[1]).to_string())];
+    // From the element it was, looked at first.
+    let here = Ok(button(&[1, 0]).to_string());
+    let answer = vec![here.clone(), Ok(button(&[1]).to_string())];
     let (_, questions) = given(&picker, &mut asked, step, answer).await;
     assert_eq!(
         questions,
-        [(World::Hive, json!({"path": [1, 0], "step": "parent"}))]
+        [
+            (World::Hive, json!({"path": [1, 0]})),
+            (World::Hive, json!({"path": [1, 0], "step": "parent"}))
+        ]
     );
+    let answer = vec![Ok(button(&[1]).to_string())];
+    let (again, questions) = given(&picker, &mut asked, Ask::Again, answer).await;
+    assert_eq!(again, shown(Value::Null));
+    assert_eq!(questions, [(World::Hive, json!({"path": [1]}))]);
 
     let hint = json!({"component": "Button", "file": "/src/Card.jsx", "line": null, "used": true});
     let answers = vec![Ok(button(&[1]).to_string()), Ok(hint.to_string())];
@@ -164,13 +184,64 @@ async fn an_element_is_answered_at_a_point_then_beside_it_then_with_its_componen
     let nothing = json!({"origin": "http://localhost:20001", "page": "/", "element": null});
     let (none, _) = given(&picker, &mut asked, POINT, vec![Ok(nothing.to_string())]).await;
     assert_eq!(none, json!({"element": null}));
-    assert_eq!(picker.turn().current, Some(vec![1]));
+    assert_eq!(picker.turn().current, Some(kept(&[1])));
+}
+
+/// The page was loaded again or changed in place: what is at the end of the old way is not what
+/// the user saw, so it is neither stepped from nor picked.
+#[tokio::test]
+async fn another_element_in_the_place_of_the_last_one_is_not_taken_for_it() {
+    let other = |name: &str, value: Value| {
+        let mut answer = button(&[0]);
+        if name == "page" {
+            answer["page"] = value;
+        } else {
+            answer["element"][name] = value;
+        }
+        answer
+    };
+    let mut nothing = button(&[0]);
+    nothing["element"] = Value::Null;
+    let (picker, mut asked) = open(Means::Quiet);
+    for now in [
+        other("page", "/other".into()),
+        other("tag", "a".into()),
+        other("selector", "button#delete".into()),
+        nothing,
+    ] {
+        for ask in [Ask::Choose, Ask::Again, Ask::Step { to: Step::Next }] {
+            picker.turn().current = Some(kept(&[0]));
+            let answers = vec![Ok(now.to_string())];
+            let (told, questions) = given(&picker, &mut asked, ask, answers).await;
+            assert_eq!(told, problem("changed"), "{ask:?} {now}");
+            assert_eq!(questions.len(), 1);
+            assert_eq!(picker.turn().current, None, "pointed at anew");
+        }
+    }
+    // Its text and place may change: it is the same one.
+    picker.turn().current = Some(kept(&[0]));
+    let mut edited = other("text", "Saved".into());
+    edited["element"]["box"][0] = 9.0.into();
+    let answers = vec![Ok(edited.to_string())];
+    let (told, _) = given(&picker, &mut asked, Ask::Again, answers).await;
+    assert_eq!(told["element"]["picked"]["text"], "Saved");
+    assert_eq!(told["element"]["box"][0], 9.0);
+
+    // A new frame's own element is not the old one's to forget.
+    let meanwhile = async {
+        let (_, _, done) = asked.recv().await.unwrap();
+        picker.turn().current = Some(kept(&[4]));
+        done(Ok(other("tag", "a".into()).to_string()));
+    };
+    let (told, ()) = tokio::join!(picker.clone().answer(PORT, Ask::Again), meanwhile);
+    assert_eq!(told, problem("changed"));
+    assert_eq!(picker.turn().current, Some(kept(&[4])));
 }
 
 #[tokio::test]
 async fn a_hint_that_says_nothing_or_breaks_its_shape_is_no_hint() {
     let (picker, mut asked) = open(Means::Quiet);
-    picker.turn().current = Some(vec![0]);
+    picker.turn().current = Some(kept(&[0]));
     let only = |component: Value, file: Value| {
         json!({"component": component, "file": file, "line": 3, "used": false}).to_string()
     };
@@ -203,7 +274,7 @@ async fn the_pages_own_world_is_asked_only_without_a_gesture() {
         picker.told(),
         json!({"type": "element_picker", "ready": true})
     );
-    picker.turn().current = Some(vec![0]);
+    picker.turn().current = Some(kept(&[0]));
     let answers = vec![Ok(button(&[0]).to_string())];
     let (chosen, questions) = given(&picker, &mut asked, Ask::Choose, answers).await;
     assert_eq!(chosen, shown(Value::Null));
@@ -302,7 +373,7 @@ async fn a_page_that_does_not_answer_is_asked_nothing_more_until_a_new_frame() {
     };
     let (told, ()) = tokio::join!(picker.clone().answer(PORT, POINT), next);
     assert_eq!(told, shown(Value::Null));
-    assert_eq!(picker.turn().current, Some(vec![3]));
+    assert_eq!(picker.turn().current, Some(kept(&[3])));
 }
 
 #[tokio::test]

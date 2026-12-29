@@ -53,6 +53,7 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::SUCCESS;
     }
     webkit::deny_the_window_server();
+    webkit::watch_the_clock();
     let home = webkit::start();
     let mut failed = 0;
     for (name, test) in tests {

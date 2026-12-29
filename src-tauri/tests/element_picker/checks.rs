@@ -7,7 +7,7 @@ use hive_protocol::element::{Ask, Step};
 use serde_json::{json, Value};
 
 use crate::server::Server;
-use crate::webkit::{until, Desk, Frame, Gesture, View, World, MAIN};
+use crate::webkit::{recent, until, Desk, Frame, Gesture, View, World, MAIN};
 
 /// A test and its name.
 type Test = (&'static str, fn());
@@ -17,6 +17,15 @@ pub const TESTS: &[Test] = &[
         "the_app_answers_what_is_under_the_pointer",
         the_app_answers_what_is_under_the_pointer,
     ),
+    (
+        "the_app_answers_as_fast_as_the_pointer_moves",
+        the_app_answers_as_fast_as_the_pointer_moves,
+    ),
+    (
+        "a_page_loaded_again_is_pointed_at_anew",
+        a_page_loaded_again_is_pointed_at_anew,
+    ),
+    ("an_endless_hint_is_no_hint", an_endless_hint_is_no_hint),
     (
         "the_app_answers_which_component_wrote_an_element",
         the_app_answers_which_component_wrote_an_element,
@@ -297,6 +306,7 @@ fn no_user_gesture_is_left_for_the_page() {
     // Without a gesture, first: nothing before it has given the page one.
     let quiet = view.asks_without_gesture();
     println!("this WebKit can ask without a gesture: {quiet}");
+    assert!(quiet || !recent(), "the checks below would be skipped");
     if quiet {
         seen(&view, frame, Gesture::None);
         let asked = hover(&view, frame, Gesture::None);
@@ -324,7 +334,9 @@ fn no_user_gesture_is_left_for_the_page() {
     );
 
     // The control: a WebKit that leaves the gesture behind, and the same page finds and uses it.
-    if view.leave_the_gesture() {
+    let controlled = view.leave_the_gesture();
+    assert!(controlled || !recent(), "nothing shows that the page looks");
+    if controlled {
         assert!(ask(&view, frame, Gesture::Forced).is_ok());
         let used = until("the page using the gesture left behind", || {
             let seen = seen(&view, frame, Gesture::Forced);
@@ -405,6 +417,7 @@ const fn point(x: f64, y: f64) -> Ask {
 fn the_app_answers_what_is_under_the_pointer() {
     let means = hive_lib::macos::preview_means();
     println!("this WebKit is asked: {means:?}");
+    assert!(means == Means::Quiet || !recent(), "{means:?}");
     let ways = if means == Means::Quiet {
         vec![Means::Quiet, Means::Forced]
     } else {
@@ -420,6 +433,12 @@ fn the_app_answers_what_is_under_the_pointer() {
         let button = json!({"element": {"tag": "button", "box": [0.0, 100.0, 200.0, 50.0], "picked": {
             "page": page, "selector": "button#save", "matches": 1, "text": "Save", "hint": null,
         }}});
+        assert_eq!(view.pick(&desk, port, point(10.0, 110.0)), button);
+        // As the UI has it while the user points: the page takes no focus, and still answers.
+        let inert = "document.querySelector('iframe').inert = true; ''";
+        run(&view, MAIN, inert);
+        let set = "String(document.querySelector('iframe:not([inert])') === null)";
+        assert_eq!(run(&view, MAIN, set), "true");
         assert_eq!(view.pick(&desk, port, point(10.0, 110.0)), button);
         let selector = |answer: Value| answer["element"]["picked"]["selector"].clone();
         let step = |to| selector(view.pick(&desk, port, Ask::Step { to }));
@@ -451,7 +470,10 @@ fn the_app_answers_what_is_under_the_pointer() {
     });
     assert_eq!(none, json!({"problem": "gone"}));
     view.close();
-    // As fast as the pointer moves, on 20 000 elements.
+}
+
+/// The app's own code on 20 000 elements, each found by a selector of its own.
+fn the_app_answers_as_fast_as_the_pointer_moves() {
     let server = Server::start();
     let desk = Desk::new(hive_lib::macos::preview_means());
     let view = View::open(&format!("http://localhost:{}/large", server.port));
@@ -474,6 +496,54 @@ fn the_app_answers_what_is_under_the_pointer() {
         "p95 {:?}",
         trips[95]
     );
+    view.close();
+}
+
+/// What was pointed at before a reload is not picked after it, unless it is there again.
+fn a_page_loaded_again_is_pointed_at_anew() {
+    let server = Server::start();
+    let desk = Desk::new(hive_lib::macos::preview_means());
+    let view = View::open(&format!("http://localhost:{}/", server.port));
+    let frame = first_frame(&view);
+    let selector = |answer: Value| answer["element"]["picked"]["selector"].clone();
+    let save = view.pick(&desk, server.port, point(10.0, 110.0));
+    assert_eq!(selector(save), "button#save");
+    run(
+        &view,
+        frame,
+        "document.body.dataset.old = 1; setTimeout(() => location.reload(), 0); ''",
+    );
+    asked_until(&view, frame, "the page again", |answer| answer["load"] == 2);
+    let again = view.pick(&desk, server.port, Ask::Again);
+    assert_eq!(selector(again), "button#save", "the same one is there");
+    // Another in its place, as hot replacement may leave it.
+    let replaced = "document.getElementById('save').id = 'delete'; ''";
+    run(&view, frame, replaced);
+    let changed = json!({"problem": "changed"});
+    assert_eq!(view.pick(&desk, server.port, Ask::Choose), changed);
+    let nothing = json!({"element": null});
+    assert_eq!(view.pick(&desk, server.port, Ask::Choose), nothing);
+    view.close();
+}
+
+/// The page's own `JSON.stringify` runs for a hint: its answer is measured in the page.
+fn an_endless_hint_is_no_hint() {
+    let means = hive_lib::macos::preview_means();
+    let server = Server::start();
+    let desk = Desk::new(means);
+    let view = View::open(&format!("http://localhost:{}/endless", server.port));
+    let frame = first_frame(&view);
+    // The second time it throws.
+    for time in ["1", "2"] {
+        let at = view.pick(&desk, server.port, point(5.0, 5.0));
+        assert_eq!(at["element"]["tag"], "p", "{at}");
+        let chosen = view.pick(&desk, server.port, Ask::Choose);
+        assert_eq!(chosen["element"]["tag"], "p", "{chosen}");
+        assert_eq!(chosen["element"]["picked"]["hint"], Value::Null);
+        if means == Means::Quiet {
+            assert_eq!(run(&view, frame, "document.body.dataset.asked"), time);
+        }
+    }
     view.close();
 }
 

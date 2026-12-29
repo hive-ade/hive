@@ -384,7 +384,8 @@ pub fn dev_server_url(url: &tauri::Url) -> bool {
 /// scheme: a page that reached a dev server would run there without the scheme's CSP. A dev
 /// server loads only in a frame already at one, or on its first load asked by the app (at
 /// [`app_url`], `dev_url` its dev server): the Scripts tab's frame, which stays at the dev
-/// servers. No frame loads the app itself (R32.5.19): framed, it is the app's own origin.
+/// servers. Any other frame loads a file only when the app asks for it, never one that a page
+/// made. No frame loads the app itself (R32.5.19): framed, it is the app's own origin.
 pub fn frame_navigation(
     main: bool,
     current: &str,
@@ -402,11 +403,11 @@ pub fn frame_navigation(
         return !dev(to);
     }
     let fresh = current.is_empty() || current == "about:blank";
-    let by_app = fresh && ipc_from_app(source, true, dev_url);
+    let from_app = ipc_from_app(source, true, dev_url);
     if dev(to) {
-        return by_app || dev(current);
+        return (fresh && from_app) || dev(current);
     }
-    to == "about:blank" || (file(to) && !dev(current) && !dev(source))
+    to == "about:blank" || (file(to) && !dev(current) && from_app)
 }
 
 /// Whether an IPC call from `text`, its caller's URL or `Origin`, comes from the app (24.14):

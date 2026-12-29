@@ -47,6 +47,7 @@ fn answer(mut stream: TcpStream, loads: &AtomicUsize) -> Option<()> {
         "/gesture" => GESTURE.to_owned(),
         "/large" => large(),
         "/components" => COMPONENTS.to_owned(),
+        "/endless" => ENDLESS.to_owned(),
         _ => String::new(),
     };
     let status = if body.is_empty() {
@@ -91,6 +92,8 @@ try { eval('1'); document.body.dataset.eval = 'ran'; } catch { document.body.dat
 /// A page that waits for a user gesture it can use: without a pause (messages to itself, which
 /// a hidden page's slower timers do not slow) it looks whether it has one and tries what needs
 /// one. The clipboard's data never comes, so an admitted write stays pending and writes nothing.
+/// What it saw is published before the next look, so after the last one's refusals: they come
+/// at the end of the look itself, before any other of the page's work.
 const GESTURE: &str = r#"<!DOCTYPE html><html><head><meta charset="utf-8">
 <style nonce="hive">body{margin:0} button{width:200px;height:50px}</style>
 </head><body data-load="LOAD">
@@ -114,9 +117,9 @@ window.probe = () => {
 };
 const channel = new MessageChannel();
 channel.port1.onmessage = () => {
+  document.body.dataset.seen = JSON.stringify(seen);
   seen.polls++;
   if (navigator.userActivation.isActive || seen.polls % 20 === 0) probe();
-  document.body.dataset.seen = JSON.stringify(seen);
   channel.port2.postMessage(0);
 };
 channel.port2.postMessage(0);
@@ -140,6 +143,20 @@ library.__reactFiber$c3 = { _debugOwner: { type: { displayName: 'Icon' }, _debug
 real.__reactFiber$e5 = { _debugOwner: { type: function Real() {} }, _debugStack: new Error('react-stack-top-frame') };
 const read = () => { document.body.dataset.read = 'yes'; return {}; };
 for (const name of ['__svelte_meta', '__vueParentComponent', '__reactFiber$d4']) Object.defineProperty(getters, name, { get: read });
+</script></body></html>"#;
+
+/// A page whose own `JSON.stringify` answers with half a gigabyte, or throws it.
+const ENDLESS: &str = r#"<!DOCTYPE html><html><head><meta charset="utf-8">
+<style nonce="hive">body{margin:0} p{margin:0;height:20px}</style>
+</head><body data-load="LOAD"><p>1<p>2
+<script nonce="hive">
+let asked = 0;
+JSON.stringify = () => {
+  document.body.dataset.asked = ++asked;
+  const long = 'x'.repeat(5e8);
+  if (asked > 1) throw new Error(long);
+  return long;
+};
 </script></body></html>"#;
 
 /// 20 000 elements, 50 to a row.

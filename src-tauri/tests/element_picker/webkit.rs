@@ -154,6 +154,32 @@ pub fn start() -> PathBuf {
     home
 }
 
+/// How long the whole program may take: some ten times what it takes on a busy Mac.
+const ENOUGH: Duration = Duration::from_secs(300);
+
+/// Ends the program, as failed, after [`ENOUGH`]: a web view may hold the main thread for ever,
+/// where no `until` gives up.
+pub fn watch_the_clock() {
+    unsafe extern "C" {
+        fn _exit(status: c_int) -> !;
+    }
+    std::thread::spawn(|| {
+        std::thread::sleep(ENOUGH);
+        eprintln!("still running after {ENOUGH:?}: stopped");
+        // SAFETY: ends the process at once; `exit` would wait on what the main thread holds.
+        unsafe { _exit(124) }
+    });
+}
+
+/// Whether this is macOS 26 or later, Hive's CI and its developers' (`NSOperatingSystemVersion`):
+/// there every check must run, and a WebKit without the messages they need is a failure.
+pub fn recent() -> bool {
+    #[repr(C)]
+    struct Version(isize, isize, isize);
+    let process = send!(class(c"NSProcessInfo"), c"processInfo"; Id);
+    send!(process, c"isOperatingSystemAtLeastVersion:", Version(26, 0, 0) => Version; Bool) != 0
+}
+
 extern "C" fn uncaught(exception: Id) {
     eprintln!(
         "Objective-C exception: {}",

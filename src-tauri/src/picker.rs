@@ -17,7 +17,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use hive_protocol::element::{Answer, Ask, Hint, Picked, Problem, Shown};
+use hive_protocol::element::{Answer, Ask, Found, Hint, Picked, Problem, Shown};
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
 
@@ -28,7 +28,7 @@ const HINT: &str = include_str!("picker/hint.js");
 /// How long the page may take to answer.
 pub const LIMIT: Duration = Duration::from_secs(1);
 /// Most bytes of an answer.
-const ANSWER: usize = 16 << 10;
+pub const ANSWER: usize = 16 << 10;
 /// `WKErrorJavaScriptInvalidFrameTarget`: the frame asked is gone.
 pub const FRAME_GONE: isize = 12;
 
@@ -69,8 +69,18 @@ struct Turn {
     /// Which frame, counted.
     frame: u64,
     asking: bool,
-    /// The last element answered: its place among its parent's children, from the root down.
-    current: Option<Vec<u32>>,
+    current: Option<Current>,
+}
+
+/// The last element answered: the way to it, and what it was, to know it again there.
+#[derive(Debug, Clone, PartialEq)]
+struct Current {
+    /// The page's path.
+    page: String,
+    /// Its place among its parent's children, from the root down.
+    path: Vec<u32>,
+    tag: String,
+    selector: String,
 }
 
 pub struct Picker {
@@ -138,27 +148,21 @@ impl Picker {
         if self.means == Means::None {
             return Err(Problem::Failed);
         }
-        let (frame, current) = {
+        let (frame, last) = {
             let turn = self.turn();
             (turn.frame, turn.current.clone())
         };
-        let arguments = match (ask, &current) {
-            (Ask::Point { x, y }, _) => json!({"x": x, "y": y}),
-            (_, None) => return Ok(None),
-            (Ask::Step { to }, Some(path)) => json!({"path": path, "step": to}),
-            (Ask::Choose, Some(path)) => json!({ "path": path }),
+        let found = match (ask, &last) {
+            (Ask::Point { x, y }, _) => self.look(port, &json!({"x": x, "y": y})).await?,
+            (_, None) => None,
+            (Ask::Step { to }, Some(last)) => {
+                self.again(port, last).await?;
+                let beside = json!({"path": last.path, "step": to});
+                self.look(port, &beside).await?
+            }
+            (Ask::Again | Ask::Choose, Some(last)) => Some(self.again(port, last).await?),
         };
-        let answer = self.ask(World::Hive, ELEMENT, &arguments).await?;
-        let answer: Answer = serde_json::from_str(&answer).map_err(|_| Problem::Failed)?;
-        let shown = format!("http://localhost:{port}");
-        // A frame whose server did not answer stays at the blank page it began with.
-        if answer.origin == "null" {
-            return Err(Problem::Gone);
-        }
-        if answer.origin != shown {
-            return Err(Problem::Moved);
-        }
-        let Some(element) = answer.element else {
+        let Some((page, element)) = found else {
             return Ok(None);
         };
         {
@@ -167,7 +171,12 @@ impl Picker {
             if turn.frame != frame {
                 return Err(Problem::Gone);
             }
-            turn.current = Some(element.path.clone());
+            turn.current = Some(Current {
+                page: page.clone(),
+                path: element.path.clone(),
+                tag: element.tag.clone(),
+                selector: element.selector.clone(),
+            });
         }
         let hint = match (ask, self.means) {
             (Ask::Choose, Means::Quiet) => self.hint(&element.path).await,
@@ -177,13 +186,52 @@ impl Picker {
             tag: element.tag,
             place: element.place,
             picked: Picked {
-                page: shown + &answer.page,
+                page: format!("http://localhost:{port}{page}"),
                 selector: element.selector,
                 matches: element.matches,
                 text: element.text,
                 hint,
             },
         }))
+    }
+
+    /// The element at the end of `last`'s way, if it is still the one answered: in a page loaded
+    /// again, or changed in place, another may be there, or none.
+    async fn again(
+        self: &Arc<Self>,
+        port: u16,
+        last: &Current,
+    ) -> Result<(String, Found), Problem> {
+        let found = self.look(port, &json!({ "path": last.path })).await?;
+        let same = found.filter(|(page, element)| {
+            (page, &element.tag, &element.selector) == (&last.page, &last.tag, &last.selector)
+        });
+        same.ok_or_else(|| {
+            let mut turn = self.turn();
+            if turn.current.as_ref() == Some(last) {
+                turn.current = None;
+            }
+            Problem::Changed
+        })
+    }
+
+    /// The element the page has where `arguments` say, with the page's path; none where there is
+    /// nothing. Only from the page shown at `port`.
+    async fn look(
+        self: &Arc<Self>,
+        port: u16,
+        arguments: &Value,
+    ) -> Result<Option<(String, Found)>, Problem> {
+        let answer = self.ask(World::Hive, ELEMENT, arguments).await?;
+        let answer: Answer = serde_json::from_str(&answer).map_err(|_| Problem::Failed)?;
+        // A frame whose server did not answer stays at the blank page it began with.
+        if answer.origin == "null" {
+            return Err(Problem::Gone);
+        }
+        if answer.origin != format!("http://localhost:{port}") {
+            return Err(Problem::Moved);
+        }
+        Ok(answer.element.map(|element| (answer.page, element)))
     }
 
     /// What the page says of the component at `path`; nothing when it says nothing usable.

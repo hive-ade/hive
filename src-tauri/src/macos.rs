@@ -28,7 +28,7 @@ use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use crate::picker::{Means, Reply, World, FRAME_GONE};
+use crate::picker::{Means, Reply, World, ANSWER, FRAME_GONE};
 use crate::{in_app_bundle, Permission, TerminalPermissions};
 
 /// An Objective-C object (or class) and a selector.
@@ -1163,24 +1163,43 @@ struct SystemVersion {
 
 /// How this macOS's WebKit can be asked about a page (38.14).
 pub fn preview_means() -> Means {
-    // SAFETY: `WKWebView`'s method, null when it has none; `NSProcessInfo`'s messages, with
-    // their signatures.
-    let (quietly, sonoma) = unsafe {
-        let class = objc_getClass(c"WKWebView".as_ptr());
-        let quietly = !class_getInstanceMethod(class, selector(ASK_QUIETLY)).is_null();
+    // SAFETY: a class's name.
+    let webview = unsafe { objc_getClass(c"WKWebView".as_ptr()) };
+    means(asks_quietly(webview), at_least(14))
+}
+
+/// Whether `webview`, a class, has [`ASK_QUIETLY`] with the arguments [`ask_in`] gives it: a
+/// private message, which a later WebKit may change under the same name.
+fn asks_quietly(webview: Id) -> bool {
+    // SAFETY: the class's method and its types, null when it has none.
+    let types = unsafe {
+        let method = class_getInstanceMethod(webview, selector(ASK_QUIETLY));
+        if method.is_null() {
+            return false;
+        }
+        CStr::from_ptr(method_getTypeEncoding(method))
+    };
+    // Without each argument's place; `BOOL` is `c` on Intel.
+    let types = types.to_bytes().iter().filter(|b| !b.is_ascii_digit());
+    let types: Vec<u8> = types.copied().collect();
+    types == b"v@:@@@@B@?" || types == b"v@:@@@@c@?"
+}
+
+/// Whether this is macOS `major` or later.
+fn at_least(major: isize) -> bool {
+    // SAFETY: `NSProcessInfo`'s messages, with their signatures.
+    unsafe {
         let object = message::<unsafe extern "C" fn(Id, Sel) -> Id>();
         let info = objc_getClass(c"NSProcessInfo".as_ptr());
         let info = object(info, selector(c"processInfo"));
-        let sonoma = SystemVersion {
-            major: 14,
+        let version = SystemVersion {
+            major,
             minor: 0,
             patch: 0,
         };
         let least = message::<unsafe extern "C" fn(Id, Sel, SystemVersion) -> Bool>();
-        let least = least(info, selector(c"isOperatingSystemAtLeastVersion:"), sonoma);
-        (quietly, least != NO)
-    };
-    means(quietly, sonoma)
+        least(info, selector(c"isOperatingSystemAtLeastVersion:"), version) != NO
+    }
 }
 
 /// [`preview_means`], from whether WebKit has [`ASK_QUIETLY`] and is macOS 14's or later: only
@@ -1213,7 +1232,8 @@ static SCRIPT_BLOCK: Descriptor = Descriptor {
     signature: c"v24@?0@8@16".as_ptr(),
 };
 
-/// Hands a script's answer over: its text (any other value is none), or the error's code.
+/// Hands a script's answer over: its text (any other value is none, as is a text over
+/// [`ANSWER`], measured before it is copied), or the error's code.
 unsafe extern "C" fn script_answered(block: *const ScriptBlock, answer: Id, error: Id) {
     // SAFETY: the box `ask_preview` gave this block, whose one call this is.
     let done = unsafe { Box::from_raw((*block).done) };
@@ -1223,7 +1243,9 @@ unsafe extern "C" fn script_answered(block: *const ScriptBlock, answer: Id, erro
             let is = message::<unsafe extern "C" fn(Id, Sel, Id) -> Bool>();
             let string = objc_getClass(c"NSString".as_ptr());
             let utf8 = message::<unsafe extern "C" fn(Id, Sel) -> *const c_char>();
-            let text = is(answer, selector(c"isKindOfClass:"), string) != NO;
+            let length = message::<unsafe extern "C" fn(Id, Sel) -> usize>();
+            let text = is(answer, selector(c"isKindOfClass:"), string) != NO
+                && length(answer, selector(c"length")) <= ANSWER;
             let utf8 = text.then(|| utf8(answer, selector(c"UTF8String")));
             let utf8 = utf8.filter(|utf8| !utf8.is_null());
             Ok(utf8.map_or_else(String::new, |utf8| {
@@ -3008,6 +3030,8 @@ mod tests {
             (true, 1, app, app, dev, false),
             (true, 1, app, app, "tauri://localhost/x", true),
             (true, 0, "", app, "tauri://panic", false),
+            // A file's frame the app sends to a dev server: refused, and not the preview's.
+            (true, 0, page, app, dev, false),
             (false, 0, page, page, dev, true),
         ] {
             let kept = *kept_frame();
@@ -3151,6 +3175,29 @@ mod tests {
         GIVEN.store(number(3) as usize, SeqCst);
         assert_eq!(ask(Means::Quiet, World::Hive, "4"), Ok(String::new()));
         assert_eq!(ask(Means::Quiet, World::Hive, "\0"), Err(FRAME_GONE));
+        // Nor is one too long, which is not even read.
+        GIVEN.store(string(&"x".repeat(ANSWER)) as usize, SeqCst);
+        let longest = ask(Means::Quiet, World::Hive, "4").unwrap();
+        assert_eq!(longest.len(), ANSWER);
+        extern "C" fn over(_: Id, _: Sel) -> usize {
+            ANSWER + 1
+        }
+        extern "C" fn yes(_: Id, _: Sel, _: Id) -> Bool {
+            YES
+        }
+        extern "C" fn read(_: Id, _: Sel) -> *const c_char {
+            c"read".as_ptr()
+        }
+        let long = instance(
+            c"HiveLongText",
+            &[
+                (c"isKindOfClass:", yes as *const c_void, c"c@:@"),
+                (c"length", over as *const c_void, c"Q@:"),
+                (c"UTF8String", read as *const c_void, c"*@:"),
+            ],
+        );
+        GIVEN.store(long as usize, SeqCst);
+        assert_eq!(ask(Means::Quiet, World::Hive, "4"), Ok(String::new()));
         // WebKit's error, by its code.
         let error = instance(
             c"HiveScriptError",
@@ -3173,5 +3220,22 @@ mod tests {
         #[link(name = "WebKit", kind = "framework")]
         unsafe extern "C" {}
         assert_ne!(preview_means(), Means::None);
+        // The private message counts only with the arguments it is given.
+        let has = |name: &CStr, types: &CStr| {
+            let view = instance(name, &[(ASK_QUIETLY, quietly as *const c_void, types)]);
+            // SAFETY: an object's class.
+            asks_quietly(unsafe {
+                message::<unsafe extern "C" fn(Id, Sel) -> Id>()(view, selector(c"class"))
+            })
+        };
+        assert!(has(c"HiveQuietArm", c"v64@0:8@16@24@32@40B48@?52"));
+        assert!(has(c"HiveQuietIntel", c"v64@0:8@16@24@32@40c48@?52"));
+        assert!(!has(c"HiveQuietOther", c"v64@0:8@16@24@32B40@48@?56"));
+        // SAFETY: a class's name.
+        assert!(!asks_quietly(unsafe {
+            objc_getClass(c"NSObject".as_ptr())
+        }));
+        assert!(at_least(10));
+        assert!(!at_least(1000));
     }
 }
