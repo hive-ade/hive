@@ -49,6 +49,7 @@ import {
   MOCK_SESSIONS,
   MOCK_SHARED,
   MOCK_STATES,
+  MOCK_SVG,
   MOCK_TEXTS,
   MOCK_TIDY,
   MOCK_TURNS,
@@ -2047,6 +2048,20 @@ test("files of a followed worktree as their status says, or why not", async () =
       version: "1-0",
       url: "http://hive-file.localhost/mock/site/a%20b.html?v=1-0",
     },
+  ]);
+  // An SVG (38.22) has both a text and an image, as long as its text starts one.
+  messages.length = 0;
+  await transport.openFile(refactor, "art/icon.svg", "head");
+  await transport.saveFile(refactor, "art/icon.svg", "none", mockVersion(MOCK_SVG));
+  await transport.openFile(refactor, "art/icon.svg", "head");
+  await tick();
+  const svgs = messages.flatMap((m) =>
+    m.type === "file" ? [[m.binary, m.content, m.media ?? null]] : [],
+  );
+  const url = `data:image/svg+xml,${encodeURIComponent(MOCK_SVG)}`;
+  expect(svgs).toEqual([
+    [false, MOCK_SVG, { mime: "image/svg+xml", token: "mock", version: "1-0", url }],
+    [false, "none", null],
   ]);
 });
 
