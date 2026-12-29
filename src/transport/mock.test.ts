@@ -1476,6 +1476,17 @@ test("agent states carry the service's urgency and pending flag", () => {
   });
 });
 
+test("a project added since lists its main branch", async () => {
+  const { transport, messages } = await connected();
+  await transport.createProject("/home/user", "blog", true);
+  await tick();
+  messages.length = 0;
+  await transport.listBranches("/home/user/blog");
+  await tick();
+  const branches = { local: ["main"], remote: [], current: "main", error: null };
+  expect(messages).toEqual([{ type: "branches", project: "/home/user/blog", ...branches }]);
+});
+
 test("branches, name checks and new worktrees for the dialog", async () => {
   const { transport, messages } = await connected();
   const [shop, , dotfiles] = MOCK_REPOS;

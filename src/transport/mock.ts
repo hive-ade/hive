@@ -2711,7 +2711,8 @@ export function createMockTransport(
       later({ type: "project_created", project: structuredClone(created), path });
     },
     async listBranches(project) {
-      const branches = MOCK_BRANCHES[project];
+      // A project added since, or another host's, has its main branch only.
+      const branches = MOCK_BRANCHES[project] ?? { local: ["main"], remote: [] };
       const answer = find(project)
         ? { ...branches, current: "main", error: null }
         : { local: [], remote: [], current: null, error: `${project} is not a followed project` };
