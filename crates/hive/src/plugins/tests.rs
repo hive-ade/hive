@@ -1357,12 +1357,14 @@ fn what_a_manifest_adds_in_words() {
             "status": [{"id": "s", "side": "left"}],
             "layout": [{"hide": "titlebar.pending"}],
             "settings": [{"key": "k", "type": "boolean", "label": "K"}],
+            "api": "1.1",
+            "languages": [language("p", "pls")],
         }),
     );
     let full = check(dir).manifest.unwrap();
     assert_eq!(
         adds(&full, true),
-        "1 grammar, 2 themes, 1 language server, 1 command, 1 view, 1 status item, 1 layout change, 1 setting, code"
+        "1 grammar, 2 themes, 1 language server, 1 language, 1 command, 1 view, 1 status item, 1 layout change, 1 setting, code"
     );
 }
 
@@ -1716,6 +1718,111 @@ fn only_the_plugins_in_use_give_their_themes_and_granted_servers() {
         server: granted,
     };
     assert_eq!(catalog.servers(), [theirs]);
+}
+
+/// A manifest's language `id` for `*.<id>` files, served by `program`.
+fn language(id: &str, program: &str) -> Json {
+    json!({"id": id, "name": id, "files": [format!("*.{id}")],
+           "server": {"name": id, "access": "project", "existing": [program]}})
+}
+
+#[test]
+fn only_the_plugins_in_use_give_their_languages_with_the_programs_granted() {
+    let hive = Hive::new();
+    let asks = json!({
+        "api": "1.1",
+        "languages": [language("aa", "one"), language("bb", "two")],
+        "permissions": {"process": ["one", "two"]},
+    });
+    for id in ["off", "on"] {
+        plugin(&hive.dir.join(id), id, asks.clone());
+    }
+    let clash = json!({
+        "api": "1.1",
+        "languages": [language("aa", "one"), language("rust", "one")],
+        "permissions": {"process": ["one"]},
+    });
+    plugin(&hive.dir.join("other"), "other", clash);
+    let entry = |id: &str, enabled: bool| {
+        json!({"enabled": enabled, "source": {"kind": "folder", "path": abs(id)},
+               "granted": {"process": ["one"]}})
+    };
+    hive.install(json!({
+        "off": entry("off", false), "on": entry("on", true), "other": entry("other", true),
+    }));
+    let mut catalog = hive.read();
+    let used = |catalog: &Catalog| -> Vec<(String, String)> {
+        (catalog.languages().iter())
+            .filter(|l| !l.shipped)
+            .map(|l| (l.plugin.clone(), l.language.id.clone()))
+            .collect()
+    };
+    // `bb`'s program is not granted: it is not in use, and takes no file from another.
+    assert_eq!(used(&catalog), [pair("on", "aa")]);
+    assert_eq!(
+        problems(&catalog),
+        [
+            pair("other", "languages: aa (aa) is not used: aa (aa) is on's"),
+            pair(
+                "other",
+                "languages: rust (rust) is not used: rust (Rust) is Hive's"
+            ),
+        ]
+    );
+    // One turned off for its crashes gives its languages up, to the next one that has them.
+    catalog.set_stopped(&BTreeMap::from([("on".into(), "crashed".into())]));
+    assert_eq!(used(&catalog), [pair("other", "aa")]);
+    assert_eq!(problems(&catalog).len(), 1);
+    // None: Hive's own alone.
+    catalog.set_stopped(&BTreeMap::from([
+        ("on".into(), "crashed".into()),
+        ("other".into(), "crashed".into()),
+    ]));
+    assert_eq!(catalog.languages(), &Languages::default());
+}
+
+#[test]
+fn only_a_folder_loaded_in_place_may_name_an_archive_and_on_this_disk() {
+    let hive = Hive::new();
+    let mut language = language("aa", "one");
+    language["server"]["version"] = json!("1");
+    language["server"]["license"] = json!("MIT");
+    language["server"]["home"] = json!("https://a.example");
+    language["server"]["get"] = json!({"darwin-arm64": {
+        "url": "file:///tmp/one.gz", "format": "gz", "size": 1, "unpacked": 1,
+        "program": "one", "sha256": "0".repeat(64),
+    }});
+    let extra = json!({
+        "api": "1.1", "languages": [language], "permissions": {"process": ["one"]},
+    });
+    let dev = hive.dir.with_file_name("dev");
+    plugin(&dev, "dev", extra.clone());
+    plugin(&hive.dir.join("copy"), "copy", extra);
+    let path = dev.to_string_lossy();
+    let empty = hive.file.with_file_name("none.json");
+    hive.install(json!({
+        "dev": {"enabled": true, "source": {"kind": "dev", "path": path}},
+        "copy": {"enabled": true, "source": {"kind": "folder", "path": abs("copy")}},
+    }));
+    let catalog = hive.read();
+    assert!(catalog.find("dev").unwrap().info.usable);
+    assert!(!catalog.find("copy").unwrap().info.usable);
+    assert_eq!(
+        problems(&catalog),
+        [pair(
+            "copy",
+            "hive-plugin.json: languages[0].server.get: Only plugins of Hive's list may download a program"
+        )]
+    );
+    // `hive plugin dev` takes it, `hive plugin check` does not.
+    let checker = Path::new("/nowhere");
+    let (shown, pending) =
+        install::review_dev(&hive.dir, &empty, &path, &|_| None, (1, checker)).unwrap();
+    assert_eq!(shown.problems, Vec::<String>::new());
+    assert_eq!(shown.adds, "1 language");
+    assert!(pending.is_some());
+    let mut said = Vec::new();
+    assert!(!check_command(&dev, &empty, checker, &mut said).unwrap());
 }
 
 /// A stand-in for `hive-plugins` in `dir`: a `sh` script that runs `body` with `check

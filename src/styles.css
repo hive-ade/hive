@@ -337,6 +337,9 @@
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
 
   --page-bg: #fff; /* a web page's own white, whatever the theme (24.4) */
+  /* The checks under an SVG (38.22): greys on which black and white both show, in every theme. */
+  --svg-check: #767676;
+  --svg-check-alt: #8a8a8a;
 }
 
 :root[data-appearance="light"] {
@@ -2462,6 +2465,22 @@ div.media-view {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
+}
+
+/* An SVG (38.22): checks under what it leaves transparent, so a dark or a light drawing shows on
+   any theme. Each layer draws two corners of a check; not a conic gradient, in which WebKit leaves
+   a pixel here and there to the theme. */
+.media-view .svg-image {
+  --corners: linear-gradient(
+    45deg,
+    var(--svg-check-alt) 25%,
+    transparent 0 75%,
+    var(--svg-check-alt) 0
+  );
+  background:
+    var(--corners) 0 0 / var(--space-6) var(--space-6),
+    var(--corners) var(--space-3) var(--space-3) / var(--space-6) var(--space-6),
+    var(--svg-check);
 }
 
 /* A web page's frame (24.4: an HTML file's Preview, a dev server): white under the page, as a
