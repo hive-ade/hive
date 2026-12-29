@@ -5,6 +5,7 @@ import { pasteToTerminal, terminal } from "../terminals";
 import { transport } from "../transport";
 import { nextQueryId } from "./codeSync";
 import { showAgentTerminal } from "./reference";
+import { enterRepeats } from "./sendEnter";
 import { terminalIn } from "./target";
 
 // 38.10: someone else's words (a failed job's log, a review thread) pasted into an agent's
@@ -58,9 +59,11 @@ const refuse = (why: string) => {
  * Asks the shown host's service for `quote`'s text, to paste into an agent of `worktree`: the one
  * of the terminal `chosen`, picked in the menu, else the target (28.21). The service looks at that
  * terminal, so the text goes to it alone. A click before the last one's answer takes its place, so
- * a double click pastes once. No click ends in silence: with no answer in time, a notice.
+ * a double click pastes once; a held Enter's repeats ask nothing. No click ends in silence: with no
+ * answer in time, a notice.
  */
 export function sendQuote(worktree: string, quote: Quote, chosen?: number): void {
+  if (enterRepeats()) return;
   const state = useHive.getState();
   const target = terminalIn(state, worktree, chosen);
   if (asked) taken(asked.id);

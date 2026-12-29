@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, expect, jest, spyOn, test } from "bun:test";
-import { act, cleanup } from "@testing-library/react";
+import { act, cleanup, fireEvent } from "@testing-library/react";
 import { notice } from "../../test/notice";
 import { detachAfterAll } from "../../test/transport";
 import { apply } from "../reduce";
@@ -59,6 +59,11 @@ test("the service's text is pasted into the agent picked, once, without Enter", 
   const [[first], [id, sent, to]] = ask.mock.calls as [[number], [number, Quote, number]];
   expect([sent, to]).toEqual([quote, two]);
   const answer = { type: "quoted", id, paste: "> x\n> y\n", error: null } as const;
+  // A held Enter's repeats ask nothing more.
+  fireEvent.keyDown(document.body, { key: "Enter", repeat: true });
+  sendQuote(wt, quote, two);
+  fireEvent.keyUp(document.body, { key: "Enter" });
+  expect(ask.mock.calls).toHaveLength(2);
   // Of the click before the last, or from a host that was not asked: nothing.
   quoteAnswered({ ...answer, id: first });
   quoteAnswered({ ...answer, host: "gpu-box" });
