@@ -726,12 +726,7 @@ mod tests {
         assert!(!file.exists());
         drop(changing);
         let offered = || store::Installed::load(&file).0.offered;
-        for _ in 0..1000 {
-            if !offered().is_empty() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
+        crate::waiting::wait_for(|| !offered().is_empty()).await;
         assert_eq!(offered().into_iter().collect::<Vec<_>>(), ["rust"]);
         // A file that cannot be used stays as it is.
         std::fs::write(&file, "{").unwrap();

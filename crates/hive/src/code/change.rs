@@ -19,6 +19,10 @@ use serde_json::Value;
 use super::discover::{self, Check};
 use super::languages::Languages;
 
+/// Every project allowed before keeps that answer for it, its server there or not (§9 names it
+/// alone): the project's own is in its `node_modules`, which come and go.
+const ALWAYS: &str = "typescript";
+
 /// The answers to write: for each project, by language, as `code_languages` has them.
 pub type Answers = BTreeMap<String, BTreeMap<String, Value>>;
 
@@ -113,7 +117,7 @@ pub fn answers(
             // In a folder not mounted now it may be.
             let away = own.is_none() && languages.in_projects(id) && !all_there;
             if !found && !away && there == There::No {
-                return None;
+                return (id == ALWAYS).then(|| ProjectSettings::BEFORE.into());
             }
             let reads = languages.get(code, id).is_some_and(|l| l.reads());
             let theirs = own.is_some_and(|own| own.plugin);

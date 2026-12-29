@@ -27,6 +27,8 @@ pub(super) enum Change {
     Trying,
     /// It failed: the settings mean what they did.
     Failed,
+    /// It is written: settings read from now on mean the new, and the servers are being told.
+    Applying,
     /// Made, now or by an earlier start.
     Made,
 }
@@ -47,7 +49,7 @@ impl State {
 
     /// Whether the projects' one answer from before says nothing more.
     pub(super) fn code_changed(&self) -> bool {
-        *self.code_change.borrow() == Change::Made
+        matches!(*self.code_change.borrow(), Change::Applying | Change::Made)
     }
 
     /// Waits for the change under way, if one is, [`WAIT`] at most: a question it answers is not
@@ -59,7 +61,7 @@ impl State {
     /// [`State::code_change_tried`], for at most `most`.
     async fn code_change_within(&self, most: Duration) {
         let mut now = self.code_change.subscribe();
-        let tried = now.wait_for(|now| *now != Change::Trying);
+        let tried = now.wait_for(|now| !matches!(now, Change::Trying | Change::Applying));
         if tokio::time::timeout(most, tried).await.is_err() {
             self.give_up_code_change();
         }
@@ -68,15 +70,17 @@ impl State {
     /// Nothing waits for the change any more; one that ended meanwhile stays as it ended.
     fn give_up_code_change(&self) {
         self.code_change.send_if_modified(|now| {
-            let trying = *now == Change::Trying;
-            if trying {
-                *now = Change::Failed;
-            }
-            trying
+            let left = match *now {
+                Change::Trying => Change::Failed,
+                Change::Applying => Change::Made,
+                ended => ended,
+            };
+            std::mem::replace(now, left) != left
         });
     }
 
-    /// Makes the change: every app gets the settings when they changed, and the servers follow.
+    /// Makes the change: every app gets the settings when they changed, and the servers follow
+    /// before anything that waited goes on.
     pub(super) async fn change_code(self: Arc<Self>) {
         let settings = self.code_view();
         // The login shell is asked only for what needs it.
@@ -98,10 +102,11 @@ impl State {
                     self.to_app(0, &settings).await;
                 }
                 // First: settings read from now on, by a save meanwhile too, mean the new.
-                self.code_change.send_replace(Change::Made);
+                self.code_change.send_replace(Change::Applying);
                 let view = self.code.read(|| self.code_view());
                 let login = crate::login_path::known().unwrap_or_default();
                 tokio::task::block_in_place(|| self.code.settings_changed(&view, login));
+                self.code_change.send_replace(Change::Made);
             }
             Err(why) => {
                 eprintln!(

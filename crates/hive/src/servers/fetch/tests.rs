@@ -8,6 +8,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use super::super::{Format, Get};
 use super::*;
 use crate::program::write_program;
+use crate::waiting::wait_for;
 
 const HERE: Platform = Platform::DarwinArm64;
 const TEAM: &str = "UBF8T346G9";
@@ -123,17 +124,6 @@ impl Running {
     async fn ended(&mut self) -> StoredServer {
         self.until(|server| server.download.is_none()).await
     }
-}
-
-/// Waits, at most 20 s, until `path` is there.
-async fn there(path: &Path) {
-    for _ in 0..2000 {
-        if path.exists() {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("{} never came", path.display());
 }
 
 fn version(version: &str, bytes: u64) -> Option<ServerVersion> {
@@ -342,12 +332,7 @@ async fn a_second_click_joins_the_first_and_a_third_plugin_waits() {
     for plugin in ["a", "b", "c", "a", "b", "c"] {
         on.servers.install(plugin).unwrap();
     }
-    for _ in 0..2000 {
-        if started() == AT_ONCE {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    wait_for(|| started() == AT_ONCE).await;
     // Long enough for a third to have started.
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(started(), AT_ONCE);
@@ -376,7 +361,7 @@ async fn a_cancelled_download_ends_its_child_and_leaves_nothing() {
     assert!(on.told.try_recv().is_err());
 
     on.servers.install("a").unwrap();
-    there(&pid).await;
+    wait_for(|| pid.exists()).await;
     assert_eq!(at.hidden(), 1);
     on.servers.cancel("a");
     let ended = on.ended().await;
@@ -843,13 +828,7 @@ async fn what_the_app_carries_waits_for_no_download() {
     for plugin in ["a", "b"] {
         on.servers.install(plugin).unwrap();
     }
-    for _ in 0..2000 {
-        if on.servers.inner.turns.available_permits() == 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert_eq!(on.servers.inner.turns.available_permits(), 0);
+    wait_for(|| on.servers.inner.turns.available_permits() == 0).await;
     assert_eq!(needed(&on.servers).as_deref(), Ok("app's own."));
     on.servers.cancel("a");
     on.servers.cancel("b");

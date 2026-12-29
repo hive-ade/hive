@@ -81,7 +81,7 @@ async fn the_change_is_made_once_and_an_older_hive_finds_what_it_knew() {
     assert_eq!(state.code_view().projects[&shop].code, Some(true));
     assert_eq!(read(&state).await, Change::Made);
     // Off, Go has no answer. One off with no plugin is not offered later.
-    let answers = json!({"rust": true});
+    let answers = json!({"rust": true, "typescript": "before"});
     let kept = || json_of(dir, "settings.json")["projects"][&shop].clone();
     assert_eq!(kept()["code_languages"], answers);
     assert_eq!(kept()["code"], json!(true));
@@ -138,7 +138,7 @@ async fn a_plugins_server_that_ran_has_its_answer() {
     let (state, shop) = service(dir, Some(&text), Some(&plugins));
     assert_eq!(read(&state).await, Change::Made);
     let kept = &state.settings.get().0.projects[&shop];
-    let answers = json!({"zig": true});
+    let answers = json!({"typescript": "before", "zig": true});
     assert_eq!(json!(kept.code_languages), answers);
     let recorded = json!({"languages_changed": true, "plugins": {"rust": entry}});
     assert_eq!(json_of(dir, "plugins.json"), recorded);
@@ -252,7 +252,7 @@ async fn after_an_older_hive_wrote_the_files_what_was_refused_stays_so() {
     // The old "allowed" went, said of nothing else.
     let kept = &json_of(dir, "settings.json")["projects"][&shop];
     assert_eq!(kept["code"], Value::Null);
-    let answers = json!({"python": "before", "rust": false});
+    let answers = json!({"python": "before", "rust": false, "typescript": "before"});
     assert_eq!(kept["code_languages"], answers);
     let older = json!({"code": {"off": ["go"]}, "projects": {(shop.clone()): {"code": null}}});
     let (state, _) = service(dir, Some(&older.to_string()), Some(r#"{"plugins": {}}"#));
@@ -289,6 +289,14 @@ async fn a_change_that_never_ends_holds_no_file_for_long() {
     let again = state.code_change_within(Duration::MAX);
     let again = tokio::time::timeout(Duration::from_secs(10), again).await;
     assert_eq!(again, Ok(()));
+    // Written, it means the new already; what waits still waits for the servers, so long at most.
+    state.code_change.send_replace(Change::Applying);
+    assert!(state.code_changed());
+    let waiting = state.code_change_within(Duration::MAX);
+    let waiting = tokio::time::timeout(Duration::from_millis(50), waiting).await;
+    assert!(waiting.is_err());
+    state.code_change_within(Duration::from_millis(20)).await;
+    assert_eq!(*state.code_change.borrow(), Change::Made);
     // One that ended just then stays as it ended.
     state.code_change.send_replace(Change::Made);
     state.give_up_code_change();
@@ -306,7 +314,8 @@ async fn a_project_no_longer_followed_is_changed_by_its_own_folder() {
     let (state, _) = service(dir, Some(&text), None);
     assert_eq!(read(&state).await, Change::Made);
     let kept = &state.settings.get().0.projects[&left];
-    assert_eq!(json!(kept.code_languages), json!({"python": "before"}));
+    let answers = json!({"python": "before", "typescript": "before"});
+    assert_eq!(json!(kept.code_languages), answers);
     assert!(!dir.join("ran").exists());
 }
 

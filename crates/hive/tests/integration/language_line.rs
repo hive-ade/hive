@@ -347,7 +347,7 @@ async fn what_ran_under_the_old_answer_goes_on_and_what_comes_later_asks() {
         }
         let kept = &read(&file)["projects"][&root];
         assert_eq!(kept["code"], json!(true));
-        let answers = json!({"fake": true});
+        let answers = json!({"fake": true, "typescript": "before"});
         assert_eq!(kept["code_languages"], answers);
         assert_eq!(read(&plugins)["languages_changed"], json!(true));
         // Go's server came since.

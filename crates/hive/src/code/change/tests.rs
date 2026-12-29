@@ -60,8 +60,9 @@ fn a_project_allowed_before_allows_each_language_whose_server_is_there() {
     let mut settings = settings(code, projects);
     // The plugins' `servers` are among those that ran. A newer Hive's answer is left as it is.
     settings.code.servers[0].plugin = true;
-    // TypeScript's server is Hive's copy alone: it starts in the sandbox, or asks.
-    let on_mac = json!({"rust": true});
+    // TypeScript's server is not there: the project's own may come back, and Hive's copy, which
+    // that answer does not cover, starts in the sandbox, or asks.
+    let on_mac = json!({"rust": true, "typescript": "before"});
     assert_eq!(
         said(&settings, &bin),
         json!({(yes.clone()): on_mac, (py.clone()): {"python": "before"}})
@@ -87,7 +88,7 @@ fn a_program_that_is_not_right_is_no_server() {
     let settings = settings(json!({}), json!({(root.clone()): {"code": true}}));
     program(&dir.path().join("bin/rust-analyzer"), 1);
     let said = said(&settings, &dir.path().join("bin"));
-    assert_eq!(said, json!({root: {}}));
+    assert_eq!(said, json!({root: {"typescript": "before"}}));
 }
 
 /// With TypeScript off, Deno's server, which takes the same files, is not turned on by the change.
@@ -98,7 +99,7 @@ fn denos_server_is_not_turned_on_where_typescript_is_off() {
     let bin = dir.path().join("bin");
     program(&bin.join("deno"), 0);
     let mut settings = settings(json!({}), json!({(root.clone()): {"code": true}}));
-    let deno = json!({(root.clone()): {"deno": true}});
+    let deno = json!({(root.clone()): {"deno": true, "typescript": "before"}});
     assert_eq!(said(&settings, &bin), deno);
     settings.code.off = vec!["typescript".into()];
     assert_eq!(said(&settings, &bin), json!({root: {}}));
@@ -157,7 +158,8 @@ fn a_plugins_language_is_given_no_answer() {
         &folders,
         &discover::check,
     );
-    assert_eq!(json!(said), json!({root: {"rust": true}}));
+    let rust = json!({"rust": true, "typescript": "before"});
+    assert_eq!(json!(said), json!({root: rust}));
 }
 
 #[test]
@@ -197,7 +199,7 @@ fn what_could_not_be_told_keeps_the_answer_from_before() {
     let late = told(&settings, (&bin, true), &|_| Check::Unsaid);
     assert_eq!(
         late,
-        json!({(root.clone()): {"go": true, "rust": "before"}})
+        json!({(root.clone()): {"go": true, "rust": "before", "typescript": "before"}})
     );
     // The shell did not say its `PATH`: any other may be there. A plugin's entry, which the answer
     // from before does not cover since 38.21d, is allowed as it was.
@@ -219,8 +221,11 @@ fn a_plugins_entry_for_a_language_that_reads_is_allowed_by_name() {
     let code = json!({"servers": [{"language": "python", "files": ["*.py"], "program": "pyls"}]});
     let mut settings = settings(code, json!({(root.clone()): {"code": true}}));
     let bin = dir.path().join("bin");
-    let own = json!({(root.clone()): {"python": "before"}});
+    let own = json!({(root.clone()): {"python": "before", "typescript": "before"}});
     assert_eq!(said(&settings, &bin), own);
     settings.code.servers[0].plugin = true;
-    assert_eq!(said(&settings, &bin), json!({root: {"python": true}}));
+    assert_eq!(
+        said(&settings, &bin),
+        json!({root: {"python": true, "typescript": "before"}})
+    );
 }

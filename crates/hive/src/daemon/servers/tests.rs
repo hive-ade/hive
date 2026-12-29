@@ -14,6 +14,7 @@ use crate::program::write_program;
 use crate::servers::fetch::{Config, Servers};
 use crate::servers::store::Store;
 use crate::servers::{Platform, pins};
+use crate::waiting::wait_for;
 
 /// A state whose servers are Hive's own pins, downloaded by a child that runs `script`.
 fn state(dir: &Path, script: &str) -> Arc<State> {
@@ -187,13 +188,7 @@ async fn a_removal_stops_the_servers_that_run_from_it() {
     let folders = || std::fs::read_dir(dir.path().join("servers/rust")).map_or(0, |r| r.count());
     assert_eq!(folders(), 1);
     state.remove_server(&asking, "rust");
-    for _ in 0..2000 {
-        if folders() == 0 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert_eq!(folders(), 0);
+    wait_for(|| folders() == 0).await;
     driving.abort();
 }
 
@@ -299,12 +294,7 @@ async fn a_server_installed_after_the_wait_starts_by_itself() {
     assert_eq!(state.code.pids(), Vec::<u32>::new());
     std::fs::write(dir.path().join("go"), "").unwrap();
     assert!(ended(&mut told).await.installed.is_some());
-    for _ in 0..2000 {
-        if !state.code.pids().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    wait_for(|| !state.code.pids().is_empty()).await;
     assert_eq!(state.code.pids().len(), 1);
     driving.abort();
 }

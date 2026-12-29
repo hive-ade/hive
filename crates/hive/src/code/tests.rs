@@ -45,14 +45,7 @@ pub(super) fn log_lines(log: &Path) -> Vec<Value> {
         .collect()
 }
 
-/// Waits (at most 10 s) until `done`.
-pub(super) async fn wait_for(mut done: impl FnMut() -> bool) {
-    let start = Instant::now();
-    while !done() {
-        assert!(start.elapsed() < Duration::from_secs(10), "never done");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-}
+pub(super) use crate::waiting::wait_for;
 
 impl Manager {
     /// The process groups of the servers running.
@@ -3108,25 +3101,16 @@ async fn a_projects_typescript_is_read_after_the_file_is_opened_and_at_a_restart
     let place = (w.as_str(), w.as_str(), "b.ts");
     let text = Some("abc\ndef\n".to_owned());
     let opening = fixture.manager.open(1, place, text, &fixture.read());
-    let waits = async |manager: &Manager| {
-        for _ in 0..1000 {
-            let id = (w.clone(), "b.ts".to_owned());
-            if manager.state().docs[&id].held {
-                return true;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        false
-    };
-    assert!(waits(&fixture.manager).await);
-    while let Ok((_, said)) = fixture.out.try_recv() {
-        let of_b = matches!(&said, Control::CodeDiagnostics { path, .. } if path == "b.ts");
-        assert!(!of_b, "{said:?}");
-    }
+    let id = (w.clone(), "b.ts".to_owned());
+    wait_for(|| fixture.manager.state().docs[&id].held).await;
+    let of_b =
+        |(_, said): &Out| matches!(said, Control::CodeDiagnostics { path, .. } if path == "b.ts");
+    let said: Vec<Out> = std::iter::from_fn(|| fixture.out.try_recv().ok()).collect();
+    assert!(!said.iter().any(of_b), "{said:?}");
     // Opening a third waits for the second's no more than for any other's.
     fixture.open("c.ts", "abc\ndef\n");
     assert_eq!(hidden(&mut fixture).await, (0, Some(why.into())));
-    assert!(waits(&fixture.manager).await);
+    wait_for(|| fixture.manager.state().docs[&id].held).await;
     fixture.manager.close(1, &w, "c.ts");
     fixture.manager.start(opening.unwrap(), OsString::new());
     assert_eq!(hidden(&mut fixture).await, (0, Some(why.into())));
@@ -3151,8 +3135,6 @@ async fn a_projects_typescript_is_read_after_the_file_is_opened_and_at_a_restart
     fixture.manager.older_read(&key, &closed, Some(why.into()));
     assert!(!fixture.manager.state().docs.contains_key(&closed));
     let told = std::iter::from_fn(|| fixture.out.try_recv().ok());
-    let of_b =
-        |(_, said): &Out| matches!(said, Control::CodeDiagnostics { path, .. } if path == "b.ts");
     assert_eq!(told.filter(of_b).count(), 0);
 }
 
@@ -3193,14 +3175,7 @@ async fn held_errors_never_show_once_diagnostics_are_off() {
     let text = Some("abc\ndef\n".to_owned());
     let opened = fixture.manager.open(1, place, text, &fixture.read());
     assert!(opened.is_ok());
-    let held = || fixture.manager.state().docs[&id].held;
-    for _ in 0..1000 {
-        if held() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert!(held());
+    wait_for(|| fixture.manager.state().docs[&id].held).await;
     fixture.settings.code.diagnostics_off = vec!["typescript".into()];
     fixture.settings_changed();
     {
@@ -3213,7 +3188,7 @@ async fn held_errors_never_show_once_diagnostics_are_off() {
     }
     while fixture.out.try_recv().is_ok() {}
     fixture.manager.older_read(&key, &id, None);
-    while let Ok((_, said)) = fixture.out.try_recv() {
-        assert!(!matches!(said, Control::CodeDiagnostics { .. }), "{said:?}");
-    }
+    let said: Vec<Out> = std::iter::from_fn(|| fixture.out.try_recv().ok()).collect();
+    let diagnoses = |(_, said): &Out| matches!(said, Control::CodeDiagnostics { .. });
+    assert!(!said.iter().any(diagnoses), "{said:?}");
 }
