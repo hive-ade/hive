@@ -21,6 +21,7 @@ pub mod cow;
 pub mod daemon;
 pub mod delete;
 pub mod dirs;
+pub mod element;
 pub mod fanout;
 #[cfg(unix)]
 pub mod fds;
@@ -58,6 +59,7 @@ pub mod procs;
 pub mod projects;
 pub mod provenance;
 pub mod query;
+pub mod quote;
 pub mod registry;
 pub mod reminders;
 pub mod resources;

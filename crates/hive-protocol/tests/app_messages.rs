@@ -60,6 +60,8 @@ sort! {
         | GetGhIdentity
         | ListPulls
         | OpenPull
+        | QuoteForAgent
+        | ShowQuote
         | ActOnPull
         | CreatePull
         | ListRuns
@@ -236,6 +238,9 @@ sort! {
         | Notice
         | Pulls
         | Pull
+        | PullThreads
+        | Quoted
+        | QuoteShown
         | PullDone
         | PullFailed
         | PullEnded
@@ -737,6 +742,40 @@ fn samples() -> Vec<Control> {
             number: 1,
             pull: None,
             error: Some(m()),
+        },
+        PullThreads {
+            project: s("/r"),
+            number: 1,
+            threads: vec![PullThread {
+                id: s("PRRT_1"),
+                path: s("src/a.ts"),
+                lines: Some(ThreadLines {
+                    from: 3,
+                    to: 4,
+                    old: false,
+                }),
+                resolved: false,
+                outdated: false,
+                url: Some(s("https://github.com/o/r/pull/1#discussion_r1")),
+                comments: vec![ThreadComment {
+                    id: s("c"),
+                    author: s("bob"),
+                    body: s("Why?"),
+                    at: s("2026-12-28T09:00:00Z"),
+                }],
+                more: 0,
+            }],
+            more: 2,
+            error: None,
+        },
+        Quoted {
+            id: 1,
+            paste: s("> text\n"),
+            error: None,
+        },
+        QuoteShown {
+            id: 1,
+            text: s("> text\n"),
         },
         PullDone {
             project: s("/r"),

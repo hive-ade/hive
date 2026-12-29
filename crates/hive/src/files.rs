@@ -63,6 +63,15 @@ pub fn watch_config() -> notify::Config {
         .with_fsevent_latency(FSEVENT_LATENCY)
 }
 
+/// Git's list of a worktree's files, tracked or not, without the ignored ones.
+const LISTED: [&str; 5] = [
+    "ls-files",
+    "--cached",
+    "--others",
+    "--exclude-standard",
+    "-z",
+];
+
 /// What git lists in a worktree.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Listing {
@@ -118,6 +127,31 @@ fn paths(out: &[u8]) -> Vec<&str> {
     paths.sort_unstable();
     paths.dedup();
     paths
+}
+
+/// The files git lists in the worktree `root` (tracked, or not ignored) whose path is `end` or
+/// ends with it, whole names compared, sorted; an error when git listed too much to know them
+/// all. `plain` as for [`Watcher`]. Blocks on git.
+pub fn ending(root: &Path, plain: Option<&Path>, end: &str) -> io::Result<Vec<String>> {
+    ending_within(root, plain, end, GIT_LIMIT)
+}
+
+fn ending_within(
+    root: &Path,
+    plain: Option<&Path>,
+    end: &str,
+    limit: u64,
+) -> io::Result<Vec<String>> {
+    let (out, cut) = git(root, plain, &LISTED, limit)?;
+    if cut {
+        return Err(io::Error::other("too many files to look through"));
+    }
+    let ends = |path: &&str| {
+        let before = path.strip_suffix(end);
+        before.is_some_and(|before| before.is_empty() || before.ends_with('/'))
+    };
+    let found = paths(&out).into_iter().filter(ends);
+    Ok(found.map(str::to_owned).collect())
 }
 
 /// NUL-terminated paths from `git ls-files -z` → a [`Listing`]. `cut` says git's output was
@@ -625,14 +659,7 @@ impl Watcher {
 
     /// Lists the worktree and moves the watches to the directories it lists. Blocks on git.
     pub fn list(&mut self) -> io::Result<Listing> {
-        let ls = [
-            "ls-files",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "-z",
-        ];
-        let (out, cut) = git(&self.root, self.plain.as_deref(), &ls, GIT_LIMIT)?;
+        let (out, cut) = git(&self.root, self.plain.as_deref(), &LISTED, GIT_LIMIT)?;
         let mut listing = parse_capped(&out, cut, self.most);
         let ls = [
             "ls-files",
@@ -892,6 +919,22 @@ pub(crate) mod tests {
 
     fn names(listing: &Listing) -> Vec<&str> {
         listing.files.iter().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn files_are_found_by_the_end_of_their_path_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::git::output(dir.path(), &["init", "-q"], &[0]).unwrap();
+        std::fs::create_dir(dir.path().join("a")).unwrap();
+        for path in ["b.rs", "a/b.rs", "a/bb.rs"] {
+            std::fs::write(dir.path().join(path), "").unwrap();
+        }
+        let ending = |end: &str, limit| ending_within(dir.path(), None, end, limit);
+        assert_eq!(ending("b.rs", 100).unwrap(), ["a/b.rs", "b.rs"]);
+        assert_eq!(ending("a/b.rs", 100).unwrap(), ["a/b.rs"]);
+        assert!(ending("c.rs", 100).unwrap().is_empty());
+        let cut = ending("a/b.rs", 10).unwrap_err();
+        assert_eq!(cut.to_string(), "too many files to look through");
     }
 
     #[test]

@@ -42,8 +42,17 @@ test("details show for the open pull request only; actions wait for their answer
     number: 12,
     detail: null,
     error: null,
+    threads: null,
   });
+  // Its review threads (38.10), for the open one only; kept when its details come again.
+  const none = { threads: [], more: 3, error: null };
+  const found = { type: "pull_threads" as const, project: SHOP, ...none };
+  apply({ ...found, number: 13 });
+  apply({ ...found, project: "/api", number: 12 });
+  expect(useHive.getState().openPull?.threads).toBeNull();
+  apply({ ...found, number: 12 });
   apply({ ...detail, number: 12 });
+  expect(useHive.getState().openPull?.threads).toEqual(none);
   expect(useHive.getState().openPull?.error).toBe("gone");
 
   actOnPull(SHOP, 12, { kind: "close" });

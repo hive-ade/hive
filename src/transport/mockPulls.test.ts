@@ -46,8 +46,26 @@ test("details, actions and a refused merge", async () => {
   expect(messages[0].pull?.summary.title).toBe("Fix the login redirect");
   expect(messages[0].pull?.head).toHaveLength(40);
   expect(messages[0].pull?.notes.map((n) => n.author)).toEqual(["octo-reviewer"]);
+  // Its review threads after it (38.10), one of each kind; none for one that is not there.
+  const [after] = messages.splice(1, 1);
+  if (after?.type !== "pull_threads") throw new Error("expected its threads");
+  const { threads, error } = after;
+  expect(error).toBeNull();
+  expect(threads.map((t) => [t.resolved, t.outdated])).toEqual([
+    [false, false],
+    [false, false],
+    [false, true],
+    [true, true],
+  ]);
+  await transport.openPull(shop.id, 9);
+  await tick();
+  const old = messages.pop();
+  expect(old).toMatchObject({ type: "pull_threads", number: 9, threads: [] });
+  expect(old?.type === "pull_threads" && old.error).toContain("doesn't exist on type");
+  messages.pop();
   await transport.openPull(shop.id, 14);
   await tick();
+  expect(messages.pop()).toMatchObject({ type: "pull_threads", threads: [], error: null });
   const review = messages.pop();
   if (review?.type !== "pull") throw new Error("expected pull");
   // #14 carries Vercel's bot comment, raw HTML and all (20.1).

@@ -7,3 +7,8 @@
 [[profile.default.overrides]]
 filter = 'binary_id(hive::integration) & test(=terminal::a_terminal_echoes_within_the_load_test_bounds_while_another_floods)'
 threads-required = "num-test-threads"
+
+# As fast as the pointer moves (38.14): times of a real web view, with the machine to itself.
+[[profile.default.overrides]]
+filter = 'binary_id(hive-app::element_picker) & test(as_fast_as)'
+threads-required = "num-test-threads"

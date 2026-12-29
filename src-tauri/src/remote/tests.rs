@@ -55,7 +55,16 @@ fn every_control_and_invisible_character_is_left_out_of_a_display_name() {
         '\u{FEFF}',
         '\u{FFA0}',
         '\u{FFFA}',
+        '\u{FFF0}',
+        '\u{115F}',
+        '\u{1160}',
+        '\u{17B4}',
+        '\u{17B5}',
+        '\u{2800}',
+        '\u{1BCA0}',
+        '\u{1D173}',
         '\u{E0041}',
+        '\u{E0101}',
     ];
     for c in invisible_ones {
         assert!(invisible(c), "{:x}", c as u32);

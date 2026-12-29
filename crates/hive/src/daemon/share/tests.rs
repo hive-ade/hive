@@ -2518,6 +2518,78 @@ async fn a_teammates_github_budget_is_theirs_across_sessions_and_reconnects() {
     state.end_sharing();
 }
 
+/// 38.10: the details go out while GitHub is still asked for the review threads, and what is kept
+/// for the next teammate holds both.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pull_requests_details_never_wait_for_its_threads_and_both_are_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (state, shared_repo, _own) = two_spaces(tmp.path());
+    git(
+        &shared_repo,
+        &["remote", "add", "origin", "https://github.com/o/r.git"],
+    );
+    // A `gh` whose threads wait for `release` (at most 30 s).
+    let bin = tmp.path().join("gh-bin");
+    std::fs::create_dir(&bin).unwrap();
+    let dir = tmp.path().display();
+    let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/gh");
+    let script = format!(
+        "#!/bin/sh\necho \"$1 $2\" >> '{dir}/gh.log'\ncase \"$1 $2\" in\n\
+         'pr view') cat '{fixtures}/pr-view.json' ;;\n\
+         'api graphql') i=0; while [ ! -f '{dir}/release' ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done\n\
+         cat '{fixtures}/pr-threads.json' ;;\nesac\n"
+    );
+    crate::program::write_program(&bin.join("gh"), script);
+    let mut path = std::ffi::OsString::from(&bin);
+    path.push(":");
+    path.push(std::env::var_os("PATH").unwrap());
+    state.user_path.send_replace(Some(path));
+    let (bob, mut bob_rx, _) = super::super::test_guest(&state, ShareRole::Viewer, None);
+    let projects = Control::Projects {
+        projects: state.projects.list(),
+    };
+    bob.reply(0, &projects, state.scope_if(true).as_ref());
+    queued(&mut bob_rx).await;
+    let open = Control::OpenPull {
+        project: shared_repo.clone(),
+        number: 7,
+    };
+    serve(&state, &bob, (0, open.clone())).await;
+    let details = queued(&mut bob_rx).await.1;
+    assert!(
+        matches!(
+            &details,
+            Control::Pull {
+                pull: Some(_),
+                error: None,
+                ..
+            }
+        ),
+        "{details:?}"
+    );
+    // GitHub has not answered for the threads yet.
+    assert!(bob_rx.try_recv().is_err());
+    std::fs::write(tmp.path().join("release"), "").unwrap();
+    let found = queued(&mut bob_rx).await.1;
+    let Control::PullThreads {
+        threads,
+        error: None,
+        ..
+    } = &found
+    else {
+        panic!("{found:?}")
+    };
+    assert_eq!(threads.len(), 4);
+
+    // Again: both, as they were kept, and `gh` is not run.
+    let log = || std::fs::read_to_string(tmp.path().join("gh.log")).unwrap();
+    assert_eq!(log(), "pr view\napi graphql\n");
+    serve(&state, &bob, (0, open)).await;
+    assert_eq!(queued(&mut bob_rx).await.1, details);
+    assert_eq!(queued(&mut bob_rx).await.1, found);
+    assert_eq!(log(), "pr view\napi graphql\n");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_open_pull_request_run_or_log_is_answered_to_a_teammate_from_the_last_fetch() {
     let tmp = tempfile::tempdir().unwrap();
@@ -2690,6 +2762,7 @@ async fn a_teammates_pull_request_list_raises_no_offer_of_the_owners() {
         review: None,
         checks: None,
         updated_at: String::new(),
+        fork: false,
         worktree: Some(worktree),
     };
     let pulls = Control::Pulls {

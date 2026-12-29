@@ -110,6 +110,8 @@ export const REMOTE_TYPES = [
   "symbols",
   "pulls",
   "pull",
+  "pull_threads",
+  "quoted",
   "pull_done",
   "pull_failed",
   "pull_ended",

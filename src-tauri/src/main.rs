@@ -133,6 +133,14 @@ fn main() {
                 )
                 // ⌘V pastes the paths of the files copied in Finder (18.3).
                 .with_clipboard(hive_lib::macos::Pasteboard::general());
+            // Pointing at an element of the previewed page (38.14).
+            #[cfg(target_os = "macos")]
+            let picker = std::sync::Arc::new({
+                let means = hive_lib::macos::preview_means();
+                hive_lib::picker::Picker::new(means, Preview(app.handle().clone(), means))
+            });
+            #[cfg(target_os = "macos")]
+            let hive = hive.with_picker(picker.clone());
             // WSL or Windows (12.5.4), only on Windows.
             #[cfg(windows)]
             let hive = hive.with_modes(hive_lib::Modes::new(
@@ -182,6 +190,8 @@ fn main() {
             let ipc_dev = dev.clone();
             #[cfg(target_os = "macos")]
             let frame_dev = dev.clone();
+            #[cfg(target_os = "macos")]
+            let preview_dev = dev.clone();
             let _window = tauri::WebviewWindowBuilder::from_config(app.handle(), &window)?
                 // A frame may also load the files' scheme (a PDF, 24.3) and a worktree's dev
                 // server (24.4).
@@ -220,7 +230,11 @@ fn main() {
                     let check = move |main: bool, current: &str, source: &str, to: &str| {
                         hive_lib::frame_navigation(main, current, source, to, frame_dev.as_ref())
                     };
-                    let frames = unsafe { hive_lib::macos::guard_frames(webview.inner(), check) };
+                    let preview = move |source: &str, to: &str| {
+                        picker.framed(source, to, preview_dev.as_ref())
+                    };
+                    let frames =
+                        unsafe { hive_lib::macos::guard_frames(webview.inner(), check, preview) };
                     if !frames {
                         eprintln!("hive-app: frames' navigations are not guarded");
                     }
@@ -360,6 +374,8 @@ fn main() {
             commands::get_gh_identity,
             commands::list_pulls,
             commands::open_pull,
+            commands::quote_for_agent,
+            commands::show_quote,
             commands::act_on_pull,
             commands::create_pull,
             commands::list_runs,
@@ -407,6 +423,7 @@ fn main() {
             commands::play_tone,
             commands::set_tray,
             commands::pasted_files,
+            commands::pick_element,
         ])
         .build(context);
     match result {
@@ -517,6 +534,26 @@ fn plugin_notifier(
     move |title: &str, body: &str, _: hive_lib::Click| {
         let builder = app.notification().builder().title(title).body(body);
         builder.show().map_err(|error| error.to_string())
+    }
+}
+
+/// The previewed page's side of pointing at an element (38.14): the window's webview, asked on
+/// the main thread.
+#[cfg(target_os = "macos")]
+struct Preview(tauri::AppHandle, hive_lib::picker::Means);
+
+#[cfg(target_os = "macos")]
+impl hive_lib::picker::Preview for Preview {
+    fn run(&self, world: hive_lib::picker::World, script: String, done: hive_lib::picker::Reply) {
+        let means = self.1;
+        let Some(window) = self.0.webview_windows().into_values().next() else {
+            return;
+        };
+        // Not asked: `done` is dropped, and with it the question.
+        let _ = window.with_webview(move |webview| {
+            // SAFETY: the window's WKWebView, on the main thread (`with_webview`).
+            unsafe { hive_lib::macos::ask_preview(webview.inner(), means, world, &script, done) }
+        });
     }
 }
 

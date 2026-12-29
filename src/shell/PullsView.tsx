@@ -28,6 +28,7 @@ import { transport } from "../transport";
 import { Select } from "../ui/Select";
 import { ExternalIcon, RefreshIcon } from "./icons";
 import { Markdown, openLink } from "./Markdown";
+import { PullThreads } from "./PullThreads";
 import { ListError, Meta, PanelHead } from "./panelParts";
 
 const STATE: Record<PullState, string> = {
@@ -389,6 +390,7 @@ function PullDetails({ open, repo }: { open: OpenPull; repo: PullRepo | null }) 
             </li>
           ))}
         </Part>
+        <PullThreads open={open} worktree={worktree} />
         <Part title="Reviews and comments">
           {d.notes.map((n) => (
             // Notes have no id of their own: who wrote it, when, and its verdict.

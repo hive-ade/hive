@@ -32,6 +32,8 @@ use crate::git::{self, Stdout};
 use crate::hook::now_ms;
 use crate::projects::Projects;
 
+mod threads;
+
 /// How often the list may be fetched from GitHub without `force`.
 pub const INTERVAL: Duration = Duration::from_secs(120);
 /// The longest wait after GitHub's rate limit; the wait doubles from [`INTERVAL`].
@@ -222,7 +224,15 @@ pub fn answer(
             .collect(),
         Control::OpenPull { project, number } => {
             let at = located(gh, projects, &project);
-            vec![open(project, number, at.as_ref())]
+            let pull = open(project.clone(), number, at.as_ref());
+            match at {
+                // Its details show while GitHub is asked for its threads (38.10).
+                Ok(at) if matches!(pull, Control::Pull { error: None, .. }) => {
+                    turn.send(vec![pull]);
+                    vec![threads::answer(project, number, &at)]
+                }
+                _ => vec![pull],
+            }
         }
         Control::ActOnPull {
             project,
@@ -731,6 +741,7 @@ fn summary(node: &Value, worktrees: &[Worktree]) -> Option<PullSummary> {
         checks: rollup.and_then(check_state),
         updated_at: line(node, "/updatedAt"),
         worktree: worktrees.iter().find(on_branch).map(|w| w.id.clone()),
+        fork: flag("/isCrossRepository") == Some(true),
     })
 }
 

@@ -477,7 +477,7 @@ fn hostile_texts_stay_within_the_bound_on_steps() {
     assert!(most > COPIES * half, "{most}");
 }
 
-/// A small deterministic generator (no `proptest` in the workspace), as `class`'.
+/// A small deterministic generator, as `class`'.
 struct Rng(u64);
 
 impl Rng {

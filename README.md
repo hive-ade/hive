@@ -73,7 +73,7 @@ The most urgent state wins: a subagent waiting for permission puts its agent in 
 
 **Projects.** A project is a git repository, a folder holding several repositories (shown as a group), or a plain folder without git. Hive can also create a new one.
 
-**Scripts and ports.** The Scripts view runs the project's scripts and those of its `package.json`, `Taskfile` or `Makefile`, each in a terminal. Every worktree gets its own block of ports (`PORT` and `HIVE_PORT` in its terminals), so dev servers do not collide, and the view can preview the running server. A project can also have a setup script, run in each new worktree, and an archive script, run before one is deleted.
+**Scripts and ports.** The Scripts view runs the project's scripts and those of its `package.json`, `Taskfile` or `Makefile`, each in a terminal. Every worktree gets its own block of ports (`PORT` and `HIVE_PORT` in its terminals), so dev servers do not collide, and the view can preview the running server. On macOS, point at an element of the previewed page to paste its reference (selector, text, a guess of its file, your note) into an agent's terminal. A project can also have a setup script, run in each new worktree, and an archive script, run before one is deleted.
 
 **Jujutsu.** In a colocated jj repository (`.jj/` beside `.git`), whose main worktree jj keeps detached, worktrees are compared with the first of the `main`, `master` or `trunk` branches jj exports, and the main worktree's commit box notes that jj rewrites git's index there: commit with jj. Hive never runs `jj`.
 
