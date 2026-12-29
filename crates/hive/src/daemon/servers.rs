@@ -64,17 +64,18 @@ impl State {
     }
 
     /// Removes a server for the user of `session`: begun here, in the order asked, and ended off
-    /// the frame loop, as an install on its way ends first.
+    /// the frame loop, as an install on its way ends first. The servers that run from it stop.
     pub(super) fn remove_server(self: &Arc<Self>, session: &Arc<Session>, plugin: &str) {
         let removal = self.has_store().map(|()| self.server_store.remove(plugin));
-        let (state, to) = (self.clone(), session.clone());
+        let (state, to, plugin) = (self.clone(), session.clone(), plugin.to_owned());
         session.spawn(async move {
             let removed = match removal {
                 Ok(removal) => removal.await,
                 Err(why) => Err(why),
             };
-            if let Err(why) = removed {
-                state.reply(&to, 0, &failed(why));
+            match removed {
+                Ok(()) => tokio::task::block_in_place(|| state.code.copy_removed(&plugin)),
+                Err(why) => state.reply(&to, 0, &failed(why)),
             }
         });
     }

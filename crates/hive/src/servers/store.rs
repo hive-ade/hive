@@ -350,16 +350,25 @@ impl Store {
     }
 
     /// Removes `plugin`'s server: no longer recorded, then its folders deleted (one still in use
-    /// with its last lease). `false` when it had none. What cannot be deleted is told by
+    /// with its last lease). `false` when it had none; that it was removed is recorded then too
+    /// when its first install was `stopped` for it. What cannot be deleted is told by
     /// [`Store::left`] and tried again by [`Store::sweep`].
-    pub fn remove(&self, plugin: &str) -> io::Result<bool> {
+    pub fn remove(&self, plugin: &str, stopped: bool) -> io::Result<bool> {
         let mut held = self.held();
         self.open(&held)?;
         let mut record = self.record();
-        if record.servers.remove(plugin).is_none() {
+        let was = record.servers.remove(plugin).is_some();
+        if was || stopped {
+            record.removed.insert(plugin.to_owned());
+        }
+        if !was {
+            if stopped {
+                crate::mode::folder(DirBuilder::new().recursive(true), 0o700)
+                    .create(&self.inner.dir)?;
+                self.inner.record.write(&record)?;
+            }
             return Ok(false);
         }
-        record.removed.insert(plugin.to_owned());
         // A recorded one is an id: a folder of the store.
         self.own(Path::new(plugin))?;
         self.inner.record.write(&record)?;

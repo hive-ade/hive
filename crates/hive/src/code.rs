@@ -288,6 +288,8 @@ struct State {
     /// Each session's last completion, its items as the server gave them, for their docs
     /// (31.5).
     completions: HashMap<u64, completion::Kept>,
+    /// How many copies of Hive's were removed ([`Manager::copy_removed`]).
+    removals: u64,
 }
 
 /// An open file.
@@ -312,8 +314,11 @@ struct Doc {
     /// apart, so one never takes the other's place.
     pushed: Vec<hive_protocol::CodeDiagnostic>,
     pulled: Vec<hive_protocol::CodeDiagnostic>,
-    /// Why they are hidden when Hive's own copy serves it ([`older`]).
+    /// Why they are hidden when Hive's own copy serves it ([`older`]), once that was `read`: until
+    /// then that copy's are `held`.
     hidden: Option<String>,
+    read: bool,
+    held: bool,
 }
 
 struct Server {
@@ -649,9 +654,6 @@ impl Manager {
         // The markers are looked for on the disk: never under the lock.
         let languages = self.languages();
         let language = languages.pick(&settings.code, Path::new(worktree), path);
-        // So is the version of the TypeScript it has.
-        let hidden = language.as_deref();
-        let hidden = hidden.and_then(|l| older::hidden(l, Path::new(worktree), path));
         let mut state = self.state();
         self.take(&mut state, settings, OsString::new());
         let id = (worktree.to_owned(), path.to_owned());
@@ -679,7 +681,9 @@ impl Manager {
             pull: 0,
             pushed: Vec::new(),
             pulled: Vec::new(),
-            hidden,
+            hidden: None,
+            read: false,
+            held: false,
         };
         // No server is started for a file it may not see.
         let start = doc.text.is_some();
@@ -717,6 +721,7 @@ impl Manager {
         if start {
             self.ensure(&key, &project);
         }
+        self.read_older(&key, false);
         let mut state = self.state();
         self.status(&mut state, &key, &project, Some(&path))
     }
@@ -740,8 +745,41 @@ impl Manager {
         }
     }
 
-    /// Hive's own copy of `language`'s server, to start with its own arguments.
+    /// Reads, off the frame loop and outside the lock, whether the project of each of `key`'s open
+    /// files is on an older TypeScript ([`older`]): of those not read yet, or of all `again`. What
+    /// that changes of the diagnostics shown is sent.
+    fn read_older(&self, key: &Key, again: bool) {
+        let ids: Vec<(String, String)> = (self.state().docs.iter())
+            .filter(|((w, _), d)| *w == key.0 && d.language == key.1 && (again || !d.read))
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            self.older_read(key, &id, older::hidden(&key.1, Path::new(&id.0), &id.1));
+        }
+    }
+
+    /// Why the open file `id`'s diagnostics are `hidden`, just read; it may have closed meanwhile.
+    fn older_read(&self, key: &Key, id: &(String, String), hidden: Option<String>) {
+        let mut state = self.state();
+        let copy = diagnostics::copied(&state, key);
+        let Some(doc) = (state.docs.get_mut(id)).filter(|d| d.language == key.1) else {
+            return;
+        };
+        let changed = doc.diagnosed && doc.hidden != hidden;
+        doc.hidden = hidden;
+        doc.read = true;
+        let held = std::mem::take(&mut doc.held);
+        if copy && (held || changed) {
+            self.send_diagnostics(id, doc, copy);
+        }
+    }
+
+    /// Hive's own copy of `language`'s server, to start with its own arguments. Only of a language
+    /// that comes with Hive: another author's plugin never runs one, whatever its id.
     fn stored(&self, language: &Plugged) -> Result<(discover::Server, Arc<Stored>), NoCopy> {
+        if !language.shipped {
+            return Err(NoCopy::NotInstalled);
+        }
         let stored = (self.host().stored)(&language.plugin)?;
         let found = discover::Server {
             program: stored.program.clone(),
@@ -816,13 +854,14 @@ impl Manager {
     /// check runs a program), or `missing` told to every app. In a project never asked, only
     /// Hive's own copy in the sandbox; without either, the project is asked about.
     fn ensure(&self, key: &Key, project: &str) {
-        let (code, path, languages, language, may) = {
+        let (code, path, languages, language, may, removals) = {
             let state = self.state();
             let language = state.language(&key.1).cloned();
             let code = state.settings.code.clone();
             let may = state.may(key, project);
             let path = state.path.clone();
-            (code, path, state.languages.clone(), language, may)
+            let languages = state.languages.clone();
+            (code, path, languages, language, may, state.removals)
         };
         let own = language.as_deref();
         let ready = match may {
@@ -854,6 +893,12 @@ impl Manager {
         let same = state.may(key, project) == may;
         if state.servers.contains_key(key) {
             return;
+        }
+        let copy = matches!(&ready, Ok(Some(ready)) if ready.stored.is_some());
+        // Maybe the one just removed: looked for again.
+        if copy && state.removals != removals {
+            drop(state);
+            return self.ensure(key, project);
         }
         state.uncopied.remove(key);
         let ready = match ready {
@@ -900,6 +945,47 @@ impl Manager {
         };
         state.servers.insert(key.clone(), server);
         self.spawn(&mut state, key, now);
+        drop(state);
+        if copy {
+            self.read_older(key, true);
+        }
+    }
+
+    /// [`Manager::ensure`] of each of `keys`, none waiting for another: one may wait for its copy
+    /// to be installed. Returns once each is done.
+    fn ensure_each(&self, keys: Vec<(Key, String)>) {
+        let (doing, done) = std::sync::mpsc::channel::<()>();
+        for (key, project) in keys {
+            let (manager, doing) = (self.clone(), doing.clone());
+            tokio::task::spawn_blocking(move || {
+                manager.ensure(&key, &project);
+                drop(doing);
+            });
+        }
+        drop(doing);
+        // Nothing is ever sent: it ends with the last of them.
+        let _ = done.recv();
+    }
+
+    /// Hive's own copy of `plugin`'s server was removed: those that run from it stop and are
+    /// forgotten, so nothing starts it again, and for the files open what is there is looked for.
+    /// Blocks.
+    pub fn copy_removed(&self, plugin: &str) {
+        let open = {
+            let mut state = self.state();
+            state.removals += 1;
+            let of = |l: &Arc<Plugged>| l.plugin == plugin;
+            let gone: Vec<(Key, String)> = (state.servers.iter())
+                .filter(|(_, s)| s.stored.is_some() && s.language.as_ref().is_some_and(of))
+                .map(|(key, s)| (key.clone(), s.project.clone()))
+                .collect();
+            for (key, _) in &gone {
+                self.remove(&mut state, key);
+            }
+            let open = gone.into_iter().filter(|(key, _)| open_for(&state, key));
+            open.collect()
+        };
+        self.ensure_each(open);
     }
 
     /// Starts `key`'s server process (its entry is there), first stopping the least recently
@@ -1284,9 +1370,7 @@ impl Manager {
                 })
                 .collect()
         };
-        for (key, project) in starts {
-            self.ensure(&key, &project);
-        }
+        self.ensure_each(starts);
     }
 
     /// Only the worktrees in `followed` keep their servers and files (a worktree removed, a

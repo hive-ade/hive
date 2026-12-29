@@ -776,9 +776,9 @@ EOF
   cp "$tmp/npm/darwin-x64.tgz" "$tmp/x64.saved"
   printf x | dd of="$tmp/npm/darwin-x64.tgz" bs=1 seek=20 conv=notrunc 2>/dev/null
   check "fetch-typescript: a file that is not the pinned one fails, and is not kept" \
-    '[[ $(fetch_typescript "$tmp/fetched") == *"is not the file"* ]] && [ ! -e "$tmp/fetched/servers/typescript-darwin-x64.tgz" ]'
+    '! said=$(fetch_typescript "$tmp/fetched") && [[ $said == *"is not the file"* ]] && [ ! -e "$tmp/fetched/servers/typescript-darwin-x64.tgz" ]'
   rm "$tmp/npm/darwin-x64.tgz"
-  check "fetch-typescript: a failed download fails" '[[ $(fetch_typescript "$tmp/fetched") == *"cannot download"* ]]'
+  check "fetch-typescript: a failed download fails" '! said=$(fetch_typescript "$tmp/fetched") && [[ $said == *"cannot download"* ]]'
   mv "$tmp/x64.saved" "$tmp/npm/darwin-x64.tgz"
   new_hive() { universal "$app/Contents/Resources/hive"; }
   plugins_bin=$app/Contents/Resources/hive-plugins

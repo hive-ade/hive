@@ -8,11 +8,10 @@ use crate::code::sandbox::tests::fake_exec;
 use crate::plugins::manifest::language::Existing;
 use crate::program::write_program;
 
-/// A language "Fake" of the plugin `fake-plugin` for `*.fk`, whose server is `access`.
+/// A language "Fake" of Hive's own plugin `fake-plugin` for `*.fk`, whose server is `access`.
 fn plugged(access: Access, args: Vec<String>) -> Plugged {
     let mut plugged = Plugged::clone(Languages::default().iter().next().unwrap());
     plugged.plugin = "fake-plugin".into();
-    plugged.shipped = false;
     let language = &mut plugged.language;
     language.id = "fake".into();
     language.name = "Fake".into();
@@ -678,4 +677,96 @@ async fn outside_the_sandbox_the_same_server_does_what_it_is_refused_in_it() {
         .filter(|d| !d.is_null())
         .collect();
     assert_eq!(done, [true, true]);
+}
+
+/// Another author's plugin never runs a server of Hive's store with arguments of its own, though
+/// its id were one of Hive's (its manifest is refused one too).
+#[tokio::test(flavor = "multi_thread")]
+async fn another_authors_plugin_never_reaches_hives_copies() {
+    let mut fixture = Fixture::plugged(Access::Project, &[]);
+    let mut theirs = plugged(Access::Project, vec!["--theirs".into()]);
+    theirs.plugin = "typescript".into();
+    theirs.shipped = false;
+    fixture.told(theirs);
+    let asked = Arc::new(AtomicBool::new(false));
+    let told = asked.clone();
+    fixture.host(|host| {
+        host.stored = Box::new(move |_| {
+            told.store(true, Ordering::Relaxed);
+            Err(NoCopy::Damaged)
+        });
+    });
+    fixture.answer(Some(true));
+    let status = fixture.open("a.fk", "x");
+    assert_ne!(message(&status), "Fake's server is damaged");
+    assert!(!asked.load(Ordering::Relaxed));
+    fixture.nothing_started().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_servers_of_a_removed_copy_stop_and_are_not_started_again() {
+    let mut fixture = Fixture::plugged(Access::Read, &[]);
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    // Another plugin's: this one stays.
+    fixture.manager.copy_removed("other");
+    assert_eq!(fixture.manager.pids().len(), 1);
+    let gone = Arc::new(AtomicBool::new(true));
+    fixture.host(|host| host.stored = Box::new(|_| Err(NoCopy::NotInstalled)));
+    fixture.manager.copy_removed("fake-plugin");
+    fixture.logged("exit", 1).await;
+    let text = fixture.status(CodeState::Ask).await.unwrap();
+    assert!(text.starts_with("Fake's server is not installed"), "{text}");
+    assert!(fixture.manager.pids().is_empty());
+
+    // Removed while a file was being opened with it: looked for again, not started.
+    let fixture = Fixture::plugged(Access::Read, &[]);
+    let manager = fixture.manager.clone();
+    let there = gone.clone();
+    fixture.host(|host| {
+        let copy = std::mem::replace(&mut host.stored, Box::new(|_| Err(NoCopy::NotInstalled)));
+        host.stored = Box::new(move |plugin| {
+            if !there.swap(false, Ordering::Relaxed) {
+                return Err(NoCopy::NotInstalled);
+            }
+            let found = copy(plugin);
+            manager.copy_removed(plugin);
+            found
+        });
+    });
+    assert_eq!(state_of(&fixture.open("a.fk", "x")), CodeState::Ask);
+    fixture.nothing_started().await;
+}
+
+/// Each may wait for its copy to be installed: none waits for another.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_of_the_settings_looks_for_every_server_at_once() {
+    let mut fixture = Fixture::plugged(Access::Project, &[]);
+    fixture.open("a.fk", "x");
+    fixture.open_in("v", "a.fk", Some("x"));
+    let (arrive, arrived) = std::sync::mpsc::channel();
+    let looking = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (at_once, arrived) = (looking.clone(), Mutex::new(arrived));
+    fixture.host(|host| {
+        host.stored = Box::new(move |_| {
+            // The second to come lets the first go.
+            if at_once.fetch_add(1, Ordering::Relaxed) == 0 {
+                let second = lock(&arrived).recv_timeout(Duration::from_secs(10));
+                return Err(second.map_or(NoCopy::Damaged, |()| NoCopy::NotInstalled));
+            }
+            let _ = arrive.send(());
+            Err(NoCopy::NotInstalled)
+        });
+    });
+    for worktree in ["w", "v"] {
+        let project = ProjectSettings {
+            code: Some(true),
+            ..Default::default()
+        };
+        let worktree = fixture.worktree(worktree);
+        fixture.settings.projects.insert(worktree, project);
+    }
+    fixture.settings_changed();
+    assert_eq!(looking.load(Ordering::Relaxed), 2);
+    assert!(fixture.manager.state().uncopied.is_empty());
 }

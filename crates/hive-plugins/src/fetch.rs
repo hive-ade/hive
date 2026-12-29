@@ -24,17 +24,33 @@ use reqwest::header::LOCATION;
 use crate::net::{self, Net, Refusal, spawn};
 
 /// Unpacks the archive at `carried`, which the app carries (38.21c), as [`Fetcher::run`] does the
-/// one it downloaded: checked against `download` and unpacked from the same open file, into the
-/// folder `into`. Nothing is asked of the network.
+/// one it downloaded: copied into the folder `into` first, so nothing changes it between its check
+/// against `download` and its unpacking there. Nothing is asked of the network.
 pub fn unpack(into: &Path, carried: &Path, download: &Download, said: &mut dyn Write) -> u8 {
-    let opened = File::open(carried).map_err(|e| {
-        let message = format!("Hive's own copy of it cannot be read: {e}");
-        failed(Kind::Other, message)
-    });
-    end(
-        opened.and_then(|mut file| archive::unpack(&mut file, download, &into.join(FILES))),
-        said,
-    )
+    end(copied(into, carried, download), said)
+}
+
+fn copied(into: &Path, carried: &Path, download: &Download) -> Result<u64, ServerFailure> {
+    // Either way it is not the file it should be, which a click then downloads.
+    let unusable = |why: &str| failed(Kind::Mismatch, format!("Hive's own copy of it {why}."));
+    let from = File::open(carried);
+    let from = from.map_err(|e| unusable(&format!("cannot be read: {e}")))?;
+    let mut file = made(into, download)?;
+    // One byte more is already another file.
+    let copied = std::io::copy(&mut from.take(download.size + 1), &mut file);
+    copied.map_err(|e| archive::unwritten(download, &e))?;
+    archive::unpack(&mut file, download, &into.join(FILES)).map_err(|why| match why.kind {
+        Kind::Mismatch => unusable("is not the file Hive's list names"),
+        _ => why,
+    })
+}
+
+/// The new file the archive goes to, in the folder `into`.
+fn made(into: &Path, download: &Download) -> Result<File, ServerFailure> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    let file = hive::mode::private(&mut options).open(into.join(ARCHIVE));
+    file.map_err(|e| archive::unwritten(download, &e))
 }
 
 /// Says how it ended; the process's exit code.
@@ -105,10 +121,7 @@ impl Fetcher {
         download: &Download,
         said: &mut dyn Write,
     ) -> Result<u64, ServerFailure> {
-        let mut options = OpenOptions::new();
-        options.read(true).write(true).create_new(true);
-        let file = hive::mode::private(&mut options).open(into.join(ARCHIVE));
-        let mut file = file.map_err(|e| archive::unwritten(download, &e))?;
+        let mut file = made(into, download)?;
         let deadline = Instant::now() + self.time;
         let answer = self.answer(&download.url, deadline)?;
         let last = Instant::now();

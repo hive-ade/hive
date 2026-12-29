@@ -98,6 +98,18 @@ struct Jobs {
     removing: BTreeSet<String>,
     /// Why each plugin's last install failed.
     failed: BTreeMap<String, ServerFailure>,
+    /// The plugins whose install the user cancelled: only a click starts another.
+    cancelled: BTreeSet<String>,
+    /// Those whose damaged server was installed again by itself, which is done once.
+    repaired: BTreeSet<String>,
+}
+
+impl Jobs {
+    /// Whether only a click installs `plugin`'s server: its last install failed or was cancelled,
+    /// since this service started.
+    fn asks(&self, plugin: &str) -> bool {
+        self.failed.contains_key(plugin) || self.cancelled.contains(plugin)
+    }
 }
 
 /// An install on its way.
@@ -211,7 +223,10 @@ impl Servers {
                 version: pin.version.clone(),
                 bytes: download.size,
             }),
-            update: (installed.as_ref().zip(named)).is_some_and(|(is, named)| is.folder != named),
+            // Never back to an older one (an older app, opened after a newer).
+            update: (installed.as_ref().zip(pin).zip(named)).is_some_and(|((is, pin), named)| {
+                is.folder != named && !older(&pin.version, &is.version)
+            }),
             installed: installed.map(|installed| ServerVersion {
                 version: installed.version,
                 bytes: installed.bytes,
@@ -241,7 +256,7 @@ impl Servers {
     /// `plugin`'s server, to start it now: [`Servers::lease`], the one the app carries installed
     /// first when it is due ([`Servers::due`]). Blocks on that, at most [`Config::need`].
     pub fn need(&self, plugin: &str) -> Result<Lease, Missing> {
-        if self.due(plugin) && self.begin(plugin, false).is_ok() {
+        if self.due(plugin).is_some() && self.begin(plugin, false).is_ok() {
             let deadline = Instant::now() + self.inner.config.need;
             while self.jobs().running.contains_key(plugin) && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(10));
@@ -250,20 +265,26 @@ impl Servers {
         self.lease(plugin)
     }
 
-    /// Whether the app carries a server of `plugin`'s to install without a click: none is
-    /// installed, or an older version. Never one the user removed, nor again after a failure
-    /// (until a click, or the next start). Blocks on the disk.
-    fn due(&self, plugin: &str) -> bool {
-        let pin = self.pin(plugin);
-        let build = pin.and_then(|pin| Some((pin, self.build(pin)?)));
-        let Some((pin, (platform, download))) = build else {
-            return false;
-        };
+    /// The archive the app carries of `plugin`'s server when it is to be installed without a click,
+    /// none being installed, or an older version, or a damaged one (`true`, once). Never one
+    /// the user removed, nor again after a failure or a cancel ([`Jobs::asks`]). Blocks on the
+    /// disk.
+    fn due(&self, plugin: &str) -> Option<(PathBuf, bool)> {
+        let pin = self.pin(plugin)?;
+        let (platform, download) = self.build(pin)?;
+        let carried = self.carried((pin, platform, download))?;
         let store = &self.inner.store;
-        self.carried((pin, platform, download)).is_some()
-            && !self.jobs().failed.contains_key(plugin)
-            && !store.removed(plugin)
-            && (store.installed(plugin)).is_none_or(|is| older(&is.version, &pin.version))
+        if self.jobs().asks(plugin) || store.removed(plugin) {
+            return None;
+        }
+        let is = store.installed(plugin).map(|is| is.version);
+        let Some(is) = is.filter(|is| !older(is, &pin.version)) else {
+            return Some((carried, false));
+        };
+        let repaired = self.jobs().repaired.contains(plugin);
+        let again = !repaired && !older(&pin.version, &is);
+        let damaged = || matches!(store.lease(plugin), Err(Missing::Damaged));
+        (again && damaged()).then_some((carried, true))
     }
 
     /// The archive of `download` the app carries; one of another size is another file.
@@ -301,7 +322,12 @@ impl Servers {
                     false => Ok(()),
                 };
             }
+            // Since it was found due.
+            if !clicked && jobs.asks(plugin) {
+                return Err(format!("{} is installed by a click", pin.name));
+            }
             jobs.failed.remove(plugin);
+            jobs.cancelled.remove(plugin);
             let (cancel, cancelled) = watch::channel(false);
             let job = Job {
                 received: 0,
@@ -339,12 +365,17 @@ impl Servers {
     }
 
     /// Stops `plugin`'s install, if one is on its way: it is told once what arrived is deleted.
-    /// One that was just put in place stays installed.
+    /// One that was just put in place stays installed. None starts by itself after it, until the
+    /// next start.
     pub fn cancel(&self, plugin: &str) {
-        self.stop(plugin);
+        let mut jobs = self.jobs();
+        if let Some(job) = jobs.running.get(plugin) {
+            job.cancel.send_replace(true);
+            jobs.cancelled.insert(plugin.to_owned());
+        }
     }
 
-    /// [`Servers::cancel`], with what is closed once the install has ended.
+    /// Stops `plugin`'s install, if one is on its way: what is closed once it has ended.
     fn stop(&self, plugin: &str) -> Option<watch::Receiver<bool>> {
         let jobs = self.jobs();
         let job = jobs.running.get(plugin)?;
@@ -385,7 +416,7 @@ impl Servers {
         let pinned = self.pin(&plugin).map(|pin| pin.name.clone());
         let name = pinned.or_else(|| Some(store.installed(&plugin)?.name));
         let name = name.unwrap_or_else(|| crate::plugins::clip(&plugin));
-        let removed = store.remove(&plugin);
+        let removed = store.remove(&plugin, was);
         // Told once it can be installed again.
         drop(removing);
         let there = removed.map_err(|e| format!("{name} was not removed: {e}"))?;
@@ -410,37 +441,56 @@ impl Servers {
         }
     }
 
-    /// One install, from its turn to its place. Its hidden folder is gone when this ends.
+    /// One install: of what the app carries, which waits for no download, else, for a click, from
+    /// its turn to download.
     async fn run(
         &self,
         what: (&Pin, Platform, &Download),
         clicked: bool,
         mut cancelled: watch::Receiver<bool>,
     ) -> Result<(), Ended> {
+        let plugin = &what.0.plugin;
+        let carried = if clicked {
+            tokio::task::block_in_place(|| self.carried(what))
+        } else {
+            // Since it was found due it may have been removed, or installed for another file, and a
+            // server may run from it.
+            let due = tokio::task::block_in_place(|| self.due(plugin));
+            let (carried, repair) = due.ok_or(Ended::Cancelled)?;
+            if repair {
+                self.jobs().repaired.insert(plugin.clone());
+            }
+            Some(carried)
+        };
+        if let Some(carried) = carried {
+            let done = self.made(what, Some(&carried), &mut cancelled).await;
+            // Not the file the pin names, or not to be read: a click downloads that one.
+            let unusable = matches!(&done, Err(Ended::Failed(why)) if why.kind == Kind::Mismatch);
+            if !(clicked && unusable) {
+                return done;
+            }
+        }
         let _turn = tokio::select! {
             turn = self.inner.turns.acquire() => turn,
             () = asked(&mut cancelled) => return Err(Ended::Cancelled),
         };
+        self.made(what, None, &mut cancelled).await
+    }
+
+    /// The install of the archive `carried`, or of the one downloaded, to its place. Its hidden
+    /// folder is gone when this ends.
+    async fn made(
+        &self,
+        what: (&Pin, Platform, &Download),
+        carried: Option<&Path>,
+        cancelled: &mut watch::Receiver<bool>,
+    ) -> Result<(), Ended> {
         let store = &self.inner.store;
-        let (carried, removed) =
-            tokio::task::block_in_place(|| (self.carried(what), store.removed(&what.0.plugin)));
-        // Removed since it was found due, or no longer carried: nothing without a click.
-        if !clicked && (removed || carried.is_none()) {
-            return Err(Ended::Cancelled);
-        }
         let staging = tokio::task::block_in_place(|| store.staging());
         let staging = staging.map_err(|e| archive::unwritten(what.2, &e))?;
-        let mut done = self
-            .fetched(what, (carried.as_deref(), &staging), &mut cancelled)
-            .await;
-        // Not the file the pin names, so nothing was unpacked: a click downloads that one.
-        let damaged = matches!(&done, Err(Ended::Failed(why)) if why.kind == Kind::Mismatch);
-        if clicked && carried.is_some() && damaged {
-            done = self.fetched(what, (None, &staging), &mut cancelled).await;
-        }
-        let done = match done {
+        let done = match self.fetched(what, (carried, &staging), cancelled).await {
             Ok(bytes) => tokio::task::block_in_place(|| {
-                self.put(what, &staging.join(FILES), bytes, &cancelled)
+                self.put(what, &staging.join(FILES), bytes, cancelled)
             }),
             Err(ended) => Err(ended),
         };

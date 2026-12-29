@@ -119,7 +119,7 @@ pub(super) fn follow(doc: &mut Doc, changes: &[CodeChange]) {
 }
 
 /// Whether `key`'s server is Hive's own copy.
-fn copied(state: &State, key: &Key) -> bool {
+pub(super) fn copied(state: &State, key: &Key) -> bool {
     (state.servers.get(key)).is_some_and(|server| server.stored.is_some())
 }
 
@@ -164,8 +164,12 @@ impl Manager {
     /// The open file `id`'s (`doc`'s) diagnostics, the pushed and the pulled (rust-analyzer
     /// pulls its own and pushes `cargo check`'s), at most [`CODE_DIAGNOSTICS`], sent to each
     /// session that has it open, at its `seq`; none of them, but why, when Hive's own `copy`
-    /// serves it and its project's TypeScript is older (38.21c).
-    fn send_diagnostics(&self, id: &Id, doc: &mut Doc, copy: bool) {
+    /// serves it and its project's TypeScript is older (38.21c), and nothing until that is known.
+    pub(super) fn send_diagnostics(&self, id: &Id, doc: &mut Doc, copy: bool) {
+        if copy && !doc.read {
+            doc.held = true;
+            return;
+        }
         let hidden = doc.hidden.clone().filter(|_| copy);
         let most = if hidden.is_some() {
             0
@@ -192,6 +196,7 @@ impl Manager {
     pub(super) fn unshow(&self, id: &Id, doc: &mut Doc) {
         doc.pushed.clear();
         doc.pulled.clear();
+        doc.held = false;
         if doc.diagnosed {
             self.send_diagnostics(id, doc, false);
         }

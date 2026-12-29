@@ -291,7 +291,8 @@ async fn a_child_that_cannot_start_or_never_ends_fails_the_install() {
     std::fs::write(&program, "").unwrap();
     let config = Config::new(program.clone());
     assert_eq!((config.platform, config.time), (Platform::here(), TIME));
-    assert_eq!(config.leave, LEAVE);
+    assert_eq!((config.leave, config.need), (LEAVE, NEED));
+    assert_eq!(config.carried, at.path("servers"));
     let config = Config {
         platform: Some(HERE),
         ..config
@@ -707,8 +708,17 @@ async fn it_updates_with_the_app_never_back() {
     at.carry("version 1.");
     let older = at.carrying("1", EITHER);
     assert_eq!(needed(&older.servers).as_deref(), Ok("version 2."));
+    // Nor does it offer to, nor puts its own in the place of a damaged newer one.
+    assert!(!older.servers.all()[0].update);
+    let lease = older.servers.lease("rust").unwrap();
+    let program = lease.program().to_owned();
+    drop(lease);
+    std::fs::rename(&program, at.path("aside")).unwrap();
+    assert_eq!(needed(&older.servers), Err(Missing::Damaged));
+    std::fs::rename(at.path("aside"), &program).unwrap();
     at.carry("version 3.");
     let newer = at.carrying("3", EITHER);
+    assert!(newer.servers.all()[0].update);
     assert_eq!(needed(&newer.servers).as_deref(), Ok("version 3."));
     assert_eq!(at.ran(), "unpack\nunpack\n");
 }
@@ -753,4 +763,115 @@ async fn a_server_waits_for_the_apps_archive_only_so_long() {
     assert_eq!(needed(&on.servers), Err(Missing::NotInstalled));
     on.servers.cancel("rust");
     assert_eq!(on.ended().await.failed, None);
+}
+
+/// [`EITHER`], after `go` is there.
+fn waiting(at: &Fixture) -> String {
+    let go = at.path("go");
+    format!(
+        "while [ ! -e '{}' ]; do sleep 0.02; done; {EITHER}",
+        go.display()
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_first_install_stopped_by_a_removal_stays_removed() {
+    let at = Fixture::new();
+    at.carry("app's own.");
+    let mut on = at.carrying("1", &waiting(&at));
+    on.servers.begin("rust", false).unwrap();
+    on.servers.remove("rust").await.unwrap();
+    std::fs::write(at.path("go"), "").unwrap();
+    on.until(|server| server.download.is_none()).await;
+    assert_eq!(needed(&on.servers), Err(Missing::NotInstalled));
+    // Nor by the next start, until a click.
+    let mut on = at.carrying("2", EITHER);
+    on.servers.sweep();
+    assert_eq!(needed(&on.servers), Err(Missing::NotInstalled));
+    assert_eq!(at.ran(), "");
+    on.servers.install("rust").unwrap();
+    assert_eq!(on.ended().await.installed, version("2", 3));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_install_starts_again_by_a_click_or_at_the_next_start() {
+    let at = Fixture::new();
+    at.carry("app's own.");
+    let mut on = at.carrying("1", &waiting(&at));
+    // With none on its way there is nothing to cancel.
+    on.servers.cancel("rust");
+    on.servers.begin("rust", false).unwrap();
+    on.servers.cancel("rust");
+    let ended = on.ended().await;
+    assert_eq!((ended.installed, ended.failed), (None, None));
+    std::fs::write(at.path("go"), "").unwrap();
+    assert_eq!(needed(&on.servers), Err(Missing::NotInstalled));
+    // Nor for one found due just before.
+    let refused = on.servers.begin("rust", false);
+    assert_eq!(refused, Err("rust-server is installed by a click".into()));
+    assert_eq!(at.ran(), "");
+    on.servers.install("rust").unwrap();
+    on.ended().await;
+    assert_eq!(needed(&on.servers).as_deref(), Ok("app's own."));
+
+    let at = Fixture::new();
+    at.carry("app's own.");
+    let mut on = at.carrying("1", &waiting(&at));
+    on.servers.begin("rust", false).unwrap();
+    on.servers.cancel("rust");
+    on.ended().await;
+    std::fs::write(at.path("go"), "").unwrap();
+    let next = at.carrying("1", EITHER);
+    assert_eq!(needed(&next.servers).as_deref(), Ok("app's own."));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_app_carries_waits_for_no_download() {
+    let at = Fixture::new();
+    at.carry("app's own.");
+    let script = format!("[ \"$1\" = fetch ] && exec sleep 60; {EITHER}");
+    let config = Config {
+        carried: at.path("app"),
+        ..at.config(&script)
+    };
+    let pins = ["a", "b", "rust"].map(|plugin| pin(plugin, "1", None));
+    let on = at.servers(pins.to_vec(), config);
+    for plugin in ["a", "b"] {
+        on.servers.install(plugin).unwrap();
+    }
+    for _ in 0..2000 {
+        if on.servers.inner.turns.available_permits() == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(on.servers.inner.turns.available_permits(), 0);
+    assert_eq!(needed(&on.servers).as_deref(), Ok("app's own."));
+    on.servers.cancel("a");
+    on.servers.cancel("b");
+    tokio::task::block_in_place(|| on.servers.leave());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_server_is_repaired_once_from_the_app() {
+    let at = Fixture::new();
+    at.carry("app's own.");
+    let mut on = at.carrying("1", EITHER);
+    let damage = |servers: &Servers| {
+        let lease = tokio::task::block_in_place(|| servers.lease("rust")).unwrap();
+        std::fs::remove_file(lease.program()).unwrap();
+    };
+    needed(&on.servers).unwrap();
+    // Put there for another file since it was found due: its folder is left alone.
+    on.ended().await;
+    on.servers.begin("rust", false).unwrap();
+    on.ended().await;
+    assert_eq!(at.ran(), "unpack\n");
+
+    damage(&on.servers);
+    assert_eq!(needed(&on.servers).as_deref(), Ok("app's own."));
+    assert_eq!(at.ran(), "unpack\nunpack\n");
+    damage(&on.servers);
+    assert_eq!(needed(&on.servers), Err(Missing::Damaged));
+    assert_eq!(at.ran(), "unpack\nunpack\n");
 }

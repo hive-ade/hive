@@ -438,11 +438,29 @@ fn what_the_app_carries_is_checked_and_unpacked_with_nothing_asked_of_the_networ
         panic!("{said:?}");
     };
     assert_eq!((why.kind, code, files.exists()), (Kind::Mismatch, 1, false));
+    let expected = "Hive's own copy of it is not the file Hive's list names.";
+    assert_eq!(why.message, expected);
+    // Nor is more of it copied than one byte past its size.
+    std::fs::write(&carried, [&body[..], &[0; 100]].concat()).unwrap();
+    let (said, _, files) = said_of("long", &carried, &named);
+    assert!(matches!(said, Said::Failed(why) if why.kind == Kind::Mismatch));
+    let copied = std::fs::metadata(files.with_file_name(ARCHIVE)).unwrap();
+    assert_eq!(copied.len(), body.len() as u64 + 1);
+    // The file it names, and no archive: refused as a downloaded one is.
+    std::fs::write(&carried, b"no archive").unwrap();
+    let (said, _, _) = said_of("refused", &carried, &download(REGISTRY, b"no archive"));
+    assert!(matches!(said, Said::Failed(why) if why.kind == Kind::Archive));
+    // Nowhere to copy it to.
+    let mut out = Vec::new();
+    let none = tmp.path().join("nowhere");
+    assert_eq!(unpack(&none, &carried, &named, &mut out), 1);
+    let said: Said = serde_json::from_slice(&out).unwrap();
+    assert!(matches!(said, Said::Failed(why) if why.kind == Kind::Disk));
     let (said, code, _) = said_of("three", &tmp.path().join("none"), &named);
     let Said::Failed(why) = said else {
         panic!("{said:?}");
     };
-    assert_eq!((why.kind, code), (Kind::Other, 1));
+    assert_eq!((why.kind, code), (Kind::Mismatch, 1));
     let start = "Hive's own copy of it cannot be read: ";
     assert!(why.message.starts_with(start), "{}", why.message);
 }

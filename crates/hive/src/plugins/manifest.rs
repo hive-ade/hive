@@ -17,6 +17,7 @@ use serde_json::{Map, Value as Json};
 
 use super::layout::{Known, RESERVED};
 use super::{ID_LIMIT, NAME_LIMIT, clip, is_id, quote};
+use crate::servers::pinned;
 pub use language::{Language, Origin};
 
 /// The manifest's file name, at the plugin folder's root.
@@ -258,6 +259,14 @@ pub fn parse_from(bytes: &[u8], origin: Origin) -> (Option<Manifest>, Vec<String
             read.problem(format!(
                 "id {id} is Hive's own: {} are reserved",
                 RESERVED.join(", ")
+            ));
+            String::new()
+        }
+        // The servers Hive installs are kept by these (38.21c).
+        Some(Json::String(id)) if origin != Origin::Shipped && pinned().contains(id) => {
+            read.problem(format!(
+                "id {id} is Hive's own: {} are the plugins that come with Hive",
+                pinned().join(", ")
             ));
             String::new()
         }

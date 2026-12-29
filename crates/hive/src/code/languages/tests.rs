@@ -30,7 +30,7 @@ fn plugged(plugin: &str, id: &str, files: &[&str], markers: &[&str]) -> Plugged 
 /// A plugin's Deno, as `docs/spike/plugins-languages.md` §3.4 has it.
 fn deno() -> Plugged {
     let files = ["*.ts", "*.tsx", "*.js"];
-    plugged("deno", "deno", &files, &["deno.json", "deno.jsonc"])
+    plugged("deno-pack", "deno", &files, &["deno.json", "deno.jsonc"])
 }
 
 fn languages(theirs: Vec<Plugged>) -> Languages {

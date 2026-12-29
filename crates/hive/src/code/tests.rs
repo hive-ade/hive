@@ -1465,6 +1465,8 @@ fn diagnostics_follow_each_change_in_turn() {
         pushed: vec![fake_at(0, 2, 6), fake_at(0, 10, 10)],
         pulled: vec![fake_at(0, 4, 5), fake_at(0, 0, 1)],
         hidden: None,
+        read: false,
+        held: false,
     };
     let change = |from, to, text: &str| CodeChange {
         from,
@@ -2911,8 +2913,9 @@ impl Fixture {
 
 /// The next diagnostics sent, with why they are hidden.
 async fn hidden(fixture: &mut Fixture) -> (usize, Option<String>) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
-        let next = tokio::time::timeout(Duration::from_secs(10), fixture.out.recv()).await;
+        let next = tokio::time::timeout_at(deadline, fixture.out.recv()).await;
         if let (_, Control::CodeDiagnostics { items, hidden, .. }) = next.unwrap().unwrap() {
             return (items.len(), hidden);
         }
@@ -2942,4 +2945,67 @@ async fn hives_own_copy_hides_the_errors_of_a_project_on_an_older_typescript() {
         fixture.settings_changed();
         assert_eq!(hidden(&mut fixture).await, (0, None));
     }
+}
+
+/// The project's TypeScript is read off the frame loop, after the file is opened: until then what
+/// Hive's copy says of it waits. "Restart" reads it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_projects_typescript_is_read_after_the_file_is_opened_and_at_a_restart() {
+    let why = "Read with TypeScript 7; this project uses 5.9, so its errors are hidden.";
+    let mut fixture = Fixture::typescript(&["push=2"], true);
+    let w = fixture.worktree("w");
+    let package = fixture.dir.path().join("w/node_modules/typescript");
+    std::fs::create_dir_all(&package).unwrap();
+    let install = |version: &str| {
+        let json = json!({ "version": version }).to_string();
+        std::fs::write(package.join("package.json"), json).unwrap();
+    };
+    install("5.9.3");
+    fixture.open("a.ts", "abc\ndef\n");
+    assert_eq!(hidden(&mut fixture).await, (0, Some(why.into())));
+    // Another file, opened and not read yet.
+    let place = (w.as_str(), w.as_str(), "b.ts");
+    let text = Some("abc\ndef\n".to_owned());
+    let opening = fixture.manager.open(1, place, text, &fixture.settings);
+    let waits = async |manager: &Manager| {
+        for _ in 0..1000 {
+            let id = (w.clone(), "b.ts".to_owned());
+            if manager.state().docs[&id].held {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        false
+    };
+    assert!(waits(&fixture.manager).await);
+    while let Ok((_, said)) = fixture.out.try_recv() {
+        let of_b = matches!(&said, Control::CodeDiagnostics { path, .. } if path == "b.ts");
+        assert!(!of_b, "{said:?}");
+    }
+    fixture.manager.start(opening.unwrap(), OsString::new());
+    assert_eq!(hidden(&mut fixture).await, (0, Some(why.into())));
+
+    install("7.1.2");
+    fixture.manager.restart(&w, "typescript");
+    // The sentence goes with the server, then each file's errors come.
+    let mut shown = Vec::new();
+    while shown.len() < 2 {
+        let next = hidden(&mut fixture).await;
+        if next != (0, None) && next != (0, Some(why.into())) {
+            shown.push(next);
+        }
+    }
+    assert_eq!(shown, [(2, None), (2, None)]);
+
+    // One closed while it was read is told nothing.
+    let key = (w.clone(), "typescript".to_owned());
+    fixture.manager.close(1, &w, "b.ts");
+    while fixture.out.try_recv().is_ok() {}
+    let closed = (w.clone(), "b.ts".to_owned());
+    fixture.manager.older_read(&key, &closed, Some(why.into()));
+    assert!(!fixture.manager.state().docs.contains_key(&closed));
+    let told = std::iter::from_fn(|| fixture.out.try_recv().ok());
+    let of_b =
+        |(_, said): &Out| matches!(said, Control::CodeDiagnostics { path, .. } if path == "b.ts");
+    assert_eq!(told.filter(of_b).count(), 0);
 }

@@ -17,7 +17,8 @@ const SINCE: u32 = 7;
 /// Why the errors of the file `path` (relative) of the worktree `root`, of `language`, are hidden
 /// when Hive's copy serves it: `None` when they are not. The nearest `typescript` installed above
 /// the file, inside the worktree, says its version; a package manager may have linked it from
-/// anywhere, so only the two numbers of its version are ever shown. Blocks on the disk.
+/// anywhere (a `node_modules` linked to another checkout's too), so only the two numbers of its
+/// version are ever shown. Blocks on the disk, maybe a slow one: never on the frame loop.
 pub fn hidden(language: &str, root: &Path, path: &str) -> Option<String> {
     let path = Path::new(path);
     let inside = (path.components()).all(|part| matches!(part, Component::Normal(_)));

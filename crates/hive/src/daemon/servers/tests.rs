@@ -137,3 +137,53 @@ async fn a_copy_is_the_stores_held_while_it_is_used() {
     std::os::unix::fs::symlink(dir.path().join("elsewhere"), dir.path().join("servers")).unwrap();
     assert!(matches!(copy(&state), Err(NoCopy::Refused(_))));
 }
+
+/// What was running from a removed server is stopped: its files go, which it held.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_stops_the_servers_that_run_from_it() {
+    use crate::code::languages::{Languages, Plugged};
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path(), UNPACK);
+    let of = state.clone();
+    state.code.set_host(crate::code::Host {
+        stored: Box::new(move |plugin| of.server_copy(plugin)),
+        ..Default::default()
+    });
+    let mut language = Plugged::clone(Languages::default().iter().next().unwrap());
+    language.plugin = "rust".into();
+    language.language.id = "fake".into();
+    language.language.name = "Fake".into();
+    language.language.files = vec!["*.fk".into()];
+    language.language.server.existing.clear();
+    language.language.server.project = None;
+    state.code.set_languages(Languages::new(vec![language]).0);
+    let (asking, mut asked, _) = test_app(&state, None);
+    let driving = tokio::spawn(drive(state.clone()));
+    state.install_server(&asking, "rust");
+    ended(&mut asked).await;
+    let w = dir.path().join("w").display().to_string();
+    std::fs::create_dir(&w).unwrap();
+    let mut settings = hive_protocol::Settings::default();
+    let project = hive_protocol::ProjectSettings {
+        code: Some(true),
+        ..Default::default()
+    };
+    settings.projects.insert(w.clone(), project);
+    tokio::task::block_in_place(|| {
+        let opening = state
+            .code
+            .open(1, (&w, &w, "a.fk"), Some("x".into()), &settings);
+        state.code.start(opening.unwrap(), "/none".into());
+    });
+    let folders = || std::fs::read_dir(dir.path().join("servers/rust")).map_or(0, |r| r.count());
+    assert_eq!(folders(), 1);
+    state.remove_server(&asking, "rust");
+    for _ in 0..2000 {
+        if folders() == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(folders(), 0);
+    driving.abort();
+}
