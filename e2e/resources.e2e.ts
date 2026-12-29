@@ -70,7 +70,7 @@ test("a process left behind is ended after a confirmation that opens on Cancel",
   // By the keyboard: WebKit gives a clicked button no focus.
   await end("End node vite (process 4201)…").focus();
   await page.keyboard.press("Enter");
-  await expect(question).toContainText("node vite (process 4201)…");
+  await expect(question).toContainText("node vite (process 4201)");
   await expect(question).toContainText(
     "It may have been started on purpose, and other programs may be using it.",
   );

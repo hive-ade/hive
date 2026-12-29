@@ -61,7 +61,7 @@ for (const theme of ["one-dark", "one-light"]) {
       const { transport } = await import(/* @vite-ignore */ url);
       await transport.listScripts("/home/alice/web");
     });
-    await expect(page.locator(".toast-text", { hasText: "list_scripts" })).toHaveText(
+    await expect(page.locator(".toast-text", { hasText: "list scripts" })).toHaveText(
       /alice@gpu-box: Your role \(Viewer\) does not allow “list scripts”/,
     );
     // A comment of a Viewer's own (29.17): theirs to edit and delete.
