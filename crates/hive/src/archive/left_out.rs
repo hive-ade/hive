@@ -157,10 +157,12 @@ impl Tree {
             let entries = std::fs::read_dir(at.join(git::os_string(&folder)));
             let entries = entries.map_err(|_| io::Error::other(ELSEWHERE))?;
             let here = entries
-                .map(|entry| Ok(entry?.file_name().into_encoded_bytes()))
+                .map(|entry| {
+                    walk.step()?;
+                    Ok(entry?.file_name().into_encoded_bytes())
+                })
                 .collect::<io::Result<HashSet<Vec<u8>>>>()?;
             for name in &here {
-                walk.step()?;
                 let path = join(&folder, name);
                 if path == b".git" {
                     continue;

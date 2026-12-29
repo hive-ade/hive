@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 use hive_protocol::ArchiveRisk;
@@ -876,22 +877,26 @@ fn a_worktree_without_an_index_and_outside_the_project_comes_back() {
 }
 
 #[test]
-fn a_file_is_deleted_with_the_folders_it_leaves_empty_and_never_through_a_link() {
-    let tmp = tempfile::tempdir().unwrap();
-    let at = tmp.path().join("w");
-    std::fs::create_dir_all(at.join("a/b/c")).unwrap();
-    for name in ["a/b/c/x", "a/y", "z"] {
-        std::fs::write(at.join(name), "").unwrap();
+fn a_name_no_file_of_a_worktree_may_have_is_known() {
+    for name in [
+        "a",
+        ".gitignore",
+        "d/.gitx",
+        "a..b/...",
+        ".g\u{200b}it",
+        "é",
+    ] {
+        assert!(save::plain(name.as_bytes()), "{name}");
     }
-    symlink("a", at.join("link")).unwrap();
-    let drop = |name: &str| save::drop_file(&at, Path::new(name)).unwrap();
-    drop("a/b/c/x");
-    assert!(!at.join("a/b").exists() && at.join("a/y").exists());
-    drop("link/y");
-    assert!(at.join("a/y").exists());
-    drop("a/none");
-    drop("z");
-    assert!(!at.join("z").exists());
+    for name in [
+        "", "/a", "a/", "a//b", ".", "a/./b", "a/..", ".git", "a/.GiT/b",
+    ] {
+        assert!(!save::plain(name.as_bytes()), "{name}");
+    }
+    for ignored in ["\u{200c}", "\u{200f}", "\u{202a}", "\u{206f}", "\u{feff}"] {
+        let name = format!("a/.g{ignored}it");
+        assert!(!save::plain(name.as_bytes()), "{name:?}");
+    }
 }
 
 #[test]
@@ -1623,4 +1628,124 @@ fn an_archive_deleted_without_its_project_says_what_stays() {
     // Nothing to say when all of it went, or when there is none.
     std::fs::rename(&moved, &s.root).unwrap();
     assert_eq!(s.archives.delete(id).unwrap(), None);
+}
+
+/// A commit on `parent` whose tree is its own with a file named `name` more, whatever that name
+/// is: git itself makes none like these, and checks none out.
+fn crafted(root: &Path, parent: &str, name: &str) -> String {
+    let listing = git::output(root, &["ls-tree", "-z", parent], &[0]).unwrap();
+    let listing = String::from_utf8(listing).unwrap();
+    let blob = listing
+        .split('\0')
+        .find(|line| line.contains(" blob "))
+        .unwrap();
+    let blob = &blob.split('\t').next().unwrap()[blob.find(" blob ").unwrap() + 6..];
+    let mine = format!("100644 blob {blob}\t{name}");
+    let lines = listing.split('\0').filter(|line| !line.is_empty());
+    let mut entries: Vec<(Vec<u8>, Vec<u8>)> = lines
+        .chain([mine.as_str()])
+        .map(|line| {
+            let (what, name) = line.split_once('\t').unwrap();
+            let [mode, kind, id] = what.split(' ').collect::<Vec<_>>()[..] else {
+                panic!("{line}");
+            };
+            let mode = mode.trim_start_matches('0');
+            let bytes = (0..id.len()).step_by(2);
+            let id = bytes.map(|at| u8::from_str_radix(&id[at..at + 2], 16).unwrap());
+            let entry = [format!("{mode} {name}\0").into_bytes(), id.collect()].concat();
+            let end = if kind == "tree" { "/" } else { "" };
+            (format!("{name}{end}").into_bytes(), entry)
+        })
+        .collect();
+    entries.sort();
+    let tree: Vec<u8> = entries.into_iter().flat_map(|(_, entry)| entry).collect();
+    let write = ["hash-object", "-t", "tree", "-w", "--stdin", "--literally"];
+    let tree = git::run(root, &write.map(OsStr::new), &tree, &[0], 1 << 10).unwrap();
+    committed(root, &save::id(&tree).unwrap(), &[parent])
+}
+
+/// A commit of `tree` on `parents`.
+fn committed(root: &Path, tree: &str, parents: &[&str]) -> String {
+    let who = ["-c", "user.name=x", "-c", "user.email=x@x"];
+    let parents = parents.iter().flat_map(|parent| ["-p", *parent]);
+    let args = who.into_iter().chain(["commit-tree", "-m", "crafted"]);
+    let args: Vec<&str> = args.chain(parents).chain([tree]).collect();
+    save::id(&git::output(root, &args, &[0]).unwrap()).unwrap()
+}
+
+/// Names no worktree may have a file by, the first two leading to `victim`.
+fn outside(victim: &Path) -> [String; 6] {
+    [
+        "../../../../victim".to_owned(),
+        victim.to_str().unwrap().to_owned(),
+        ".git".to_owned(),
+        ".GIT".to_owned(),
+        "d/.git/hooks/x".to_owned(),
+        ".g\u{200c}it".to_owned(),
+    ]
+}
+
+#[test]
+fn an_archive_whose_commit_names_files_elsewhere_restores_nothing_and_touches_nothing() {
+    let s = setup();
+    let victim = s.root.with_file_name("victim");
+    std::fs::write(&victim, "stays").unwrap();
+    let id = s.archive().unwrap();
+    let dir = s.archives.dir(id);
+    let bundle = dir.join(BUNDLE);
+    let at = bundle.to_str().unwrap();
+    let fetched = [
+        "refs/hive/files:refs/t/files",
+        "refs/hive/staged:refs/t/staged",
+    ];
+    run(&s.root, &[&["fetch", "-q", at][..], &fetched].concat());
+    run(&s.root, &["branch", "-D", "worktree-w"]);
+    let record = std::fs::read(dir.join(RECORD)).unwrap();
+    let index = || std::fs::read(s.root.join(".git/index")).unwrap();
+    let before = index();
+    for name in outside(&victim) {
+        // The same archive, its commit replaced under what was staged and the files.
+        let mut record: serde_json::Value = serde_json::from_slice(&record).unwrap();
+        let head = crafted(&s.root, record["head"].as_str().unwrap(), &name);
+        let staged = committed(&s.root, "refs/t/staged^{tree}", &[&head]);
+        let files = [&head, &staged, "refs/t/files^3"];
+        let files = committed(&s.root, "refs/t/files^{tree}", &files);
+        for (to, commit) in [("files", &files), ("staged", &staged)] {
+            run(&s.root, &["update-ref", &format!("refs/hive/{to}"), commit]);
+        }
+        std::fs::remove_file(&bundle).unwrap();
+        let refs = ["refs/hive/files", "refs/hive/staged", "^main"];
+        run(
+            &s.root,
+            &[&["bundle", "create", "-q", at][..], &refs].concat(),
+        );
+        record["head"] = head.into();
+        record["files"] = files.into();
+        record["staged"] = staged.into();
+        std::fs::write(dir.join(RECORD), record.to_string()).unwrap();
+        let refused = s.restore(id).map(|_| ()).map_err(|err| err.to_string());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"stays", "{name}");
+        assert!(index() == before, "{name}");
+        let refused = refused.unwrap_err();
+        let why = " is no name a file of a worktree may have";
+        assert!(refused.contains(why), "{name}: {refused}");
+        assert!(
+            !s.path.exists() && s.branch("worktree-w").is_none(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_worktree_whose_commit_names_files_elsewhere_is_not_archived() {
+    let s = setup();
+    let victim = s.root.with_file_name("victim");
+    let head = s.branch("worktree-w").unwrap();
+    for name in outside(&victim) {
+        let made = crafted(&s.root, &head, &name);
+        run(&s.path, &["update-ref", "refs/heads/worktree-w", &made]);
+        let refused = s.archives.look(&s.root, &s.path).unwrap_err().to_string();
+        let why = " is no name a file of a worktree may have";
+        assert!(refused.contains(why), "{name}: {refused}");
+    }
 }

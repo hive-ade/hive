@@ -205,6 +205,8 @@ impl Scratch {
         let staged = said(self.there(at, &index)?, &words(&["write-tree"]), &[])?;
         let staged = id(&staged)?;
         let whole = (self.store).snapshot(at, &self.repo, &self.store.index(ID))?;
+        // Before any is looked for on the disk.
+        self.names_checked(&[&head, &staged, &whole])?;
         let changed: HashSet<Vec<u8>> = [&whole, &staged]
             .into_iter()
             .map(|tree| self.differ(&head, tree, "--name-only"))
@@ -231,6 +233,15 @@ impl Scratch {
             changed: changed.len() as u64,
             whole,
         })
+    }
+
+    /// Fails unless every file of the trees `ids` has a name one may have ([`plain`]).
+    fn names_checked(&self, ids: &[&str]) -> io::Result<()> {
+        for id in ids {
+            let list = ["ls-tree", "-r", "-z", "--name-only", id];
+            checked(names(&self.own(None, &list, &[])?))?;
+        }
+        Ok(())
     }
 
     /// The names of the tree `id`.
@@ -490,7 +501,9 @@ impl Scratch {
     }
 
     /// Reads `bundle` whole into Hive's repository: every object of the commits `files` and
-    /// `staged` is there and is what its id says, or the project at `root` has it.
+    /// `staged` is there and is what its id says, or the project at `root` has it. Every name in
+    /// it is one of a file in a worktree: what is written, deleted or changed by name afterwards
+    /// is inside.
     pub fn load(
         &self,
         root: &Path,
@@ -504,7 +517,24 @@ impl Scratch {
         let bases = self.bases(root, None)?;
         let mut args = vec!["rev-list", "--verify-objects", "--quiet", FILES, STAGED];
         args.extend(bases.iter().map(String::as_str));
-        self.own(None, &args, &[]).map(drop).map_err(unreadable)
+        self.own(None, &args, &[]).map_err(unreadable)?;
+        self.names_checked(&[&format!("{files}^1"), staged, files])?;
+        let modes = self.permissions(files)?;
+        checked(modes.iter().map(|(_, name)| name.as_slice()))
+    }
+
+    /// The files of the commit `files` with permissions git keeps no trace of ([`Scratch::modes`]).
+    fn permissions(&self, files: &str) -> io::Result<Vec<(u32, Vec<u8>)>> {
+        let modes = format!("{files}^3:modes");
+        let read = |told: &[u8]| {
+            let (mode, name) = told.split_at(told.iter().position(|&b| b == b' ').unwrap_or(0));
+            let mode = u32::from_str_radix(&String::from_utf8_lossy(mode), 8);
+            let name = name.get(1..).unwrap_or_default().to_vec();
+            Ok((mode.map_err(io::Error::other)? & 0o777, name))
+        };
+        names(&self.own(None, &["cat-file", "blob", &modes], &[])?)
+            .map(read)
+            .collect()
     }
 
     /// Gives the repository at `root` the commit a loaded archive was on and what was staged,
@@ -534,28 +564,24 @@ impl Scratch {
     /// Fills the new worktree at `at`, where nothing is checked out, with what a loaded archive
     /// has: its index is what was staged, and its files are their exact bytes.
     pub fn fill(&self, at: &Path, (files, staged): (&str, &str)) -> io::Result<()> {
+        // Through no link.
+        let mut files_at = crate::file::PlainFiles::new(&crate::paths::canonical(at)?)?;
         // `.worktreeinclude` brings the project's own files, also where the worktree had deleted
         // one it tracked.
         for from in [staged, &format!("{files}^1")] {
             let gone = ["diff-tree", "-r", "-z", "--no-renames", "--name-only"];
             let gone = [&gone[..], &["--diff-filter=D", from, files]].concat();
             for name in names(&self.own(None, &gone, &[])?) {
-                drop_file(at, Path::new(&git::os_string(name)))?;
+                files_at.remove(Path::new(&git::os_string(name)))?;
             }
         }
         said(self.store.command(at)?, &words(&["read-tree", staged]), &[])?;
         let raw = |args: &[&str]| said(self.store.as_hives(at, ID, files)?, &words(args), &[]);
         raw(&["read-tree", files])?;
         raw(&["checkout-index", "--force", "--all"])?;
-        let modes = format!("{files}^3:modes");
-        // Through no link.
-        let mut opened = crate::file::PlainFiles::new(&crate::paths::canonical(at)?)?;
-        for told in names(&self.own(None, &["cat-file", "blob", &modes], &[])?) {
-            let (mode, name) = told.split_at(told.iter().position(|&b| b == b' ').unwrap_or(0));
-            let mode = u32::from_str_radix(&String::from_utf8_lossy(mode), 8);
-            let mode = mode.map_err(io::Error::other)? & 0o777;
-            let name = git::os_string(name.get(1..).unwrap_or_default());
-            crate::mode::set(&opened.open(Path::new(&name))?, mode)?;
+        for (mode, name) in self.permissions(files)? {
+            let file = files_at.open(Path::new(&git::os_string(&name)))?;
+            crate::mode::set(&file, mode)?;
         }
         // Git learns which files are as its index says, for its next status not to read them all.
         // One a filter changes it takes for changed, until the user's git looks.
@@ -568,25 +594,30 @@ impl Scratch {
     }
 }
 
-/// Deletes the file `name` of the new worktree at `at`, and the folders this leaves empty, never
-/// through a link; one that is not there already is as wanted.
-pub(super) fn drop_file(at: &Path, name: &Path) -> io::Result<()> {
-    let linked = |folder: &Path| at.join(folder).is_symlink();
-    if name.ancestors().skip(1).any(linked) {
+/// Whether a file of a worktree may be named `name`: a path inside it, in none of whose folders
+/// `.git` is, however the disk takes that name (macOS leaves out the characters git's own
+/// `protectHFS` does). Git checks out no other, but a commit can be made with any.
+pub(super) fn plain(name: &[u8]) -> bool {
+    let ignored = |c: &char| {
+        matches!(*c, '\u{200c}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+            | '\u{206a}'..='\u{206f}' | '\u{feff}')
+    };
+    name.split(|&b| b == b'/').all(|part| {
+        let read = String::from_utf8_lossy(part);
+        let read: String = read.chars().filter(|c| !ignored(c)).collect();
+        !matches!(part, b"" | b"." | b"..") && !read.eq_ignore_ascii_case(".git")
+    })
+}
+
+/// Fails unless each of `all` is a [`plain`] name.
+fn checked<'a>(mut all: impl Iterator<Item = &'a [u8]>) -> io::Result<()> {
+    let Some(name) = all.find(|name| !plain(name)) else {
         return Ok(());
-    }
-    match std::fs::remove_file(at.join(name)) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-        removed => removed?,
-    }
-    let over = name.ancestors().skip(1);
-    for folder in over.filter(|over| *over != Path::new("")) {
-        // One that still holds something stays, and so do those over it.
-        if std::fs::remove_dir(at.join(folder)).is_err() {
-            break;
-        }
-    }
-    Ok(())
+    };
+    let name = crate::adapter::clip(&String::from_utf8_lossy(name), 1000);
+    Err(io::Error::other(format!(
+        "{name:?} is no name a file of a worktree may have, and a commit of this one has it"
+    )))
 }
 
 /// Where the refs of [`Scratch::hold`] for the archive `id` are.
