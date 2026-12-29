@@ -9522,6 +9522,8 @@ input[type].stage-box {
   flex-wrap: wrap;
   justify-content: flex-end;
   min-height: 30px;
+  max-height: 60%; /* as a conflict's */
+  overflow-y: auto;
   padding: var(--space-1) var(--space-3) var(--space-1) var(--space-6);
   border-bottom: var(--border-w) solid var(--border-subtle);
   font-size: var(--fs-small);

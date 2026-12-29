@@ -211,10 +211,9 @@ test("under forced colours the focus shows as an outline", async ({ page, browse
   await page.emulateMedia({ forcedColors: "active" });
   await page.goto("/");
   const main = row(page, "fix-login").locator(".row-main");
-  await main.focus();
-  await page.keyboard.press("Shift+Tab");
+  // A key first: the focus is then the keyboard's, whose ring shows.
   await page.keyboard.press("Tab");
-  await expect(main).toBeFocused();
+  await main.focus();
   await expect(main).toHaveCSS("box-shadow", "none");
   await expect(main).toHaveCSS("outline-style", "solid");
   await expect(main).toHaveCSS("outline-width", "2px");
