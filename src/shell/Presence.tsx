@@ -96,7 +96,7 @@ export function TitlePresence() {
   return (
     <div className="titlebar-presence">
       {/* Always here, empty until one is followed: a status added with its text is not announced. */}
-      <span className="said" role="status">
+      <span className="said-region" role="status">
         {leader && (
           <span className="following-bar" data-following>
             Following {shownName(leader)}

@@ -750,8 +750,8 @@ export function RightPanel() {
     <aside
       className={open ? "right-panel" : "right-panel view-closed"}
       aria-label="Side panel"
-      // In a narrow window the terminals give way first (their basis is 0), then the open view,
-      // down to its least width, instead of running past the window's edge.
+      // In a narrow window the open view gives way first, down to its least width, then the
+      // sidebar, then the terminals, instead of running past the window's edge.
       style={open ? { width, minWidth: LIMITS.panel.min } : undefined}
     >
       {open && <ResizeHandle side="panel" />}

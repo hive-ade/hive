@@ -267,7 +267,7 @@ test("a placeholder reads as the tertiary text, AA in a field, in every built-in
   }
 });
 
-test("a pull request's number is AA on the sidebar, in every built-in theme (38.16)", () => {
+test("a pull request's number is AA on the sidebar's rows, in every built-in theme (38.16)", () => {
   const badge = sheet.filter((d) => d.selector.startsWith(".pull-badge"));
   const color = badge.find((d) => d.property === "color")?.value ?? "";
   const share = Number(
@@ -277,6 +277,15 @@ test("a pull request's number is AA on the sidebar, in every built-in theme (38.
     .filter((d) => d.property === "--ink")
     .map((d) => /^var\((.*)\)$/.exec(d.value)?.[1] ?? "");
   expect(inks).toEqual(["--git-added", "--text-3", "--merged", "--git-deleted"]);
+  // A row at rest, hovered, selected, and selected and hovered.
+  const surfaces = ["--frame-hover", "--frame-selected", "--frame-selected-hover"].map((name) =>
+    Number(
+      /^color-mix\(in srgb, var\(--text\) (\d+)%, var\(--window\)\)$/.exec(
+        sheet.find((d) => d.selector.includes(".sidebar") && d.property === name)?.value ?? "",
+      )?.[1],
+    ),
+  );
+  expect(surfaces).toEqual([4, 8, 12]);
   for (const theme of [
     fixture.dark["hive-dark"],
     fixture.light["hive-light"],
@@ -287,9 +296,14 @@ test("a pull request's number is AA on the sidebar, in every built-in theme (38.
     const rgb = (name: string) => parseHex(vars[name] ?? "")?.rgb ?? [0, 0, 0];
     const text = rgb("--text");
     for (const ink of inks) {
-      const of = rgb(ink);
-      const mix = (i: 0 | 1 | 2) => (of[i] * share + text[i] * (100 - share)) / 100;
-      expect(contrast([mix(0), mix(1), mix(2)], rgb("--window"))).toBeGreaterThanOrEqual(AA_TEXT);
+      const mix = (a: typeof text, b: typeof text, part: number): typeof text => {
+        const of = (i: 0 | 1 | 2) => (a[i] * part + b[i] * (100 - part)) / 100;
+        return [of(0), of(1), of(2)];
+      };
+      for (const part of [0, ...surfaces]) {
+        const row = mix(text, rgb("--window"), part);
+        expect(contrast(mix(rgb(ink), text, share), row)).toBeGreaterThanOrEqual(AA_TEXT);
+      }
     }
   }
 });

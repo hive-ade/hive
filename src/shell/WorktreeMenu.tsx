@@ -525,7 +525,10 @@ function RemovalRow(props: {
         </span>
       )}
       {/* Always here, empty until then: a status added with its text is not announced. */}
-      <span className={result?.failed ? "said field-error" : "said field-help"} role="status">
+      <span
+        className={result?.failed ? "said-region field-error" : "said-region field-help"}
+        role="status"
+      >
         {result?.text}
       </span>
     </li>

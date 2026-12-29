@@ -17,6 +17,7 @@ import { useShallow } from "zustand/react/shallow";
 import { placeOf } from "../agentPlaces";
 import { sessionOf } from "../hosts";
 import { useKeymap, useShortcut, withKeys } from "../keymap";
+import { LIMITS } from "../persist";
 import type {
   Agent,
   AgentState,
@@ -165,7 +166,12 @@ export function Sidebar() {
   // With no service the tree says what it waits for (34.1).
   const connected = useHive((s) => s.connection.status === "connected");
   return (
-    <nav className="sidebar" aria-label="Projects" onKeyDown={moveInTree} style={{ width }}>
+    <nav
+      className="sidebar"
+      aria-label="Projects"
+      onKeyDown={moveInTree}
+      style={{ width, minWidth: LIMITS.sidebar.min }}
+    >
       <ResizeHandle side="sidebar" />
       <div className="bar">
         <SpaceSwitcher />

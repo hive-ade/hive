@@ -480,8 +480,8 @@ test("the project menu removes merged worktrees without changes, each with its r
   act(() => apply({ type: "remove_worktree_failed", path: b.path, message: "in use by fish (1)" }));
   expect(within(dialog).getAllByRole("status")).toEqual(results);
   expect(results.map((r) => [r.textContent, r.className])).toEqual([
-    ["Removed", "said field-help"],
-    ["in use by fish (1)", "said field-error"],
+    ["Removed", "said-region field-help"],
+    ["in use by fish (1)", "said-region field-error"],
   ]);
   // On its own line, outside the label, so it never covers the name and date (24.9).
   expect(results[1].closest("label")).toBeNull();

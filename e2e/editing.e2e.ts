@@ -105,6 +105,20 @@ test("editing: an agent writing the file under unsaved edits shows the conflict"
   await expect(banner).toContainText("Changed on disk.");
   await expect(view.locator(".cm-content")).toContainText("first agent edit and mine");
 
+  // At 200 % zoom and in the smallest window, beside the panel's view, every choice is in sight
+  // before anything is scrolled (38.16).
+  const usual = page.viewportSize() ?? { width: 1280, height: 720 };
+  for (const size of [
+    { width: 720, height: 450 },
+    { width: 640, height: 500 },
+  ]) {
+    await page.setViewportSize(size);
+    await expect(page.getByRole("region", { name: "Files" })).toBeVisible();
+    for (const name of ["Reload", "Keep mine", "View diff"])
+      await expect(banner.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
+  }
+  await page.setViewportSize(usual);
+
   // The edits against the disk, read-only.
   await banner.getByRole("button", { name: "View diff" }).click();
   await expect(view.locator(".cm-deletedChunk")).toContainText("second agent edit");

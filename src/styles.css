@@ -1141,11 +1141,10 @@ button.presence-chip:focus-visible {
 /* Sidebar */
 .sidebar {
   position: relative;
-  flex: none;
+  flex: 0 100 auto;
   display: flex;
   flex-direction: column;
   background: var(--window);
-  min-width: 0;
 }
 
 /* The panel's view switcher (25.3): icons on its outer edge, the same at every width, on the
@@ -1281,8 +1280,10 @@ button.presence-chip:focus-visible {
    the pane and under it are the window's frame; the terminals and files are one inset pane, and
    the active tab is a piece of that pane — on its surface, joined to it — so the open tab reads as
    the top of what is below it. Inactive tabs are quiet text on the frame: no fill, no dividers. */
+/* Beside both sides in a small window it keeps some 200px, down to 160 at the smallest (38.16):
+   the side panel's view gives way first, then the sidebar, each down to its least width. */
 .terminals {
-  flex: 1;
+  flex: 1 1 200px;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -1850,7 +1851,7 @@ button.presence-chip:focus-visible {
    over both by `::before`, so the views keep the width they had beside the old border. */
 .right-panel {
   position: relative;
-  flex: 0 1 auto;
+  flex: 0 1000 auto;
   display: grid;
   grid-template:
     "bar rail" auto
@@ -2845,10 +2846,6 @@ div.media-view {
   flex-wrap: wrap;
   justify-content: flex-end;
   min-height: 30px;
-  /* In a pane both narrow and low (the window at 200 %), a question's buttons are scrolled to, not
-     lost under the window's edge (38.16). */
-  max-height: 60%;
-  overflow-y: auto;
   padding: var(--space-1) var(--space-3) var(--space-1) var(--space-6);
   border-bottom: var(--border-w) solid var(--warning-border);
   background: var(--warning-surface);
@@ -6900,7 +6897,7 @@ input[type="checkbox"]:focus-visible {
 
 /* A status that is there before its words, so a screen reader hears them come: it takes no place,
    nor a gap in its row, while empty (38.16). */
-.said:empty {
+.said-region:empty {
   position: absolute;
 }
 
@@ -8496,14 +8493,14 @@ button.link:hover {
   color: var(--text);
 }
 
-/* Eleven pixels of a state's colour on the frame, darkened by the text's ink to be read: a light
-   theme's green alone is 3.8:1 (38.16). */
+/* Eleven pixels of a state's colour on the frame, mostly the text's ink to be read: a light
+   theme's green alone is 3.8:1 there, 3.1:1 on a selected row (38.16). */
 .pull-badge {
   --ink: var(--git-added);
   flex: none;
   margin-right: var(--space-2);
   font-size: var(--fs-meta);
-  color: color-mix(in srgb, var(--ink) 70%, var(--text));
+  color: color-mix(in srgb, var(--ink) 45%, var(--text));
 }
 
 .pull-badge[data-state="draft"] {
@@ -9522,7 +9519,8 @@ input[type].stage-box {
   flex-wrap: wrap;
   justify-content: flex-end;
   min-height: 30px;
-  max-height: 60%; /* as a conflict's */
+  /* In a low pane its text scrolls under its choices, which stay in view (38.16). */
+  max-height: 60%;
   overflow-y: auto;
   padding: var(--space-1) var(--space-3) var(--space-1) var(--space-6);
   border-bottom: var(--border-w) solid var(--border-subtle);
@@ -9535,6 +9533,17 @@ input[type].stage-box {
   content: "·";
   margin-right: var(--space-3);
   color: var(--text-3);
+}
+
+/* The line's choices, all in view or none: never one of a question's two answers alone. */
+.code-status-choices {
+  position: sticky;
+  bottom: calc(-1 * var(--space-1));
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  background: var(--pane);
 }
 
 .code-status-text {
