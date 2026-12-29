@@ -251,7 +251,6 @@ for (const theme of ["hive-dark", "hive-light"]) {
       await expect(dialog(page).getByRole("button", { name })).toBeInViewport({ ratio: 1 });
     const text = await dialog(page).locator(".output-text").boundingBox();
     expect(text?.height).toBeGreaterThan(150);
-    // SHOT dialog
     // All but the line numbers, whose colour is the editor's everywhere.
     const parts = ["header", '[role="note"]', ".cm-scroller > .cm-content", "footer"];
     await expectNoAxeViolations(
@@ -263,7 +262,6 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await bars(page).last().click();
     const menu = page.getByRole("menu", { name: "Command output" });
     await expect(menu).toBeInViewport({ ratio: 1 });
-    // SHOT menu
     await expectNoAxeViolations(page, [".context-menu"]);
   });
 }
