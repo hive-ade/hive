@@ -732,3 +732,19 @@ test("⇧⌘R on macOS, Ctrl+Shift+R elsewhere, goes back, from any field; Shift
   expect(key({ key: "r", metaKey: true, shiftKey: true })).toBe(goBack);
   expect(key({ key: "R", ctrlKey: true, shiftKey: true })).toBeNull();
 });
+
+test("in a window with no room beside the side panel, a jump closes its view, unless there is no tab to show (38.15)", () => {
+  const width = window.innerWidth;
+  agent("ask", 1, checkout.id, "waiting_permission");
+  window.innerWidth = 640;
+  try {
+    useHive.setState({ rightPanel: "files" });
+    jump();
+    expect([s().selection, s().rightPanel]).toEqual(["ask", null]);
+    useHive.setState({ rightPanel: "files", tabs: [] });
+    goToAgent(s().agents.ask as never);
+    expect(s().rightPanel).toBe("files");
+  } finally {
+    window.innerWidth = width;
+  }
+});
