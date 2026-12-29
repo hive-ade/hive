@@ -38,6 +38,11 @@ impl Link {
         }
     }
 
+    /// Its output alone, for `fetch`, which speaks no frames.
+    pub fn into_output(self) -> Box<dyn Write + Send> {
+        self.output
+    }
+
     /// The next frame; `None` at the end of the input between frames.
     fn read(&mut self) -> io::Result<Option<Frame>> {
         let mut chunk = [0; 8192];

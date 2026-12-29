@@ -105,6 +105,10 @@ pub trait Resolve: Send + Sync {
     fn route(&self, ip: IpAddr) -> IpAddr {
         ip
     }
+    /// The port a connection to `port` goes to.
+    fn port(&self, port: u16) -> u16 {
+        port
+    }
     /// The only roots of trust, when not the system's.
     fn roots(&self) -> Option<Vec<Certificate>> {
         None
@@ -247,7 +251,7 @@ impl Net {
     }
 
     /// The addresses of `host`, every one of them global, within `time`.
-    fn lookup(&self, host: &str, time: Duration) -> Result<Vec<IpAddr>, Refusal> {
+    pub(crate) fn lookup(&self, host: &str, time: Duration) -> Result<Vec<IpAddr>, Refusal> {
         let (tx, rx) = mpsc::channel();
         let (resolve, name) = (self.resolve.clone(), host.to_owned());
         // A lookup cannot be stopped: one that hangs is left behind, its answer dropped.
@@ -264,14 +268,16 @@ impl Net {
     }
 
     /// A client that reaches `host` only at `addresses` (checked), within `time`.
-    fn client(
+    pub(crate) fn client(
         &self,
         host: &str,
         addresses: &[IpAddr],
         url: &Url,
         time: Duration,
     ) -> Result<Client, Refusal> {
-        let port = url.port_or_known_default().unwrap_or(443);
+        let port = self
+            .resolve
+            .port(url.port_or_known_default().unwrap_or(443));
         let routed: Vec<SocketAddr> = (addresses.iter())
             .map(|ip| SocketAddr::new(self.resolve.route(*ip), port))
             .collect();
@@ -295,7 +301,7 @@ impl Net {
 }
 
 /// `url`, when it is `https` to a host `network` names, with no user and no address.
-fn granted(network: &[String], url: &str) -> Result<Url, Refusal> {
+pub(crate) fn granted(network: &[String], url: &str) -> Result<Url, Refusal> {
     if url.len() > URL_LIMIT {
         return Err(Refusal::Failed(format!(
             "the URL is longer than {URL_LIMIT} bytes"
@@ -419,7 +425,7 @@ fn body(
 }
 
 /// Why reading an answer failed: the client's own error, inside the reader's.
-fn read_failure(error: std::io::Error) -> Refusal {
+pub(crate) fn read_failure(error: std::io::Error) -> Refusal {
     let inner = error
         .get_ref()
         .and_then(|e| e.downcast_ref::<reqwest::Error>());
@@ -432,7 +438,7 @@ fn failed(error: reqwest::Error) -> Refusal {
 }
 
 /// A client's error: a timeout, or why it failed.
-fn failure(error: &reqwest::Error) -> Refusal {
+pub(crate) fn failure(error: &reqwest::Error) -> Refusal {
     match error.is_timeout() {
         true => Refusal::Timeout,
         false => Refusal::Failed(said(error)),
