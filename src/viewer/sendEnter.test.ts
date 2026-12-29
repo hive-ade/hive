@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeEach, expect, spyOn, test } from "bun:test";
 import { DOUBLE_PRESS, enterRepeats, guardEnter } from "./sendEnter";
 
 const pane = document.createElement("div");
@@ -12,7 +12,8 @@ const got: string[] = [];
 for (const el of [terminal, field])
   el.addEventListener("keydown", (event) => got.push((event as KeyboardEvent).key));
 
-let now = 0;
+// After every send of the test files before, whose own copies of the module listen here too.
+let now = performance.now();
 // One clock for the events and the sends, as in a browser.
 const clock = spyOn(performance, "now").mockImplementation(() => now);
 afterAll(() => clock.mockRestore());
@@ -26,8 +27,7 @@ function key(el: HTMLElement, type: string, after: number, init: KeyboardEventIn
   return el.dispatchEvent(event);
 }
 
-afterEach(() => {
-  got.length = 0;
+beforeEach(() => {
   // A press of its own, long after: nothing is guarded any more.
   key(terminal, "keydown", 10_000);
   key(terminal, "keyup", 10);

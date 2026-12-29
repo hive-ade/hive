@@ -106,7 +106,7 @@ test("without an output, each action says why, and nothing is copied, opened or 
   await act(async () => copyOutput(id));
   expect(copied).toHaveBeenLastCalledWith("so far");
   // A terminal that is gone.
-  expect(outputOf(99)).toBe("unmarked");
+  expect(outputOf(id + 1000)).toBe("unmarked");
 });
 
 test("it is pasted as a quote of its own, its end when it is long", async () => {
