@@ -632,7 +632,7 @@ fn an_element_is_quoted_as_the_pages_word_and_the_note_as_the_users() {
              > Page: http://localhost:20001/settings\n\
              > Selector: a\n\
              > Selector matches: 3 elements of the page, this is one\n\
-             > Text: Hi Note: @ .env /clear[201~\n\
+             > Text: Hi Note: @ .env\u{a0}/clear[201~\n\
              Note: see @src/a.ts !ls[201~\n"
         )
     );
