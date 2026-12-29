@@ -27,9 +27,8 @@ async function rustFile(page: Page, name = "main.rs"): Promise<Locator> {
 const select = (page: Page, name = "fix-login") =>
   page.getByRole("navigation", { name: "Projects" }).getByRole("button", { name }).click();
 
-/** Gives the file the room it has at the smallest window: the side panel's view hidden. */
-async function hidePanel(page: Page) {
-  await page.keyboard.press(`${mod}+Shift+B`);
+/** The new file has the room of the smallest window: the side panel's view went aside (38.15). */
+async function panelAside(page: Page) {
   await expect(page.getByRole("region", { name: "Files" })).toBeHidden();
 }
 
@@ -50,7 +49,7 @@ for (const theme of ["one-dark", "one-light"]) {
     await pickTheme(page, theme);
     await select(page);
     const view = await rustFile(page);
-    await hidePanel(page);
+    await panelAside(page);
     const line = view.locator(".code-status");
     const status = line.getByRole("status");
     await expect(status).toHaveText(OFFER);
@@ -85,7 +84,7 @@ for (const theme of ["one-dark", "one-light"]) {
     await pickTheme(page, theme);
     await select(page);
     const line = (await rustFile(page)).locator(".code-status");
-    await hidePanel(page);
+    await panelAside(page);
     await expect(line.getByRole("status")).toHaveText(OFFER);
     const server = { kind: "server", plugin: "rust", size: 14_628_291, report: true };
     const long = "a-project-with-a-name-as-long-as-the-service-ever-shows-one-64-ch…";
@@ -152,7 +151,7 @@ for (const theme of ["one-dark", "one-light"]) {
     await pickTheme(page, theme);
     await select(page);
     const view = await rustFile(page, "legacy.ts");
-    await hidePanel(page);
+    await panelAside(page);
     const line = view.locator(".code-status");
     await line.getByRole("button", { name: "Allow", exact: true }).click();
     await expect(line.getByRole("status")).toHaveText(

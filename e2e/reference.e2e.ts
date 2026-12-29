@@ -24,12 +24,6 @@ test("selected lines of the diff go to the agent as a reference", async ({ page 
   await page.keyboard.type("claude");
   await page.keyboard.press("Enter");
   await expect(tree.locator(".tree-row.agent")).toHaveCount(1);
-  // It asks for bracketed paste, as Claude Code does.
-  await page.evaluate(async () => {
-    const url = "/src/terminals.ts";
-    const { terminal } = await import(/* @vite-ignore */ url);
-    terminal(1).write("\x1b[?2004h");
-  });
 
   const panel = page.getByRole("complementary", { name: "Side panel" });
   await panel.getByRole("tablist", { name: "Panel" }).getByRole("tab", { name: "Diff" }).click();
@@ -61,7 +55,13 @@ test("selected lines of the diff go to the agent as a reference", async ({ page 
     .poll(() => screen(page, 1))
     .toBe(`${started}@src/auth/session.ts (lines 39–41) why?`);
 
-  // Sending showed the terminal; the file's tab is still there. One line, with the button.
+  // Sending showed the terminal; the file's tab is still there. One line, with the button. That
+  // went without bracketed paste (38.15); this one with it, as Claude Code asks.
+  await page.evaluate(async () => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    terminal(1).write("\x1b[?2004h");
+  });
   await page.getByRole("tab", { name: "session.ts" }).click();
   await added.nth(1).click();
   await page.keyboard.press(`Shift+${HOME}`);

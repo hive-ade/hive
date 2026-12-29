@@ -121,6 +121,11 @@ test("a text that cannot be pasted safely says why", async () => {
   expect(answered()).toBe(
     "Cannot send to the agent: Hive has not seen the program in its terminal ask for pasted text, without which each line could run on its own",
   );
+  // Outside text of one line too: only the user's own words are let through (38.15).
+  sendQuote(wt, quote, one);
+  const line = ask.mock.lastCall?.[0] ?? 0;
+  quoteAnswered({ type: "quoted", id: line, paste: "> x", error: null });
+  expect(useHive.getState().notices.at(-1)?.text).toContain("Hive has not seen the program");
   // Another host is shown by now: its agents were not the ones asked for, same folder or not.
   sendQuote(wt, quote, one);
   const asked = {
