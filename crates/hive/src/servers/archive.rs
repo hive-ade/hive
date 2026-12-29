@@ -62,7 +62,7 @@ fn verify(archive: &mut File, download: &Download) -> Result<(), ServerFailure> 
     }
     let mut hash = Sha256::new();
     // No more than was counted, should the file grow meanwhile.
-    let mut whole = archive.by_ref().take(size);
+    let mut whole = Read::take(&mut *archive, size);
     let mut chunk = vec![0; CHUNK];
     while let n @ 1.. = whole.read(&mut chunk).map_err(read)? {
         hash.update(&chunk[..n]);
