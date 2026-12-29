@@ -1197,12 +1197,14 @@ fn every_manifest_the_docs_show_is_valid() {
 #[test]
 fn another_authors_plugin_has_no_id_of_hives_servers() {
     let bytes = |id: &str| {
-        let json = json!({"schema": 1, "api": "1.1", "id": id, "name": "X", "version": "1.0.0"});
+        let json = json!({
+            "schema": 1, "api": "1.1", "id": id, "name": "X", "version": "1.0.0", "languages": [],
+        });
         json.to_string().into_bytes()
     };
     for id in ["typescript", "deno", "rust", "python"] {
         let why = format!(
-            "{FILE}: id {id} is Hive's own: deno, python, rust, typescript are the plugins that come with Hive"
+            "{FILE}: id {id} is Hive's own, for a plugin with languages: so are deno, python, rust, typescript"
         );
         for origin in [Origin::Outside, Origin::Dev] {
             assert_eq!(parse_from(&bytes(id), origin).1, [why.as_str()]);

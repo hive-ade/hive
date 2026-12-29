@@ -290,6 +290,9 @@ struct State {
     completions: HashMap<u64, completion::Kept>,
     /// How many copies of Hive's were removed ([`Manager::copy_removed`]).
     removals: u64,
+    /// The servers whose files' TypeScript is being read ([`Manager::read_all_older`]), and
+    /// whether that was asked again since.
+    reading: HashMap<Key, bool>,
 }
 
 /// An open file.
@@ -721,7 +724,7 @@ impl Manager {
         if start {
             self.ensure(&key, &project);
         }
-        self.read_older(&key, false);
+        self.read_older(&key, &path);
         let mut state = self.state();
         self.status(&mut state, &key, &project, Some(&path))
     }
@@ -745,23 +748,50 @@ impl Manager {
         }
     }
 
-    /// Reads, off the frame loop and outside the lock, whether the project of each of `key`'s open
-    /// files is on an older TypeScript ([`older`]): of those not read yet, or of all `again`. What
-    /// that changes of the diagnostics shown is sent.
-    fn read_older(&self, key: &Key, again: bool) {
-        let ids: Vec<(String, String)> = (self.state().docs.iter())
-            .filter(|((w, _), d)| *w == key.0 && d.language == key.1 && (again || !d.read))
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in ids {
-            self.older_read(key, &id, older::hidden(&key.1, Path::new(&id.0), &id.1));
+    /// Reads, off the frame loop and outside the lock, whether the project of `key`'s open file
+    /// `path` is on an older TypeScript ([`older`]), unless that is known: only of that file, so
+    /// none waits for another's slow disk. What that changes of the diagnostics shown is sent.
+    fn read_older(&self, key: &Key, path: &str) {
+        let id = (key.0.clone(), path.to_owned());
+        let unread = self.state().docs.get(&id).is_some_and(|d| !d.read);
+        if unread {
+            self.older_read(key, &id, older::hidden(&key.1, Path::new(&key.0), path));
         }
+    }
+
+    /// [`Manager::read_older`] of all of `key`'s open files, known or not. One pass at a time for
+    /// a server: asked during one, another follows it.
+    fn read_all_older(&self, key: &Key) {
+        // The one on its way sees it.
+        if self.state().reading.insert(key.clone(), true).is_some() {
+            return;
+        }
+        while self.next_pass(key) {
+            let ids: Vec<(String, String)> = (self.state().docs.iter())
+                .filter(|((w, _), d)| *w == key.0 && d.language == key.1)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in ids {
+                self.older_read(key, &id, older::hidden(&key.1, Path::new(&id.0), &id.1));
+            }
+        }
+    }
+
+    /// Whether a pass over `key`'s files was asked for since the last began; forgotten if not.
+    fn next_pass(&self, key: &Key) -> bool {
+        let mut state = self.state();
+        let asked = state.reading.get_mut(key).is_some_and(std::mem::take);
+        if !asked {
+            state.reading.remove(key);
+        }
+        asked
     }
 
     /// Why the open file `id`'s diagnostics are `hidden`, just read; it may have closed meanwhile.
     fn older_read(&self, key: &Key, id: &(String, String), hidden: Option<String>) {
         let mut state = self.state();
-        let copy = diagnostics::copied(&state, key);
+        // Turned off meanwhile, nothing is shown.
+        let shown = diagnostics::copied(&state, key) && Self::diagnosing(&state, &key.1);
         let Some(doc) = (state.docs.get_mut(id)).filter(|d| d.language == key.1) else {
             return;
         };
@@ -769,8 +799,8 @@ impl Manager {
         doc.hidden = hidden;
         doc.read = true;
         let held = std::mem::take(&mut doc.held);
-        if copy && (held || changed) {
-            self.send_diagnostics(id, doc, copy);
+        if shown && (held || changed) {
+            self.send_diagnostics(id, doc, true);
         }
     }
 
@@ -947,7 +977,9 @@ impl Manager {
         self.spawn(&mut state, key, now);
         drop(state);
         if copy {
-            self.read_older(key, true);
+            // Not waited for: what the copy says is held until its file was read.
+            let (manager, key) = (self.clone(), key.clone());
+            tokio::task::spawn_blocking(move || manager.read_all_older(&key));
         }
     }
 

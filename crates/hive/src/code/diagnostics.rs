@@ -157,7 +157,7 @@ pub(super) fn decoded(uri: &str) -> Vec<u8> {
 
 impl Manager {
     /// Whether `language`'s diagnostics are shown (`code.diagnostics_off`).
-    fn diagnosing(state: &State, language: &str) -> bool {
+    pub(super) fn diagnosing(state: &State, language: &str) -> bool {
         !(state.settings.code.diagnostics_off.iter()).any(|off| off == language)
     }
 
@@ -202,12 +202,12 @@ impl Manager {
         }
     }
 
-    /// The diagnostics shown for `key`'s open files (of its language when `only_off`, those
+    /// The diagnostics shown, or held, for `key`'s open files (of its language when `only_off`, those
     /// turned off) are taken away: its server stopped, or they were turned off.
     pub(super) fn clear_diagnostics(&self, state: &mut State, key: &Key, only_off: bool) {
         let off = !Self::diagnosing(state, &key.1);
         let shown = (state.docs.iter_mut())
-            .filter(|((w, _), d)| *w == key.0 && d.language == key.1 && d.diagnosed);
+            .filter(|((w, _), d)| *w == key.0 && d.language == key.1 && (d.diagnosed || d.held));
         for (id, doc) in shown.filter(|_| !only_off || off) {
             self.unshow(id, doc);
         }

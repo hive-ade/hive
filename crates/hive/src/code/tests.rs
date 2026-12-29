@@ -2982,6 +2982,11 @@ async fn a_projects_typescript_is_read_after_the_file_is_opened_and_at_a_restart
         let of_b = matches!(&said, Control::CodeDiagnostics { path, .. } if path == "b.ts");
         assert!(!of_b, "{said:?}");
     }
+    // Opening a third waits for the second's no more than for any other's.
+    fixture.open("c.ts", "abc\ndef\n");
+    assert_eq!(hidden(&mut fixture).await, (0, Some(why.into())));
+    assert!(waits(&fixture.manager).await);
+    fixture.manager.close(1, &w, "c.ts");
     fixture.manager.start(opening.unwrap(), OsString::new());
     assert_eq!(hidden(&mut fixture).await, (0, Some(why.into())));
 
@@ -3008,4 +3013,66 @@ async fn a_projects_typescript_is_read_after_the_file_is_opened_and_at_a_restart
     let of_b =
         |(_, said): &Out| matches!(said, Control::CodeDiagnostics { path, .. } if path == "b.ts");
     assert_eq!(told.filter(of_b).count(), 0);
+}
+
+/// The files' TypeScript is read in one pass at a time for a server, however often it restarts.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_over_the_files_asked_during_one_follows_it() {
+    let fixture = Fixture::typescript(&[], true);
+    let w = fixture.worktree("w");
+    let key = (w.clone(), "typescript".to_owned());
+    let place = (w.as_str(), w.as_str(), "a.ts");
+    let opened = fixture
+        .manager
+        .open(1, place, Some("x".into()), &fixture.settings);
+    assert!(opened.is_ok());
+    let read = || fixture.manager.state().docs[&(w.clone(), "a.ts".to_owned())].read;
+    // One is on its way: it is only told.
+    (fixture.manager.state().reading).insert(key.clone(), false);
+    fixture.manager.read_all_older(&key);
+    assert!(!read());
+    assert!(fixture.manager.next_pass(&key));
+    assert!(!fixture.manager.next_pass(&key));
+    assert!(fixture.manager.state().reading.is_empty());
+    fixture.manager.read_all_older(&key);
+    assert!(read());
+    assert!(fixture.manager.state().reading.is_empty());
+}
+
+/// Errors held until the project's TypeScript is known go as those shown do.
+#[tokio::test(flavor = "multi_thread")]
+async fn held_errors_never_show_once_diagnostics_are_off() {
+    let mut fixture = Fixture::typescript(&["push=2"], true);
+    let w = fixture.worktree("w");
+    let key = (w.clone(), "typescript".to_owned());
+    fixture.open("a.ts", "abc\ndef\n");
+    assert_eq!(hidden(&mut fixture).await, (2, None));
+    let id = (w.clone(), "b.ts".to_owned());
+    let place = (w.as_str(), w.as_str(), "b.ts");
+    let text = Some("abc\ndef\n".to_owned());
+    let opened = fixture.manager.open(1, place, text, &fixture.settings);
+    assert!(opened.is_ok());
+    let held = || fixture.manager.state().docs[&id].held;
+    for _ in 0..1000 {
+        if held() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(held());
+    fixture.settings.code.diagnostics_off = vec!["typescript".into()];
+    fixture.settings_changed();
+    {
+        let mut state = fixture.manager.state();
+        let doc = state.docs.get_mut(&id).unwrap();
+        assert!(!doc.held && doc.pushed.is_empty());
+        // Nor what came just before the switch.
+        doc.held = true;
+        doc.pushed = fake_items(2);
+    }
+    while fixture.out.try_recv().is_ok() {}
+    fixture.manager.older_read(&key, &id, None);
+    while let Ok((_, said)) = fixture.out.try_recv() {
+        assert!(!matches!(said, Control::CodeDiagnostics { .. }), "{said:?}");
+    }
 }
