@@ -3482,13 +3482,14 @@ test("the text to paste into an agent answers the question that asked for it (38
   await tick();
   messages.length = 0;
   const quote = { kind: "job_log", job: "test", workflow: "CI", run: 1, branch: "b", log: "boom" };
-  await transport.quoteForAgent(7, quote as Parameters<typeof transport.quoteForAgent>[1]);
+  await transport.quoteForAgent(7, quote as Parameters<typeof transport.quoteForAgent>[1], 1);
   await tick();
   expect(messages).toEqual([
     {
       type: "quoted",
       id: 7,
       paste: expect.stringContaining("> Job: test\n> Run: CI #1\n> Branch: b\n>\n> boom"),
+      error: null,
     },
   ] as never);
 });

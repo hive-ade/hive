@@ -87,7 +87,7 @@ test("a thread goes to an agent of the pull request's worktree, by a click", () 
   expect(send().disabled).toBe(false);
   fireEvent.click(send());
   const quote = { kind: "review_thread", pull: 12, thread: first };
-  expect(ask.mock.calls).toEqual([[expect.any(Number), quote]] as never);
+  expect(ask.mock.calls).toEqual([[expect.any(Number), quote, 1]] as never);
   ask.mockRestore();
 });
 

@@ -92,12 +92,17 @@ test("a shared terminal is watched on a channel of its own, and unwatched (29.14
   await tauriTransport.askToDrive(3);
   // The files its output names (36.19).
   await tauriTransport.findPaths(3, 8, ["a.ts:4"]);
+  // Someone else's words for its agent (38.10).
+  const run = { workflow: "CI", run: 1, branch: "b", event: "push", url: "" };
+  const quote = { kind: "job_log" as const, job: "t", ...run, log: "x" };
+  await tauriTransport.quoteForAgent(9, quote, 3);
   expect(calls.slice(3)).toEqual([
     ["hand_over", { id: 3, to: "bob", app: null }],
     ["hand_over", { id: 3, to: "bob", app: "bobs-mac" }],
     ["take_back", { id: 3 }],
     ["ask_to_drive", { id: 3 }],
     ["find_paths", { id: 3, query: 8, texts: ["a.ts:4"] }],
+    ["quote_for_agent", { id: 3, query: 9, quote }],
   ]);
 });
 
@@ -429,15 +434,11 @@ test("pull request actions call their commands", async () => {
   const calls = record();
   await tauriTransport.listPulls("/r", true);
   await tauriTransport.openPull("/r", 7);
-  const run = { workflow: "CI", run: 1, branch: "b", event: "push", url: "" };
-  const quote = { kind: "job_log" as const, job: "t", ...run, log: "x" };
-  await tauriTransport.quoteForAgent(3, quote);
   await tauriTransport.actOnPull("/r", 7, { kind: "close" });
   await tauriTransport.createPull("/r/w", "T", "B", "main", true, null);
   expect(calls).toEqual([
     ["list_pulls", { project: "/r", force: true }],
     ["open_pull", { project: "/r", number: 7 }],
-    ["quote_for_agent", { id: 3, quote }],
     ["act_on_pull", { project: "/r", number: 7, action: { kind: "close" } }],
     [
       "create_pull",

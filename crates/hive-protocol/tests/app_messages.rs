@@ -736,6 +736,7 @@ fn samples() -> Vec<Control> {
         Quoted {
             id: 1,
             paste: s("> text\n"),
+            error: None,
         },
         PullDone {
             project: s("/r"),

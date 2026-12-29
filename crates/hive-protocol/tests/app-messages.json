@@ -520,7 +520,8 @@
   {
     "type": "quoted",
     "id": 1,
-    "paste": "> text\n"
+    "paste": "> text\n",
+    "error": null
   },
   {
     "type": "pull_done",

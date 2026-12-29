@@ -56,9 +56,9 @@ test("the service's text is pasted into the agent picked, once, without Enter", 
   const write = spyOn(transport, "writeTerminal");
   sendQuote(wt, quote, two);
   sendQuote(wt, quote, two);
-  const [[first], [id, sent]] = ask.mock.calls as [[number], [number, Quote]];
-  expect(sent).toEqual(quote);
-  const answer = { type: "quoted", id, paste: "> x\n> y\n" } as const;
+  const [[first], [id, sent, to]] = ask.mock.calls as [[number], [number, Quote, number]];
+  expect([sent, to]).toEqual([quote, two]);
+  const answer = { type: "quoted", id, paste: "> x\n> y\n", error: null } as const;
   // Of the click before the last, or from a host that was not asked: nothing.
   quoteAnswered({ ...answer, id: first });
   quoteAnswered({ ...answer, host: "gpu-box" });
@@ -81,7 +81,7 @@ test("a text that cannot be pasted safely says why", async () => {
   const answered = (between = () => {}) => {
     sendQuote(wt, quote, one);
     between();
-    quoteAnswered({ type: "quoted", id: ask.mock.lastCall?.[0] ?? 0, paste: "> x\n" });
+    quoteAnswered({ type: "quoted", id: ask.mock.lastCall?.[0] ?? 0, paste: "> x\n", error: null });
     return useHive.getState().notices.at(-1)?.text;
   };
   // Its program takes no bracketed paste: a line would be an Enter.
@@ -90,16 +90,36 @@ test("a text that cannot be pasted safely says why", async () => {
   );
   // Another host is shown by now: its agents were not the ones asked for, same folder or not.
   sendQuote(wt, quote, one);
-  const asked = { type: "quoted", id: ask.mock.lastCall?.[0] ?? 0, paste: "> x\n" } as const;
+  const asked = {
+    type: "quoted",
+    id: ask.mock.lastCall?.[0] ?? 0,
+    paste: "> x\n",
+    error: null,
+  } as const;
   useHive.setState({ host: "gpu-box" });
   quoteAnswered(asked);
   expect(useHive.getState().notices.at(-1)?.text).toBe(
     "Cannot send to the agent: another host is shown now",
   );
   useHive.setState({ host: null });
+  // No `claude` runs in it any more, which the service saw: its shell would run the text, though
+  // the terminal still takes bracketed pastes and shows the agent.
+  await parsed(one, "\x1b[?2004h");
+  sendQuote(wt, quote, one);
+  const id = ask.mock.lastCall?.[0] ?? 0;
+  quoteAnswered({ type: "quoted", id, paste: "", error: "Claude Code is not running" });
+  expect(useHive.getState().notices.at(-1)?.text).toBe(
+    "Cannot send to the agent: Claude Code is not running",
+  );
   // The agent ended meanwhile.
   const ends = () => useHive.setState({ agents: { b: agent("b", two) } });
   expect(answered(ends)).toBe("Cannot send to the agent: That agent has ended");
+  // Before the click: nothing is asked, and it says so at once.
+  const before = ask.mock.calls.length;
+  useHive.setState({ notices: [] });
+  sendQuote(wt, quote, one);
+  expect(notice()).toBe("Cannot send to the agent: That agent has ended");
+  expect(ask.mock.calls).toHaveLength(before);
   expect(write.mock.calls).toEqual([]);
   write.mockRestore();
   ask.mockRestore();
@@ -124,11 +144,11 @@ test("a click never ends in silence, and says why once", async () => {
     jest.advanceTimersByTime(1);
     expect(texts()).toEqual([LATE]);
     // Its answer, too late: the user is on something else by now.
-    quoteAnswered({ type: "quoted", id: ask.mock.lastCall?.[0] ?? 0, paste: "> x\n" });
+    quoteAnswered({ type: "quoted", id: ask.mock.lastCall?.[0] ?? 0, paste: "> x\n", error: null });
     expect(write.mock.calls).toEqual([]);
     // Answered in time: nothing more is said.
     sendQuote(wt, quote, one);
-    quoteAnswered({ type: "quoted", id: ask.mock.lastCall?.[0] ?? 0, paste: "> x\n" });
+    quoteAnswered({ type: "quoted", id: ask.mock.lastCall?.[0] ?? 0, paste: "> x\n", error: null });
     jest.advanceTimersByTime(5000);
     expect(write.mock.calls).toHaveLength(1);
     expect(texts()).toEqual([LATE]);

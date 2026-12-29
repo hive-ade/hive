@@ -263,7 +263,9 @@ test("a failed run re-runs all or its failed jobs and shows its failed job's log
   const { number, branch, event } = failed;
   const of = { workflow: "CI", run: number, branch, event };
   const quote = { kind: "job_log", job: "test", ...of, log: MOCK_LOG };
-  expect(ask.mock.calls).toEqual([[expect.any(Number), expect.objectContaining(quote)]] as never);
+  expect(ask.mock.calls).toEqual([
+    [expect.any(Number), expect.objectContaining(quote), 1],
+  ] as never);
   ask.mockRestore();
   // Not a teammate's to send; nor a run's whose branch no worktree is on.
   const you = { name: "bob", role: "collaborator" } as never;

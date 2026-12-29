@@ -29,12 +29,12 @@ export type Quote =
 /** How long an answer is waited for (ms): a later one would take the user by surprise. */
 const LATE = 5000;
 
-/** The last question: whose agents its text goes to, and what ends the wait for it. */
+/** The last question: the agent's terminal its text goes to, and what ends the wait for it. */
 type Asked = {
   id: number;
   host: string | null;
   worktree: string;
-  chosen: number | undefined;
+  terminal: number;
   timer: ReturnType<typeof setTimeout>;
 };
 let asked: Asked | null = null;
@@ -48,41 +48,52 @@ function taken(id: number): Asked | null {
   return ask;
 }
 
+type Quoted = Extract<HostMessage, { type: "quoted" }>;
+
 const refuse = (why: string) => {
   showNotice("error", "Cannot send to the agent", why);
 };
 
 /**
  * Asks the shown host's service for `quote`'s text, to paste into an agent of `worktree`: the one
- * of the terminal `chosen`, picked in the menu, else the target (28.21). A click before the last
- * one's answer takes its place, so a double click pastes once. No click ends in silence: with no
- * answer in time, a notice.
+ * of the terminal `chosen`, picked in the menu, else the target (28.21). The service looks at that
+ * terminal, so the text goes to it alone. A click before the last one's answer takes its place, so
+ * a double click pastes once. No click ends in silence: with no answer in time, a notice.
  */
 export function sendQuote(worktree: string, quote: Quote, chosen?: number): void {
+  const state = useHive.getState();
+  const target = terminalIn(state, worktree, chosen);
+  if (asked) taken(asked.id);
+  if ("why" in target) {
+    refuse(target.why);
+    return;
+  }
   const id = nextQueryId();
-  if (asked) clearTimeout(asked.timer);
   const timer = setTimeout(() => {
     asked = null;
     refuse("the service took too long to answer");
   }, LATE);
-  asked = { id, host: useHive.getState().host, worktree, chosen, timer };
+  asked = { id, host: state.host, worktree, terminal: target.terminal, timer };
   // Not sent (the link is down): the transport says so.
-  transport.quoteForAgent(id, quote).catch(() => void taken(id));
+  transport.quoteForAgent(id, quote, target.terminal).catch(() => void taken(id));
 }
 
-/** Pastes `text` for what was asked, showing the agent's terminal; or why it is not pasted. */
-function paste(ask: Asked, text: string): string | null {
+/** Pastes the answer to what was asked, showing the agent's terminal; or why it is not pasted. */
+function paste(ask: Asked, { paste: text, error }: Quoted): string | null {
   const state = useHive.getState();
   // Two hosts may have the same folder: the agent is one of the host the click was on.
   if (state.host !== ask.host) return "another host is shown now";
-  const target = terminalIn(state, ask.worktree, ask.chosen);
+  const target = terminalIn(state, ask.worktree, ask.terminal);
   if ("why" in target) return target.why;
+  // No `claude` runs there: a shell would run the text.
+  if (error) return error;
   showAgentTerminal(target.terminal);
   // A program that takes no bracketed paste would read an Enter at the end of each line. This
   // terminal knows only what it was sent: after a new window or a reattach, a program that asked
-  // earlier looks like one that never did, and nothing is pasted either. That a program takes
-  // them does not say it is the agent: one stopped with Ctrl+Z leaves its shell there, which gets
-  // the text (`docs/defaults-ledger.md`, 38.10).
+  // earlier looks like one that never did, and nothing is pasted either. The service saw a `claude`
+  // run there, not that the text reaches its prompt: one stopped with Ctrl+Z leaves its shell
+  // there, and one in its `!` mode takes the text for a command. There the user's Enter runs it
+  // (`docs/defaults-ledger.md`, 38.10).
   if (!terminal(target.terminal)?.modes.bracketedPasteMode)
     return "Hive has not seen the program in its terminal ask for pasted text, without which each line could run on its own";
   pasteToTerminal(target.terminal, text);
@@ -90,10 +101,10 @@ function paste(ask: Asked, text: string): string | null {
 }
 
 /** `quoted`: pastes the text, or says why not. */
-export function quoteAnswered(message: Extract<HostMessage, { type: "quoted" }>): void {
+export function quoteAnswered(message: Quoted): void {
   // A host answers only what it was asked: another's text is not for this agent.
   if (asked?.host !== (message.host ?? null)) return;
   const ask = taken(message.id);
-  const why = ask && paste(ask, message.paste);
+  const why = ask && paste(ask, message);
   if (why) refuse(why);
 }

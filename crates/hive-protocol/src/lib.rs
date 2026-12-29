@@ -811,18 +811,20 @@ pub enum Control {
         more: u64,
         error: Option<String>,
     },
-    /// App → service (38.10): the text to paste into an agent's terminal for `quote`, someone
-    /// else's words the user picked. Answered by `Quoted` with `id`. Nothing is sent to the
-    /// agent: the app pastes it, and the user presses Enter (#52).
+    /// App → service, channel n (38.10): the text to paste into terminal n, an agent's, for
+    /// `quote`, someone else's words the user picked. Answered by `Quoted` with `id`. Nothing is
+    /// sent to the agent: the app pastes it, and the user presses Enter (#52).
     QuoteForAgent {
         id: u64,
         quote: Quote,
     },
-    /// The answer to `quote_for_agent` `id`: `quote` as marked text, bounded, with nothing in it
-    /// a terminal or Claude Code acts on (`hive::quote`).
+    /// The answer to `quote_for_agent` `id`, on channel 0: `quote` as marked text, bounded, with
+    /// nothing in it a terminal or Claude Code acts on (`hive::quote`). Empty with an `error`: why
+    /// it is not to be pasted there (no `claude` runs in the terminal: a shell would run it).
     Quoted {
         id: u64,
         paste: String,
+        error: Option<String>,
     },
     /// App → service: acts on a pull request (the app asks before merging or closing).
     /// Answered by `PullDone` (then the pull request and the list again) or `PullFailed`; a
@@ -8440,6 +8442,7 @@ mod tests {
             Control::Quoted {
                 id: 3,
                 paste: "p".into(),
+                error: None,
             },
             Control::Pulls {
                 project: "/r".into(),

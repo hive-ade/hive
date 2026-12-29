@@ -2243,7 +2243,7 @@ export function createMockTransport(
     listPulls: pulls.listPulls,
     openPull: pulls.openPull,
     async quoteForAgent(id, quote) {
-      later({ type: "quoted", id, paste: mockPaste(quote) });
+      later({ type: "quoted", id, paste: mockPaste(quote), error: null });
     },
     async actOnPull(project, number, action) {
       // A checkout is a new worktree `pr-<number>`, as the service makes it.
