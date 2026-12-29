@@ -2845,6 +2845,10 @@ div.media-view {
   flex-wrap: wrap;
   justify-content: flex-end;
   min-height: 30px;
+  /* In a pane both narrow and low (the window at 200 %), a question's buttons are scrolled to, not
+     lost under the window's edge (38.16). */
+  max-height: 60%;
+  overflow-y: auto;
   padding: var(--space-1) var(--space-3) var(--space-1) var(--space-6);
   border-bottom: var(--border-w) solid var(--warning-border);
   background: var(--warning-surface);
