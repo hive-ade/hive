@@ -61,7 +61,7 @@ test("the fake's role table: a Viewer reads, a Collaborator changes, the owner's
   ]);
   for (const role of ["viewer", "collaborator"] as const) {
     expect(
-      ["push", "createPull", "deleteSession", "addProject"].map((m) => guestMay(role, m)),
+      ["push", "createPull", "deleteSession", "codeOpen"].map((m) => guestMay(role, m)),
     ).toEqual([false, false, false, false]);
   }
 });

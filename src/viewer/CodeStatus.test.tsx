@@ -215,7 +215,7 @@ test("what is missing on this Mac: a program's page, a command to copy, then che
   expect(restart).toHaveBeenCalledTimes(2);
 });
 
-test("the line takes no focus, and gives the file the focus of a button that went away", () => {
+test("the line takes no focus, and gives the file the focus of a button that went away", async () => {
   line();
   shown("ask", "Allow it in p?");
   expect(document.activeElement).toBe(document.body);
@@ -234,7 +234,25 @@ test("the line takes no focus, and gives the file the focus of a button that wen
   const allow = screen.getByRole("button", { name: "Allow" });
   allow.focus();
   allow.blur();
+  await Promise.resolve();
   shown("ready");
+  expect(leave).toHaveBeenCalledTimes(1);
+  // To another of its buttons: that one has it now.
+  shown("ask", "Allow it in p?");
+  screen.getByRole("button", { name: "Allow" }).focus();
+  screen.getByRole("button", { name: "Don't allow" }).focus();
+  await Promise.resolve();
+  shown("ready");
+  expect(leave).toHaveBeenCalledTimes(2);
+  leave.mockClear();
+  // Chromium says the focus left before the button is out of the page.
+  shown("ask", "Allow it in p?");
+  const gone = screen.getByRole("button", { name: "Allow" });
+  gone.focus();
+  act(() => {
+    gone.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    apply({ type: "code_status", ...status("ready") });
+  });
   expect(leave).toHaveBeenCalledTimes(1);
   // Or somewhere else is focused by then.
   shown("ask", "Allow it in p?");

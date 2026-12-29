@@ -9218,7 +9218,25 @@ input[type].stage-box {
 .code-status[data-state="crashed"],
 .code-status[data-state="failed"],
 .code-status[data-state="damaged"] {
-  color: var(--warning);
+  color: var(--text);
+}
+
+/* A dot says it went wrong, as the count's: the colour itself is too faint for text (38.21d). */
+.code-status:is(
+    [data-state="stopped"],
+    [data-state="crashed"],
+    [data-state="failed"],
+    [data-state="damaged"]
+  )
+  [role="status"]::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: var(--space-3);
+  border-radius: 50%;
+  vertical-align: middle;
+  background: var(--warning);
 }
 
 /* A plugin grammar stopped (31.2b): why its file shows plain text, above the text. */

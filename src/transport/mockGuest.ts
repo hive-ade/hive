@@ -139,6 +139,11 @@ const OWNERS = [
   // What their agents did (37.8).
   "watchTimeline",
   "unwatchTimeline",
+  // Their language servers (30.2a, 38.21d).
+  "codeOpen",
+  "codeEdit",
+  "codeClose",
+  "trustProject",
   // Their processes (37.7).
   "watchResources",
   "unwatchResources",

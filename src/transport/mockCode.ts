@@ -208,6 +208,9 @@ export function wholeWords(text: string, symbol: string) {
   });
 }
 
+/** How long an offer stands once no file of its language is open, as the service has it. */
+const OFFER_KEPT_MS = 60_000;
+
 /** The names of the languages the fake service serves, by id. */
 const NAMES: Record<string, string> = {
   typescript: "TypeScript",
@@ -245,6 +248,8 @@ export function createMockCode(
   /** The languages offered, and those whose offer still stands (38.21d). */
   const offered = new Set<string>();
   const standing = new Set<string>();
+  /** When the last Rust file was closed; none while one is open. */
+  let closed: number | null = null;
   /** The files open in the editor, by worktree and path, with the text they were opened with. */
   const open = new Map<string, { worktree: string; path: string; text: string }>();
   const status = (
@@ -337,6 +342,10 @@ export function createMockCode(
   return {
     codeOpen(worktree: string, path: string, text = "") {
       open.set(`${worktree}\n${path}`, { worktree, path, text });
+      if (language(path) === "rust") {
+        if (closed !== null && Date.now() - closed >= OFFER_KEPT_MS) standing.delete("rust");
+        closed = null;
+      }
       buffers.set(`${worktree}\n${path}`, { text, seq: 0 });
       for (const m of statusOf(worktree, path)) send(m);
     },
@@ -392,7 +401,7 @@ export function createMockCode(
     },
     codeClose(worktree: string, path: string) {
       open.delete(`${worktree}\n${path}`);
-      if (![...open.values()].some((f) => language(f.path) === "rust")) standing.delete("rust");
+      if (![...open.values()].some((f) => language(f.path) === "rust")) closed ??= Date.now();
     },
     /** As the service keeps an answer (38.21d): one allowed lifts a whole refusal, for it alone. */
     trustProject(project: string, lang: string | null, allowed: boolean) {
@@ -431,6 +440,7 @@ export function createMockCode(
     },
     /** The store's server of `plugin` changed (38.21a): the open files of its language follow. */
     storeChanged(plugin: string) {
+      if (store(plugin)?.installed) standing.delete(plugin);
       tell({ lang: plugin });
     },
     restartCodeServer(worktree: string, lang: string) {

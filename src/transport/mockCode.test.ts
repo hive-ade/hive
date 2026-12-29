@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import type { ServiceMessage } from "../protocol";
 import { DEFAULT_SETTINGS } from "../store";
 import { createMockTransport, MOCK_REPOS } from "./mock";
@@ -417,7 +417,7 @@ test("Rust's server (38.21d): offered once, installed, asked about, then ready",
   expect(lines(messages).map(([state]) => state)).toEqual(["indexing", "ready"]);
 });
 
-test("the offer ends with the last file of its language", async () => {
+test("the offer ends a minute after the last file of its language", async () => {
   const { transport, messages } = await connected();
   await transport.codeOpen(shop.id, "a.rs", "", null);
   await transport.codeOpen(shop.id, "b.rs", "", null);
@@ -425,9 +425,17 @@ test("the offer ends with the last file of its language", async () => {
   await transport.codeOpen(shop.id, "a.rs", "", null);
   await transport.codeClose(shop.id, "a.rs", null);
   await transport.codeClose(shop.id, "b.rs", null);
+  // The editor closes one file to show another.
+  const start = Date.now();
+  const now = spyOn(Date, "now").mockImplementation(() => start + 59_000);
   await transport.codeOpen(shop.id, "a.rs", "", null);
+  await transport.codeClose(shop.id, "a.rs", null);
+  now.mockImplementation(() => start + 119_000);
+  await transport.codeOpen(shop.id, "a.rs", "", null);
+  now.mockRestore();
   await tick();
-  expect(lines(messages).map(([state]) => state)).toEqual(["offer", "offer", "offer", "missing"]);
+  const states = lines(messages).map(([state]) => state);
+  expect(states).toEqual(["offer", "offer", "offer", "offer", "missing"]);
 });
 
 test("the projects' answers: one language, all refused, one allowed again alone, asked again", async () => {

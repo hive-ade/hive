@@ -10,6 +10,7 @@ import { ConfirmDialog } from "../shell/ConfirmDialog";
 import { TerminalArea } from "../shell/TerminalArea";
 import { codeKey, initialState, setOpenFile, useHive } from "../store";
 import { transport } from "../transport";
+import { FLUSH_MS } from "./codeSync";
 import { saveOpenFile } from "./EditView";
 import { atCursor } from "./references";
 
@@ -512,6 +513,25 @@ test("a teammate's editor asks for no completions (31.5)", async () => {
   );
   await new Promise((resolve) => setTimeout(resolve, 250));
   expect(completes).not.toHaveBeenCalled();
+});
+
+test("a teammate's file is never handed to the owner's servers (38.21d)", async () => {
+  const sent = (["codeOpen", "codeEdit", "codeClose"] as const).map((name) =>
+    spyOn(transport, name).mockImplementation(async () => {}),
+  );
+  const host = "alice@gpu";
+  const you = { name: "bob", display: "Bob", role: "collaborator" } as const;
+  act(() => setOpenFile({ worktree, path: "a.ts" }, true));
+  act(() => answer("x\n"));
+  useHive.setState({
+    host,
+    links: { [host]: { state: "connected", since: 0, owner: "alice", you } },
+  });
+  render(<TerminalArea />);
+  type("y\n");
+  await new Promise((resolve) => setTimeout(resolve, FLUSH_MS * 2));
+  cleanup();
+  expect(sent.map((ask) => ask.mock.calls)).toEqual([[], [], []]);
 });
 
 test("a teammate's editor finds text matches itself, never asking the owner's servers (30.2b)", async () => {

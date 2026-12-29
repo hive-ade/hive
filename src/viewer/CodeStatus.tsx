@@ -57,8 +57,12 @@ export function CodeStatusLine(props: { worktree: string; path: string; leave: (
       held.current = event.target as Element;
     };
     const out = (event: FocusEvent) => {
-      // One taken away leaves by itself; the user's own leaving ends it.
-      if ((event.target as Element).isConnected) held.current = null;
+      // The user's own leaving ends it. One taken away leaves while it is still there (Chromium)
+      // or never: known once React is done.
+      const left = event.target as Element;
+      queueMicrotask(() => {
+        if (left.isConnected && held.current === left) held.current = null;
+      });
     };
     at?.addEventListener("focusin", enter);
     at?.addEventListener("focusout", out);
