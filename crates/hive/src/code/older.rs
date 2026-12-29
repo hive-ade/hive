@@ -93,8 +93,9 @@ mod tests {
             install(dir.path(), package);
             assert_eq!(hidden("typescript", dir.path(), "a.ts"), None, "{package}");
         }
-        // Binary, as a text of the app is never.
-        install(dir.path(), "{\"version\": \"5.9.3\"}\0");
+        // Nor is one no package has the size of.
+        let huge = " ".repeat(usize::try_from(file::TEXT_LIMIT).unwrap());
+        install(dir.path(), &format!(r#"{{"version": "5.9.3"}}{huge}"#));
         assert_eq!(hidden("typescript", dir.path(), "a.ts"), None);
     }
 
