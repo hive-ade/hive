@@ -3,7 +3,7 @@ import { type KeyboardEvent, type PointerEvent, useEffect, useState } from "reac
 import type { UsageHistory, UsageModel, UsageProject, UsageTokens } from "../protocol";
 import { hostKey, useHive } from "../store";
 import { transport } from "../transport";
-import { Dialog } from "../ui/Dialog";
+import { Dialog, UNFOLDS, useUnfolded } from "../ui/Dialog";
 import { Segments } from "../ui/Segments";
 import { tokens } from "../usage";
 import {
@@ -139,9 +139,10 @@ function Models({ models }: { models: UsageModel[] }) {
 /** A project's row, unfolding to its models and its worktrees with theirs. */
 function ProjectRows({ project }: { project: UsageProject }) {
   const [open, setOpen] = useState(false);
+  const rows = useUnfolded<HTMLTableSectionElement>(open);
   const Caret = open ? CaretDownIcon : CaretRightIcon;
   return (
-    <tbody>
+    <tbody ref={rows}>
       <tr className="usage-project">
         <th scope="row">
           <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -275,7 +276,7 @@ export function UsageDialog() {
   const counting = answered?.counting;
   const accounts = usage?.accounts ?? 1;
   return (
-    <Dialog className="usage" focus='.segmented [aria-pressed="true"]'>
+    <Dialog className={`usage ${UNFOLDS}`} focus='.segmented [aria-pressed="true"]'>
       <Dialog.Header subject={host ?? undefined}>Usage history</Dialog.Header>
       <Dialog.Body className="usage-body">
         <div className="usage-choices">

@@ -1,9 +1,9 @@
-import { afterEach, expect, mock, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { StrictMode, useState } from "react";
 import { initialState, openModal, useHive } from "../store";
 import { keyText } from "../window";
-import { CANCEL, Dialog, Fact, SUBMIT, showModal } from "./Dialog";
+import { CANCEL, Dialog, Fact, SUBMIT, showModal, useUnfolded } from "./Dialog";
 
 // R32.4.2: one dialog shell. It opens as a native modal, focuses what it is told (Cancel for a
 // destructive one, again after a refusal), keeps Esc from closing while busy, and closes
@@ -322,4 +322,26 @@ test("one opened on its submit gets the focus there once it can be pressed (36.1
   button("Cancel").focus();
   other.rerender(<Asking ready />);
   expect(document.activeElement).toBe(button("Cancel"));
+});
+
+/** A row that unfolds. */
+function Row({ open }: { open: boolean }) {
+  return <div ref={useUnfolded<HTMLDivElement>(open)}>row</div>;
+}
+
+test("a row is brought into view as it unfolds, and only then (38.24)", () => {
+  const scrolled = spyOn(HTMLElement.prototype, "scrollIntoView").mockReturnValue();
+  const { rerender } = render(<Row open={false} />);
+  expect(scrolled).not.toHaveBeenCalled();
+  rerender(<Row open />);
+  expect(scrolled.mock.calls).toEqual([[{ block: "nearest" }]]);
+  expect(scrolled.mock.contexts).toEqual([screen.getByText("row")]);
+  // Drawn again (a new sample), or folded: the list stays where it was scrolled to.
+  rerender(<Row open />);
+  rerender(<Row open={false} />);
+  expect(scrolled).toHaveBeenCalledTimes(1);
+  // Unfolded again: again.
+  rerender(<Row open />);
+  expect(scrolled).toHaveBeenCalledTimes(2);
+  scrolled.mockRestore();
 });

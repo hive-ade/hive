@@ -205,6 +205,10 @@ type Entry = {
   webgl: WebglAddon | null;
   /** Its prompts (17.25), for ⌘↑ / ⌘↓. */
   marks: Marks;
+  /** The observer that follows its screen's size: the one of the host it was last shown in. */
+  followedBy?: ResizeObserver;
+  /** The cells it was last fitted with (`cells`). */
+  fitted?: string;
   /**
    * A shared service's terminal this app watches (29.14a): read-only, at its driver's size,
    * scaled to its pane, never refitted.
@@ -216,6 +220,8 @@ type Entry = {
 
 const entries = new Map<number, Entry>();
 let host: HTMLElement | null = null;
+/** Follows the host's size and its terminals' screens' (`mountTerminals`). */
+let sizes: ResizeObserver | undefined;
 let shown: number[] = [];
 let intercept: (event: KeyboardEvent) => boolean = () => false;
 
@@ -1315,6 +1321,10 @@ export function showTerminals(ids: number[], focus: number | null): void {
     }
     wake(entry);
     fitEntry(entry);
+    // Its cells also change size on a display of another density, or as WebGL comes and goes.
+    const screen = entry.el.querySelector(".xterm-screen");
+    if (screen && entry.followedBy !== sizes) sizes?.observe(screen);
+    entry.followedBy = sizes;
   }
   outline();
   const entry = focus === null ? undefined : entries.get(focus);
@@ -1346,27 +1356,81 @@ function fitShown(): void {
 }
 
 /**
- * Fits a terminal to its pane; a watched one keeps its driver's size, scaled down to fit the
- * pane, never above 100 % (29.14a, `watchScale`).
+ * The size of a terminal's cells in device pixels, and the page's density: what a fit starts from
+ * and never changes. In CSS pixels a cell of xterm's DOM renderer depends on how many there are
+ * (it rounds the whole screen), so there a fit can undo the last one.
+ */
+function cells(term: Terminal): string {
+  const { width, height } = renderCore(term)._renderService?.dimensions.device?.cell ?? {};
+  return `${width}×${height} at ${devicePixelRatio}`;
+}
+
+/**
+ * The screens of the shown terminals changed size with no change of the host. Those with other
+ * cells (another display's density, WebGL gone or back) are refitted; the others changed by their
+ * own fit and are only centred again, or the two would follow each other without end.
+ */
+function screensChanged(): void {
+  for (const id of shown) {
+    const entry = entries.get(id);
+    if (!entry) continue;
+    if (entry.fitted === cells(entry.term)) centre(entry);
+    else fitEntry(entry);
+  }
+}
+
+/**
+ * The room left of a text `width` wide centred in `pane` (38.23), never negative: to the nearest
+ * device pixel of the page at `density`, wherever the pane begins, so the text is drawn sharp.
+ */
+export function textInset(
+  pane: { left: number; width: number },
+  width: number,
+  density: number,
+): number {
+  const left = pane.left + (pane.width - width) / 2;
+  return Math.max(0, Math.round(left * density) / density - pane.left);
+}
+
+/** What `FitAddon` keeps beside the columns for xterm's scrollbar, in CSS pixels. */
+const SCROLLBAR = 14;
+
+/**
+ * Fits a terminal to its pane and centres it there. One another app drives keeps the driver's
+ * size (29.14b), as a watched one.
  */
 function fitEntry(entry: Entry): void {
-  // One it drives fits its pane; one another app drives keeps the driver's size (29.14b).
-  const driven = !!useHive.getState().terminals[entry.id]?.driving;
-  if (drivesIt(entry.id) || (!entry.watched && !driven)) {
-    entry.fit.fit();
-    return;
-  }
+  // Read before the fit: xterm measures its font again as it is resized, and columns counted with
+  // the cells of before are to be counted again.
+  const measured = cells(entry.term);
+  if (drivesIt(entry.id)) entry.fit.fit();
+  entry.fitted = measured;
+  centre(entry);
+}
+
+/**
+ * Centres a terminal's text in its pane (38.23): what the columns leave, the scrollbar's room
+ * included, is shared by the two sides. One at its driver's size is scaled down to fit the pane,
+ * never above 100 % (29.14a, `watchScale`).
+ */
+function centre(entry: Entry): void {
+  const own = drivesIt(entry.id);
   const screen = entry.el.querySelector<HTMLElement>(".xterm-screen");
   const xterm = entry.term.element;
-  const pane = entry.el.parentElement;
-  if (!screen || !xterm || !pane) return;
-  const scale = watchScale(
-    { width: pane.clientWidth, height: pane.clientHeight },
-    { width: screen.offsetWidth, height: screen.offsetHeight },
-  );
-  // The screen is scaled, never its label.
+  if (!screen || !xterm) return;
+  const pane = entry.el.getBoundingClientRect();
+  // Not laid out (under a file's tab): as it was, until it is shown again.
+  if (pane.width === 0) return;
+  const text = { width: screen.offsetWidth, height: screen.offsetHeight };
+  const room = { width: Math.max(0, pane.width - SCROLLBAR), height: pane.height };
+  const scale = own ? 1 : watchScale(room, text);
+  const inset = textInset(pane, text.width * scale, devicePixelRatio);
+  // The stylesheet moves the terminal by it, and lines up with the text what floats over it.
+  entry.el.style.setProperty("--text-inset", `${inset}px`);
+  // The screen is scaled, never its label; its scrollbar stays at the pane's edge.
   xterm.style.transformOrigin = "top left";
-  xterm.style.transform = `scale(${scale})`;
+  xterm.style.transform = own ? "" : `scale(${scale})`;
+  xterm.style.width = own ? "" : `${(pane.width - inset) / scale}px`;
 }
 
 /** The region name and the label a watched terminal's pane shows of `watched`. */
@@ -1480,8 +1544,7 @@ export function applyDriving(id: number): void {
     );
   }
   if (you) {
-    if (entry.term.element) entry.term.element.style.transform = "";
-    entry.fit.fit();
+    fitEntry(entry);
     void transport.resizeTerminal(id, entry.term.cols, entry.term.rows);
     // Handed one it watches, it may give it back (29.14b).
     if (entry.watched) {
@@ -1561,7 +1624,7 @@ function hide(entry: Entry): void {
  */
 type RenderCore = {
   _renderService?: {
-    readonly dimensions: object;
+    readonly dimensions: { device?: { cell: { width: number; height: number } } };
     setRenderer(renderer: object): void;
     handleResize(cols: number, rows: number): void;
   };
@@ -1669,9 +1732,19 @@ function applySettings(s: ThemeState): void {
 export function mountTerminals(element: HTMLElement): () => void {
   host = element;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const refit = () => {
+  /** Whether what waits is a fit of every terminal shown, not of its screens' new cells only. */
+  let all = false;
+  const settle = () => {
     clearTimeout(timer);
-    timer = setTimeout(fitShown, RESIZE_DEBOUNCE_MS);
+    timer = setTimeout(() => {
+      if (all) fitShown();
+      else screensChanged();
+      all = false;
+    }, RESIZE_DEBOUNCE_MS);
+  };
+  const refit = () => {
+    all = true;
+    settle();
   };
   const unsubscribe = useHive.subscribe((s, prev) => {
     const themed = s.theme !== prev.theme || s.systemAppearance !== prev.systemAppearance;
@@ -1679,7 +1752,10 @@ export function mountTerminals(element: HTMLElement): () => void {
     if (s.splitPercent !== prev.splitPercent) refit();
     if (s.agents !== prev.agents || s.agentStates !== prev.agentStates) outline();
   });
-  const observer = new ResizeObserver(refit);
+  const observer = new ResizeObserver((changes) =>
+    changes.some(({ target }) => target === element) ? refit() : settle(),
+  );
+  sizes = observer;
   observer.observe(element);
   for (const type of PINCH_EVENTS)
     element.addEventListener(type, onPinch, { capture: true, passive: false });

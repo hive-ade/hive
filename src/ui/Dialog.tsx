@@ -2,6 +2,7 @@ import {
   createContext,
   type ReactNode,
   type RefCallback,
+  type RefObject,
   use,
   useEffect,
   useId,
@@ -65,6 +66,21 @@ const DialogContext = createContext<Shared>({
   careful: false,
   onSubmit: false,
 });
+
+/** The class of a dialog whose rows unfold: its top stays where it opened (38.24). */
+export const UNFOLDS = "unfolds";
+
+/**
+ * For a row that unfolds in a dialog's body: brings what `ref` holds, the row and what is under
+ * it, into view each time it is `open`, as little as it takes; one taller than the body, its top.
+ */
+export function useUnfolded<T extends HTMLElement>(open: boolean): RefObject<T | null> {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    if (open) ref.current?.scrollIntoView({ block: "nearest" });
+  }, [open]);
+  return ref;
+}
 
 type Common = {
   /** Classes besides `dialog`, e.g. `settings`. */

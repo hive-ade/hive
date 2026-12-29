@@ -3,6 +3,7 @@
  * that property at the tallest the dialog has been since it opened, so a dialog only ever moves
  * up while open (a folder list filtered as one types never makes it bob). Its first height is
  * set before its first paint, without the glide (`data-placed`, set a frame later, turns it on).
+ * One whose rows unfold (`.unfolds`, 38.24) keeps its top whatever its height.
  */
 export function placeDialogs(
   root: Node,
