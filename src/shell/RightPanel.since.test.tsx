@@ -268,6 +268,16 @@ test("it is offered only on a diff there is", () => {
   expect(button()).toBeNull();
   answer({ media: { ...media, mime: "text/html; charset=utf-8" } });
   expect(button()).not.toBeNull();
+  // An SVG shows its diff (38.22), but only its image when it has no text.
+  const svg = { path: "src/a.svg", media: { ...media, mime: "image/svg+xml" } };
+  act(() => setOpenFile({ worktree: at, path: svg.path }));
+  list([{ ...changed, path: svg.path }]);
+  answer(svg);
+  expect(button()).not.toBeNull();
+  answer({ ...svg, content: null, too_large: true });
+  expect(button()).toBeNull();
+  act(() => setOpenFile({ worktree: at, path: changed.path }));
+  list([changed]);
   answer();
   act(() => setRendered(true));
   expect(button()).toBeNull();
