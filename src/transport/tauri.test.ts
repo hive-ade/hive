@@ -215,7 +215,10 @@ test("terminal and project actions call their commands", async () => {
   // A file of a remote space: its host, whichever is shown.
   await tauriTransport.codeClose("/r", "a.ts", "gpu-box");
   await tauriTransport.restartCodeServer("/r", "rust");
-  await tauriTransport.trustProject("/r", true);
+  await tauriTransport.trustProject("/r", "rust", true, null);
+  await tauriTransport.trustProject("/r", null, false, "devbox");
+  await tauriTransport.dismissCodeOffer("rust");
+  await tauriTransport.listCodeLanguages();
   await tauriTransport.getCodeLog("/r", "rust");
   await tauriTransport.listCodeServers();
   await tauriTransport.findOccurrences(4, "/r", "a.ts", 2, 7, null);
@@ -368,7 +371,10 @@ test("terminal and project actions call their commands", async () => {
     ],
     ["code_close", { worktree: "/r", path: "a.ts", host: "gpu-box" }],
     ["restart_code_server", { worktree: "/r", language: "rust" }],
-    ["trust_project", { project: "/r", allowed: true }],
+    ["trust_project", { project: "/r", language: "rust", allowed: true, host: undefined }],
+    ["trust_project", { project: "/r", language: undefined, allowed: false, host: "devbox" }],
+    ["dismiss_code_offer", { language: "rust" }],
+    ["list_code_languages", {}],
     ["get_code_log", { worktree: "/r", language: "rust" }],
     ["list_code_servers", {}],
     ["find_occurrences", { id: 4, worktree: "/r", path: "a.ts", seq: 2, at: 7 }],

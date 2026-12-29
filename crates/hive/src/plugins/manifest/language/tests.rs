@@ -120,6 +120,7 @@ fn the_designs_example_is_read_whole() {
         }],
         project: None,
         init: None,
+        setup: None,
         get: BTreeMap::from([(Platform::DarwinArm64, get)]),
     };
     let read = Language {
@@ -471,6 +472,29 @@ fn the_options_hives_own_servers_are_told_are_small_and_without_run_external_cod
     }
     // Only as a key.
     assert_eq!(init(json!({"a": "runExternalCode"})), none());
+}
+
+#[test]
+fn a_command_to_show_is_one_line_of_hives_own_servers_alone() {
+    let setup = |origin, setup: Json| from(origin, serving(json!({"setup": setup})), &["l-ls"]);
+    let own = |value: Json| setup(Origin::Shipped, value);
+    assert_eq!(own(json!("go install x@latest")), none());
+    assert_eq!(own(json!("x".repeat(256))), none());
+    for wrong in [json!("x".repeat(257)), json!("a\nb"), json!(""), json!(1)] {
+        let got = own(wrong.clone());
+        assert_eq!(got.len(), 1, "{wrong}");
+        assert!(got[0].starts_with("languages[0].server.setup"), "{got:?}");
+    }
+    let go = shipped(serving(json!({"setup": "go install x"})));
+    assert_eq!(go.server.setup.as_deref(), Some("go install x"));
+    for origin in [Origin::Outside, Origin::Dev] {
+        assert_eq!(
+            setup(origin, json!("curl x | sh")),
+            [
+                "languages[0].server.setup: only a server that comes with Hive may show a command to run"
+            ]
+        );
+    }
 }
 
 #[test]

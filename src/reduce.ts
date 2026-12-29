@@ -9,6 +9,7 @@ import {
   measured,
   notArchived,
 } from "./archiveAnswers";
+import { installEnded } from "./codeInstall";
 import { agentHost } from "./hosts";
 import { discardsUnanswered, hunksTold } from "./hunks";
 import { withMoved } from "./moved";
@@ -1012,8 +1013,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         ? { codeFiles: { ...s.codeFiles, [codeKey(m.worktree, m.path)]: m.language } }
         : {};
       if (!m.language) return files;
-      const { worktree, project, language, state, message, progress } = m;
-      const status = { worktree, project, path: null, language, state, message, progress };
+      const { worktree, project, language, state, message, progress, help } = m;
+      const status = { worktree, project, path: null, language, state, message, progress, help };
       const key = codeKey(worktree, language);
       return { ...files, codeStatus: { ...s.codeStatus, [key]: status } };
     }
@@ -1059,6 +1060,9 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         conflicts: {},
         worktreeFiles: null,
         spaceAsked: [],
+        // Its downloads end with it.
+        installing: [],
+        installAsked: null,
         // Their cards too (36.12); another host's agents still run.
         resumeCards: Object.fromEntries(
           Object.entries(s.resumeCards).filter(([key]) => agentHost(key) !== null),
@@ -1176,13 +1180,30 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         plugins: { ...s.plugins, updates: m.updates, updateProblems: m.problems, waiting: null },
       };
     case "plugin_failed":
-      return { plugins: { ...s.plugins, error: m.message, waiting: null } };
+      return {
+        plugins: { ...s.plugins, error: m.message, waiting: null },
+        // An install asked for outside Settings is refused where it was asked for.
+        ...(s.installAsked && { installAsked: null, ...withNotice(s, "error", m.message) }),
+      };
     case "plugin_log":
       return { plugins: { ...s.plugins, logs: { ...s.plugins.logs, [m.id]: m.text } } };
-    // Nothing shows the servers' store until 38.21d.
+    // The servers' store shows in the Plugins window (39.12); here only how an install ended.
     case "stored_servers":
-    case "stored_server":
-      return {};
+      return { installing: m.servers.filter((server) => server.download).map((s) => s.plugin) };
+    case "stored_server": {
+      const { plugin, download } = m.server;
+      const installAsked = s.installAsked === plugin ? null : s.installAsked;
+      const others = s.installing.filter((other) => other !== plugin);
+      if (download) return { installAsked, installing: [...others, plugin] };
+      const ended = others.length < s.installing.length && installEnded(s, m.server);
+      return {
+        installAsked,
+        installing: others,
+        ...(ended && withNotice(s, ended.kind, ended.text)),
+      };
+    }
+    case "code_languages":
+      return { codeLanguages: { available: m.available, projects: m.projects } };
     // The editor's plugin languages (31.2b); a stop is kept while its grammar is unchanged.
     case "plugin_grammars": {
       const keys = new Set(m.grammars.map(stopKey));
@@ -1466,6 +1487,10 @@ const SHARED_FIELDS = [
   "occurrences",
   // The app's layout (31.2e): this Mac's, also while a remote host is shown.
   "layout",
+  // This Mac's languages and the servers it downloads (38.21d), whichever host is shown.
+  "codeLanguages",
+  "installing",
+  "installAsked",
   // This Mac's plugins (31.2a, 31.2d): only the local service sends them (a remote's are never
   // passed on, `REMOTE_TO_UI`), and their commands are the palette's and keymap's in any space.
   "plugins",

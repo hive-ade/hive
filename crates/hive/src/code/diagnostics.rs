@@ -267,7 +267,9 @@ impl Manager {
         };
         let method = "textDocument/diagnostic";
         let place = (id.0.as_str(), id.1.as_str());
-        let answer = self.request((session, seq), place, method, Map::new(), None);
+        // Hive's own question, which keeps its server no longer than the user's use of it does.
+        let asked = (Map::new(), true, false);
+        let answer = self.ask((session, seq), place, method, asked, None);
         let Ok(mut answer) = answer.await else {
             return;
         };

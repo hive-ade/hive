@@ -2869,9 +2869,28 @@ impl Host {
     }
 
     /// The answer arrives as `settings` or `settings_failed`.
-    pub fn trust_project(&self, project: String, allowed: bool) -> Result<(), String> {
-        self.link()
-            .send(0, &Control::TrustProject { project, allowed })
+    pub fn trust_project(
+        &self,
+        project: String,
+        language: Option<String>,
+        allowed: bool,
+    ) -> Result<(), String> {
+        let trust = Control::TrustProject {
+            project,
+            language,
+            allowed,
+        };
+        self.link().send(0, &trust)
+    }
+
+    /// "Not now" to an offer (38.21d); told by `code_status`.
+    pub fn dismiss_code_offer(&self, language: String) -> Result<(), String> {
+        (self.link()).send(0, &Control::DismissCodeOffer { language })
+    }
+
+    /// The answer arrives as `code_languages`.
+    pub fn list_code_languages(&self) -> Result<(), String> {
+        self.link().send(0, &Control::ListCodeLanguages)
     }
 
     /// The answer arrives as `code_log`.
@@ -4749,9 +4768,23 @@ pub mod commands {
         hive: State<'_, Hive>,
         host: Option<String>,
         project: String,
+        language: Option<String>,
         allowed: bool,
     ) -> Result<(), String> {
-        hive.on(host.as_deref())?.trust_project(project, allowed)
+        hive.on(host.as_deref())?
+            .trust_project(project, language, allowed)
+    }
+
+    /// The local service's: Hive installs nothing on a host.
+    #[tauri::command]
+    pub fn dismiss_code_offer(hive: State<'_, Hive>, language: String) -> Result<(), String> {
+        hive.on(None)?.dismiss_code_offer(language)
+    }
+
+    /// The local service's (the palette, Settings).
+    #[tauri::command]
+    pub fn list_code_languages(hive: State<'_, Hive>) -> Result<(), String> {
+        hive.on(None)?.list_code_languages()
     }
 
     #[tauri::command]

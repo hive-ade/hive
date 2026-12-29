@@ -565,6 +565,12 @@ fn a_remote_s_titles_badges_and_errors_are_clipped() {
     let mut status = json!({"type": "code_status", "progress": "é".repeat(TEXT + 1)});
     check(&mut status).unwrap();
     assert_eq!(status["progress"], format!("{}…", "é".repeat(TEXT)));
+    // What its line's buttons act on (38.21d).
+    for field in ["name", "url", "command"] {
+        let mut status = json!({"type": "code_status", "help": {field: "é".repeat(TEXT + 1)}});
+        check(&mut status).unwrap();
+        assert_eq!(status["help"][field], format!("{}…", "é".repeat(TEXT)));
+    }
     // A diagnostic's message and code (30.4b), each at 1024 characters.
     let item = json!({"message": "m".repeat(TEXT + 1), "code": "c".repeat(TEXT + 1)});
     let mut diagnostics = json!({"type": "code_diagnostics", "items": [item]});

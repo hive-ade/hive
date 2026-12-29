@@ -194,6 +194,9 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     ("usage_history", "path"),
     // A language server's progress line (30.2a; its service keeps 120 characters).
     ("code_status", "progress"),
+    // Where a program is to be had, and a command to run (38.21d; its own manifests').
+    ("code_status", "url"),
+    ("code_status", "command"),
     // The word references were asked for (30.3; its service takes 256 bytes).
     ("references", "symbol"),
     // A diagnostic's code (30.4b; its service keeps 100 characters; its message is `message`).

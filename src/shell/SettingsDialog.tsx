@@ -2295,8 +2295,8 @@ function TerminalPermissions() {
 
 /**
  * Settings → Code intelligence (30.2a): the language servers this Mac's service finds, each
- * language on or off and its diagnostics shown or not (30.4b), and the projects allowed to run
- * them (Q4). Hive never installs a server.
+ * language on or off and its diagnostics shown or not (30.4b). The projects' answers are in
+ * Settings → Plugins (38.21d).
  */
 function CodeServersPart() {
   const servers = useHive((s) => s.codeServers);
@@ -2318,8 +2318,9 @@ function CodeServersPart() {
     <section className="field settings-group" aria-labelledby="code-servers-title">
       <h4 id="code-servers-title">Language servers</h4>
       <p className="field-help">
-        Found on your login <code>PATH</code> or in each project; Hive never installs one. Without a
-        server, the editor shows text matches.
+        Found on your login <code>PATH</code> or in each project. Hive downloads one only when you
+        ask it to. Without a server, the editor shows text matches. Which projects each one may run
+        in is in Settings → Plugins.
       </p>
       {servers === null ? (
         <p className="field-help">Looking for servers…</p>
@@ -2362,55 +2363,6 @@ function CodeServersPart() {
             </div>
           ))}
         </div>
-      )}
-    </section>
-  );
-}
-
-/** The projects asked about code intelligence (30.2a, Q4): each allowed or not, revocable. */
-function CodeProjectsPart() {
-  const answered = useHive(
-    useShallow((s) =>
-      Object.entries(s.settings.projects)
-        .filter(([, p]) => typeof p.code === "boolean")
-        .map(([id, p]) => `${p.code ? "1" : "0"}${id}`),
-    ),
-  );
-  const names = useHive((s) => s.projects);
-  const set = (id: string, allowed: boolean) =>
-    saveSettings((s) => {
-      s.projects[id] = { ...s.projects[id], scripts: scriptsOf(s, id), code: allowed };
-    });
-  return (
-    <section className="field settings-group" aria-labelledby="code-projects-title">
-      <h4 id="code-projects-title">Projects</h4>
-      <p className="field-help">
-        A language server runs the project's build tools, so each project is asked once.
-      </p>
-      {answered.length === 0 ? (
-        <p className="field-help">No project asked yet.</p>
-      ) : (
-        answered.map((entry) => {
-          const id = entry.slice(1);
-          const allowed = entry[0] === "1";
-          const name = names?.[id]?.name ?? id;
-          return (
-            <div className="code-project" key={id}>
-              <span className="code-project-name" title={id}>
-                {name}
-              </span>
-              <span className="code-project-state">{allowed ? "Allowed" : "Not allowed"}</span>
-              <button
-                type="button"
-                className="secondary"
-                aria-label={`${allowed ? "Revoke" : "Allow"} ${name}`}
-                onClick={() => set(id, !allowed)}
-              >
-                {allowed ? "Revoke" : "Allow"}
-              </button>
-            </div>
-          );
-        })
       )}
     </section>
   );
@@ -2505,7 +2457,6 @@ function Content({ section, query }: { section: Section; query: string }) {
     return (
       <>
         <CodeServersPart />
-        <CodeProjectsPart />
         <section className="field settings-group" aria-labelledby="code-limits-title">
           <h4 id="code-limits-title">Limits</h4>
           <Fields fields={fields.filter((f) => f.section === section)} />

@@ -2107,7 +2107,8 @@ pub enum Control {
     /// changes, and as the answer to `code_open` (with that `path`; `language` `None` when no
     /// server is known for the file's type, `state` `unsupported`). `message` is the line the
     /// file's header shows ("Rust: indexing…", "No Rust server: rust-analyzer not found on
-    /// PATH"); `progress` is the server's own (`$/progress`), while indexing.
+    /// PATH"); `progress` is the server's own (`$/progress`), while indexing, or how far a
+    /// download is ("6.1 of 14.6 MB"); `help` is what the line's buttons act on (38.21d).
     CodeStatus {
         worktree: String,
         /// The worktree's project, for `trust_project`.
@@ -2117,6 +2118,8 @@ pub enum Control {
         state: CodeState,
         message: Option<String>,
         progress: Option<String>,
+        #[serde(default)]
+        help: Option<CodeHelp>,
     },
     /// App → service (30.2a): start the worktree's `language` server again (the header's
     /// "Restart"), its crash count forgotten. Answered by `CodeStatus`.
@@ -2124,13 +2127,30 @@ pub enum Control {
         worktree: String,
         language: String,
     },
-    /// App → service (30.2a, Q4): the answer to "Code intelligence runs this project's build
-    /// tools" for the followed project `project`: kept in the settings
-    /// (`projects.<id>.code`), answered by `Settings` to every app; servers start (allowed) or
-    /// stop (not) at once.
+    /// App → service (30.2a, Q4; 38.21d): whether `language`'s server may run in the followed
+    /// project `project`, kept as `projects.<id>.code_languages`; answered by `Settings` to
+    /// every app; servers start (allowed) or stop (not) at once. Without a `language`, the
+    /// project's one answer for all (`projects.<id>.code`): refused, no server of any language
+    /// starts there; allowed, that refusal is taken back and each language has its own answer.
     TrustProject {
         project: String,
+        #[serde(default)]
+        language: Option<String>,
         allowed: bool,
+    },
+    /// App → service (38.21d): "Not now" to the offer of `language`'s server
+    /// ([`CodeState::Offer`]): it goes, for every app. It was made its one time already.
+    DismissCodeOffer {
+        language: String,
+    },
+    /// App → service (38.21d): the languages whose server may be installed, and each project's
+    /// answers, for the palette and Settings → Plugins. Answered by `CodeLanguages`.
+    ListCodeLanguages,
+    /// The answer to `list_code_languages`.
+    CodeLanguages {
+        /// The languages Hive can install a server for and none was found of.
+        available: Vec<CodeLanguage>,
+        projects: Vec<CodeProject>,
     },
     /// App → service (30.2a): the last of the server's error output (the header's "Show log").
     /// Answered by `CodeLog`.
@@ -3255,9 +3275,38 @@ pub struct WorktreeSettings {
 #[serde(default)]
 pub struct ProjectSettings {
     pub scripts: ProjectScripts,
-    /// Whether its language servers may run (30.2a, Q4: they run its build tools); `None`
-    /// until the user answered.
+    /// Whether its language servers may run (30.2a, Q4: they run its build tools): the one
+    /// answer for every language given before 38.21d. `Some(false)` wins over everything.
     pub code: Option<bool>,
+    /// The answer for each language, by its id (38.21d): `true` or `false`, or
+    /// [`Self::BEFORE`]. Anything else (a newer Hive's) is no answer, and is kept as it was
+    /// written.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub code_languages: BTreeMap<String, serde_json::Value>,
+}
+
+impl ProjectSettings {
+    /// In `code_languages`: what [`Self::code`] `true` said of the language, once another one
+    /// was refused.
+    pub const BEFORE: &str = "before";
+
+    /// Whether the user allowed `language`'s server here; `None` when never asked. The answer
+    /// for every language given before 38.21d counts only as a refusal: what an old "allowed"
+    /// covers is `hive::code`'s to say.
+    pub fn answer(&self, language: &str) -> Option<bool> {
+        match self.code {
+            Some(false) => Some(false),
+            _ => self.code_languages.get(language)?.as_bool(),
+        }
+    }
+
+    /// Whether the one "allowed" for every language given before 38.21d is still what stands
+    /// for `language`, with no answer of its own.
+    pub fn before(&self, language: &str) -> bool {
+        let kept = self.code_languages.get(language);
+        self.answer(language).is_none()
+            && (self.code == Some(true) || kept.is_some_and(|kept| *kept == Self::BEFORE))
+    }
 }
 
 /// The user's scripts for a project's worktrees. They live only in the settings, never in the
@@ -4696,16 +4745,31 @@ pub enum SymbolKind {
 pub enum CodeState {
     /// No server is known for the file's type: the features fall back to text matches.
     Unsupported,
-    /// The project was never asked about: the app asks "Code intelligence runs this project's
-    /// build tools: Allow / Not now" (Q4).
+    /// The language was never asked about in this project: `message` is the question (Q4,
+    /// 38.21d), answered by `trust_project`.
     Ask,
-    /// The project is not allowed ("Not now", or revoked in Settings): the header offers
-    /// "Allow".
+    /// The language is not allowed in this project: nothing starts. `message` only from a
+    /// remote service, whose answers no Settings shows.
     NotTrusted,
     /// The language is turned off in Settings.
     Off,
-    /// No server found on the login `PATH` or in the project.
+    /// No server found on the login `PATH` or in the project; no `message` once one was
+    /// offered.
     Missing,
+    /// No server found, and Hive can install one (`help`): offered once for each language on
+    /// this Mac (38.21d).
+    Offer,
+    /// Hive's server is being downloaded (`progress`).
+    Installing,
+    /// The last install failed, for `message`.
+    Failed,
+    /// Hive's own server is installed, but its program is not there.
+    Damaged,
+    /// The server is there, a program it needs is not (`help`: the page that says how to
+    /// install it).
+    NeedsTool,
+    /// No server found, and the user installs it with the command `help` has.
+    Command,
     Starting,
     /// Started, still loading the project (`$/progress`).
     Indexing,
@@ -4714,6 +4778,57 @@ pub enum CodeState {
     Stopped,
     /// Ended on its own; restarted after a while, or left stopped after the fourth time.
     Crashed,
+}
+
+/// What the buttons of a language server's line act on (38.21d).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CodeHelp {
+    /// Hive's server of the plugin `plugin`, as `install_server` and `cancel_server` name it,
+    /// and its download's bytes; `report`: the last one failed for what Hive's own list or the
+    /// server's publisher must put right.
+    Server {
+        plugin: String,
+        size: u64,
+        report: bool,
+    },
+    /// How to install the program `name`: an `https` page, opened only by a click.
+    Tool { name: String, url: String },
+    /// A command the user runs in a terminal; Hive never does.
+    Command { command: String },
+    /// Nothing could limit the server, so the line asks: restarting it tries again, and its log
+    /// says what went wrong.
+    Unconfined,
+}
+
+/// A language Hive can install a server for (38.21d): its plugin's id, its name ("Rust") and
+/// its download's bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeLanguage {
+    pub plugin: String,
+    pub name: String,
+    pub size: u64,
+}
+
+/// A followed project, and what the user answered for each language's server there (38.21d).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeProject {
+    pub id: String,
+    pub name: String,
+    /// Whether every language is refused at once (`projects.<id>.code` is `false`).
+    pub refused: bool,
+    pub languages: Vec<CodeAnswer>,
+}
+
+/// The user's answer for one language in a project: `allowed` is `None` until there is one.
+/// `before`: there is none, but the project was allowed for every language before 38.21d, which
+/// still covers a server of the user's own, never the copy Hive installs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CodeAnswer {
+    pub language: String,
+    pub name: String,
+    pub allowed: Option<bool>,
+    pub before: bool,
 }
 
 /// A language server Settings shows (30.2a): where it was found, if it was, and its version.
@@ -4777,6 +4892,10 @@ pub struct CodeServerSetting {
     pub program: String,
     /// Its arguments, each one as it is: never a shell string.
     pub args: Vec<String>,
+    /// Whether it is a plugin's (31.2c), which the service puts after the user's own: never
+    /// written, nor read.
+    #[serde(skip)]
+    pub plugin: bool,
 }
 
 /// A line of a worktree's file holding the searched text.
@@ -8148,12 +8267,62 @@ mod tests {
         let project = ProjectSettings {
             scripts,
             code: None,
+            code_languages: BTreeMap::new(),
         };
         assert_eq!(read, project);
         assert_eq!(
             serde_json::to_string(&read).unwrap(),
             r#"{"scripts":{"setup":null,"run":[{"name":"dev","command":"bun dev"}],"archive":null},"code":null}"#
         );
+    }
+
+    #[test]
+    fn a_languages_answer_in_a_project_and_what_a_newer_hive_wrote_are_kept() {
+        let text = r#"{"code":true,"code_languages":{"go":{"once":1},"python":false,"rust":true}}"#;
+        let read: ProjectSettings = serde_json::from_str(text).unwrap();
+        assert_eq!(read.answer("rust"), Some(true));
+        assert_eq!(read.answer("python"), Some(false));
+        // Not a yes nor a no: no answer, and written back as it was.
+        assert_eq!(read.answer("go"), None);
+        assert_eq!(read.answer("deno"), None);
+        // The one answer for every language stands where there is no other.
+        let before = ["rust", "python", "go", "deno"].map(|language| read.before(language));
+        assert_eq!(before, [false, false, true, true]);
+        assert!(!ProjectSettings::default().before("deno"));
+        // Or kept by name, once that one is gone: no yes of the language's own.
+        let kept = r#"{"code_languages":{"rust":"before","go":"after"}}"#;
+        let mut kept: ProjectSettings = serde_json::from_str(kept).unwrap();
+        assert_eq!((kept.answer("rust"), kept.before("rust")), (None, true));
+        assert!(!kept.before("go") && !kept.before("deno"));
+        kept.code = Some(false);
+        assert!(!kept.before("rust"));
+        let written = serde_json::to_value(&read).unwrap();
+        let asked: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(written["code_languages"], asked["code_languages"]);
+        // The refusal of a whole project wins over everything.
+        let refused = ProjectSettings {
+            code: Some(false),
+            ..read
+        };
+        assert_eq!(refused.answer("rust"), Some(false));
+        assert_eq!(refused.answer("deno"), Some(false));
+        assert!(!refused.before("deno"));
+    }
+
+    #[test]
+    fn an_older_apps_answer_names_no_language_and_an_older_status_has_no_help() {
+        let trust = r#"{"type":"trust_project","project":"/r","allowed":true}"#;
+        assert_eq!(
+            serde_json::from_str::<Control>(trust).unwrap(),
+            Control::TrustProject {
+                project: "/r".into(),
+                language: None,
+                allowed: true
+            }
+        );
+        let status = r#"{"type":"code_status","worktree":"/r","project":"/r","path":null,"language":"rust","state":"ready","message":null,"progress":null}"#;
+        let read = serde_json::from_str::<Control>(status).unwrap();
+        assert!(matches!(read, Control::CodeStatus { help: None, .. }));
     }
 
     #[test]

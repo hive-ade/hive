@@ -241,8 +241,6 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
         crate::sharing::root(|key| std::env::var_os(key)),
         remote && cfg!(target_os = "linux"),
     );
-    #[cfg(windows)]
-    let _ = remote;
     let state = Arc::new(State {
         warning,
         places,
@@ -258,6 +256,7 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
     if state.plugins_dir.is_some() {
         state.server_store.sweep();
     }
+    (state.code).set_host(code::host(&state, paths.cache(), remote));
     serve(listener, hold, terminated, state).await
 }
 
@@ -1104,6 +1103,16 @@ impl State {
         path.and_then(|path| path.clone()).unwrap_or_default()
     }
 
+    /// The user's `PATH`, asked for again: it may have changed since.
+    async fn users_path_now(self: &Arc<Self>) -> OsString {
+        let mut known = self.user_path.subscribe();
+        known.mark_unchanged();
+        self.ask_user_path();
+        // The sender is this state's: it is never gone.
+        let _ = known.changed().await;
+        known.borrow().clone().unwrap_or_default()
+    }
+
     /// The real `claude` the user's terminals would run (waits only for the user's first
     /// `PATH`). None found: the `PATH` is asked for again, for the next time.
     async fn user_claude(self: &Arc<Self>) -> Option<PathBuf> {
@@ -1615,8 +1624,18 @@ impl State {
         };
         let _reloading = self.plugins_reload.lock().await;
         let file = dir.with_extension("json");
-        let read = tokio::task::spawn_blocking(move || crate::plugins::Catalog::read(&dir, &file));
-        self.plugins_changed(read.await.ok()).await;
+        let servers = self.server_store.clone();
+        let read = tokio::task::spawn_blocking(move || {
+            let (installed, _) = crate::plugins::store::Installed::load(&file);
+            let offers = (servers.all(), installed.offered);
+            (crate::plugins::Catalog::read(&dir, &file), offers)
+        });
+        let read = read.await.ok().map(|(catalog, (servers, offered))| {
+            // Before the servers follow the plugins: what the editor's line may offer (38.21d).
+            self.code.set_offers(servers, offered);
+            catalog
+        });
+        self.plugins_changed(read).await;
         // Read once (or failed): nothing waits for them any longer.
         self.plugins_read.send_replace(true);
     }
@@ -1658,6 +1677,8 @@ impl State {
         *self.plugin_servers_held() = servers;
         self.code.set_languages(languages);
         self.code_settings();
+        // And their caches, at the service's start too (38.21b2).
+        self.keep_code_caches().await;
         if themed {
             self.reload_themes().await;
         }
@@ -2634,6 +2655,7 @@ impl State {
         tokio::task::block_in_place(|| self.forget_comments(&worktrees));
         tokio::task::block_in_place(|| self.forget_notes(&worktrees));
         tokio::task::block_in_place(|| self.snapshots.forget(&worktrees));
+        self.keep_code_caches().await;
         for id in inside.into_iter().chain([id]) {
             let reply = match tokio::task::block_in_place(|| self.settings.forget(&id)) {
                 Ok(settings) => settings.map(|settings| self.settings.message(settings)),

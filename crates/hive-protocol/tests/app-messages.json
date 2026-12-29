@@ -1546,7 +1546,13 @@
     "language": "rust",
     "state": "indexing",
     "message": "Rust: indexing…",
-    "progress": "Indexing 40/120"
+    "progress": "Indexing 40/120",
+    "help": {
+      "kind": "server",
+      "plugin": "rust",
+      "size": 14628291,
+      "report": false
+    }
   },
   {
     "type": "code_log",
@@ -1579,6 +1585,31 @@
         "path": "/usr/bin/rust-analyzer",
         "version": "rust-analyzer 1.95.0",
         "note": null
+      }
+    ]
+  },
+  {
+    "type": "code_languages",
+    "available": [
+      {
+        "plugin": "rust",
+        "name": "Rust",
+        "size": 14628291
+      }
+    ],
+    "projects": [
+      {
+        "id": "/r",
+        "name": "r",
+        "refused": false,
+        "languages": [
+          {
+            "language": "rust",
+            "name": "Rust",
+            "allowed": null,
+            "before": true
+          }
+        ]
       }
     ]
   },

@@ -1,0 +1,208 @@
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expectNoAxeViolations } from "./axe";
+import { mod } from "./host";
+import { pickTheme } from "./theme";
+
+// 38.21d: the editor's line under a file's header (`docs/spike/plugins-languages.md` §7): Rust's
+// server offered once, installed, asked about; the palette's command; what a remote host and a
+// teammate see. The fake service has no rust-analyzer but the one of its store.
+
+const OFFER = "Rust can show definitions, references and errors here.";
+const QUESTION =
+  "Rust's server can run this project's code and any program, as you. Allow it in shop?";
+const FIX_LOGIN = "/home/user/projects/shop/.claude/worktrees/fix-login";
+
+/** Selects fix-login and creates `name` at its root: open as editable text. */
+async function rustFile(page: Page, name = "main.rs"): Promise<Locator> {
+  const files = page.getByRole("region", { name: "Files" });
+  await files.getByRole("treeitem", { name: "README.md" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "New file…" }).click();
+  await page.getByRole("dialog").getByLabel("Name").fill(name);
+  await page.keyboard.press("Enter");
+  const view = page.getByRole("region", { name, exact: true });
+  await expect(view.locator(".cm-content")).toBeVisible();
+  return view;
+}
+
+const select = (page: Page, name = "fix-login") =>
+  page.getByRole("navigation", { name: "Projects" }).getByRole("button", { name }).click();
+
+/** Gives the file the room it has at the smallest window: the side panel's view hidden. */
+async function hidePanel(page: Page) {
+  await page.keyboard.press(`${mod}+Shift+B`);
+  await expect(page.getByRole("region", { name: "Files" })).toBeHidden();
+}
+
+/** Shows `message` as the service sends it. */
+const say = (page: Page, message: Record<string, unknown>) =>
+  page.evaluate(async (message) => {
+    const url = "/src/connect.ts";
+    const { onMessage } = await import(/* @vite-ignore */ url);
+    onMessage(message);
+  }, message);
+
+for (const theme of ["one-dark", "one-light"]) {
+  test(`a language's server is offered, installed, asked about and allowed, by keyboard (${theme})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 640, height: 500 });
+    await page.goto("/");
+    await pickTheme(page, theme);
+    await select(page);
+    const view = await rustFile(page);
+    await hidePanel(page);
+    const line = view.locator(".code-status");
+    const status = line.getByRole("status");
+    await expect(status).toHaveText(OFFER);
+    // It took no focus, and nothing is cut at the smallest window.
+    await expect(line.locator(":focus")).toHaveCount(0);
+    const fits = () => line.evaluate((e) => e.scrollWidth <= e.clientWidth);
+    expect(await fits()).toBe(true);
+    await expectNoAxeViolations(page, [".code-status"]);
+
+    const install = line.getByRole("button", { name: "Install, 14.6 MB" });
+    await install.focus();
+    await page.keyboard.press("Enter");
+    await expect(status).toHaveText("Installing Rust");
+    await expect(line.locator(".code-status-text")).toHaveText(
+      /^Installing Rust: \d+\.\d of 14\.6 MB$/,
+    );
+    await expectNoAxeViolations(page, [".code-status"]);
+    // The button pressed is gone: the file has the focus.
+    await expect(view.locator(".cm-content")).toBeFocused();
+    // Installing allows nothing.
+    await expect(status).toHaveText(QUESTION);
+    expect(await fits()).toBe(true);
+    await line.getByRole("button", { name: "Allow", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(line).toBeHidden();
+    await expect(view.locator(".cm-content")).toBeFocused();
+  });
+
+  test(`every other state fits the smallest window and passes axe (${theme})`, async ({ page }) => {
+    await page.setViewportSize({ width: 640, height: 500 });
+    await page.goto("/");
+    await pickTheme(page, theme);
+    await select(page);
+    const line = (await rustFile(page)).locator(".code-status");
+    await hidePanel(page);
+    await expect(line.getByRole("status")).toHaveText(OFFER);
+    const server = { kind: "server", plugin: "rust", size: 14_628_291, report: true };
+    const long = "a-project-with-a-name-as-long-as-the-service-ever-shows-one-64-ch…";
+    const states: [string, string, unknown, string[]][] = [
+      [
+        "ask",
+        `Nothing limits Python's server on this Mac: it can read your files and run programs there, as you. Allow it in ${long}?`,
+        null,
+        ["Allow", "Don't allow"],
+      ],
+      [
+        "ask",
+        `macOS could not limit Python's server. Allow it in ${long}?`,
+        { kind: "unconfined" },
+        ["Allow", "Don't allow", "Restart", "Show log"],
+      ],
+      [
+        "failed",
+        "The download is not the file Hive's list names. It was deleted.",
+        server,
+        ["Try again", "Report it", "Open Plugins"],
+      ],
+      ["damaged", "Rust's files are damaged", server, ["Install again"]],
+      [
+        "needs_tool",
+        "Rust needs cargo, which is not on your PATH.",
+        { kind: "tool", name: "Rust", url: "https://www.rust-lang.org/tools/install" },
+        ["How to install Rust", "Check again"],
+      ],
+      [
+        "command",
+        "No Go server: gopls not found on PATH",
+        { kind: "command", command: "go install golang.org/x/tools/gopls@latest" },
+        ["Copy", "Check again"],
+      ],
+    ];
+    for (const [state, message, help, buttons] of states) {
+      const of = { worktree: FIX_LOGIN, project: "/home/user/projects/shop", language: "rust" };
+      await say(page, {
+        type: "code_status",
+        ...of,
+        path: null,
+        state,
+        message,
+        progress: null,
+        help,
+      });
+      await expect(line).toHaveAttribute("data-state", state);
+      await expect(line.getByRole("status")).toHaveText(message);
+      await expect(line.getByRole("button")).toHaveText(buttons);
+      expect(await line.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+      await expectNoAxeViolations(page, [".code-status"]);
+    }
+    await expect(line.locator("code")).toHaveText("go install golang.org/x/tools/gopls@latest");
+  });
+}
+
+test("Not now ends the offer for good; Cancel stops a download; the palette installs later", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await select(page);
+  const view = await rustFile(page);
+  const line = view.locator(".code-status");
+  await line.getByRole("button", { name: "Not now" }).click();
+  await expect(line).toBeHidden();
+  const other = (await rustFile(page, "lib.rs")).locator(".code-status");
+  await expect(other).toBeHidden();
+
+  // From the palette, over a terminal: a toast says it started, and how it ended.
+  await page.keyboard.press(`${mod}+Shift+P`);
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await palette.getByRole("combobox").fill("install language support");
+  await page.getByRole("option", { name: /Install language support: Rust/ }).click();
+  // The file is in view: its line says it, and no toast.
+  await expect(other.getByRole("status")).toHaveText("Installing Rust");
+  await expect(page.locator(".toast")).toHaveCount(0);
+  await other.getByRole("button", { name: "Cancel" }).click();
+  await expect(other).toBeHidden();
+
+  await page.getByRole("button", { name: "Close file lib.rs", exact: true }).click();
+  await page.keyboard.press(`${mod}+Shift+P`);
+  await palette.getByRole("combobox").fill("install language support");
+  await page.getByRole("option", { name: /Install language support: Rust/ }).click();
+  await expect(page.locator(".toasts")).toContainText("Installing Rust, 14.6 MB");
+  await expect(page.locator(".toasts")).toContainText("Installed rust-analyzer 2026-12-21");
+  // Installed: no longer in the palette.
+  await page.keyboard.press(`${mod}+Shift+P`);
+  await palette.getByRole("combobox").fill("install language support");
+  await expect(page.getByRole("option", { name: /Install language support/ })).toHaveCount(0);
+});
+
+test("a remote host's file is offered nothing to install", async ({ page }) => {
+  await page.goto("/?mock=remote");
+  await page.getByRole("combobox", { name: "Space" }).click();
+  await page.getByRole("option", { name: "Default · gpu-box" }).click();
+  await select(page, "train-run");
+  const line = (await rustFile(page)).locator(".code-status");
+  await expect(line.getByRole("status")).toHaveText(
+    "No Rust server: rust-analyzer not found on PATH",
+  );
+  await expect(line.getByRole("button")).toHaveText(["Install a server"]);
+  await page.keyboard.press(`${mod}+Shift+P`);
+  const palette = page.getByRole("dialog", { name: "Command palette" });
+  await palette.getByRole("combobox").fill("install language support");
+  await expect(page.getByRole("option", { name: /Install language support/ })).toHaveCount(0);
+});
+
+test("a teammate sees no line and is asked nothing", async ({ page }) => {
+  await page.goto("/?mock=guest&role=collaborator");
+  await expect(page.locator(".hosts-item")).toHaveText("2 hosts");
+  await page.getByRole("combobox", { name: "Space" }).click();
+  await page.getByRole("option", { name: "Default · alice@gpu-box", exact: true }).click();
+  const projects = page.getByRole("navigation", { name: "Projects" });
+  await projects.getByRole("button", { name: "redesign", exact: true }).click();
+  const view = await rustFile(page);
+  await view.locator(".cm-content").click();
+  await expect(view.locator(".code-status")).toBeHidden();
+  await expect(page.locator(".toast")).toHaveCount(0);
+});

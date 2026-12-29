@@ -10,6 +10,9 @@ use super::references::{Kind, Located, Location};
 
 use super::*;
 
+mod limited;
+mod line;
+
 /// The fake language server (`tests/fixtures/fake_lsp.c`), built once with `cc`.
 pub(super) fn fake_server() -> PathBuf {
     static BUILT: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
@@ -26,6 +29,12 @@ pub(super) fn fake_server() -> PathBuf {
         (dir, path)
     });
     path.clone()
+}
+
+/// A temporary folder by its real path (macOS's own is behind a link), as Hive names worktrees.
+pub(super) fn real_dir() -> tempfile::TempDir {
+    let temp = crate::paths::canonical(&std::env::temp_dir()).unwrap();
+    tempfile::tempdir_in(temp).unwrap()
 }
 
 /// Every message the fake server logged, in order.
@@ -56,7 +65,7 @@ impl Manager {
 
 /// A clock the test moves.
 #[derive(Clone)]
-struct FakeClock(Arc<Mutex<Instant>>);
+pub(super) struct FakeClock(Arc<Mutex<Instant>>);
 
 impl Clock for FakeClock {
     fn now(&self) -> Instant {
@@ -65,20 +74,20 @@ impl Clock for FakeClock {
 }
 
 impl FakeClock {
-    fn advance(&self, by: Duration) {
+    pub(super) fn advance(&self, by: Duration) {
         *lock(&self.0) += by;
     }
 }
 
 /// A manager driven in the background, on a fake clock and memory, with the fake server for
 /// `*.fk` files (`modes` its arguments) in the allowed project `<dir>/w`.
-struct Fixture {
-    dir: tempfile::TempDir,
-    manager: Manager,
+pub(super) struct Fixture {
+    pub(super) dir: tempfile::TempDir,
+    pub(super) manager: Manager,
     out: mpsc::UnboundedReceiver<Out>,
-    clock: FakeClock,
+    pub(super) clock: FakeClock,
     memory: Arc<AtomicU64>,
-    settings: Settings,
+    pub(super) settings: Settings,
     driver: tokio::task::JoinHandle<()>,
 }
 
@@ -99,17 +108,18 @@ fn config() -> Config {
         query_time: Duration::from_secs(10),
         tick: Duration::from_millis(10),
         pull_after: Duration::from_millis(20),
+        watch_again: Duration::from_millis(50),
         ..Config::default()
     }
 }
 
 impl Fixture {
-    fn new(modes: &[&str]) -> Self {
+    pub(super) fn new(modes: &[&str]) -> Self {
         Self::with(modes, config())
     }
 
     fn with(modes: &[&str], config: Config) -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = real_dir();
         for worktree in ["w", "v"] {
             std::fs::create_dir(dir.path().join(worktree)).unwrap();
         }
@@ -121,6 +131,7 @@ impl Fixture {
             files: vec!["*.fk".into()],
             program: fake_server().to_string_lossy().into_owned(),
             args,
+            ..Default::default()
         }];
         for worktree in ["w", "v"] {
             let project = ProjectSettings {
@@ -139,7 +150,13 @@ impl Fixture {
             tx,
             config,
             Box::new(clock.clone()),
-            Box::new(move |_| read.load(Ordering::SeqCst)),
+            Box::new(move |_| {
+                // At this one, reading it takes as long as a test keeps it there (20 s at most).
+                for _ in (0..2000).take_while(|_| read.load(Ordering::SeqCst) == u64::MAX) {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                read.load(Ordering::SeqCst)
+            }),
         );
         let running = manager.clone();
         let driver = tokio::spawn(async move { running.run(driver).await });
@@ -158,16 +175,16 @@ impl Fixture {
         dir.path().join(worktree).to_string_lossy().into_owned()
     }
 
-    fn worktree(&self, name: &str) -> String {
+    pub(super) fn worktree(&self, name: &str) -> String {
         Self::path_in(&self.dir, name)
     }
 
-    fn log(&self) -> PathBuf {
+    pub(super) fn log(&self) -> PathBuf {
         self.dir.path().join("log")
     }
 
     /// `code_open` of `path` in the worktree `w`, its project `w`.
-    fn open(&self, path: &str, text: &str) -> Control {
+    pub(super) fn open(&self, path: &str, text: &str) -> Control {
         self.open_in("w", path, Some(text))
     }
 
@@ -199,7 +216,7 @@ impl Fixture {
     }
 
     /// Waits (at most 10 s in all) for the status every app is sent with `state`; its message.
-    async fn status(&mut self, state: CodeState) -> Option<String> {
+    pub(super) async fn status(&mut self, state: CodeState) -> Option<String> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
             let next = tokio::time::timeout_at(deadline, self.out.recv()).await;
@@ -223,7 +240,7 @@ impl Fixture {
     }
 
     /// Waits until the server logged `count` messages of `method`; their params.
-    async fn logged(&self, method: &str, count: usize) -> Vec<Value> {
+    pub(super) async fn logged(&self, method: &str, count: usize) -> Vec<Value> {
         let log = self.log();
         let of = |lines: Vec<Value>| -> Vec<Value> {
             (lines.into_iter())
@@ -235,7 +252,14 @@ impl Fixture {
         of(log_lines(&log))
     }
 
-    fn settings_changed(&self) {
+    /// The user's answer for `language` in the project `project`, kept in the settings.
+    fn answer(&mut self, project: &str, language: &str, allowed: bool) {
+        let project = self.worktree(project);
+        let project = self.settings.projects.entry(project).or_default();
+        (project.code_languages).insert(language.into(), allowed.into());
+    }
+
+    pub(super) fn settings_changed(&self) {
         self.manager
             .settings_changed(&self.settings, OsString::new());
     }
@@ -297,6 +321,7 @@ async fn a_file_of_no_known_language_is_unsupported() {
             state: CodeState::Unsupported,
             message: None,
             progress: None,
+            help: None,
         }
     );
     assert!(!fixture.log().exists());
@@ -320,7 +345,7 @@ async fn no_server_starts_for_a_project_not_allowed_or_a_language_off() {
     assert_eq!(state_of(&ask), CodeState::Ask);
     assert_eq!(
         message.as_deref(),
-        Some("Code intelligence runs this project's build tools")
+        Some("fake's server can run this project's code and any program, as you. Allow it in w?")
     );
     assert_eq!(
         (language.as_deref(), path.as_deref()),
@@ -338,19 +363,26 @@ async fn no_server_starts_for_a_project_not_allowed_or_a_language_off() {
         (state_of(&off), message.as_deref()),
         (CodeState::Off, Some("fake: off in Settings"))
     );
-    // A project the settings do not name was never asked.
     assert_eq!(
         state_of(&fixture.open_in("v", "b.fk", Some(""))),
         CodeState::Off
     );
+    // A project the settings do not name was never asked; nor is it while the language is off.
     fixture.settings.projects.clear();
+    assert_eq!(
+        state_of(&fixture.open_in("v", "b.fk", Some(""))),
+        CodeState::Off
+    );
+    fixture.settings.code.off.clear();
     assert_eq!(
         state_of(&fixture.open_in("v", "b.fk", Some(""))),
         CodeState::Ask
     );
     // "Restart" of a project not allowed starts nothing either, nor do settings that still do
     // not allow it.
-    let restarted = fixture.manager.restart(&fixture.worktree("v"), "fake");
+    let restarted = fixture
+        .manager
+        .restart(&fixture.worktree("v"), "fake", OsString::new());
     assert_eq!(restarted.as_ref().map(state_of), Some(CodeState::Ask));
     fixture.settings_changed();
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -393,7 +425,15 @@ async fn a_server_not_found_is_missing() {
         message.as_deref(),
         Some("No fake server: /no/such/server not found on PATH")
     );
-    assert_eq!(fixture.status(CodeState::Missing).await, message.clone());
+    // The answer says it: every other app with a file of it open had its own.
+    assert!(fixture.out.try_recv().is_err());
+    // Opened again with another program that is not there: each of them hears it.
+    fixture.settings.code.servers[0].program = "/nor/this".into();
+    let status = fixture.open_as(2, "w", "a.fk", Some("x"));
+    assert_eq!(state_of(&status), CodeState::Missing);
+    let told = fixture.status(CodeState::Missing).await;
+    let expected = "No fake server: /nor/this not found on PATH";
+    assert_eq!(told.as_deref(), Some(expected));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -571,14 +611,16 @@ async fn crashes_restart_at_once_then_after_10_and_60_s_then_stay_stopped() {
     // "Restart" does, its crashes forgotten.
     let restarted = fixture
         .manager
-        .restart(&fixture.worktree("w"), "fake")
+        .restart(&fixture.worktree("w"), "fake", OsString::new())
         .unwrap();
     assert_eq!(state_of(&restarted), CodeState::Starting);
     fixture.logged("initialize", 6).await;
     let again = fixture.status(CodeState::Crashed).await.unwrap();
     assert!(again.ends_with("starting again in 10 s"), "{again}");
     assert_eq!(
-        fixture.manager.restart(&fixture.worktree("v"), "fake"),
+        fixture
+            .manager
+            .restart(&fixture.worktree("v"), "fake", OsString::new()),
         None
     );
 }
@@ -634,7 +676,7 @@ async fn a_server_over_its_memory_is_stopped_until_restarted() {
     fixture.manager.close(1, &fixture.worktree("w"), "a.fk");
     let restarted = fixture
         .manager
-        .restart(&fixture.worktree("w"), "fake")
+        .restart(&fixture.worktree("w"), "fake", OsString::new())
         .unwrap();
     assert_eq!(state_of(&restarted), CodeState::Starting);
 }
@@ -715,6 +757,48 @@ async fn an_edit_counts_as_a_use_for_the_least_recently_used() {
     }
 }
 
+/// Hive asks for diagnostics by itself (30.4b), as often as files change: no use of the user's.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_hive_asks_by_itself_is_no_use_for_the_least_recently_used() {
+    let mut fixture = Fixture::new(&["pull=1"]);
+    fixture.settings.code.max_servers = 2;
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    fixture.clock.advance(Duration::from_secs(1));
+    fixture.open_in("v", "b.fk", Some("y"));
+    fixture.status(CodeState::Ready).await;
+    let asked = "textDocument/diagnostic";
+    let before = fixture.logged(asked, 2).await.len();
+    fixture.clock.advance(Duration::from_secs(1));
+    let key = (fixture.worktree("w"), "fake".to_owned());
+    fixture.manager.repull(&mut fixture.manager.state(), &key);
+    fixture.logged(asked, before + 1).await;
+    let state = fixture.manager.state();
+    let used = |worktree: &str| {
+        let key = (fixture.worktree(worktree), "fake".to_owned());
+        state.servers[&key].last_used
+    };
+    assert!(used("w") < used("v"));
+}
+
+/// A look at the servers' memory and caches may take long: their events are not kept waiting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_look_at_the_servers_holds_up_nothing() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    fixture.memory.store(u64::MAX, Ordering::SeqCst);
+    fixture.clock.advance(Duration::from_secs(11));
+    // The look began, and is not over.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    fixture.open_in("v", "b.fk", Some("y"));
+    fixture.status(CodeState::Ready).await;
+    assert_eq!(fixture.memory.load(Ordering::SeqCst), u64::MAX);
+    // What it finds counts once it is over.
+    fixture.memory.store(4 << 30, Ordering::SeqCst);
+    fixture.status(CodeState::Stopped).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_already_stopped_is_not_stopped_again_for_another() {
     let mut fixture = Fixture::new(&[]);
@@ -746,10 +830,8 @@ async fn a_project_no_longer_allowed_stops_its_servers_and_one_allowed_starts_th
     let w = fixture.worktree("w");
     fixture.settings.projects.get_mut(&w).unwrap().code = Some(false);
     fixture.settings_changed();
-    assert_eq!(
-        fixture.status(CodeState::NotTrusted).await.as_deref(),
-        Some("Not allowed for this project")
-    );
+    // Shown in Settings, not in the editor (38.21d).
+    assert_eq!(fixture.status(CodeState::NotTrusted).await, None);
     fixture.logged("exit", 1).await;
     fixture.settings.projects.get_mut(&w).unwrap().code = Some(true);
     fixture.settings_changed();
@@ -973,7 +1055,9 @@ async fn a_server_started_again_leaves_another_worktrees_files_open_at_theirs() 
     fixture.open_in("v", "b.fk", Some("y"));
     fixture.status(CodeState::Ready).await;
     fixture.logged("textDocument/didOpen", 2).await;
-    fixture.manager.restart(&fixture.worktree("w"), "fake");
+    fixture
+        .manager
+        .restart(&fixture.worktree("w"), "fake", OsString::new());
     let v = fixture.worktree("v");
     let change = CodeChange {
         from: 0,
@@ -1285,7 +1369,9 @@ async fn a_stopped_server_or_diagnostics_turned_off_take_them_away() {
     fixture.settings_changed();
     fixture.no_diagnostics().await;
     // The server started again: gone until it says them again.
-    fixture.manager.restart(&fixture.worktree("w"), "fake");
+    fixture
+        .manager
+        .restart(&fixture.worktree("w"), "fake", OsString::new());
     assert_eq!(
         fixture.diagnostics().await,
         (1, "a.fk".into(), 0, Vec::new())
@@ -1302,7 +1388,9 @@ async fn a_stopped_server_or_diagnostics_turned_off_take_them_away() {
     fixture.logged("textDocument/didChange", 1).await;
     fixture.no_diagnostics().await;
     // Taken away once: a server stopping then has nothing to take.
-    fixture.manager.restart(&fixture.worktree("w"), "fake");
+    fixture
+        .manager
+        .restart(&fixture.worktree("w"), "fake", OsString::new());
     fixture.no_diagnostics().await;
 }
 
@@ -2673,7 +2761,9 @@ async fn a_server_whose_entry_is_gone_stops_and_a_file_opened_or_restart_never_s
     // Neither the evicted one used again (its files are of no language now) nor "Restart"
     // starts it.
     assert_eq!(state_of(&fixture.open("a.fk", "x")), CodeState::Unsupported);
-    let restarted = fixture.manager.restart(&fixture.worktree("v"), "fake");
+    let restarted = fixture
+        .manager
+        .restart(&fixture.worktree("v"), "fake", OsString::new());
     assert_eq!(
         restarted.as_ref().map(state_of),
         Some(CodeState::Unsupported)
@@ -2771,10 +2861,14 @@ async fn a_plugins_language_serves_the_files_of_its_folders_in_an_allowed_projec
     assert_eq!(state_of(&unmarked), CodeState::Unsupported);
     // Never before the project is allowed.
     let w = fixture.worktree("w");
-    let allowed = fixture.settings.projects.remove(&w).unwrap();
+    let project = fixture.settings.projects.remove(&w).unwrap();
+    assert_eq!(state_of(&fixture.open("a.plug", "x")), CodeState::Ask);
+    // The one answer from before there were languages of plugins does not cover it (38.21d).
+    assert_eq!(project.code, Some(true));
+    fixture.settings.projects.insert(w, project);
     assert_eq!(state_of(&fixture.open("a.plug", "x")), CodeState::Ask);
     assert_eq!(fixture.manager.pids(), Vec::<u32>::new());
-    fixture.settings.projects.insert(w, allowed);
+    fixture.answer("w", "plug", true);
     let opened = fixture.open("a.plug", "x");
     let Control::CodeStatus {
         language, message, ..
@@ -2797,6 +2891,7 @@ async fn a_plugins_language_serves_the_files_of_its_folders_in_an_allowed_projec
 async fn a_plugins_server_stops_once_its_language_is_gone_and_stays_when_nothing_changed() {
     let mut fixture = Fixture::new(&[]);
     std::fs::write(fixture.dir.path().join("w/plug.json"), "{}").unwrap();
+    fixture.answer("w", "plug", true);
     plug(&fixture);
     fixture.open("a.plug", "x");
     fixture.status(CodeState::Ready).await;
@@ -2812,7 +2907,7 @@ async fn a_plugins_server_stops_once_its_language_is_gone_and_stays_when_nothing
     assert_eq!(fixture.status(CodeState::Unsupported).await, None);
     assert_eq!(fixture.manager.pids(), Vec::<u32>::new());
     let w = fixture.worktree("w");
-    let restarted = fixture.manager.restart(&w, "plug");
+    let restarted = fixture.manager.restart(&w, "plug", OsString::new());
     let restarted = restarted.as_ref().map(state_of);
     assert_eq!(restarted, Some(CodeState::Unsupported));
     assert_eq!(fixture.logged("initialize", 1).await.len(), 1);

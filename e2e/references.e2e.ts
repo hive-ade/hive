@@ -48,7 +48,7 @@ test("references: text matches without a server, the server's once allowed, a li
   await expect(list.locator("mark").first()).toHaveText("value");
   await expectNoAxeViolations(page, [".right-panel"]);
 
-  await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+  await view.locator(".code-status").getByRole("button", { name: "Allow", exact: true }).click();
   // Ready: no state to say (the line keeps the file's diagnostics, 30.4b).
   await expect(view.locator(".code-status").getByRole("status")).toHaveText("");
   await onValue(page, view);
@@ -69,7 +69,7 @@ test("go to definition: F12 and ⌘-click open the fake library read-only, the o
     .getByRole("button", { name: "fix-login" })
     .click();
   let view = await openLogin(page);
-  await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+  await view.locator(".code-status").getByRole("button", { name: "Allow", exact: true }).click();
   // Ready: no state to say (the line keeps the file's diagnostics, 30.4b).
   await expect(view.locator(".code-status").getByRole("status")).toHaveText("");
 

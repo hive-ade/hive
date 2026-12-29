@@ -157,7 +157,6 @@ const HOSTED = [
   "createFolder",
   "openInEditor",
   "restartCodeServer",
-  "trustProject",
   "getCodeLog",
 ] as const satisfies readonly (keyof Transport)[];
 
@@ -351,6 +350,7 @@ export async function createHostsTransport(
         | "codeOpen"
         | "codeEdit"
         | "codeClose"
+        | "trustProject"
         | "hover"
         | "complete"
         | "resolveCompletion"
@@ -374,6 +374,7 @@ export async function createHostsTransport(
     codeOpen: codeOn("codeOpen"),
     codeEdit: codeOn("codeEdit"),
     codeClose: codeOn("codeClose"),
+    trustProject: codeOn("trustProject"),
     findOccurrences: codeOn("findOccurrences"),
     cancelQuery: codeOn("cancelQuery"),
     hover: codeOn("hover"),

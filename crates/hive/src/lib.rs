@@ -21,6 +21,7 @@ pub mod conflicts;
 pub mod contrast;
 pub mod cow;
 pub mod daemon;
+pub mod delete;
 pub mod dirs;
 pub mod disk_use;
 pub mod element;

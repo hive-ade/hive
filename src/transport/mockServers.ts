@@ -64,6 +64,7 @@ export function mockServers(
   };
   return {
     all: () => [...servers.values()],
+    of: (plugin: string) => servers.get(plugin),
     install(plugin: string) {
       const now = known(plugin);
       // One on its way is joined.

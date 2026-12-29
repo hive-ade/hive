@@ -74,6 +74,9 @@ const DATA: [&str; 29] = [
     "servers",
 ];
 
+/// What in Hive's folder it can make again: gone even when the data is kept.
+const CACHE: [&str; 1] = ["cache"];
+
 /// Whether `entry` (of Hive's folder) is one of `names` or a file of one of them: Hive makes no
 /// folder beside one of its own, so a `snapshots.bak` is the user's.
 fn named(entry: &Path, names: &[&str]) -> bool {
@@ -171,12 +174,13 @@ pub fn plan(places: &Places, choice: &Choice) -> Plan {
     let data = &places.paths.data;
     let mut found = Found::default();
     let accounts_dir = places.paths.accounts_dir();
+    let cache = |entry: &Path| named(entry, &CACHE);
     // A folder that is not Hive's (a mistaken `HIVE_HOME`) is never emptied.
     let own_folder = hives(data, home);
     let listed: Vec<PathBuf> = if own_folder {
         entries(data)
             .into_iter()
-            .filter(|e| named(e, &PROGRAM) || named(e, &DATA))
+            .filter(|e| named(e, &PROGRAM) || named(e, &DATA) || cache(e))
             .collect()
     } else {
         Vec::new()
@@ -188,7 +192,8 @@ pub fn plan(places: &Places, choice: &Choice) -> Plan {
     };
     let program = |entry: &Path| named(entry, &PROGRAM);
     if !choice.keep_data {
-        for entry in listed.iter().filter(|e| !program(e) && **e != accounts_dir) {
+        let data = |e: &&PathBuf| !program(e) && !cache(e) && **e != accounts_dir;
+        for entry in listed.iter().filter(data) {
             found.add(entry, UninstallKind::Data);
         }
         if let Some((old_data, old_config)) = &places.legacy {
@@ -213,6 +218,9 @@ pub fn plan(places: &Places, choice: &Choice) -> Plan {
     }
     for entry in listed.iter().filter(|e| program(e)) {
         found.add(entry, UninstallKind::Program);
+    }
+    for entry in listed.iter().filter(|e| cache(e)) {
+        found.add(entry, UninstallKind::Cache);
     }
     let shortcut = home.join(".local/bin/hive");
     let targets = [Some(data.join("bin/hive"))]
@@ -293,7 +301,7 @@ impl Remove for System {
 #[cfg(not(target_os = "macos"))]
 fn delete(path: &Path) -> io::Result<()> {
     if std::fs::symlink_metadata(path)?.is_dir() {
-        std::fs::remove_dir_all(path)
+        crate::delete::folder(path)
     } else {
         std::fs::remove_file(path)
     }
@@ -678,6 +686,27 @@ mod tests {
             let item = (format!("~/.hive/{name}"), Data);
             assert!(listed.contains(&item), "{name}: {listed:?}");
             assert!(kept.iter().all(|(path, _)| *path != item.0), "{name}");
+        }
+    }
+
+    /// The language servers' caches (38.21b2): Hive makes them again, so they go whatever is kept.
+    #[test]
+    fn hives_own_cache_goes_with_the_data_or_without() {
+        let s = Setup::new(true);
+        for name in ["cache", "cache.mine"] {
+            std::fs::create_dir(s.home().join(".hive").join(name)).unwrap();
+        }
+        for keep_data in [false, true] {
+            let choice = Choice {
+                keep_data,
+                ..Choice::default()
+            };
+            let listed = s.listed(&choice);
+            let caches = listed
+                .iter()
+                .filter(|(p, _)| p.starts_with("~/.hive/cache"));
+            let caches: Vec<_> = caches.cloned().collect();
+            assert_eq!(caches, owned(&[("~/.hive/cache", Cache)]));
         }
     }
 

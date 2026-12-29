@@ -1262,6 +1262,8 @@ export type MockOptions = {
    * as the service puts a plugin in use's elements after Hive's.
    */
   views?: boolean;
+  /** Runs each step of a server's download after its time (38.21a); a timer when left out. */
+  wait?: (step: () => void, ms: number) => unknown;
   /** The restart of `?mock=update`'s update (33.17); reloads the page when left out. */
   restart?: () => void;
 };
@@ -1807,7 +1809,11 @@ export function createMockTransport(
    */
   const dockerViews = () => !options.plugins && plugins.inUse("docker");
   const views = mockViews(later, dockerViews);
-  const servers = mockServers(later);
+  const servers = mockServers((message) => {
+    later(message);
+    // The open files' line and servers follow (38.21d).
+    if (message.type === "stored_server") code.storeChanged(message.server.plugin);
+  }, options.wait);
   /** Whether the example plugin (31.2k) is in use, as last sent. */
   let example = false;
   /** The plugins' grammars: Dusk's, then the example's while it is in use. */
@@ -1853,14 +1859,17 @@ export function createMockTransport(
     later,
     (path) => holder(path)?.id ?? null,
     () => settings,
-    (project, allowed) => {
+    (project, change) => {
       const kept = settings.projects[project] ?? { scripts: NO_SCRIPTS };
       settings = {
         ...settings,
-        projects: { ...settings.projects, [project]: { ...kept, code: allowed } },
+        projects: { ...settings.projects, [project]: { ...kept, ...change } },
       };
       later(settingsMessage());
     },
+    (plugin) => servers.of(plugin),
+    () => projects.filter((p) => !p.group || p.folder),
+    options.remote,
   );
   // The typed line stands in for the tool call it is doing.
   const states = new Map<string, AgentState>();
@@ -3157,8 +3166,14 @@ export function createMockTransport(
     async restartCodeServer(worktree, language) {
       code.restartCodeServer(worktree, language);
     },
-    async trustProject(project, allowed) {
-      code.trustProject(project, allowed);
+    async trustProject(project, language, allowed) {
+      code.trustProject(project, language, allowed);
+    },
+    async dismissCodeOffer(language) {
+      code.dismissCodeOffer(language);
+    },
+    async listCodeLanguages() {
+      code.listCodeLanguages();
     },
     async getCodeLog(worktree, language) {
       code.getCodeLog(worktree, language);

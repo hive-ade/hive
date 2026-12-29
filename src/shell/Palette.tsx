@@ -3,6 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import { isPlaceCommand, placeCommands, placeOf, recentAgents, whereabouts } from "../agentPlaces";
 import { openArchive, openArchives } from "../archives";
 import { undoable } from "../closed";
+import { installLanguage, megabytes } from "../codeInstall";
 import { follow } from "../following";
 import { drawnHunks, hunkCommands } from "../hunks";
 import { shortcutText } from "../keymap";
@@ -277,6 +278,15 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
         checkUpdates();
       },
     });
+    // The languages whose server Hive can install (38.21d), asked for as the palette opens.
+    for (const language of s.codeLanguages?.available ?? []) {
+      if (s.installing.includes(language.plugin)) continue;
+      extra.push({
+        label: `Install language support: ${language.name}`,
+        detail: megabytes(language.size),
+        run: () => installLanguage(language),
+      });
+    }
   }
   // As the app menu's item (23.5): only macOS has an app to remove; Windows keeps its own
   // uninstaller.
@@ -547,6 +557,10 @@ export function Palette({ list }: { list?: ListName }) {
   useEffect(() => {
     if (worktree && change) void transport.listScripts(worktree);
   }, [worktree, change]);
+  const remote = useHive(onRemote);
+  useEffect(() => {
+    if (!remote) void transport.listCodeLanguages();
+  }, [remote]);
   useEffect(() => {
     if (!worktree || !q) return;
     const later = setTimeout(() => void transport.searchFiles(worktree, q), SEARCH_DELAY_MS);

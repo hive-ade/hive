@@ -229,7 +229,7 @@ What a server may do depends on the user's answer for that project and language 
 | Allowed | Starts with the login `PATH`, as today | The same, without the sandbox; the project's own TypeScript 7 is used if there is one |
 | Refused | **Nothing starts** | **Nothing starts**, in the sandbox either |
 
-**The sandbox denies everything that is not listed.** This is the whole profile, given to `/usr/bin/sandbox-exec -f` with the four paths as `-D` parameters, resolved to their real paths:
+**The sandbox denies everything that is not listed.** This is the whole profile, given to `/usr/bin/sandbox-exec -f` with the four paths as `-D` parameters, resolved to their real paths. (The one in use is `crates/hive/src/code/sandbox/server.sb`, held by a test to `approved.sb` beside it; this is the text as it was approved.)
 
 ```scheme
 (version 1)

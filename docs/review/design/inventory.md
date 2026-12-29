@@ -596,8 +596,8 @@ Spec: `e2e/inventory/editor.inv.ts`. “same” means the path of the row above,
 
 | # | State | How it is reached on the mock | Picture |
 |---|---|---|---|
-| editor-24 | Status line asking: “Code intelligence runs this project's build tools” with Allow / Not now | `/` → fix-login → panel Files → `src/server.ts` | [dark](inventory/editor/code-status-ask-dark.webp) · [light](inventory/editor/code-status-ask-light.webp) |
-| editor-25 | “Not allowed for this project” with Allow | same → Not now | [dark](inventory/editor/code-status-not-allowed-dark.webp) · [light](inventory/editor/code-status-not-allowed-light.webp) |
+| editor-24 | Status line asking: “TypeScript's server can run this project's code and any program, as you. Allow it in shop?” with Allow / Don't allow | `/` → fix-login → panel Files → `src/server.ts` | [dark](inventory/editor/code-status-ask-dark.webp) · [light](inventory/editor/code-status-ask-light.webp) |
+| editor-25 | “Not allowed for this project” with Allow, on a remote host (on this Mac there is no line) | same → injected `code_status` (`not_trusted`) | [dark](inventory/editor/code-status-not-allowed-dark.webp) · [light](inventory/editor/code-status-not-allowed-light.webp) |
 | editor-26 | Server ready: “1 error, 1 warning” | same → Allow | [dark](inventory/editor/code-status-ready-diagnostics-dark.webp) · [light](inventory/editor/code-status-ready-diagnostics-light.webp) |
 | editor-27 | Server starting | same → a `code_status` message (`starting`) injected through `onMessage` | [dark](inventory/editor/code-status-starting-dark.webp) · [light](inventory/editor/code-status-starting-light.webp) |
 | editor-28 | Server indexing, with its progress “3/12” | same → injected `code_status` (`indexing`) | [dark](inventory/editor/code-status-indexing-dark.webp) · [light](inventory/editor/code-status-indexing-light.webp) |
@@ -605,7 +605,7 @@ Spec: `e2e/inventory/editor.inv.ts`. “same” means the path of the row above,
 | editor-30 | Server stopped: Restart / Show log | same → injected `code_status` (`stopped`) | [dark](inventory/editor/code-status-stopped-dark.webp) · [light](inventory/editor/code-status-stopped-light.webp) |
 | editor-31 | Server crashed: “the server stopped 3 times”, Restart / Show log | same → injected `code_status` (`crashed`) | [dark](inventory/editor/code-status-crashed-dark.webp) · [light](inventory/editor/code-status-crashed-light.webp) |
 | editor-32 | “Server log” dialog | same → Show log | [dark](inventory/editor/code-status-log-dark.webp) · [light](inventory/editor/code-status-log-light.webp) |
-| editor-33 | No server for the language: “No Rust server: rust-analyzer not found on PATH” + Install a server; Rust colours | `/` → fix-login → Files → New File… `main.rs` → type a function | [dark](inventory/editor/code-status-missing-dark.webp) · [light](inventory/editor/code-status-missing-light.webp) |
+| editor-33 | The offer of Rust's server answered: no line; Rust colours | `/` → fix-login → Files → New File… `main.rs` → Not now → type a function | [dark](inventory/editor/code-status-missing-dark.webp) · [light](inventory/editor/code-status-missing-light.webp) |
 | editor-34 | Diagnostics: gutter dots, squiggles under the text | `/` → fix-login → panel Files → `src/server.ts` → Allow | [dark](inventory/editor/diagnostics-marks-dark.webp) · [light](inventory/editor/diagnostics-marks-light.webp) |
 | editor-35 | An error's message under the pointer | same → hover the underlined text of line 1 | [dark](inventory/editor/diagnostics-hover-error-dark.webp) · [light](inventory/editor/diagnostics-hover-error-light.webp) |
 | editor-36 | A warning's message at the cursor, by keyboard | same → ⌘↑ → ⌥F8 | [dark](inventory/editor/diagnostics-keyboard-warning-dark.webp) · [light](inventory/editor/diagnostics-keyboard-warning-light.webp) |
@@ -615,6 +615,12 @@ Spec: `e2e/inventory/editor.inv.ts`. “same” means the path of the row above,
 | editor-40 | Completion list while typing, first item selected (no documentation box) | `/` → fix-login → panel Files → `src/server.ts` → Allow → new first line → type `cons` | [dark](inventory/editor/completion-list-dark.webp) · [light](inventory/editor/completion-list-light.webp) |
 | editor-41 | Completion with the selected item's documentation beside it | same → ↓ | [dark](inventory/editor/completion-docs-dark.webp) · [light](inventory/editor/completion-docs-light.webp) |
 | editor-42 | A label wider than the list, long documentation | same → text replaced → type `drawE` | [dark](inventory/editor/completion-long-label-dark.webp) · [light](inventory/editor/completion-long-label-light.webp) |
+| editor-161 | Hive's server offered: Install, 14.6 MB / Not now | `/` → fix-login → panel Files → `src/server.ts` → injected `code_status` (`offer`) | [dark](inventory/editor/code-status-offer-dark.webp) · [light](inventory/editor/code-status-offer-light.webp) |
+| editor-162 | Its download on the way: Cancel | `/` → fix-login → panel Files → `src/server.ts` → injected `code_status` (`installing`) | [dark](inventory/editor/code-status-installing-dark.webp) · [light](inventory/editor/code-status-installing-light.webp) |
+| editor-163 | A download refused: Try again / Report it / Open Plugins | `/` → fix-login → panel Files → `src/server.ts` → injected `code_status` (`failed`) | [dark](inventory/editor/code-status-failed-dark.webp) · [light](inventory/editor/code-status-failed-light.webp) |
+| editor-164 | Its files damaged | `/` → fix-login → panel Files → `src/server.ts` → injected `code_status` (`damaged`) | [dark](inventory/editor/code-status-damaged-dark.webp) · [light](inventory/editor/code-status-damaged-light.webp) |
+| editor-165 | The program it needs is not on the `PATH`: how to install it / Check again | `/` → fix-login → panel Files → `src/server.ts` → injected `code_status` (`needs_tool`) | [dark](inventory/editor/code-status-needs-tool-dark.webp) · [light](inventory/editor/code-status-needs-tool-light.webp) |
+| editor-166 | A server Hive does not download: its command, Copy / Check again | `/` → fix-login → panel Files → `src/server.ts` → injected `code_status` (`command`) | [dark](inventory/editor/code-status-command-dark.webp) · [light](inventory/editor/code-status-command-light.webp) |
 
 ### Find and replace
 
@@ -1766,13 +1772,13 @@ Not pictured at all:
 
 | # | State | How it is reached on the mock | Picture |
 |---|---|---|---|
-| settings-140 | The section: Language servers (found, not found, two for one language), Projects, Limits | `/`, Settings → Code intelligence | [dark](inventory/settings/code-dark.webp) · [light](inventory/settings/code-light.webp) |
+| settings-140 | The section: Language servers (found, not found, two for one language), Limits | `/`, Settings → Code intelligence | [dark](inventory/settings/code-dark.webp) · [light](inventory/settings/code-light.webp) |
 | settings-141 | Its end: the three limits | scroll to the end | [dark](inventory/settings/code-end-dark.webp) · [light](inventory/settings/code-end-light.webp) |
 | settings-142 | A language off, another's diagnostics off | uncheck Rust and "Python diagnostics" | [dark](inventory/settings/code-servers-off-dark.webp) · [light](inventory/settings/code-servers-off-light.webp) |
 | settings-143 | Before the service's answer: "Looking for servers…" | `codeServers: null` set in the app's store through the dev server (`useHive.setState`), as the service's message would | [dark](inventory/settings/code-servers-looking-dark.webp) · [light](inventory/settings/code-servers-looking-light.webp) |
-| settings-144 | Projects: none asked yet | `/`, Settings → Code intelligence | [dark](inventory/settings/code-projects-none-dark.webp) · [light](inventory/settings/code-projects-none-light.webp) |
-| settings-145 | Projects asked: one allowed (Revoke), one not (Allow) | each project's `code` saved through the dialog's own `saveSettings` (dev-server import), as the editor's question saves it | [dark](inventory/settings/code-projects-asked-dark.webp) · [light](inventory/settings/code-projects-asked-light.webp) |
-| settings-146 | Revoke hovered | hover | [dark](inventory/settings/code-projects-revoke-hover-dark.webp) · [light](inventory/settings/code-projects-revoke-hover-light.webp) |
+| settings-144 | Language servers in your projects: none asked yet | `/`, Settings → Plugins | [dark](inventory/settings/code-projects-none-dark.webp) · [light](inventory/settings/code-projects-none-light.webp) |
+| settings-145 | A project open: a language allowed, one not, the others from its old answer for all; “Allow” and “Don't allow” each | its `code` and `code_languages` saved through the dialog's own `saveSettings` (dev-server import), then its row opened | [dark](inventory/settings/code-projects-asked-dark.webp) · [light](inventory/settings/code-projects-asked-light.webp) |
+| settings-146 | “Don't allow any” hovered | hover | [dark](inventory/settings/code-projects-refuse-hover-dark.webp) · [light](inventory/settings/code-projects-refuse-hover-light.webp) |
 | settings-147 | At 640×500: the servers' last column one word wide | viewport 640×500 | [dark](inventory/settings/code-640x500-dark.webp) · [light](inventory/settings/code-640x500-light.webp) |
 
 ### Plugins

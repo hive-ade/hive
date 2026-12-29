@@ -322,6 +322,9 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::TrustProject { .. }
         | Control::GetCodeLog { .. }
         | Control::ListCodeServers
+        // The line's offers and answers (38.21d): the owner's Mac and projects.
+        | Control::DismissCodeOffer { .. }
+        | Control::ListCodeLanguages
         | Control::FindOccurrences { .. }
         | Control::CancelQuery { .. }
         // Hover (30.4a): a question to the owner's servers, as `code_open`.
@@ -339,6 +342,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::CodeStatus { .. }
         | Control::CodeLog { .. }
         | Control::CodeServers { .. }
+        | Control::CodeLanguages { .. }
         | Control::Occurrences { .. }
         | Control::CodeDiagnostics { .. }
         | Control::HoverInfo { .. }
@@ -657,6 +661,7 @@ tables! {
             | SharingFailed | Diagnostics | Shared | UninstallList | Uninstalled
             | CodeOpen | CodeEdit | CodeClose | CodeStatus | RestartCodeServer | TrustProject
             | GetCodeLog | CodeLog | ListCodeServers | CodeServers | Hover | HoverInfo
+            | DismissCodeOffer | ListCodeLanguages | CodeLanguages
             | FindOccurrences | Occurrences | CancelQuery | Outline | Symbols | FindReferences
             | References | FindDefinition | Definition | CodeDiagnostics | Complete | Completions
             | ResolveCompletion | CompletionDoc;

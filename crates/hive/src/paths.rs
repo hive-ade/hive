@@ -195,6 +195,12 @@ impl Paths {
         self.data.join("archives")
     }
 
+    /// What Hive can make again: the caches of the language servers in the sandbox, and the
+    /// sandbox's own files (38.21b2).
+    pub fn cache(&self) -> PathBuf {
+        self.data.join("cache")
+    }
+
     /// Where the worktrees' turn snapshots are kept (27.2).
     pub fn snapshots(&self) -> PathBuf {
         self.data.join("snapshots")

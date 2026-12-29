@@ -3,16 +3,20 @@
 //! lists. The owner's alone ([`super::roles`]); every app hears of each server's status.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hive_protocol::{CODE_TEXT_LIMIT, CodeSource, Control};
+use hive_protocol::{
+    CODE_TEXT_LIMIT, CodeAnswer, CodeProject, CodeSource, CodeState, Control, ProjectSettings,
+};
 
 use super::State;
 use super::session::Session;
 use crate::code::references::{self, Kind, Located};
-use crate::code::{discover, outline};
+use crate::code::sandbox::Sandbox;
+use crate::code::{Askable, Host, NoCopy, Stored, discover, outline};
 use crate::file;
+use crate::plugins::store;
 use crate::projects::Projects;
 
 /// Drives the language servers and sends their statuses to every app (an open file's
@@ -36,6 +40,62 @@ pub(super) async fn drive(state: Arc<State>) {
     }
 }
 
+/// The most characters of a computer's name shown.
+const HOST_NAME: usize = 64;
+
+/// What this service gives the language servers: Hive's own copies (38.21a), of which a
+/// `remote` service has none, its computer's name to ask with, the sandbox, in `cache`
+/// (`~/.hive/cache`), where it can limit them (38.21b2), and where each worktree's files and the
+/// projects' folders are.
+pub(super) fn host(state: &Arc<State>, cache: PathBuf, remote: bool) -> Host {
+    let (place, tree) = (Arc::downgrade(state), Arc::downgrade(state));
+    let servers = (!remote).then(|| state.server_store.clone());
+    let name = || host_name(Path::new("/proc/sys/kernel/hostname"));
+    Host {
+        stored: Box::new(move |plugin| {
+            let servers = servers.as_ref().ok_or(NoCopy::NotInstalled)?;
+            let lease = servers.lease(plugin)?;
+            Ok(Stored {
+                program: lease.program().to_owned(),
+                folder: lease.folder().to_owned(),
+                held: Box::new(lease),
+            })
+        }),
+        sandbox: Sandbox::here(cache, remote),
+        tree: Box::new(move |worktree| {
+            let state = tree.upgrade().ok_or(io::ErrorKind::NotConnected)?;
+            state.projects.tree(worktree)
+        }),
+        remote: remote.then(name),
+        folders: Box::new(move || {
+            let state = place.upgrade();
+            (state.map(|state| folders(&state.projects))).unwrap_or_default()
+        }),
+    }
+}
+
+/// The folders of every followed project and its worktrees; a group's own only when its files
+/// are a project's.
+fn folders(projects: &Projects) -> Vec<PathBuf> {
+    let list = projects.list().into_iter();
+    list.filter(|project| project.folder || !project.group)
+        .flat_map(|project| {
+            let worktrees = project.worktrees.into_iter().map(|worktree| worktree.path);
+            std::iter::once(project.path).chain(worktrees)
+        })
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// This computer's name, as Linux (the only remote hosts) has it in `file`.
+fn host_name(file: &Path) -> String {
+    let name = std::fs::read_to_string(file).unwrap_or_default();
+    match crate::adapter::clip(&name, HOST_NAME) {
+        name if name.is_empty() => "this host".to_owned(),
+        name => name,
+    }
+}
+
 /// The project of the followed worktree `worktree` whose file `path` (the path rules of
 /// `open_file`) the app shows.
 fn place(projects: &Projects, worktree: &str, path: &str) -> io::Result<String> {
@@ -52,11 +112,49 @@ fn seen(text: String) -> Option<String> {
     (fits && !text.contains('\0')).then_some(text)
 }
 
+/// Whether `message` offers a server.
+fn is_offer(message: &Control) -> bool {
+    matches!(message, Control::CodeStatus { state, .. } if *state == CodeState::Offer)
+}
+
+/// Whether a project with these settings refuses every language.
+fn is_refused(project: Option<&ProjectSettings>) -> bool {
+    project.is_some_and(|project| project.code == Some(false))
+}
+
+/// The answers of a project with these settings for `languages`: each one's own, and whether the
+/// one "allowed" from before 38.21d still stands for it (`code::line` says for which server).
+fn answers(project: Option<&ProjectSettings>, languages: &[Askable]) -> Vec<CodeAnswer> {
+    (languages.iter())
+        .map(|language| CodeAnswer {
+            allowed: project.and_then(|project| project.answer(&language.id)),
+            before: language.before && project.is_some_and(|p| p.before(&language.id)),
+            language: language.id.clone(),
+            name: language.name.clone(),
+        })
+        .collect()
+}
+
 impl State {
+    /// The servers' caches of the projects still followed and the plugins in use stay
+    /// (38.21b2).
+    pub(super) async fn keep_code_caches(&self) {
+        let projects = self.projects.list().into_iter().map(|p| p.id).collect();
+        let code = self.code.clone();
+        // Waited for, so two never cross; an error is only that it did not end.
+        let _ = tokio::task::spawn_blocking(move || code.keep_caches(&projects)).await;
+    }
+
     /// A message of the servers': to every app, or to the session it is for while it is there.
-    async fn code_out(&self, (to, message): crate::code::Out) {
+    async fn code_out(self: &Arc<Self>, (to, message): crate::code::Out) {
         let Some(id) = to else {
-            return self.to_app(0, &message).await;
+            self.to_app(0, &message).await;
+            // Apart: the statuses that follow never wait for the disk.
+            if is_offer(&message) {
+                let state = self.clone();
+                tokio::spawn(async move { state.offered(&message).await });
+            }
+            return;
         };
         let session = self.apps.all().into_iter().find(|s| s.id == id);
         if let Some(session) = session {
@@ -94,10 +192,34 @@ impl State {
             let login = state.users_path().await;
             let reply = tokio::task::block_in_place(|| state.code.start(opening, login));
             state.reply(&session, 0, &reply);
+            state.offered(&reply).await;
         });
     }
 
-    /// `restart_code_server`, off the frame loop.
+    /// Records in `plugins.json` the offer `status` makes, if it makes one (38.21d): made once
+    /// for each language on this Mac. One that cannot be recorded is made again when the
+    /// service next starts.
+    async fn offered(&self, status: &Control) {
+        let Control::CodeStatus {
+            state: CodeState::Offer,
+            language: Some(language),
+            ..
+        } = status
+        else {
+            return;
+        };
+        let Some((_, file, _)) = self.plugin_places() else {
+            return;
+        };
+        let _changing = self.plugin_changes.lock().await;
+        let recorded = tokio::task::block_in_place(|| store::offer(&file, language));
+        if let Err(err) = recorded {
+            eprintln!("hive: the offer of {language}'s server was not recorded: {err}");
+        }
+    }
+
+    /// `restart_code_server`, off the frame loop. With no server there ("Check again"), the
+    /// login `PATH` is asked for again: the user may have installed one, or what it needs.
     pub(super) fn code_restart(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -106,27 +228,37 @@ impl State {
     ) {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
+            let login = match state.code.absent(&worktree, &language) {
+                true => state.users_path_now().await,
+                false => Default::default(),
+            };
             let restarted =
-                tokio::task::block_in_place(|| state.code.restart(&worktree, &language));
+                tokio::task::block_in_place(|| state.code.restart(&worktree, &language, login));
             if let Some(reply) = restarted {
                 state.reply(&session, 0, &reply);
+                state.offered(&reply).await;
             }
         });
     }
 
-    /// `trust_project`: the answer kept in the settings, which every app gets; the project's
-    /// servers start or stop.
+    /// `trust_project`: the answer for a language, or for the whole project, kept in the
+    /// settings, which every app gets; the project's servers start or stop.
     pub(super) async fn trust_project(
         self: &Arc<Self>,
         session: &Session,
-        project: String,
+        (project, language): (String, Option<String>),
         allowed: bool,
     ) {
         let saved = tokio::task::block_in_place(|| {
             self.projects
                 .followed(&project)
                 .map_err(|err| err.to_string())?;
-            self.settings.trust(&project, allowed)
+            // Those the project's one answer for every language is about.
+            let known = self.code.askable(&self.code_view()).into_iter();
+            let known = known.filter(|language| allowed || language.before);
+            let others: Vec<String> = known.map(|language| language.id).collect();
+            self.settings
+                .trust(&project, language.as_deref(), &others, allowed)
         });
         let reply = match saved {
             Ok(settings) => self.settings.message(settings),
@@ -347,6 +479,33 @@ impl State {
         });
     }
 
+    /// `list_code_languages` (38.21d), off the frame loop: what the palette can install, and
+    /// each project's answers. On a remote service nothing can be installed.
+    pub(super) fn list_code_languages(self: &Arc<Self>, session: &Arc<Session>) {
+        let (state, session, work) = (self.clone(), session.clone(), session.clone());
+        work.spawn(async move {
+            let path = discover::search_path(Some(state.users_path().await));
+            let settings = state.code_view();
+            let reply = tokio::task::block_in_place(|| {
+                let languages = state.code.askable(&settings);
+                // A group's files are its repositories', which are projects of their own.
+                let projects = state.projects.list().into_iter();
+                let projects = projects.filter(|project| project.folder || !project.group);
+                let projects = projects.map(|project| CodeProject {
+                    refused: is_refused(settings.projects.get(&project.id)),
+                    languages: answers(settings.projects.get(&project.id), &languages),
+                    id: project.id,
+                    name: project.name,
+                });
+                Control::CodeLanguages {
+                    available: state.code.available(&settings, &path),
+                    projects: projects.collect(),
+                }
+            });
+            state.reply(&session, 0, &reply);
+        });
+    }
+
     /// `complete` `id` (31.5), off the frame loop: answered unless the text moved past `seq` or
     /// it was cancelled (`cancel_query` ends the server's request).
     pub(super) fn complete(
@@ -434,6 +593,33 @@ mod tests {
         assert_eq!(seen(String::new()), Some(String::new()));
     }
 
+    /// What the servers' worktrees are watched and limited by: only those followed have files, and
+    /// a remote service has no copy of any server.
+    #[test]
+    fn the_servers_host_knows_the_followed_worktrees_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(&dir.path().join("hive"));
+        let host = host(&state, dir.path().join("cache"), true);
+        assert!(host.sandbox.is_none() && host.remote.is_some());
+        assert_eq!((host.folders)(), Vec::<PathBuf>::new());
+        assert_eq!(
+            (host.stored)("typescript").err(),
+            Some(crate::code::NoCopy::NotInstalled)
+        );
+        let shop = crate::paths::canonical(dir.path()).unwrap().join("shop");
+        std::fs::create_dir(&shop).unwrap();
+        let name = shop.to_string_lossy().into_owned();
+        assert!((host.tree)(&name).is_err());
+        state.projects.add(&name).unwrap();
+        assert_eq!((host.tree)(&name).unwrap().0, shop);
+        assert!((host.folders)().contains(&shop));
+        // The service ended.
+        drop(state);
+        let gone = (host.tree)(&name).unwrap_err();
+        assert_eq!(gone.kind(), io::ErrorKind::NotConnected);
+        assert_eq!((host.folders)(), Vec::<PathBuf>::new());
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_files_diagnostics_go_to_its_session_alone_and_statuses_to_every_app() {
         let dir = tempfile::tempdir().unwrap();
@@ -480,5 +666,101 @@ mod tests {
         let ended = tokio::time::timeout(std::time::Duration::from_secs(10), driving).await;
         assert!(ended.is_ok_and(|done| done.is_ok()));
         assert!(state.code_driver.lock().unwrap().is_none());
+    }
+
+    /// The `state` of Rust's server in `/w`, with nothing more to say.
+    fn rust(state: CodeState) -> Control {
+        Control::CodeStatus {
+            worktree: "/w".into(),
+            project: "/w".into(),
+            path: None,
+            language: Some("rust".into()),
+            state,
+            message: None,
+            progress: None,
+            help: None,
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_offer_told_is_recorded_where_there_are_plugins_and_never_over_a_broken_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("plugins.json");
+        let mut state = super::super::test_state(dir.path());
+        state.offered(&rust(CodeState::Ready)).await;
+        assert!(!file.exists());
+        // Told to every app: recorded, and what comes next never waits for it (a change of the
+        // plugins is on its way).
+        let changing = state.plugin_changes.lock().await;
+        let told = state.code_out((None, rust(CodeState::Offer)));
+        let told = tokio::time::timeout(std::time::Duration::from_secs(10), told).await;
+        assert_eq!(told, Ok(()));
+        assert!(!file.exists());
+        drop(changing);
+        let offered = || store::Installed::load(&file).0.offered;
+        for _ in 0..1000 {
+            if !offered().is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(offered().into_iter().collect::<Vec<_>>(), ["rust"]);
+        // A file that cannot be used stays as it is.
+        std::fs::write(&file, "{").unwrap();
+        state.offered(&rust(CodeState::Offer)).await;
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{");
+        // A remote service has none.
+        std::fs::remove_file(&file).unwrap();
+        Arc::get_mut(&mut state).unwrap().plugins_dir = None;
+        state.offered(&rust(CodeState::Offer)).await;
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_host_is_named_as_linux_names_it_clean_and_short_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("hostname");
+        assert_eq!(host_name(&file), "this host");
+        for (written, name) in [
+            ("devbox\n", "devbox"),
+            ("\n", "this host"),
+            ("a\u{202e}b", "ab"),
+        ] {
+            std::fs::write(&file, written).unwrap();
+            assert_eq!(host_name(&file), name, "{written:?}");
+        }
+        std::fs::write(&file, "x".repeat(300)).unwrap();
+        assert!(host_name(&file).chars().count() <= HOST_NAME);
+    }
+
+    #[test]
+    fn a_projects_answers_are_its_own_then_the_one_from_before_and_a_refusal_wins() {
+        let askable = |id: &str, before| Askable {
+            id: id.into(),
+            name: id.to_uppercase(),
+            before,
+        };
+        let languages = [askable("rust", true), askable("zig", false)];
+        let of = |project: Option<&ProjectSettings>| {
+            let answers = answers(project, &languages);
+            assert_eq!((&*answers[0].language, &*answers[0].name), ("rust", "RUST"));
+            let of = |answer: &CodeAnswer| (answer.allowed, answer.before);
+            (of(&answers[0]), of(&answers[1]))
+        };
+        let (yes, no) = ((Some(true), false), (Some(false), false));
+        let (none, before) = ((None, false), (None, true));
+        assert_eq!(of(None), (none, none));
+        let mut project = ProjectSettings::default();
+        assert_eq!(of(Some(&project)), (none, none));
+        assert!(!is_refused(Some(&project)) && !is_refused(None));
+        project.code = Some(true);
+        // Told apart from an explicit yes: it stands for the user's own server alone.
+        assert_eq!(of(Some(&project)), (before, none));
+        project.code_languages.insert("zig".into(), true.into());
+        project.code_languages.insert("rust".into(), false.into());
+        assert_eq!(of(Some(&project)), (no, yes));
+        project.code = Some(false);
+        assert_eq!(of(Some(&project)), (no, no));
+        assert!(is_refused(Some(&project)));
     }
 }

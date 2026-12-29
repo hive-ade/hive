@@ -67,14 +67,19 @@ export function EditView({ edit }: { edit: EditBuffer }) {
     known.current = file.doc;
     // The host the file is on now: its edits and close go there, whichever host is shown later.
     const on = host ?? null;
+    // The owner's servers are the owner's alone: of a teammate's Hive nothing is asked, which
+    // would refuse each file opened (38.21d).
+    const owner = () => shownRole({ host: on, links: useHive.getState().links }) === "owner";
     const code = startCodeSync(
       {
         open: (text) => {
+          if (!owner()) return;
           openCodeFile(worktree, path);
           void transport.codeOpen(worktree, path, text, on);
         },
-        edit: (seq, changes) => void transport.codeEdit(worktree, path, seq, changes, on),
-        close: () => void transport.codeClose(worktree, path, on),
+        edit: (seq, changes) =>
+          owner() && void transport.codeEdit(worktree, path, seq, changes, on),
+        close: () => owner() && void transport.codeClose(worktree, path, on),
         outline: (id, seq) => void transport.outline(id, worktree, path, seq, on),
         cancel: (id) => void transport.cancelQuery(id, on),
       },
@@ -112,7 +117,7 @@ export function EditView({ edit }: { edit: EditBuffer }) {
         const text = () => found.answer(created.view, { id, ranges: [], source: "text", host: on });
         // A teammate's request is refused (the owner's servers are the owner's alone): text
         // matches at once, never a refusal at each rest of the cursor.
-        if (shownRole({ host: on, links: useHive.getState().links }) !== "owner") return text();
+        if (!owner()) return text();
         const asked = transport.findOccurrences(id, worktree, path, code.seq(), offset, on);
         void asked.catch(text);
       },
@@ -131,7 +136,7 @@ export function EditView({ edit }: { edit: EditBuffer }) {
     // sent first); never asked of a teammate's Hive, which refuses (as occurrences).
     const complete = completion({
       on,
-      allowed: () => shownRole({ host: on, links: useHive.getState().links }) === "owner",
+      allowed: owner,
       complete: (id, offset, explicit) =>
         transport.complete(id, worktree, path, code.seq(), offset, explicit, on),
       resolve: (id, of, index) =>
