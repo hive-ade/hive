@@ -53,17 +53,12 @@ async function whole(page: Page, dialog: Locator) {
   expect((await box(dialog)).bottom).toBeLessThanOrEqual(height - MARGIN);
 }
 
-/** Shows `count` agents, each with `processes`, in place of the mock's samples from now on. */
+/** Shows `count` agents, each with `processes`, in place of the mock's samples (`resources`). */
 const shown = (page: Page, count: number, processes = 4) =>
   page.evaluate(
     async ([count, processes]) => {
-      const [store, from] = ["/src/store.ts", "/src/transport/index.ts"];
+      const store = "/src/store.ts";
       const { useHive } = await import(/* @vite-ignore */ store);
-      const { transport } = await import(/* @vite-ignore */ from);
-      await transport.unwatchResources(null);
-      // The mock's last sample may be on its way (a timer of 0 ms, 4 at most as browsers clamp
-      // it): it would put the mock's own terminals back, none here, under a click.
-      await new Promise((resolve) => setTimeout(resolve, 10));
       const terminals = Array.from({ length: count }, (_, i) => ({
         id: 100 + i,
         cwd: "/home/user/projects/shop",
@@ -87,6 +82,27 @@ const shown = (page: Page, count: number, processes = 4) =>
     [count, processes] as const,
   );
 
+/**
+ * Stops the mock's samples the moment one arrives: the next is not taken until 500 ms later at
+ * least, so none is on its way to put the mock's own terminals back (none here) under a click.
+ */
+const lastSample = (page: Page) =>
+  page.evaluate(async () => {
+    const [store, from] = ["/src/store.ts", "/src/transport/index.ts"];
+    const { useHive } = await import(/* @vite-ignore */ store);
+    const { transport } = await import(/* @vite-ignore */ from);
+    await new Promise<void>((resolve) => {
+      const sent = () => useHive.getState().resources.sent;
+      const before = sent();
+      const unsubscribe = useHive.subscribe(() => {
+        if (sent() === before) return;
+        unsubscribe();
+        resolve(transport.unwatchResources(null));
+      });
+    });
+  });
+
+/** The CPU and memory dialog, its list as the mock last sent it. */
 async function resources(page: Page) {
   await page.goto("/");
   const tree = page.getByRole("navigation", { name: "Projects" });
@@ -96,6 +112,7 @@ async function resources(page: Page) {
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog", { name: "CPU and memory" });
   await expect(dialog.getByRole("table").first()).toBeVisible();
+  await lastSample(page);
   return dialog;
 }
 
