@@ -211,7 +211,7 @@ function Updates(props: { updates: PluginUpdate[] | null; problems: string[] }) 
   const { updates, problems } = props;
   const found = updates !== null;
   return (
-    <div className="said" role="status">
+    <div className="said plugin-updates" role="status">
       {found && updates.length === 0 && problems.length === 0 && (
         <p className="field-help">Every plugin installed from Git is up to date.</p>
       )}

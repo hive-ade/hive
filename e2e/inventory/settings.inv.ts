@@ -1006,7 +1006,7 @@ settingsState("Plugins: what the service says while it works or fails", "/", asy
   await head("plugins-checking", group.locator(".plugin-actions"));
   await setPlugins(page, { waiting: "install" });
   await expect(group.getByText("Fetching and checking the plugin…")).toBeVisible();
-  await head("plugins-fetching", group.getByRole("status"));
+  await head("plugins-fetching", group.getByText("Fetching and checking the plugin…"));
   await setPlugins(page, {
     waiting: null,
     updates: [],

@@ -804,7 +804,7 @@ flow(
     // The link drops: the terminal is dimmed and takes no input; the hosts' popover reconnects.
     await page.keyboard.type("drop-link");
     await page.keyboard.press("Enter");
-    const overlay = page.getByRole("status").filter({ hasText: "Reconnecting to gpu-box…" });
+    const overlay = page.locator(".host-overlay").filter({ hasText: "Reconnecting to gpu-box…" });
     await expect(overlay.first()).toBeVisible();
     await expect(item).toHaveText("1 host down");
     await walk("link-dropped", leftTo(900));
