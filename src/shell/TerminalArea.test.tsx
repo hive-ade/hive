@@ -26,7 +26,7 @@ import {
   useHive,
 } from "../store";
 import * as tabsModule from "../tabs";
-import { closeTerminal, openTerminal, terminal } from "../terminals";
+import { closeTerminal, dismissClosed, openTerminal, terminal } from "../terminals";
 import { transport } from "../transport";
 import { agentStatus, MOCK_REPOS } from "../transport/mock";
 import { toText } from "../viewer/buffer";
@@ -37,6 +37,8 @@ const [apiMain] = api.worktrees;
 
 afterEach(() => {
   for (const tab of useHive.getState().tabs) closeTerminal(tab.id);
+  // Nor kept for their Undo: a later test's tab of the same id has no xterm.
+  dismissClosed();
   cleanup();
   useHive.setState(initialState, true);
 });

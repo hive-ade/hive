@@ -1609,9 +1609,13 @@ test("a chord another command has asks: keep both, or take it", async () => {
   );
   expect(keyRow("Comment on the selected lines").textContent).toContain("No shortcut");
   expect(document.querySelector(".keymap .field-warning")).toBeNull();
-  // Two of the user's on one chord: the command first in the table runs, and the note says so.
+});
+
+test("two of the user's on one chord: the command first in the table runs, and the note says so", async () => {
+  open();
+  section("Keyboard");
   record("Comment on the selected lines", { key: "p", code: "KeyP", ctrlKey: true, altKey: true });
-  await waitFor(() => expect(keymap().comment).toBe("Ctrl+Alt+P"));
+  await waitFor(() => expect(keymap().comment).toEqual(["Ctrl+Shift+M", "Ctrl+Alt+P"]));
   record("Command palette", { key: "p", code: "KeyP", ctrlKey: true, altKey: true });
   expect(note()?.textContent).toContain("; with both, Command palette runs");
   record("Show the next tab", { key: "p", code: "KeyP", ctrlKey: true, altKey: true });

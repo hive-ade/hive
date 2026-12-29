@@ -1221,6 +1221,12 @@ mod tests {
         let mut buf = Vec::new();
         let mut reads = Vec::new();
         let mut scans = Vec::new();
+        // Before the scans: a process may leave for a session of its own meanwhile (`setsid`, as
+        // the shells the other tests start do), never come into this one.
+        let others: Vec<i32> = (list().into_iter())
+            .filter(|p| p.session != mine)
+            .map(|p| p.pid)
+            .collect();
         for _ in 0..2 {
             let read = |pid, buf: &mut [u8]| {
                 reads.push((pid, buf.as_ptr()));
@@ -1235,10 +1241,6 @@ mod tests {
         assert!(scans.iter().all(|s| s.iter().any(|p| p.pid == me)));
         assert!(scans.iter().flatten().all(|p| p.session == mine));
         // Other sessions' processes, which a whole listing has, are left out unread.
-        let others: Vec<i32> = (list().into_iter())
-            .filter(|p| p.session != mine)
-            .map(|p| p.pid)
-            .collect();
         assert!(!others.is_empty());
         assert!(!pids.iter().any(|pid| others.contains(pid)));
         let kept = in_sessions(&HashSet::from([mine]), &mut buf);

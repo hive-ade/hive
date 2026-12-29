@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { mac, mod } from "./host";
+import { fontsIn } from "./ready";
 
 // 38.23: a terminal's text has the same room on its left and on its right, to within a pixel, at
 // any width, font size and pixel density; its columns are those that fit beside the scrollbar's
@@ -16,7 +17,7 @@ async function open(page: Page, webgl = true) {
     .getByRole("button", { name: "fix-login", exact: true })
     .click();
   // Hive fits every terminal again once its own fonts are here: before this one is opened.
-  await page.evaluate(async () => void (await document.fonts.ready));
+  await fontsIn(page);
   await page.getByTitle("New terminal or file").click();
   await page.getByRole("menuitem", { name: "Terminal" }).click();
   await expect(
@@ -393,7 +394,7 @@ test("without WebGL, a terminal is fitted once at any size, never again and agai
       return w.resizes.splice(0);
     });
   // The page still opening fits it too (its fonts, its layout): over before anything is counted.
-  await page.evaluate(async () => void (await document.fonts.ready));
+  await fontsIn(page);
   await expect
     .poll(async () => {
       await page.waitForTimeout(500);

@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { expectNoAxeViolations } from "./axe";
 import { mac, mod } from "./host";
+import { fontsIn } from "./ready";
 import { pickTheme } from "./theme";
 
 // The resume card (36.12): over an agent's terminal after ten minutes away, never moving it.
@@ -31,6 +32,7 @@ async function newTerminal(page: Page) {
 /** An agent in terminal 1 (fix-login), the only one. */
 async function agentAlone(page: Page) {
   await page.goto("/");
+  await fontsIn(page);
   const tree = page.getByRole("navigation", { name: "Projects" });
   await tree.getByRole("button", { name: "fix-login", exact: true }).click();
   await newTerminal(page);
@@ -198,6 +200,7 @@ test("beside a file, a note clicked into is typed there, not to the agent", asyn
 
 test("a worktree's note is written from its menu and shown in its tooltip", async ({ page }) => {
   await page.goto("/");
+  await fontsIn(page);
   const row = page
     .getByRole("navigation", { name: "Projects" })
     .getByRole("button", { name: "fix-login", exact: true });

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { endQuote } from "../../test/quote";
 import type { PickAnswer, PickAsk, Picked } from "../elementPicker";
 import { initialState, useHive } from "../store";
 import { transport } from "../transport";
@@ -25,12 +26,12 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  endQuote();
   globalThis.ResizeObserver = own;
   forgetViewPlaces();
   useHive.setState(initialState, true);
   spyOn(transport, "pickElement").mockRestore();
   spyOn(document, "hasFocus").mockRestore();
-  spyOn(transport, "quoteForAgent").mockRestore();
   spyOn(transport, "showQuote").mockRestore();
 });
 

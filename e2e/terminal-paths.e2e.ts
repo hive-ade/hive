@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { mod } from "./host";
+import { fontsIn } from "./ready";
 
 // 36.19: a file's path a terminal printed opens in Hive's editor, at its line, on ⌘-click
 // (Ctrl+click off macOS). It is looked up on hover; any other click keeps its meaning.
@@ -94,6 +95,7 @@ async function commandClick(page: Page, at: { x: number; y: number }) {
 /** Opens fix-login and prints `line` in a terminal of it. */
 async function inFixLogin(page: Page, line: string) {
   await page.goto("/");
+  await fontsIn(page);
   await page
     .getByRole("navigation", { name: "Projects" })
     .getByRole("button", { name: "fix-login" })

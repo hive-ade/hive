@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, beforeEach, expect, type Mock, mock, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { notice } from "../test/notice";
+import { endQuote } from "../test/quote";
 import { detachAfterAll } from "../test/transport";
 import {
   copyOutput,
@@ -56,7 +57,7 @@ beforeEach(() => {
 
 afterEach(() => {
   copied.mockRestore();
-  quoted.mockRestore();
+  endQuote();
   cleanup();
   for (const tab of useHive.getState().tabs) closeTerminal(tab.id);
   localStorage.clear();

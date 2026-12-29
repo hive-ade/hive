@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { mac, mod } from "./host";
+import { fitted, fontsIn } from "./ready";
 
 /** The search key: ⌘F on macOS; elsewhere Ctrl+F is the shell's, so Ctrl+Shift+F (#35). */
 const FIND = mac ? "Meta+F" : "Control+Shift+F";
@@ -23,12 +24,14 @@ const view = (page: Page) =>
 
 test("⌘F (Ctrl+Shift+F off macOS) finds a line far up the scrollback (17.21)", async ({ page }) => {
   await page.goto("/");
+  await fontsIn(page);
   await page
     .getByRole("navigation", { name: "Projects" })
     .getByRole("button", { name: "fix-login" })
     .click();
   await page.getByTitle("New terminal or file").click();
   await page.getByRole("menuitem", { name: "Terminal" }).click();
+  await fitted(page);
   const lines = Array.from({ length: 600 }, (_, i) => `output line ${i}`);
   await print(page, `\r\nbuild started: needle-42\r\n${lines.join("\r\n")}\r\n`);
   // The view is at the bottom, far below the line.

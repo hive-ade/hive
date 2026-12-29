@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { keyLabel, mac } from "./host";
+import { fitted, fontsIn } from "./ready";
 
 // The terminal's own menu (17.20): a right click (a two-finger tap on a Mac) in a terminal opens
 // Hive's menu, never the WebView's (#53), with Copy, Paste, Clear and Split.
@@ -45,12 +46,14 @@ test("terminal menu: a right click opens Copy, Paste, Clear and Split, and each 
   page,
 }) => {
   await page.goto("/");
+  await fontsIn(page);
   await page
     .getByRole("navigation", { name: "Projects" })
     .getByRole("button", { name: "fix-login" })
     .click();
   await page.getByTitle("New terminal or file").click();
   await page.getByRole("menuitem", { name: "Terminal" }).click();
+  await fitted(page);
   await expect.poll(() => screen(page)).toBe("mock$");
   await page.keyboard.type("echo one");
   await page.keyboard.press("Enter");

@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { END, mod } from "./host";
+import { fontsIn } from "./ready";
 
 // 8.19: a placeholder is never selected. The selection API does not report a placeholder (it lives
 // in the input's shadow tree), so the check is what shows: the field looks the same before and
@@ -23,6 +24,7 @@ const drag = async (page: Page, from: [number, number], to: [number, number]) =>
 
 test("placeholders are never selected; typed text still is", async ({ page }) => {
   await page.goto("/");
+  await fontsIn(page);
   await page
     .getByRole("navigation", { name: "Projects" })
     .getByRole("button", { name: "fix-login" })
