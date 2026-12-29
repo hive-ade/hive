@@ -752,6 +752,29 @@ test("a fit that changes its own screen's size causes no other one; other cells 
   fit.mockRestore();
 });
 
+test("a fit during which the cells changed is made again, once (38.23)", async () => {
+  const { id, term } = await open();
+  const pane = laidOut(id);
+  showTerminal(id);
+  const screen = pane.querySelector(".xterm-screen") as HTMLElement;
+  type Core = { _renderService: { dimensions: { device: { cell: Record<string, number> } } } };
+  const { cell } = (term as unknown as { _core: Core })._core._renderService.dimensions.device;
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 80));
+  // xterm measures its font again as it is resized: these columns were counted with the old cells.
+  const fit = spyOn(FitAddon.prototype, "fit").mockImplementation(() => {
+    cell.width = 21;
+  });
+  observed?.fire();
+  await wait();
+  expect(fit).toHaveBeenCalledTimes(1);
+  for (let i = 0; i < 2; i++) {
+    observed?.fire(screen);
+    await wait();
+    expect(fit).toHaveBeenCalledTimes(2);
+  }
+  fit.mockRestore();
+});
+
 test("a text's room on the left is half of what is left, on a device pixel, never negative (38.23)", () => {
   expect(textInset({ left: 16, width: 800 }, 760, 1)).toBe(20);
   // To the nearest whole pixel of the page, or half of one on a denser display.

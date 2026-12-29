@@ -1400,8 +1400,11 @@ const SCROLLBAR = 14;
  * size (29.14b), as a watched one.
  */
 function fitEntry(entry: Entry): void {
+  // Read before the fit: xterm measures its font again as it is resized, and columns counted with
+  // the cells of before are to be counted again.
+  const measured = cells(entry.term);
   if (drivesIt(entry.id)) entry.fit.fit();
-  entry.fitted = cells(entry.term);
+  entry.fitted = measured;
   centre(entry);
 }
 
