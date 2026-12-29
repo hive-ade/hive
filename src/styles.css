@@ -6873,6 +6873,12 @@ input[type="checkbox"]:focus-visible {
   border: 0;
 }
 
+/* A status that is there before its words, so a screen reader hears them come: it takes no place,
+   nor a gap in its row, while empty (38.16). */
+.said:empty {
+  position: absolute;
+}
+
 /* A notice's one action: the update countdown's "Not now" (33.17), a closed tab's "Undo". */
 .toast-action {
   flex: none;

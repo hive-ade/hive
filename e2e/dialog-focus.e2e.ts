@@ -34,6 +34,13 @@ test("Delete worktree opens on Cancel, and goes back to it on Delete anyway", as
   await enterTwice(page, dialog);
   await expect(row(page, "fix-login")).toBeVisible();
 
+  // The row has the focus again (38.16), where WebKit's right click leaves nothing with it.
+  await expect(row(page, "fix-login").locator(".row-main")).toBeFocused();
+  await row(page, "fix-login").locator(".row-main").click({ button: "right" });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(row(page, "fix-login").locator(".row-main")).toBeFocused();
+
   dialog = await open();
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(dialog.getByRole("alert")).toContainText("use --force to delete it");

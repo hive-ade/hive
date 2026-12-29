@@ -217,13 +217,19 @@ test("install from a folder or a Git URL, waiting for the review", async () => {
   const install = spy("installPlugin");
   spy("listDirs");
   render(<PluginsSettings />);
+  // The regions are there before their words, so they are read out as they come (38.16).
+  const said = screen.getAllByRole("status");
+  expect(said.map((region) => region.childNodes.length)).toEqual([0, 0]);
   fireEvent.click(screen.getByRole("button", { name: "Install from folder…" }));
   const check = screen.getByRole("button", { name: "Check…" }) as HTMLButtonElement;
   expect(check.disabled).toBe(true);
   fireEvent.change(screen.getByLabelText("Plugin folder"), { target: { value: " /src/dusk " } });
   fireEvent.click(screen.getByRole("button", { name: "Check…" }));
   expect(install).toHaveBeenCalledWith({ kind: "folder", path: "/src/dusk" });
-  expect(screen.getByRole("status").textContent).toBe("Fetching and checking the plugin…");
+  expect(said.map((region) => region.textContent)).toEqual([
+    "Fetching and checking the plugin…",
+    "",
+  ]);
   act(() => apply({ type: "plugin_failed", message: "dusk: no" }));
   expect(screen.getByRole("alert").textContent).toBe("dusk: no");
   fireEvent.click(screen.getByRole("button", { name: "Install from Git…" }));
@@ -283,16 +289,16 @@ test("check for updates, and update to the tag found", async () => {
   const install = spy("installPlugin");
   render(<PluginsSettings />);
   show([docker]);
+  const said = screen.getAllByRole("status")[1];
   fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
   expect(check).toHaveBeenCalled();
   const checking = screen.getByRole("button", { name: "Checking…" }) as HTMLButtonElement;
   expect(checking.disabled).toBe(true);
   act(() => apply({ type: "plugin_updates", updates: [], problems: [] }));
-  expect(screen.getByText("Every plugin installed from Git is up to date.")).toBeDefined();
+  expect(said?.textContent).toBe("Every plugin installed from Git is up to date.");
   const update = { id: "docker", url: "https://x.com/docker", ref: "v1.1.0" };
   act(() => apply({ type: "plugin_updates", updates: [update], problems: ["gone: no answer"] }));
-  expect(screen.getByText("gone: no answer")).toBeDefined();
-  expect(screen.queryByText(/up to date/)).toBeNull();
+  expect(said?.textContent).toBe("gone: no answer");
   fireEvent.click(screen.getByRole("button", { name: "Update to v1.1.0…" }));
   expect(install).toHaveBeenCalledWith({ kind: "git", url: "https://x.com/docker", ref: "v1.1.0" });
   check.mockRejectedValueOnce(new Error("down"));

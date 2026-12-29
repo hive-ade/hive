@@ -87,6 +87,16 @@ test("the menu key opens it under the row", () => {
   expect(useHive.getState().menu).toEqual({ worktree: login.id, x: 24, y: 0 });
 });
 
+test("the row right-clicked in WebKit, which leaves nothing the focus, has it once closed (38.16)", () => {
+  render(<App />);
+  act(() => apply({ type: "projects", projects: [shop] }));
+  (document.activeElement as HTMLElement).blur();
+  fireEvent.pointerDown(row("fix-login"));
+  rightClick("fix-login");
+  fireEvent.keyDown(menu() as HTMLElement, { key: "Escape" });
+  expect(document.activeElement).toBe(row("fix-login"));
+});
+
 test("Esc or Tab gives the focus back to the row; a dialog an item opens keeps it", () => {
   show();
   const r = row("fix-login");
@@ -448,15 +458,19 @@ test("the project menu removes merged worktrees without changes, each with its r
   fireEvent.click(box("a"));
   fireEvent.click(box("a"));
   expect(submit().textContent).toBe("Remove (1)");
+  // Each row's status is there before its words, so they are read out as they come (38.16).
+  const results = within(dialog).getAllByRole("status");
+  const said = () => results.map((r) => r.textContent);
+  expect(results.map((r) => r.childNodes.length)).toEqual([0, 0]);
   fireEvent.click(submit());
   expect(remove.mock.calls).toEqual([[a.path, false]]);
   expect((box("a") as HTMLInputElement).disabled).toBe(true);
-  expect(within(dialog).getByRole("status").textContent).toBe("Removing…");
+  expect(said()).toEqual(["Removing…", ""]);
 
   // Each answer shows next to its worktree; the dialog stays open.
   const without = { ...merged, worktrees: merged.worktrees.filter((w) => w.path !== a.path) };
   act(() => apply({ type: "worktree_removed", project: without, path: a.path }));
-  expect(within(dialog).getByRole("status").textContent).toBe("Removed");
+  expect(said()).toEqual(["Removed", ""]);
   fireEvent.click(box("b"));
   fireEvent.click(submit());
   expect(remove.mock.calls).toEqual([
@@ -464,10 +478,10 @@ test("the project menu removes merged worktrees without changes, each with its r
     [b.path, false],
   ]);
   act(() => apply({ type: "remove_worktree_failed", path: b.path, message: "in use by fish (1)" }));
-  const results = within(dialog).getAllByRole("status");
+  expect(within(dialog).getAllByRole("status")).toEqual(results);
   expect(results.map((r) => [r.textContent, r.className])).toEqual([
-    ["Removed", "field-help"],
-    ["in use by fish (1)", "field-error"],
+    ["Removed", "said field-help"],
+    ["in use by fish (1)", "said field-error"],
   ]);
   // On its own line, outside the label, so it never covers the name and date (24.9).
   expect(results[1].closest("label")).toBeNull();
@@ -499,7 +513,7 @@ test("a removal that cannot be sent is shown as an error toast; its row is no lo
   await waitFor(() => expect(box().disabled).toBe(false));
   restore();
   expect(notice()).toBe(LINK_DOWN);
-  expect(within(dialog).queryByRole("status")).toBeNull();
+  expect(within(dialog).getByRole("status").textContent).toBe("");
   expect(within(dialog).getByRole("button", { name: "Remove (1)" })).toBeDefined();
 });
 

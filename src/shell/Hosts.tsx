@@ -405,15 +405,31 @@ export function HostPicker({
   );
 }
 
+/** The shown host while its link is down, else null. */
+const useDownHost = () => useHive((s) => (linkDown(s, s.host) ? s.host : null));
+
+/**
+ * What a screen reader hears of the shown host's link going down: once, though the sidebar and the
+ * terminals both show it. Always there: a status added with its text is not announced.
+ */
+export function HostSaid() {
+  const host = useDownHost();
+  return (
+    <div className="sr-only" role="status" aria-label="Host link">
+      {host !== null && `Reconnecting to ${host}…`}
+    </div>
+  );
+}
+
 /**
  * Over the sidebar's tree while the shown host's link is down (spike §5): the last tree stays,
  * dimmed, under "Reconnecting to gpu-box…" and a Reconnect button.
  */
 export function HostDown() {
-  const host = useHive((s) => (linkDown(s, s.host) ? s.host : null));
+  const host = useDownHost();
   if (host === null) return null;
   return (
-    <div className="host-down" role="status">
+    <div className="host-down">
       <WifiSlashIcon size={14} aria-hidden="true" />
       <span className="host-down-text">Reconnecting to {host}…</span>
       <button
@@ -433,10 +449,10 @@ export function HostDown() {
  * comes when the link is back (26.16).
  */
 export function HostOverlay() {
-  const host = useHive((s) => (linkDown(s, s.host) ? s.host : null));
+  const host = useDownHost();
   if (host === null) return null;
   return (
-    <div className="host-overlay" role="status">
+    <div className="host-overlay">
       <span className="host-overlay-text">Reconnecting to {host}…</span>
     </div>
   );
