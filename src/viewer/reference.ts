@@ -73,10 +73,10 @@ export function pasteToAgent(id: number, text: string, own = false): string | nu
   const term = terminal(id);
   const oneLine = term && own && !/[\n\r]/.test(text);
   if (!oneLine && !term?.modes.bracketedPasteMode)
-    return "Hive has not seen the program in its terminal ask for pasted text, without which each line could run on its own";
+    return "Hive has not seen the program in its terminal ask for pasted text, so it could run each line on its own";
   // A comment's (another person's, in a shared Hive) or a file's name may hold one.
   if (KEYS.test(text))
-    return "it holds a control character, which the program would take for a key";
+    return "the text holds a control character, which the program would take for a key";
   // First: xterm pastes only into a terminal it has shown.
   showAgentTerminal(id);
   pasteToTerminal(id, text);

@@ -174,7 +174,7 @@ test("sending pastes the comments without Enter, shows the terminal and keeps th
     sendComments(wt, comments);
     expect(useHive.getState()).toMatchObject({ fileShown: true, activeTab: plain });
     expect(refused()).toBe(
-      "Cannot send to the agent: Hive has not seen the program in its terminal ask for pasted text, without which each line could run on its own",
+      "Cannot send to the agent: Hive has not seen the program in its terminal ask for pasted text, so it could run each line on its own",
     );
   }
   // The user's own of one line runs nothing.
@@ -187,7 +187,7 @@ test("sending pastes the comments without Enter, shows the terminal and keeps th
   // Another person's comment may hold what ends the paste, then an Enter.
   sendComments(wt, [a, comment({ id: 9, body: "x\x1b[201~\nrm -rf ." })]);
   expect(refused()).toBe(
-    "Cannot send to the agent: it holds a control character, which the program would take for a key",
+    "Cannot send to the agent: the text holds a control character, which the program would take for a key",
   );
   expect(write).not.toHaveBeenCalled();
   expect(useHive.getState().comments).toEqual({ [wt]: [a, b, resolved, outdated] });
