@@ -8,10 +8,10 @@ fn caches(limit: u64) -> (tempfile::TempDir, Caches) {
     (dir, caches)
 }
 
-/// Waits (at most 10 s) until nothing in `dir` is being deleted.
+/// Waits (at most 60 s: thousands of folders take 10 on a busy disk) until nothing in `dir` is being deleted.
 fn settled(dir: &Path) {
     let leaving = || folders(dir).any(|folder| name(&folder).starts_with(LEAVING));
-    for _ in (0..1000).take_while(|_| leaving()) {
+    for _ in (0..6000).take_while(|_| leaving()) {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     assert!(!leaving(), "never deleted");

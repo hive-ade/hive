@@ -64,7 +64,7 @@ impl Manager {
 
 /// A clock the test moves.
 #[derive(Clone)]
-struct FakeClock(Arc<Mutex<Instant>>);
+pub(super) struct FakeClock(Arc<Mutex<Instant>>);
 
 impl Clock for FakeClock {
     fn now(&self) -> Instant {
@@ -73,7 +73,7 @@ impl Clock for FakeClock {
 }
 
 impl FakeClock {
-    fn advance(&self, by: Duration) {
+    pub(super) fn advance(&self, by: Duration) {
         *lock(&self.0) += by;
     }
 }
@@ -84,7 +84,7 @@ pub(super) struct Fixture {
     pub(super) dir: tempfile::TempDir,
     pub(super) manager: Manager,
     out: mpsc::UnboundedReceiver<Out>,
-    clock: FakeClock,
+    pub(super) clock: FakeClock,
     memory: Arc<AtomicU64>,
     pub(super) settings: Settings,
     driver: tokio::task::JoinHandle<()>,

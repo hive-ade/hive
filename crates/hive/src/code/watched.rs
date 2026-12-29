@@ -3,11 +3,12 @@
 //! server it can watch files, it registers the ones it wants (`client/registerCapability`,
 //! [`Watches`]), and `workspace/didChangeWatchedFiles` tells it of them, from the files panel's own
 //! watcher ([`disk::Disk`]). One that registers nothing is told nothing, as LSP says. A server that
-//! runs outside the sandbox is offered none of it, and watches for itself as it always did: some
-//! stop once they are offered this, and see files Hive does not list.
+//! runs outside the sandbox is offered none of it ([`super::server::Spec::told`]) and does as it did
+//! before: one that watches for itself goes on seeing files Hive does not list, which it may stop
+//! doing once it is offered this; one that never does (ty) sees no change on disk there either.
 //!
-//! A worktree is watched only while a server that runs in it registered files. What git ignores
-//! (`node_modules`, `target`) is not watched, as in the files panel.
+//! A worktree is watched only while a server that runs in it has files registered, and a little
+//! after. What git ignores (`node_modules`, `target`) is not watched, as in the files panel.
 
 pub mod disk;
 mod glob;
@@ -15,7 +16,7 @@ mod glob;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
@@ -41,6 +42,8 @@ const MATCHING: u64 = 50_000_000;
 const ID_TEXT: usize = 256;
 /// The most files one message tells of; more follow in the next.
 const CHANGES: usize = 1000;
+/// How long one server is waited for, for all of a burst's messages.
+const PACED: Duration = Duration::from_secs(10);
 /// How far behind the clock the time a disk gives a file may be (FAT's steps are 2 s): a file told
 /// of that did not change costs nothing, one missed stays wrong.
 const DISK_CLOCK: Duration = Duration::from_secs(2);
@@ -183,14 +186,18 @@ impl Place {
     /// Whether `glob`, read from here, takes the file `path` of the worktree.
     fn takes(&self, glob: &Glob, path: &[&[char]], steps: &Steps) -> bool {
         let (Self::Above(down) | Self::In(down)) = self;
-        steps.take(down.len());
+        let size = down.iter().map(Vec::len).sum::<usize>();
         let down = down.iter().map(Vec::as_slice);
         match self {
             Self::Above(_) => {
+                // Every name is put together with the others.
+                steps.take(down.len() + path.len());
                 let path: Vec<&[char]> = down.chain(path.iter().copied()).collect();
                 glob.takes(&path, steps)
             }
             Self::In(_) => {
+                // At most the folder's names are compared, letter by letter.
+                steps.take(down.len() + size);
                 let (above, path) = path.split_at(path.len().min(down.len()));
                 down.eq(above.iter().copied()) && glob.takes(path, steps)
             }
@@ -239,12 +246,26 @@ fn pattern(watcher: &Value, room: &mut Room) -> Result<Option<Pattern>, &'static
     Ok(Some(Pattern { base, glob, kinds }))
 }
 
+/// Whose turn it is to watch a worktree.
+pub(super) type Turn = Arc<tokio::sync::Mutex<()>>;
+
 /// A worktree being watched; no longer once this is dropped.
-pub(super) struct Watching(JoinHandle<()>);
+pub(super) struct Watching {
+    task: JoinHandle<()>,
+    /// Since when no server has files registered, though one runs that may again.
+    unused: Option<Instant>,
+}
+
+impl Watching {
+    /// Whether nothing was registered for `kept` at `now`.
+    pub(super) fn unused(&self, now: Instant, kept: Duration) -> bool {
+        (self.unused).is_some_and(|since| now.duration_since(since) >= kept)
+    }
+}
 
 impl Drop for Watching {
     fn drop(&mut self) {
-        self.0.abort();
+        self.task.abort();
     }
 }
 
@@ -257,23 +278,40 @@ impl Manager {
         self.follow(state, &key.0);
     }
 
-    /// Watches `worktree` while a server that runs in it registered files, and only then.
-    pub(super) fn follow(&self, state: &mut State, worktree: &str) {
-        let watched = (state.servers.iter())
-            .any(|((w, _), s)| w == worktree && s.running.is_some() && !s.watches.is_empty());
-        if !watched {
+    /// Watches `worktree` while a server that runs in it registered files, and for
+    /// [`super::Config::watch_kept`] after ([`Manager::tick`]) while one runs that may register
+    /// some again: a start reads the whole worktree, and a server may ask for one as often as it
+    /// likes.
+    fn follow(&self, state: &mut State, worktree: &str) {
+        let here = (state.servers.iter()).filter(|((w, _), _)| w == worktree);
+        let mut running = here.filter(|(_, s)| s.running.is_some()).peekable();
+        let runs = running.peek().is_some();
+        if running.any(|(_, s)| !s.watches.is_empty()) {
+            if let Some(watching) = state.watching.get_mut(worktree) {
+                watching.unused = None;
+                return;
+            }
+            // Those no watch holds any more.
+            state.turns.retain(|_, turn| Arc::strong_count(turn) > 1);
+            let turn = state.turns.entry(worktree.to_owned()).or_default().clone();
+            let task = tokio::spawn(self.clone().watch(worktree.to_owned(), turn));
+            let unused = None;
+            let watching = Watching { task, unused };
+            state.watching.insert(worktree.to_owned(), watching);
+        } else if let Some(watching) = state.watching.get_mut(worktree).filter(|_| runs) {
+            watching.unused.get_or_insert_with(|| self.now());
+        } else {
             state.watching.remove(worktree);
-        } else if !state.watching.contains_key(worktree) {
-            let task = tokio::spawn(self.clone().watch(worktree.to_owned()));
-            state.watching.insert(worktree.to_owned(), Watching(task));
         }
     }
 
     /// Tells `worktree`'s servers of its changes until it is dropped. While it cannot be watched
     /// (git fails, macOS gives no events) it is tried again every [`super::Config::watch_again`],
-    /// and the files written since the first try are told of then.
-    async fn watch(self, worktree: String) {
+    /// and the files written since the first try are told of then. It waits for the one before it
+    /// to end: one that was dropped goes on until its start, which nothing stops, is over.
+    async fn watch(self, worktree: String, turn: Turn) {
         let since = SystemTime::now() - DISK_CLOCK;
+        let _turn = turn.lock().await;
         let mut logged = false;
         loop {
             let started = tokio::task::block_in_place(|| {
@@ -282,10 +320,10 @@ impl Manager {
             });
             match started {
                 Ok((mut disk, late)) => {
-                    self.tell(&worktree, disk.root(), &late, MATCHING);
+                    self.tell(&worktree, disk.root(), &late, MATCHING).await;
                     while disk.changed().await.is_ok() {
                         let changes = tokio::task::block_in_place(|| disk.changes());
-                        self.tell(&worktree, disk.root(), &changes, MATCHING);
+                        self.tell(&worktree, disk.root(), &changes, MATCHING).await;
                         // As the files panel's: stays stoppable even if a wait returned at once
                         // every time.
                         tokio::task::yield_now().await;
@@ -303,8 +341,9 @@ impl Manager {
 
     /// Tells each of `worktree`'s servers of those of `changes` it registered, matched in at most
     /// `steps` steps for all of them, and asks those that serve diagnostics for the open files'
-    /// again: a file changed on disk may have changed them. (`real`: the worktree, resolved.)
-    fn tell(&self, worktree: &str, real: &Path, changes: &[Change], steps: u64) {
+    /// again: a file changed on disk may have changed them. A server that reads slower than it is
+    /// told is waited for, [`PACED`] at most. (`real`: the worktree, resolved.)
+    async fn tell(&self, worktree: &str, real: &Path, changes: &[Change], steps: u64) {
         let root = Path::new(worktree);
         // Matched outside the lock, and off the runtime's workers: a branch switched changes
         // thousands, and the patterns are the servers'.
@@ -315,10 +354,14 @@ impl Manager {
         // One server's patterns take nothing of another's share.
         let share = steps / servers.len().max(1) as u64;
         let mut told = BTreeSet::new();
-        tokio::task::block_in_place(|| {
-            for (key, running, watches) in servers {
-                let steps = Steps::new(share);
-                for some in (watches.wanted((root, real), changes, &steps)).chunks(CHANGES) {
+        for (key, running, watches) in servers {
+            let wanted = tokio::task::block_in_place(|| {
+                watches.wanted((root, real), changes, &Steps::new(share))
+            });
+            let until = Instant::now() + PACED;
+            for some in wanted.chunks(CHANGES) {
+                running.paced(until).await;
+                tokio::task::block_in_place(|| {
                     let some: Vec<Value> = (some.iter())
                         .map(|(name, kind)| {
                             let uri = lsp::uri(&root.join(name).to_string_lossy());
@@ -326,10 +369,10 @@ impl Manager {
                         })
                         .collect();
                     running.notify(METHOD, json!({ "changes": some }));
-                    told.insert(key.clone());
-                }
+                });
+                told.insert(key.clone());
             }
-        });
+        }
         let mut state = self.state();
         for key in told {
             self.repull(&mut state, &key);

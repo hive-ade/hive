@@ -160,6 +160,8 @@ pub struct Config {
     pub pull_after: Duration,
     /// How long after a worktree could not be watched (38.21b2) it is tried again.
     pub watch_again: Duration,
+    /// How long a worktree is still watched once no server that runs there has files registered.
+    pub watch_kept: Duration,
 }
 
 impl Default for Config {
@@ -174,6 +176,7 @@ impl Default for Config {
             restart_after: [Duration::from_secs(10), Duration::from_secs(60)],
             pull_after: Duration::from_millis(300),
             watch_again: Duration::from_secs(30),
+            watch_kept: Duration::from_secs(10),
         }
     }
 }
@@ -278,6 +281,8 @@ struct State {
     uncopied: HashMap<Key, Question>,
     /// The worktrees watched for their servers (38.21b2).
     watching: HashMap<String, Watching>,
+    /// Held by a worktree's watch for as long as it lives: one at a time.
+    turns: HashMap<String, watched::Turn>,
     /// The last status every app was sent, by server.
     sent: HashMap<Key, Status>,
     /// The app's queries waiting, and the cancels that came before theirs.
@@ -744,12 +749,14 @@ impl Manager {
         Ok((found, Arc::new(stored)))
     }
 
-    /// Hive's own copy of `language`'s server, limited to `key`'s worktree of `project`.
-    fn confined(&self, key: &Key, project: &str, language: &Plugged) -> Result<Ready, Unready> {
-        let host = self.host();
-        // Where nothing limits a server, none may only read ([`State::may`]).
-        let none = || Unready::Limits(std::io::ErrorKind::Unsupported.into());
-        let sandbox = host.sandbox.as_ref().ok_or_else(none)?;
+    /// Hive's own copy of `language`'s server, limited by `sandbox` to `key`'s worktree of
+    /// `project`.
+    fn confined(
+        &self,
+        sandbox: &Sandbox,
+        (key, project): (&Key, &str),
+        language: &Plugged,
+    ) -> Result<Ready, Unready> {
         let (found, stored) = self.stored(language).map_err(Unready::Copy)?;
         let place = (project, language.plugin.as_str(), key.1.as_str());
         let confined = sandbox.confine(stored.clone(), Path::new(&key.0), place);
@@ -815,7 +822,15 @@ impl Manager {
         let ready = match may {
             // Answered meanwhile: told below.
             Err(_) => Ok(None),
-            Ok(May::Read) => own.map_or(Ok(None), |own| self.confined(key, project, own).map(Some)),
+            // Nothing starts without a sandbox: where there is none, none may only read
+            // ([`State::may`]).
+            Ok(May::Read) => {
+                let host = self.host();
+                let limited = own.zip(host.sandbox.as_ref());
+                let ready =
+                    limited.map(|(own, sandbox)| self.confined(sandbox, (key, project), own));
+                ready.transpose()
+            }
             Ok(May::Run) => {
                 let found = languages.find(&code, &key.1, Path::new(&key.0), &path);
                 let found = found.map(|found| (found, None));
@@ -938,6 +953,9 @@ impl Manager {
             root: PathBuf::from(&key.0),
             path,
             confined: server.confined.clone(),
+            // In the sandbox none sees macOS's file events. Outside it one that would watch for
+            // itself may stop once it is offered this, and see less.
+            told: server.confined.is_some(),
             stored: server.stored.clone(),
         };
         server.generation = generation;
@@ -1597,6 +1615,8 @@ impl Manager {
             self.remove(&mut state, &key);
             state.sent.remove(&key);
         }
+        let kept = self.inner.config.watch_kept;
+        (state.watching).retain(|_, watching| !watching.unused(now, kept));
         let read = state.memory_read;
         if read.is_some_and(|at| now.duration_since(at) < self.inner.config.memory_every) {
             return Vec::new();

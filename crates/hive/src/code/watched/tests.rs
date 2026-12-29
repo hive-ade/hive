@@ -222,6 +222,29 @@ fn a_burst_that_takes_too_long_to_match_is_told_whole() {
     assert!(wanted.iter().copied().eq(last));
 }
 
+/// Putting a path's names together, or comparing them with a pattern's folder, takes steps too.
+#[test]
+fn a_long_path_is_paid_for() {
+    let long = vec!["d"; 1000].join("/");
+    let runs_out = |base: Option<&str>, name: &str, most: u64| {
+        let mut watches = Watches::default();
+        let pattern = match base {
+            Some(base) => json!({"baseUri": lsp::uri(base), "pattern": "x"}),
+            None => json!("x"),
+        };
+        let watchers = json!([{ "globPattern": pattern }]);
+        assert_eq!(watches.register(&registration("a", watchers)), Ok(true));
+        let steps = Steps::new(most);
+        let root = (Path::new("/w"), Path::new("/w"));
+        watches.wanted(root, &created(&[name]), &steps);
+        steps.none()
+    };
+    assert!(runs_out(None, &long, 1000) && !runs_out(None, &long, 1100));
+    assert!(!runs_out(None, "d", 100));
+    let folder = format!("/w/{long}");
+    assert!(runs_out(Some(&folder), "d", 2000) && !runs_out(Some(&folder), "d", 2100));
+}
+
 /// The files told of in the log, by their names in `w`, in order.
 fn told(fixture: &Fixture) -> Vec<(String, u64)> {
     let folder = lsp::uri(&format!("{}/", fixture.worktree("w")));
@@ -295,8 +318,8 @@ async fn a_server_that_registers_files_is_told_of_their_changes() {
     wait_for(|| watching(&fixture) == 1).await;
 }
 
-/// A server outside the sandbox watches for itself, as before there was one: it is offered nothing
-/// of this, so none stops watching because of it, and what it registers all the same does nothing.
+/// A server outside the sandbox does as before there was one: it is offered nothing of this, so one
+/// that watches for itself does not stop because of it, and what it registers all the same does nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_outside_the_sandbox_is_offered_nothing_and_told_nothing() {
     let mut fixture = Fixture::new(&[]);
@@ -354,10 +377,12 @@ async fn a_server_that_registers_nothing_is_told_nothing() {
     // Nor one beside another that did, nor in another worktree.
     fixture
         .manager
-        .tell(&fixture.worktree("w"), &w, &created(&["b.fk"]), 1);
+        .tell(&fixture.worktree("w"), &w, &created(&["b.fk"]), 1)
+        .await;
     fixture
         .manager
-        .tell(&fixture.worktree("v"), &w, &created(&["b.fk"]), 1);
+        .tell(&fixture.worktree("v"), &w, &created(&["b.fk"]), 1)
+        .await;
     fixture.logged("initialize", 1).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(told(&fixture).is_empty());
@@ -373,17 +398,18 @@ async fn many_changes_go_in_messages_of_a_thousand() {
     let names: Vec<String> = (0..2001).map(|n| format!("{n}.fk")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let tell = |names: &[&str], steps| {
-        (fixture.manager).tell(&w, Path::new(&w), &created(names), steps);
+        let (manager, w, names) = (fixture.manager.clone(), w.clone(), created(names));
+        async move { manager.tell(&w, Path::new(&w), &names, steps).await }
     };
-    tell(&names, MATCHING);
+    tell(&names, MATCHING).await;
     let messages = fixture.logged(METHOD, 3).await;
     let counts = messages
         .iter()
         .map(|p| p["changes"].as_array().unwrap().len());
     assert_eq!(counts.collect::<Vec<_>>(), [1000, 1000, 1]);
     // Not one it registered: told of only where no step is left to say so.
-    tell(&["a.txt"], MATCHING);
-    tell(&["b.txt"], 1);
+    tell(&["a.txt"], MATCHING).await;
+    tell(&["b.txt"], 1).await;
     fixture.logged(METHOD, 4).await;
     let all = told(&fixture);
     assert_eq!((all.len(), &*all[2001].0), (2002, "b.txt"));
@@ -413,4 +439,72 @@ async fn a_worktree_that_cannot_be_watched_is_tried_again() {
     assert_eq!(tries.load(std::sync::atomic::Ordering::SeqCst), 3);
     assert_eq!(watching(&fixture), 1);
     assert_eq!(fixture.logged("textDocument/didOpen", 1).await.len(), 1);
+}
+
+/// A start reads the whole worktree, and nothing stops one that began: however often a server
+/// registers and unregisters, it has one at a time, and none more while it does so in a hurry.
+#[tokio::test(flavor = "multi_thread")]
+async fn registering_over_and_over_starts_one_watch_at_a_time() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    let mut fixture = Fixture::plugged(Access::Read, &[]);
+    disk::tests::repo(Path::new(&fixture.worktree("w")));
+    let counts: Arc<[AtomicUsize; 3]> = Arc::default();
+    let counted = counts.clone();
+    fixture.host(|host| {
+        host.tree = Box::new(move |worktree| {
+            let [starts, now, most] = &*counted;
+            starts.fetch_add(1, SeqCst);
+            most.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
+            std::thread::sleep(Duration::from_millis(300));
+            now.fetch_sub(1, SeqCst);
+            Ok((worktree.into(), None))
+        });
+    });
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    let key = (fixture.worktree("w"), "fake".to_owned());
+    let generation = fixture.manager.state().servers[&key].generation;
+    let mut any = Watches::default();
+    let watchers = json!([{"globPattern": "**"}]);
+    assert_eq!(any.register(&registration("a", watchers)), Ok(true));
+    let toggle = |watches: &Watches| {
+        fixture.manager.handle(Event::Watches {
+            key: key.clone(),
+            generation,
+            watches: Arc::new(watches.clone()),
+        });
+    };
+    for _ in 0..200 {
+        toggle(&any);
+        toggle(&Watches::default());
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert_eq!(watching(&fixture), 1);
+    wait_for(|| counts[0].load(SeqCst) == 1 && counts[1].load(SeqCst) == 0).await;
+    // Just before it is given up it is kept, and registered again it counts anew.
+    let kept = super::super::Config::default().watch_kept;
+    fixture.clock.advance(kept - Duration::from_millis(1));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(watching(&fixture), 1);
+    toggle(&any);
+    fixture.clock.advance(kept);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(watching(&fixture), 1);
+    // Given up each time, a start that began still ends before the next one begins, and those
+    // given up while they waited never begin.
+    let since = std::time::Instant::now();
+    for _ in 0..20 {
+        toggle(&Watches::default());
+        fixture.clock.advance(kept);
+        wait_for(|| watching(&fixture) == 0).await;
+        toggle(&any);
+    }
+    std::fs::write(Path::new(&key.0).join("b.txt"), "x").unwrap();
+    wait_for(|| told(&fixture).iter().any(|(name, _)| name == "b.txt")).await;
+    let [starts, _, most] = &*counts;
+    assert_eq!(most.load(SeqCst), 1);
+    let room = since.elapsed().as_millis() / 300;
+    let starts = starts.load(SeqCst);
+    assert!(starts > 1 && starts as u128 <= room + 2, "{starts}");
+    assert_eq!(fixture.manager.state().turns.len(), 1);
 }

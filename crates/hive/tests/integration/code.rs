@@ -241,9 +241,9 @@ async fn a_file_opened_in_an_allowed_project_gets_its_server_which_ends_with_the
 }
 
 /// A server in a project the user allowed starts and is told as ever: Hive watches files only for
-/// one in the sandbox (38.21b2), so this one goes on watching for itself, whatever it registers.
+/// one in the sandbox (38.21b2), so nothing it registers is watched for it.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_server_outside_the_sandbox_watches_for_itself() {
+async fn a_server_outside_the_sandbox_is_told_of_no_change_on_disk() {
     let repo = Repo::new();
     let root = repo.root.to_string_lossy().into_owned();
     let fake = fake_server(&repo.env);

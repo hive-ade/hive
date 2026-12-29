@@ -65,6 +65,8 @@ mod unix {
     pub fn delete(path: &Path) -> io::Result<()> {
         // A link or a file is no folder to work in.
         open(path)?;
+        // The files here first: on a full disk no folder can be made. What stays is met again.
+        let _ = empty(path, None);
         // No name that is there already: it holds this moment and process.
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let nanos = now.unwrap_or_default().as_nanos();
@@ -75,11 +77,11 @@ mod unix {
             path: own.clone(),
             moved: 0,
         };
-        let mut done = empty(path, &mut aside);
+        let mut done = empty(path, Some(&mut aside));
         let mut next = 0;
         while next < aside.moved {
             let folder = own.join(next.to_string());
-            let emptied = empty(&folder, &mut aside);
+            let emptied = empty(&folder, Some(&mut aside));
             done = done.and(emptied).and(remove(&folder, &own));
             next += 1;
         }
@@ -113,8 +115,12 @@ mod unix {
         again(&[above, path], || unlinkat(AT_FDCWD, path, what))
     }
 
-    /// Deletes what the folder `path` holds, its folders moved to `aside`.
-    fn empty(path: &Path, aside: &mut Aside) -> io::Result<()> {
+    /// Deletes what the folder `path` holds, its folders moved to `aside`, or left when there is
+    /// none.
+    fn empty(path: &Path, mut aside: Option<&mut Aside>) -> io::Result<()> {
+        // One that can be read may still not be entered, and then not every refusal says so.
+        loosen(path);
+        let own = aside.as_ref().map(|aside| aside.path.clone());
         let mut stuck = Ok(());
         // Read again while something goes: a folder read while it changes may leave some out.
         for _ in 0..READS {
@@ -125,10 +131,10 @@ mod unix {
                 let entry = entry?;
                 let name = entry.file_name();
                 let at = path.join(OsStr::from_bytes(name.to_bytes()));
-                if !matches!(name.to_bytes(), b"." | b"..") && at != aside.path {
-                    let went = go((path, &dir), (&at, name), aside);
-                    gone |= went.is_ok();
-                    stuck = stuck.and(went);
+                if !matches!(name.to_bytes(), b"." | b"..") && Some(&at) != own.as_ref() {
+                    let went = go((path, &dir), (&at, name), aside.as_deref_mut());
+                    gone |= matches!(went, Ok(true));
+                    stuck = stuck.and(went.map(drop));
                 }
             }
             if !gone {
@@ -139,24 +145,29 @@ mod unix {
     }
 
     /// Deletes the file or link `name`, at `at`, of the folder `dir`, at `path`, or moves it to
-    /// `aside` when it is a folder.
+    /// `aside` when it is a folder; whether it went.
     fn go(
         (path, dir): (&Path, &OwnedFd),
         (at, name): (&Path, &CStr),
-        aside: &mut Aside,
-    ) -> io::Result<()> {
-        let stat = fstatat(dir, name, AtFlags::AT_SYMLINK_NOFOLLOW)?;
+        aside: Option<&mut Aside>,
+    ) -> io::Result<bool> {
+        let link = AtFlags::AT_SYMLINK_NOFOLLOW;
+        // An access list may refuse even this.
+        let stat = again(&[path, at], || fstatat(dir, name, link))?;
         let kind = SFlag::from_bits_truncate(stat.st_mode) & SFlag::S_IFMT;
         if kind != SFlag::S_IFDIR {
             let what = UnlinkatFlags::NoRemoveDir;
-            return again(&[path, at], || unlinkat(dir, name, what));
+            return again(&[path, at], || unlinkat(dir, name, what)).map(|()| true);
         }
+        let Some(aside) = aside else {
+            return Ok(false);
+        };
         let number = aside.moved.to_string();
         again(&[path, at], || {
             renameat(dir, name, &aside.dir, number.as_str())
         })?;
         aside.moved += 1;
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -241,8 +252,45 @@ pub(crate) mod tests {
         assert!(!top.exists());
     }
 
+    /// A folder that may be listed and not entered (or not even that) tells nothing of what it
+    /// holds until it is loosened, wherever it is.
+    #[test]
+    fn a_folder_that_may_be_listed_and_not_entered_goes_too() {
+        for mode in [0o600, 0o400, 0o200] {
+            let dir = tempfile::tempdir().unwrap();
+            let top = dir.path().join("top");
+            fs::create_dir_all(top.join("a/b/c")).unwrap();
+            for path in ["f", "a/f", "a/b/f", "a/b/c/f"] {
+                fs::write(top.join(path), "x").unwrap();
+            }
+            for path in ["a/b/c", "a/b", "a", ""] {
+                let mode = fs::Permissions::from_mode(mode);
+                fs::set_permissions(top.join(path), mode).unwrap();
+            }
+            folder(&top).unwrap();
+            assert!(!top.exists(), "{mode:o}");
+        }
+    }
+
+    /// Where no folder can be made (a full disk; here a name too long) the files here still go, so
+    /// the next try has room.
+    #[test]
+    fn the_files_go_even_where_no_folder_can_be_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let longest = usize::try_from(nix::libc::PATH_MAX).unwrap() - 10;
+        let mut top = dir.path().to_owned();
+        while top.as_os_str().len() + 1 < longest {
+            let left = longest - top.as_os_str().len() - 1;
+            top.push("d".repeat(left.min(100)));
+        }
+        fs::create_dir_all(top.join("a")).unwrap();
+        fs::write(top.join("f"), "x").unwrap();
+        assert!(folder(&top).is_err());
+        assert!(!top.join("f").exists() && top.join("a").exists());
+    }
+
     /// What macOS lets a server put on its own files: a flag that keeps them as they are, and an
-    /// access list that refuses their deletion.
+    /// access list that refuses their deletion, or even a look at them.
     #[cfg(target_os = "macos")]
     #[test]
     fn flags_and_access_lists_are_taken_off() {
@@ -254,22 +302,42 @@ pub(crate) mod tests {
             assert!(ran.unwrap().success(), "{program} {args:?}");
         };
         let deny = ["+a", "everyone deny delete,delete_child,writesecurity"];
-        for path in ["a/b", "c"] {
+        for path in ["a/b", "c", "d/e", "g"] {
             fs::create_dir_all(top.join(path)).unwrap();
         }
-        for path in ["a/b/f", "c/f"] {
+        for path in ["a/b/f", "c/f", "d/e/f", "g/f"] {
             fs::write(top.join(path), "x").unwrap();
         }
         fs::write(&other, "x").unwrap();
         symlink(&other, top.join("link")).unwrap();
         run("/usr/bin/chflags", &["uchg"], &other);
         run("/usr/bin/chflags", &["-h", "uchg"], &top.join("link"));
+        // Of a link itself, too.
+        symlink(&other, top.join("g/link")).unwrap();
+        let look = ["-h", "+a", "everyone deny readattr"];
+        run("/bin/chmod", &look, &top.join("g/link"));
         for path in ["a/b/f", "a/b", "a", ""] {
             run("/usr/bin/chflags", &["uchg"], &top.join(path));
         }
         for path in ["c/f", "c"] {
             run("/bin/chmod", &deny, &top.join(path));
         }
+        let looks = "readattr,readextattr,readsecurity";
+        for (path, rights) in [
+            ("d/e/f", "read"),
+            ("d/e", "list,search"),
+            ("d", "list,search"),
+        ] {
+            let deny = format!("everyone deny {rights},{looks}");
+            run("/bin/chmod", &["+a", &deny], &top.join(path));
+        }
+        // Alone, in a folder that is as it should be.
+        run(
+            "/bin/chmod",
+            &["+a", "everyone deny readattr"],
+            &top.join("g/f"),
+        );
+        assert!(fs::symlink_metadata(top.join("g/f")).is_err());
         assert!(fs::remove_dir_all(&top).is_err());
         folder(&top).unwrap();
         assert!(!top.exists());

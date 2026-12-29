@@ -48,6 +48,7 @@ fn started_as(program: PathBuf, dir: &Path, modes: &[&str]) -> Started {
         root: dir.to_owned(),
         path: std::env::var_os("PATH").unwrap_or_default(),
         confined: None,
+        told: false,
         stored: None,
     };
     let (events, rx) = mpsc::unbounded_channel();
@@ -82,6 +83,7 @@ fn the_command_runs_the_server_through_nice_when_there_in_its_own_group() {
         root: PathBuf::from("/w"),
         path: OsString::from("/login/bin"),
         confined: None,
+        told: false,
         stored: None,
     };
     let nice = fake_server();
@@ -420,7 +422,7 @@ fn the_files_a_server_registers_are_handed_on() {
     assert_eq!(told(), Some(true));
     // One outside the sandbox was offered none of it: answered as ever, whatever it says.
     let (mut reading, mut events, mut written) = self::reading();
-    reading.confined = false;
+    reading.told = false;
     for (method, params) in [
         ("client/registerCapability", files("a")),
         ("client/registerCapability", files(&"i".repeat(300))),
@@ -455,7 +457,7 @@ fn reading() -> (
         root: "/w x".to_owned(),
         progress: HashMap::new(),
         reports: 0,
-        confined: true,
+        told: true,
         watches: Arc::default(),
     };
     (reading, events_rx, written)
@@ -659,6 +661,34 @@ fn the_servers_diagnostics_are_handed_on_and_its_other_notifications_left() {
     };
     assert_eq!(events.try_recv().ok(), Some(notified));
     assert!(events.try_recv().is_err());
+}
+
+/// Who has much to tell waits for a server that reads, and not for ever for one that does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn much_to_tell_waits_for_the_server_to_read_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "x".repeat(1 << 20);
+    let (running, _events, _) = started(dir.path(), &[]);
+    let until = Instant::now() + 6 * SECOND;
+    for _ in 0..48 {
+        running.paced(until).await;
+        running.notify("test/note", json!({ "text": text }));
+        assert!(running.out.queued.load(Ordering::SeqCst) <= QUEUE);
+    }
+    assert_eq!(*lock(&running.out.why), None);
+    let (running, _events, _) = started(dir.path(), &["noread"]);
+    for _ in 0..20 {
+        running.notify("test/note", json!({ "text": text }));
+    }
+    let start = Instant::now();
+    running.paced(start + Duration::from_millis(200)).await;
+    assert!(start.elapsed() >= Duration::from_millis(200));
+    assert!(start.elapsed() < SECOND);
+    // One that ended is not waited for.
+    signal_group(running.pid, nix::sys::signal::Signal::SIGKILL);
+    let start = Instant::now();
+    running.paced(start + 6 * SECOND).await;
+    assert!(start.elapsed() < SECOND);
 }
 
 #[test]
