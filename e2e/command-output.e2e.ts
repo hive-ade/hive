@@ -283,51 +283,88 @@ for (const theme of ["hive-dark", "hive-light"]) {
   });
 }
 
-test("a terminal squeezed to nothing follows its output again once it has room", async ({
-  page,
-}) => {
-  /** Whether terminal 2 shows its end, where its cursor is. */
-  const atEnd = () =>
-    page.evaluate(async () => {
-      const url = "/src/terminals.ts";
-      const { terminal } = await import(/* @vite-ignore */ url);
-      const { baseY, viewportY } = terminal(2).buffer.active;
-      return baseY - viewportY;
-    });
+/** How many rows terminal 2 is scrolled up from its end, where its cursor is. */
+const scrolledUp = (page: Page) =>
+  page.evaluate(async () => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    const { baseY, viewportY } = terminal(2).buffer.active;
+    return baseY - viewportY;
+  });
+
+test("a terminal squeezed to nothing keeps its size and follows its output", async ({ page }) => {
   await page.goto("/");
   await startAgents(page, 1);
   await terminal(page);
+  const width = () =>
+    page
+      .locator(".terminal-pane:not([hidden])")
+      .evaluate((pane) => pane.getBoundingClientRect().width);
   // A full scrollback, and one that is not.
   for (const lines of [50, 9000]) {
     await print(page, 2, ran("seq", "line of text\r\n".repeat(lines)));
-    // The side panel leaves the pane two columns.
+    const before = await cols(page, 2);
+    // The side panels leave the pane no room for a third column.
     await page.setViewportSize({ width: 640, height: 500 });
-    await expect.poll(() => cols(page, 2)).toBe(2);
+    await expect.poll(width).toBeLessThan(40);
     await palette(page, "Open the command's output");
     await expect(dialog(page)).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(dialog(page)).toBeHidden();
     await print(page, 2, "\r\nmore\r\n$ ");
+    expect(await cols(page, 2)).toBe(before);
+    expect(await scrolledUp(page)).toBe(0);
     await palette(page, "Show or hide the side panel's view");
-    await expect.poll(() => cols(page, 2)).toBeGreaterThan(20);
-    await expect.poll(atEnd).toBe(0);
+    await expect.poll(() => cols(page, 2)).toBeLessThan(before);
+    expect(await cols(page, 2)).toBeGreaterThan(20);
     await print(page, 2, ran("later", "x\r\ny\r\n"));
-    expect(await atEnd()).toBe(0);
+    expect(await scrolledUp(page)).toBe(0);
     await expect(bars(page).last()).toBeVisible();
     await palette(page, "Show or hide the side panel's view");
     await page.setViewportSize({ width: 1440, height: 900 });
-    await expect.poll(() => cols(page, 2)).toBeGreaterThan(60);
+    await expect.poll(() => cols(page, 2)).toBe(before);
     await print(page, 2, "\r\nmore\r\n$ ");
-    expect(await atEnd()).toBe(0);
+    expect(await scrolledUp(page)).toBe(0);
   }
-  // Scrolled up by the user, it stays where it is.
-  await page.evaluate(async () => {
-    const url = "/src/terminals.ts";
-    const { terminal } = await import(/* @vite-ignore */ url);
-    terminal(2).scrollLines(-10);
-  });
-  await page.setViewportSize({ width: 1100, height: 700 });
-  await expect.poll(() => cols(page, 2)).toBeLessThan(80);
-  await print(page, 2, "more\r\n$ ");
-  expect(await atEnd()).toBeGreaterThan(5);
+});
+
+test("a terminal scrolled up between a resize and its drawing stays there", async ({ page }) => {
+  await page.goto("/");
+  await startAgents(page, 1);
+  await terminal(page);
+  await print(page, 2, "line of text\r\n".repeat(400));
+  /**
+   * Resizes terminal 2 and scrolls it up at once: the line that put it at, and the one it shows
+   * some frames later.
+   */
+  const resizeAndScroll = (rows: number, line: number) =>
+    page.evaluate(
+      async ([rows, line]) => {
+        const url = "/src/terminals.ts";
+        const { terminal } = await import(/* @vite-ignore */ url);
+        const term = terminal(2);
+        term.scrollToBottom();
+        term.resize(term.cols, rows);
+        term.scrollToLine(line);
+        const { active } = term.buffer;
+        const put = active.viewportY;
+        for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+        return { put, shown: active.viewportY };
+      },
+      [rows, line],
+    );
+  const shown = await resizeAndScroll(20, 50);
+  expect(shown.put).toBeLessThan(100);
+  expect(shown.shown).toBe(shown.put);
+  // Hidden, and shown again, when it is drawn.
+  const tabs = page.getByRole("tab");
+  await tabs.first().click();
+  await expect(page.locator('.terminal-pane[data-terminal="2"]')).toBeHidden();
+  const hidden = await resizeAndScroll(18, 60);
+  expect(hidden.put).toBeLessThan(100);
+  expect(hidden.shown).toBe(hidden.put);
+  await tabs.nth(1).click();
+  await expect(page.locator('.terminal-pane[data-terminal="2"]')).toBeVisible();
+  await print(page, 2, "more\r\n");
+  expect(await scrolledUp(page)).toBeGreaterThan(200);
 });

@@ -5,7 +5,6 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { type ITerminalOptions, type ITheme, Terminal } from "@xterm/xterm";
 import LIGATURES from "./assets/fonts/ligatures.json";
 import { forgetTerminals, offerUndo, rememberTerminal } from "./closed";
-import { followEnd } from "./followEnd";
 import { type Block, Marks } from "./marks";
 import type { AccountDir, HostMessage, SharedTerminal } from "./protocol";
 import { openLink, safeUrl } from "./shell/Markdown";
@@ -462,7 +461,6 @@ async function startTerminal(
   term.unicode.activeVersion = "11";
   // Before any output: the first prompt is marked too.
   const marks = new Marks(term);
-  followEnd(term);
   // 0 until the service answers (terminal channels start at 1): output can come first.
   let id = 0;
   let unacked = 0;
@@ -1411,13 +1409,18 @@ const SCROLLBAR = 14;
 
 /**
  * Fits a terminal to its pane and centres it there. One another app drives keeps the driver's
- * size (29.14b), as a watched one.
+ * size (29.14b), as a watched one, and one in a pane squeezed to nothing (beside the panels of a
+ * small window) the size it had until it has room: at `FitAddon`'s least, 2 columns or 1 row, its
+ * program could draw nothing, and xterm 6, which does not draw such a pane, may take the resize
+ * for the user scrolling up and follow no output any more.
  */
 function fitEntry(entry: Entry): void {
   // Read before the fit: xterm measures its font again as it is resized, and columns counted with
   // the cells of before are to be counted again.
   const measured = cells(entry.term);
-  if (drivesIt(entry.id)) entry.fit.fit();
+  const room = entry.fit.proposeDimensions();
+  const squeezed = room && (room.cols <= 2 || room.rows <= 1);
+  if (drivesIt(entry.id) && !squeezed) entry.fit.fit();
   entry.fitted = measured;
   centre(entry);
 }

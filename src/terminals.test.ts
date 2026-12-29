@@ -775,6 +775,27 @@ test("a fit during which the cells changed is made again, once (38.23)", async (
   fit.mockRestore();
 });
 
+test("a pane with no room for 3 columns and 2 rows leaves its terminal the size it had", async () => {
+  const { id, term } = await open();
+  laidOut(id);
+  showTerminal(id);
+  await written(term);
+  const room = spyOn(FitAddon.prototype, "proposeDimensions");
+  const fitted = async (cols: number, rows: number) => {
+    room.mockReturnValue({ cols, rows });
+    observed?.fire();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    return [term.cols, term.rows];
+  };
+  expect(await fitted(70, 20)).toEqual([70, 20]);
+  expect(await fitted(2, 18)).toEqual([70, 20]);
+  expect(await fitted(60, 1)).toEqual([70, 20]);
+  // Room again: the size it asks for.
+  expect(await fitted(3, 18)).toEqual([3, 18]);
+  expect(await fitted(60, 2)).toEqual([60, 2]);
+  room.mockRestore();
+});
+
 test("a text's room on the left is half of what is left, on a device pixel, never negative (38.23)", () => {
   expect(textInset({ left: 16, width: 800 }, 760, 1)).toBe(20);
   // To the nearest whole pixel of the page, or half of one on a denser display.
