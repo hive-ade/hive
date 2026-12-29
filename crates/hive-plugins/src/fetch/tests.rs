@@ -305,6 +305,31 @@ fn a_server_that_goes_silent_or_takes_too_long_is_given_up_on() {
 }
 
 #[test]
+fn a_download_that_cannot_be_written_says_the_space_it_needs() {
+    bounded(|| {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("archive");
+        std::fs::write(&path, "").unwrap();
+        // Open for reading alone: the disk takes nothing.
+        let mut file = File::open(&path).unwrap();
+        let (server, download) = (github(b"x".to_vec()), download(RELEASE, b"x"));
+        let fetcher = fetcher(&server, GLOBAL);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let answer = fetcher.answer(&download.url, deadline).unwrap();
+        let (mut said, last) = (Vec::new(), Instant::now());
+        let progress = Progress {
+            said: &mut said,
+            last,
+        };
+        let wrote = fetcher.write(answer, &download, &mut file, (progress, deadline));
+        let failed = wrote.unwrap_err();
+        assert_eq!(failed.kind, Kind::Disk);
+        assert!(failed.message.ends_with("MB of free space."));
+        assert_eq!(std::fs::read(&path).unwrap(), b"");
+    });
+}
+
+#[test]
 fn a_refused_connection_says_its_cause_and_never_the_address() {
     bounded(|| {
         let server = github(Vec::new());

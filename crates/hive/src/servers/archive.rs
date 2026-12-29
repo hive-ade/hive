@@ -222,18 +222,20 @@ impl<'a> Tree<'a> {
         let mode = if program { 0o500 } else { 0o400 };
         let mut options = OpenOptions::new();
         let options = crate::mode::create(options.write(true).create_new(true), mode);
-        let mut out = options.open(&target).map_err(|e| self.unwritten(&e))?;
+        let download = self.download;
+        let failed = |e: io::Error| unwritten(download, &e);
+        let mut out = options.open(&target).map_err(failed)?;
         let mut chunk = vec![0; CHUNK];
         // One byte more than it may have is enough to refuse it.
         let mut from = from.take(self.left + 1);
         while let n @ 1.. = from.read(&mut chunk).map_err(|e| damaged(&e))? {
             self.left = (self.left.checked_sub(n as u64))
                 .ok_or_else(|| refused("it unpacks to more bytes than Hive's list says"))?;
-            out.write_all(&chunk[..n]).map_err(|e| self.unwritten(&e))?;
+            out.write_all(&chunk[..n]).map_err(failed)?;
         }
         if program {
             // On the disk before it has a server's name: a power cut leaves no empty one.
-            out.sync_all().map_err(|e| self.unwritten(&e))?;
+            out.sync_all().map_err(failed)?;
         }
         self.program |= program;
         Ok(())
@@ -273,8 +275,9 @@ pub fn unwritten(download: &Download, why: &io::Error) -> ServerFailure {
 /// a symbolic one, a device, a pipe, a sparse file, a global header.
 fn untar(from: impl Read, tree: &mut Tree) -> Result<(), ServerFailure> {
     let mut archive = tar::Archive::new(from);
-    for entry in archive.entries().map_err(|e| damaged(&e))? {
-        let mut entry = entry.map_err(|e| damaged(&e))?;
+    let failed = |e: io::Error| damaged(&e);
+    for entry in archive.entries().map_err(failed)? {
+        let mut entry = entry.map_err(failed)?;
         let name = entry.path_bytes().into_owned();
         let kind = entry.header().entry_type();
         if kind.is_file() {

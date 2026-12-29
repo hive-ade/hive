@@ -365,6 +365,17 @@ fn what_cannot_be_written_says_the_space_it_needs() {
 }
 
 #[test]
+fn an_encrypted_zip_is_refused() {
+    let mut bytes = zip_of(&[("bin/server", 0o755, b"x")]);
+    // The first bit of the flags, in the file's own header and in the zip's list of files.
+    let list = bytes.windows(4).position(|at| at == b"PK\x01\x02").unwrap();
+    bytes[6] |= 1;
+    bytes[list + 8] |= 1;
+    let why = why(Format::Zip, &bytes);
+    assert!(why.contains("Password required"), "{why}");
+}
+
+#[test]
 fn a_folder_deleted_meanwhile_is_never_made_again() {
     // The next service's start deleted it: the child that outlived the last one cannot go on.
     let tmp = tempfile::tempdir().unwrap();
