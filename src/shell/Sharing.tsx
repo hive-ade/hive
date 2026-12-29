@@ -167,8 +167,8 @@ export function SharingForm({ host, view }: { host: string; view: SharingView })
             />
             <input
               className="sharing-git-email"
-              aria-label={`Git e-mail ${i + 1}`}
-              placeholder="Git e-mail"
+              aria-label={`Git email ${i + 1}`}
+              placeholder="Git email"
               value={p.git_email}
               spellCheck={false}
               autoCapitalize="off"

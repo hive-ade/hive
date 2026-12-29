@@ -260,14 +260,14 @@ function PullDetails({ open, repo }: { open: OpenPull; repo: PullRepo | null }) 
   const merge = () =>
     ask({
       title: "Merge pull request?",
-      text: `Merge #${number} "${p.title}" into ${p.base} (${METHOD[chosen].toLowerCase()})?`,
+      text: `Merge #${number} “${p.title}” into ${p.base} (${METHOD[chosen].toLowerCase()})?`,
       action: "Merge",
       run: () => act({ kind: "merge", method: chosen, head: d.head }),
     });
   const close = () =>
     ask({
       title: "Close pull request?",
-      text: `Close #${number} "${p.title}" without merging it?`,
+      text: `Close #${number} “${p.title}” without merging it?`,
       action: "Close",
       run: () => act({ kind: "close" }),
     });
@@ -340,13 +340,13 @@ function PullDetails({ open, repo }: { open: OpenPull; repo: PullRepo | null }) 
                 disabled={busy}
               />
               <button type="button" className="primary" disabled={busy} onClick={merge}>
-                Merge
+                Merge…
               </button>
             </span>
           )}
           {live && acts && (
             <button type="button" className="secondary danger" disabled={busy} onClick={close}>
-              Close
+              Close…
             </button>
           )}
         </div>

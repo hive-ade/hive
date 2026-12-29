@@ -38,7 +38,7 @@ function Outline({ element }: { element: ShownElement }) {
   return <span className="element-outline" style={{ left, top, width, height }} />;
 }
 
-const TAKEN = "The page took the keyboard, so it is closed until you leave.";
+const TAKEN = "The page took the keyboard, so Hive closed it until you leave (Esc).";
 /** How often it may while the user points: a page that loads again may focus a field of its own. */
 const THEFTS = 3;
 

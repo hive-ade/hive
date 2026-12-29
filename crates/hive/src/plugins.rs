@@ -302,7 +302,7 @@ fn walk(
             return (files, true);
         }
         Err(e) => {
-            problems.push(format!("can't read the plugin's folder: {e}"));
+            problems.push(format!("cannot read the plugin's folder: {e}"));
             return (files, true);
         }
     }
@@ -480,7 +480,7 @@ impl Catalog {
             Ok(entries) => Some(entries),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => {
-                catalog.folder_problem(format!("Can't read ~/.hive/plugins: {e}"));
+                catalog.folder_problem(format!("Cannot read ~/.hive/plugins: {e}"));
                 None
             }
         };
@@ -1008,7 +1008,7 @@ fn check_code_within(checker: &Path, wasm: &Path, watch: &Watch) -> Result<(), S
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let mut child = (command.spawn())
-        .map_err(|e| problem(&format!("can't be checked: {}: {e}", checker.display())))?;
+        .map_err(|e| problem(&format!("cannot be checked: {}: {e}", checker.display())))?;
     let stderr = child.stderr.take();
     let reader = std::thread::spawn(move || {
         let mut said = Vec::new();

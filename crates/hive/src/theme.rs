@@ -177,7 +177,7 @@ impl Catalog {
             Ok(entries) => Some(entries),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => {
-                problems.push(format!("Can't read {}: {e}", dir.display()));
+                problems.push(format!("Cannot read {}: {e}", dir.display()));
                 None
             }
         };
@@ -386,7 +386,7 @@ impl Catalog {
                 let mut theme = self.apply(root.id.as_str(), &[], appearance as usize);
                 let name = failed.name.unwrap_or_else(|| clip(id));
                 theme.problems = vec![format!(
-                    "{name} can't be used: {}. Showing {}.",
+                    "{name} cannot be used: {}. Showing {}.",
                     failed.reason, theme.name
                 )];
                 theme.id = clip(id);
@@ -418,7 +418,7 @@ impl Catalog {
                 }
                 (Some(Err(unusable)), None) => return Err(unusable.clone()),
                 (Some(Err(unusable)), Some(child)) => {
-                    let mut failed = fail(format!("{child}: extends {at}, which can't be used"));
+                    let mut failed = fail(format!("{child}: extends {at}, which cannot be used"));
                     failed.appearance = failed.appearance.or(unusable.appearance);
                     return Err(failed);
                 }
@@ -709,8 +709,8 @@ fn check(kind: Kind, value: &Json) -> Option<Value> {
 /// What a `kind` must be, for a problem.
 fn expected(kind: Kind) -> String {
     match kind {
-        Kind::Color => "a colour like #rrggbb".into(),
-        Kind::Opaque => "an opaque colour like #rrggbb".into(),
+        Kind::Color => "a color like #rrggbb".into(),
+        Kind::Opaque => "an opaque color like #rrggbb".into(),
         Kind::Px { min, max } => {
             format!("a number from {min} to {max}, whole or with one decimal")
         }

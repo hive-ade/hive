@@ -908,13 +908,13 @@ fn a_copy_that_is_not_what_was_checked_is_refused() {
     fs::write(&blocked, "").unwrap();
     let problems = stage(&source, &manifest, false, &blocked);
     assert!(
-        problems[0].starts_with("can't copy the plugin: "),
+        problems[0].starts_with("cannot copy the plugin: "),
         "{problems:?}"
     );
     // A declared file gone since the check.
     let problems = stage(&source, &manifest, true, &home.dir.join(".install-d"));
     assert!(
-        problems[0].starts_with("can't copy the plugin: "),
+        problems[0].starts_with("cannot copy the plugin: "),
         "{problems:?}"
     );
 }
@@ -1252,7 +1252,7 @@ fn what_can_not_be_moved_or_removed_says_why() {
     let pending = pending.unwrap();
     fs::remove_dir_all(pending.staged.as_ref().unwrap()).unwrap();
     let refused = confirm(&home.dir, &home.file, &pending).unwrap_err();
-    assert!(refused.starts_with("Can't install dusk: "), "{refused}");
+    assert!(refused.starts_with("Cannot install dusk: "), "{refused}");
     assert!(!home.file.exists());
     // A plugins folder that is a file.
     let file = home.root.join("a-file");
@@ -1267,7 +1267,7 @@ fn what_can_not_be_moved_or_removed_says_why() {
     write(&home.data, &[("byhand", "not a folder")]);
     let refused = remove(&home.dir, &home.file, &home.data, "byhand").unwrap_err();
     assert!(
-        refused.starts_with("Can't remove byhand's data: "),
+        refused.starts_with("Cannot remove byhand's data: "),
         "{refused}"
     );
 }
@@ -1311,7 +1311,7 @@ fn a_plugins_json_that_cannot_be_written_says_why() {
     let file = blocked.join("plugins.json");
     let refused = confirm(&home.dir, &file, &pending.unwrap()).unwrap_err();
     assert!(
-        refused.starts_with("Can't save plugins.json: "),
+        refused.starts_with("Cannot save plugins.json: "),
         "{refused}"
     );
 }
@@ -1327,7 +1327,7 @@ fn a_folder_that_cannot_be_moved_aside_is_not_removed() {
     let refused = remove(&home.dir, &home.file, &home.data, "byhand");
     mode(0o700);
     let refused = refused.unwrap_err();
-    assert!(refused.starts_with("Can't remove byhand: "), "{refused}");
+    assert!(refused.starts_with("Cannot remove byhand: "), "{refused}");
     assert!(home.dir.join("byhand").join(manifest::FILE).exists());
 }
 
@@ -1378,23 +1378,23 @@ fn each_step_of_a_clone_says_why_it_failed_and_leaves_nothing() {
     for (fail, said) in [
         (
             " clone ",
-            "Can't clone https://plugins.test/dusk at v1.0.0: ",
+            "Cannot clone https://plugins.test/dusk at v1.0.0: ",
         ),
         (
             "rev-parse",
-            "Can't read the commit of https://plugins.test/dusk at v1.0.0: ",
+            "Cannot read the commit of https://plugins.test/dusk at v1.0.0: ",
         ),
         (
             "ls-tree",
-            "Can't list the files of https://plugins.test/dusk at v1.0.0: ",
+            "Cannot list the files of https://plugins.test/dusk at v1.0.0: ",
         ),
         (
             "checkout -q",
-            "Can't write the files of https://plugins.test/dusk at v1.0.0: ",
+            "Cannot write the files of https://plugins.test/dusk at v1.0.0: ",
         ),
         (
             ".git",
-            "Can't remove the .git of https://plugins.test/dusk at v1.0.0: ",
+            "Cannot remove the .git of https://plugins.test/dusk at v1.0.0: ",
         ),
     ] {
         let git = Failing {
@@ -1707,7 +1707,7 @@ fn a_plugins_folder_that_cannot_be_searched_is_an_error_not_an_empty_one() {
     assert_eq!(placed.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
     let removed = removed.unwrap_err();
     assert!(
-        removed.starts_with("Can't look at ~/.hive/plugins/dusk: "),
+        removed.starts_with("Cannot look at ~/.hive/plugins/dusk: "),
         "{removed}"
     );
     // Nothing was dropped: the entry and the folder are there.

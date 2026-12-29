@@ -232,7 +232,7 @@ function RunDetails({ open, branch }: { open: OpenRun; branch: string | null }) 
           )}
           {!acts ? null : running ? (
             <button type="button" className="secondary danger" disabled={busy} onClick={cancel}>
-              Cancel
+              Cancel run…
             </button>
           ) : (
             <>

@@ -1048,11 +1048,11 @@ panel("pull requests: one's details", "/", async (page, shot, hover) => {
   await shot("pull-open", side(page), 0);
   await pulls(page).getByRole("button", { name: "Pull requests" }).hover();
   await hover("pull-back-hover", pulls(page).locator(".pulls-bar"), 4);
-  await pulls(page).getByRole("button", { name: "Merge", exact: true }).hover();
+  await pulls(page).getByRole("button", { name: "Merge…", exact: true }).hover();
   await hover("pull-merge-hover", pulls(page).locator(".pull-actions"), 4);
-  await pulls(page).getByRole("button", { name: "Close", exact: true }).hover();
+  await pulls(page).getByRole("button", { name: "Close…", exact: true }).hover();
   await hover("pull-close-hover", pulls(page).locator(".pull-actions"), 4);
-  await focusByKey(page, pulls(page).getByRole("button", { name: "Close", exact: true }));
+  await focusByKey(page, pulls(page).getByRole("button", { name: "Close…", exact: true }));
   await shot("pull-close-focus", pulls(page).locator(".pull-actions"), 4);
   await pulls(page).getByRole("combobox", { name: "Merge method" }).click();
   await expect(page.getByRole("option")).toHaveCount(2);
@@ -1084,7 +1084,7 @@ panel("pull requests: one's details", "/", async (page, shot, hover) => {
     .getByRole("button", { name: /Rate limit the API/ })
     .click();
   await expect(pulls(page).locator(".pull-heading")).toContainText("#14");
-  await pulls(page).getByRole("button", { name: "Merge", exact: true }).click();
+  await pulls(page).getByRole("button", { name: "Merge…", exact: true }).click();
   await page
     .getByRole("dialog", { name: "Merge pull request?" })
     .getByRole("button", { name: "Merge" })
@@ -1139,7 +1139,7 @@ panel(
     // An action sent and not answered: its buttons wait.
     await sent({}, { state: "open" });
     await set(page, { pullBusy: { project: SHOP, number: 9, action: "merge" } });
-    await expect(pulls(page).getByRole("button", { name: "Merge", exact: true })).toBeDisabled();
+    await expect(pulls(page).getByRole("button", { name: "Merge…", exact: true })).toBeDisabled();
     await shot("pull-busy", pulls(page).locator(".pull-actions"), 4);
     await set(page, { pullBusy: null });
     await hold(page, "openPull");

@@ -124,7 +124,7 @@ export function discardsUnanswered(s: HiveState, host: string | null): Partial<H
   if (asked.length === 0) return {};
   const left = Object.entries(s.discards).filter(([key]) => !asked.includes(key));
   const names = asked.map((key) => key.split(/[\n/]/).at(-1)).join(", ");
-  const text = `The connection was lost before the discard in ${names} was answered. If it was done, the turn history's "Before a restore" has what was there.`;
+  const text = `The connection was lost before the discard in ${names} was answered. If it was done, the turn history's “Before a restore” has what was there.`;
   return { discards: Object.fromEntries(left), ...withNotice(s, "error", text) };
 }
 

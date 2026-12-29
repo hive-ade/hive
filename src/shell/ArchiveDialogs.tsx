@@ -54,8 +54,8 @@ export function ArchiveDialog() {
       <Dialog.Header subject={asked.name}>Archive worktree</Dialog.Header>
       <Dialog.Body>
         <p>
-          Hive saves it, then removes its folder. Archived worktrees keeps it until you delete it
-          there, and brings it back.
+          Hive saves it, then removes its folder. “Archived worktrees…” in the project's menu brings
+          it back, and keeps it until you delete it there.
         </p>
         <p className="field-help" role="status">
           {kept(plan)}
@@ -89,9 +89,9 @@ export function ArchiveDialog() {
           </p>
         ))}
         <p className="field-help">
-          Nor are empty folders, the permissions of folders, dates and tags of files, git's marks to
-          skip a file (skip-worktree, assume-unchanged), settings of this worktree alone, or commits
-          only its reflog has. Its note, review comments and turn history go, as when it is deleted.
+          Also lost: empty folders, the permissions of folders, dates and tags of files, git's marks
+          to skip a file (skip-worktree, assume-unchanged), settings of this worktree alone, and
+          commits only its reflog has. Its note, review comments and turn history are deleted.
         </p>
       </Dialog.Body>
       <Dialog.Footer>
@@ -120,11 +120,14 @@ export function ArchivesDialog() {
         {list?.error && <Alert>{`Some cannot be read:\n${list.error}`}</Alert>}
         {!list && (
           <p className="field-help" role="status">
-            Looking…
+            Loading…
           </p>
         )}
         {list && archives.length === 0 && (
-          <p>None. “Archive…” in a worktree's menu saves it here and removes its folder.</p>
+          <p>
+            No archived worktrees. “Archive…” in a worktree's menu saves it here and removes its
+            folder.
+          </p>
         )}
         {archives.length > 0 && (
           <ul className="archive-list hive-scroll" aria-label="Archived worktrees">

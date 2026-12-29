@@ -74,9 +74,9 @@ test("counts what is staged; its box stages or unstages them all", () => {
 test("Commit needs a message and staged files, asks first, and empties once done", () => {
   const commit = spyOn(transport, "commit").mockResolvedValue();
   show([file("a", "yes"), file("b", "no")]);
-  expect(button("Commit").disabled).toBe(true);
+  expect(button("Commit…").disabled).toBe(true);
   fireEvent.change(message(), { target: { value: "Fix login" } });
-  fireEvent.click(button("Commit"));
+  fireEvent.click(button("Commit…"));
   expect(useHive.getState().question?.action).toBe("Commit");
   act(() => useHive.getState().question?.run());
   expect(commit).toHaveBeenCalledWith(login.path, "Fix login");
@@ -182,6 +182,6 @@ test("on a joined Hive (29.13c) a Viewer gets no commit box, a Collaborator no P
   render(<CommitBox worktree={login} />);
   expect(screen.queryByRole("region", { name: "Commit" })).toBeNull();
   act(() => as("collaborator"));
-  expect(button("Commit")).toBeDefined();
+  expect(button("Commit…")).toBeDefined();
   expect(screen.queryByRole("button", { name: "Push…" })).toBeNull();
 });

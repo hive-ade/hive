@@ -1652,7 +1652,7 @@ mod tests {
             (
                 file.display().to_string(),
                 ProjectError::NotADirectory,
-                " is not a directory",
+                " is not a folder",
             ),
         ];
         let projects = load(tmp.path());

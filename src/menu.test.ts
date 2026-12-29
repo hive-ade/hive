@@ -64,7 +64,7 @@ test("a menu item from the app side runs its action", async () => {
   await click("report-issue");
   expect(lastNotice()).toBe(`error:Only the Hive app opens links: ${ISSUE_URL}`);
   await click("check-updates");
-  expect(lastNotice()).toBe("info:Hive is up to date.");
+  expect(lastNotice()).toBe("info:Hive is up to date");
   await click("settings");
   expect(useHive.getState().modal).toBe("settings");
   openModal(null);
@@ -91,7 +91,7 @@ test("with a dialog open only the items that act outside the window run", async 
   expect(useHive.getState()).toMatchObject({ sidebarShown: true, modal: "palette" });
   runMenuItem("check-updates");
   await settle();
-  expect(lastNotice()).toBe("info:Hive is up to date.");
+  expect(lastNotice()).toBe("info:Hive is up to date");
 });
 
 test("a check asked for says why it failed", () => {

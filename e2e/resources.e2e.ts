@@ -68,9 +68,9 @@ test("a process left behind is ended after a confirmation that opens on Cancel",
   const end = (name: string) => left.getByRole("button", { name });
   const question = page.getByRole("dialog", { name: "End node vite?" });
   // By the keyboard: WebKit gives a clicked button no focus.
-  await end("End node vite (process 4201)").focus();
+  await end("End node vite (process 4201)…").focus();
   await page.keyboard.press("Enter");
-  await expect(question).toContainText("node vite (process 4201)");
+  await expect(question).toContainText("node vite (process 4201)…");
   await expect(question).toContainText(
     "It may have been started on purpose, and other programs may be using it.",
   );
@@ -79,7 +79,7 @@ test("a process left behind is ended after a confirmation that opens on Cancel",
   // Enter cancels.
   await page.keyboard.press("Enter");
   await expect(question).toHaveCount(0);
-  await expect(end("End node vite (process 4201)")).toBeFocused();
+  await expect(end("End node vite (process 4201)…")).toBeFocused();
   await page.keyboard.press("Enter");
   await question.getByRole("button", { name: "End" }).click();
   await expect(left.getByRole("row")).toHaveCount(2);

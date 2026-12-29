@@ -19,7 +19,7 @@
       "id": "broken",
       "name": "Broken",
       "problems": [
-        "Broken can't be used: broken.json: extends nowhere, which is not a theme. Showing One Dark."
+        "Broken cannot be used: broken.json: extends nowhere, which is not a theme. Showing One Dark."
       ],
       "terminal": {
         "colors": {
@@ -1691,7 +1691,7 @@
       "id": "broken",
       "name": "Broken",
       "problems": [
-        "Broken can't be used: broken.json: extends nowhere, which is not a theme. Showing One Light."
+        "Broken cannot be used: broken.json: extends nowhere, which is not a theme. Showing One Light."
       ],
       "terminal": {
         "colors": {

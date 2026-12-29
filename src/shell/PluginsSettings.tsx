@@ -244,7 +244,7 @@ function PluginRow(props: {
         </span>
         {plugin.version && <span className="plugin-version">{plugin.version}</span>}
         {plugin.source?.kind === "dev" && <span className="badge">dev</span>}
-        {!plugin.usable && <span className="badge">can't be used</span>}
+        {!plugin.usable && <span className="badge">cannot be used</span>}
         {plugin.stopped !== null && <span className="badge">turned off</span>}
         <label className="checkbox plugin-switch">
           <input

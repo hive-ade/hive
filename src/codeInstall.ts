@@ -34,7 +34,7 @@ export function installEnded(
 ): { kind: Notice["kind"]; text: string } | null {
   if (lineShown(s, server.plugin)) return null;
   const { name, failed, installed, update } = server;
-  if (failed) return { kind: "error", text: `${name} was not installed: ${failed.message}` };
+  if (failed) return { kind: "error", text: `${name} was not installed. ${failed.message}` };
   return installed && !update
     ? { kind: "info", text: `Installed ${name} ${installed.version}` }
     : null;

@@ -522,7 +522,7 @@ const FIELDS: Field[] = [
     section: "Appearance",
     label: "Diff colors",
     key: "appearance.diff_colors",
-    help: "Added and removed lines in the diff, the editor's gutter and the files panels. Color-blind: blue and orange.",
+    help: "Added and removed lines in the diff, the editor's gutter and the Files and Diff views. Color-blind: blue and orange.",
     control: (id) => <DiffColors id={id} />,
   },
   {
@@ -642,7 +642,7 @@ const FIELDS: Field[] = [
     section: "Agents",
     label: "Silence before waiting for you (seconds)",
     key: "agents.silence_secs",
-    help: "2 to 60: how long a working agent's terminal stays quiet before it needs you.",
+    help: "2 to 60: how long a working agent's terminal stays quiet before it counts as waiting for you.",
     control: (id, label) => (
       <NumberSetting
         id={id}
@@ -758,9 +758,9 @@ const FIELDS: Field[] = [
   },
   {
     section: "Code intelligence",
-    label: "Idle minutes",
+    label: "Stop when idle (minutes)",
     key: "code.idle_minutes",
-    help: "1 to 1440. A server with no file of its language open stops after this long.",
+    help: "1 to 1440. How long a server runs with no file of its language open.",
     control: (id, label) => (
       <NumberSetting
         id={id}
@@ -1394,7 +1394,7 @@ function Keyboard({ search }: { search?: string }) {
             })
           }
         >
-          Reset all
+          Reset all…
         </button>
       )}
       {search === undefined && (
@@ -1519,7 +1519,7 @@ function ProjectScriptsSection() {
         <p className="field-help">
           These scripts are kept in Hive's settings. Run scripts also come from the repository's{" "}
           <code>package.json</code>, <code>Taskfile.yml</code> and <code>Makefile</code> (the
-          Scripts tab); one here with the same name replaces it. Setup and archive come only from
+          Scripts view); one here with the same name replaces it. Setup and archive come only from
           here, and nothing runs until you click it. Hive's terminals in a worktree have{" "}
           <code>$HIVE_PORT</code> (the first of 10 ports kept for it),{" "}
           <code>$HIVE_WORKTREE_PATH</code> and <code>$HIVE_ROOT_PATH</code>. They also have that
@@ -1645,7 +1645,7 @@ function ScriptFields({ id }: { id: string }) {
           </button>
         </form>
         <p className="field-help">
-          Each is a "Run" item in the worktree's menu: a new terminal with the command typed in.
+          Each is a “Run” item in the worktree's menu: a new terminal with the command typed in.
         </p>
       </div>
       <div className="field">
@@ -2235,7 +2235,8 @@ function NotificationsOff() {
   if (!denied) return null;
   return (
     <p className="field-help notifications-off" role="note">
-      Notifications from Hive are turned off in System Settings: alerts show only in the inbox.{" "}
+      Notifications from Hive are turned off in System Settings: alerts show only in the bell's
+      list.{" "}
       <button
         type="button"
         className="link"

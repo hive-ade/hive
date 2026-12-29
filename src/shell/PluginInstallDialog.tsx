@@ -72,7 +72,7 @@ export function PluginInstallDialog() {
         )}
         {blocked && (
           <div role="alert">
-            <p className="field-error">It can't be installed:</p>
+            <p className="field-error">It cannot be installed:</p>
             <ul className="plugin-problems">
               {review.problems.map((p) => (
                 <li key={p}>{p}</li>

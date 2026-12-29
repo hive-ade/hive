@@ -25,7 +25,7 @@ test("actions: badge, a failed run's jobs and log, a re-run, a cancel asked firs
   await expect(page.getByRole("status", { name: "Messages" })).toContainText(
     "Re-running the failed jobs",
   );
-  await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+  await panel.getByRole("button", { name: "Cancel run…", exact: true }).click();
   const confirm = page.getByRole("dialog", { name: "Cancel run?" });
   await expect(confirm).toContainText("Cancel CI #101 on worktree-fix-login?");
   await confirm.getByRole("button", { name: "Cancel run" }).click();

@@ -154,7 +154,7 @@ fn a_row_keeps_its_parts_checked() {
     odd["state"] = json!("#ff0000");
     assert_eq!(
         one(odd),
-        Err("node 0: the state \"#ff0000\" is not a colour of Hive's".into())
+        Err("node 0: the state \"#ff0000\" is not a color of Hive's".into())
     );
     // At most 8 buttons; a badge of 32 characters.
     let button = |i: usize| json!({"id": format!("a{i}"), "label": "A"});
@@ -448,7 +448,7 @@ fn a_status_item_is_short_and_runs_its_own_commands() {
     odd["state"] = json!("red");
     assert_eq!(
         status(&odd, &commands),
-        Err("the state \"red\" is not a colour of Hive's".into())
+        Err("the state \"red\" is not a color of Hive's".into())
     );
     let why = status(&json!([]), &commands).unwrap_err();
     assert!(

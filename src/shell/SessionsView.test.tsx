@@ -241,7 +241,7 @@ test("⋯ and a right click open a session's menu of actions", async () => {
     "Copy resume command",
     "Open log",
     "Reveal log",
-    "Open working directory",
+    "Open its folder",
     "Note…",
     "Copy session ID",
     "Copy log path",
@@ -275,7 +275,7 @@ test("⋯ and a right click open a session's menu of actions", async () => {
   expect(writeText).toHaveBeenLastCalledWith(checkout.log);
   pick("Open log", name);
   pick("Reveal log", name);
-  pick("Open working directory", name);
+  pick("Open its folder", name);
   expect(located.mock.calls).toEqual([
     [checkout.id, "log"],
     [checkout.id, "log"],
@@ -434,7 +434,7 @@ test("a remote space's sessions: its running agent is live, and nothing opens it
   const items = screen.getAllByRole("menuitem").map((i) => i.textContent);
   expect(items).not.toContain("Open log");
   expect(items).not.toContain("Reveal log");
-  expect(items).not.toContain("Open working directory");
+  expect(items).not.toContain("Open its folder");
   expect(items).not.toContain("Continue in");
   expect(items).toContain("Copy session ID");
 });

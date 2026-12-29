@@ -62,7 +62,7 @@ for (const theme of ["one-dark", "one-light"]) {
       await transport.listScripts("/home/alice/web");
     });
     await expect(page.locator(".toast-text", { hasText: "list_scripts" })).toHaveText(
-      /alice@gpu-box: Your role \(Viewer\) does not allow list_scripts/,
+      /alice@gpu-box: Your role \(Viewer\) does not allow “list scripts”/,
     );
     // A comment of a Viewer's own (29.17): theirs to edit and delete.
     await page.evaluate(async () => {

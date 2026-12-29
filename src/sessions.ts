@@ -104,7 +104,7 @@ export const sessionName = (session: Session) => session.title ?? session.id;
 export function remove(session: Session): void {
   ask({
     title: "Delete session?",
-    text: `Delete "${sessionName(session)}"? Its log is removed and it cannot be resumed.`,
+    text: `Delete “${sessionName(session)}”? Its log is removed and it cannot be resumed.`,
     action: "Delete",
     run: () => void transport.deleteSession(session.id),
   });

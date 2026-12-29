@@ -26,7 +26,7 @@ test("pull requests: list, badge, details, a merge asked first and a refused one
 
   // GitHub refuses #14's merge: its message shows; nothing merged.
   await panel.getByRole("button", { name: /Rate limit the API/ }).click();
-  await panel.getByRole("button", { name: "Merge", exact: true }).click();
+  await panel.getByRole("button", { name: "Merge…", exact: true }).click();
   const confirm = page.getByRole("dialog", { name: "Merge pull request?" });
   await expect(confirm).toContainText("(squash and merge)");
   await confirm.getByRole("button", { name: "Merge" }).click();
@@ -35,7 +35,7 @@ test("pull requests: list, badge, details, a merge asked first and a refused one
   // #12 merges once confirmed.
   await panel.getByRole("button", { name: "Pull requests" }).click();
   await panel.getByRole("button", { name: /Fix the login redirect/ }).click();
-  await panel.getByRole("button", { name: "Merge", exact: true }).click();
+  await panel.getByRole("button", { name: "Merge…", exact: true }).click();
   await page
     .getByRole("dialog", { name: "Merge pull request?" })
     .getByRole("button", { name: "Merge" })

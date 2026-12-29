@@ -51,7 +51,7 @@ export function ReviewWorktreeDialog() {
             </p>
             <p className="field-help">
               Only committed work is in it. Its changes come back to {w.name} only when you choose
-              "Bring changes back".
+              “Bring changes back”.
             </p>
           </>
         )}

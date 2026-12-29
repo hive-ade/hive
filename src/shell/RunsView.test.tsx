@@ -167,14 +167,14 @@ test("a running run's jobs refresh every 30 s while shown; cancelling asks first
   expect(test_?.querySelector("details")?.open).toBe(true);
   // Running: no re-run, a cancel asked first.
   expect(within(view()).queryByRole("button", { name: /Re-run/ })).toBeNull();
-  fireEvent.click(within(view()).getByRole("button", { name: "Cancel" }));
+  fireEvent.click(within(view()).getByRole("button", { name: "Cancel run…" }));
   const confirm = screen.getByRole("dialog", { name: "Cancel run?" });
   expect(confirm.textContent).toContain(`Cancel CI #102 on ${checkout.branch}?`);
   expect(act_).not.toHaveBeenCalled();
   fireEvent.click(within(confirm).getByRole("button", { name: "Cancel run" }));
   expect(act_).toHaveBeenLastCalledWith(shop.id, running.id, { kind: "cancel" }, checkout.branch);
   expect(
-    (within(view()).getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled,
+    (within(view()).getByRole("button", { name: "Cancel run…" }) as HTMLButtonElement).disabled,
   ).toBe(true);
   expect(within(view()).getByRole("status").textContent).toBe("Waiting for GitHub…");
   // Refused: gh's message.
@@ -229,7 +229,7 @@ test("a failed run re-runs all or its failed jobs and shows its failed job's log
     { kind: "rerun", failed: false },
     login.branch,
   );
-  expect(within(body).queryByRole("button", { name: "Cancel" })).toBeNull();
+  expect(within(body).queryByRole("button", { name: "Cancel run…" })).toBeNull();
   fireEvent.click(within(body).getByRole("button", { name: "Open on GitHub" }));
   expect(notice()).toContain(failed.url);
 
