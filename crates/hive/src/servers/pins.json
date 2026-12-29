@@ -1,0 +1,164 @@
+[
+  {
+    "plugin": "deno",
+    "name": "Deno",
+    "version": "2.9.10",
+    "get": {
+      "darwin-arm64": {
+        "url": "https://github.com/denoland/deno/releases/download/v2.9.10/deno-aarch64-apple-darwin.zip",
+        "format": "zip",
+        "size": 39611127,
+        "unpacked": 83946992,
+        "sha256": "ca251cc3a3e5372d6e3e45fe897f618b85b810996d23397d5c07c2581e7d0b85",
+        "program": "deno",
+        "team": "2H4KBF436B"
+      },
+      "darwin-x64": {
+        "url": "https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-apple-darwin.zip",
+        "format": "zip",
+        "size": 44117220,
+        "unpacked": 102337744,
+        "sha256": "23cf3f22b41bed39eb3b417f75420125241a6813f82d2e13c582b3d7da54f26c",
+        "program": "deno",
+        "team": "2H4KBF436B"
+      },
+      "linux-arm64": {
+        "url": "https://github.com/denoland/deno/releases/download/v2.9.10/deno-aarch64-unknown-linux-gnu.zip",
+        "format": "zip",
+        "size": 40843093,
+        "unpacked": 87708760,
+        "sha256": "1bd35139f9c0834e9b79d251584109cbe645954262f6378de313dae527d98e2c",
+        "program": "deno"
+      },
+      "linux-x64": {
+        "url": "https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-unknown-linux-gnu.zip",
+        "format": "zip",
+        "size": 43006120,
+        "unpacked": 99100152,
+        "sha256": "8ce63c0f2940d01c56d01c24669876398f2308ace98791f0648e882e09cb2b63",
+        "program": "deno"
+      }
+    }
+  },
+  {
+    "plugin": "python",
+    "name": "ty",
+    "version": "1.5.0",
+    "get": {
+      "darwin-arm64": {
+        "url": "https://github.com/astral-sh/ty/releases/download/1.5.0/ty-aarch64-apple-darwin.tar.gz",
+        "format": "tar.gz",
+        "size": 14851018,
+        "unpacked": 30934800,
+        "sha256": "96d7d389ffea673a1e5e2c4123a47eb59ea5726af0ffa120f9f7e3925afc2d0b",
+        "program": "ty-aarch64-apple-darwin/ty",
+        "team": "2DC432GLL2"
+      },
+      "darwin-x64": {
+        "url": "https://github.com/astral-sh/ty/releases/download/1.5.0/ty-x86_64-apple-darwin.tar.gz",
+        "format": "tar.gz",
+        "size": 15171226,
+        "unpacked": 33083392,
+        "sha256": "64919a4531c11e0af258d966fd0f87cb8e9db60d708885be50be695f2dce80ca",
+        "program": "ty-x86_64-apple-darwin/ty",
+        "team": "2DC432GLL2"
+      },
+      "linux-arm64": {
+        "url": "https://github.com/astral-sh/ty/releases/download/1.5.0/ty-aarch64-unknown-linux-gnu.tar.gz",
+        "format": "tar.gz",
+        "size": 15333801,
+        "unpacked": 32336472,
+        "sha256": "c36bc9968dcc9dd8788bd220eef0b3d988e9e160cb4326ef43fb2796466eddd2",
+        "program": "ty-aarch64-unknown-linux-gnu/ty"
+      },
+      "linux-x64": {
+        "url": "https://github.com/astral-sh/ty/releases/download/1.5.0/ty-x86_64-unknown-linux-gnu.tar.gz",
+        "format": "tar.gz",
+        "size": 17659351,
+        "unpacked": 39135440,
+        "sha256": "de0fbbcdecc1de7c6afc6f27719e342786113836ee1dc493c998b5a311e95e2e",
+        "program": "ty-x86_64-unknown-linux-gnu/ty"
+      }
+    }
+  },
+  {
+    "plugin": "rust",
+    "name": "rust-analyzer",
+    "version": "2026-12-21",
+    "get": {
+      "darwin-arm64": {
+        "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-21/rust-analyzer-aarch64-apple-darwin.gz",
+        "format": "gz",
+        "size": 14555362,
+        "unpacked": 39607376,
+        "sha256": "eb71f5344cb3ab3c91ebd392390388d829c82fe2629a421871cc7247534aad7d",
+        "program": "rust-analyzer"
+      },
+      "darwin-x64": {
+        "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-21/rust-analyzer-x86_64-apple-darwin.gz",
+        "format": "gz",
+        "size": 15263093,
+        "unpacked": 40921200,
+        "sha256": "fab6a5fbfcfd6acfd5367de920f25b2cc48a2be6fb20eb3e6a15afdd1db04bd1",
+        "program": "rust-analyzer"
+      },
+      "linux-arm64": {
+        "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-21/rust-analyzer-aarch64-unknown-linux-gnu.gz",
+        "format": "gz",
+        "size": 15277638,
+        "unpacked": 43576824,
+        "sha256": "4f541d0f7a0d2960bceb84429d4bf572ae50bc5aca9dc05034cb5529e3ab257d",
+        "program": "rust-analyzer"
+      },
+      "linux-x64": {
+        "url": "https://github.com/rust-lang/rust-analyzer/releases/download/2026-12-21/rust-analyzer-x86_64-unknown-linux-gnu.gz",
+        "format": "gz",
+        "size": 15782390,
+        "unpacked": 44687184,
+        "sha256": "bd94a6cf8f3487179a19b5d3f398670ea21054b0e27c75ca69fae6f2dbd6c84c",
+        "program": "rust-analyzer"
+      }
+    }
+  },
+  {
+    "plugin": "typescript",
+    "name": "TypeScript",
+    "version": "7.1.2",
+    "get": {
+      "darwin-arm64": {
+        "url": "https://registry.npmjs.org/@typescript/typescript-darwin-arm64/-/typescript-darwin-arm64-7.1.2.tgz",
+        "format": "tar.gz",
+        "size": 10658185,
+        "unpacked": 30183753,
+        "sha256": "2b7fe05be9042551561fe37c9e5e9056d2dd44682593e236246a99c45698e673",
+        "program": "package/lib/tsc",
+        "team": "UBF8T346G9"
+      },
+      "darwin-x64": {
+        "url": "https://registry.npmjs.org/@typescript/typescript-darwin-x64/-/typescript-darwin-x64-7.1.2.tgz",
+        "format": "tar.gz",
+        "size": 11622209,
+        "unpacked": 31665231,
+        "sha256": "d1765962e9176fda231636bcf6e7b42ac0db538dcf52f01c93786a6cd27a1c60",
+        "program": "package/lib/tsc",
+        "team": "UBF8T346G9"
+      },
+      "linux-arm64": {
+        "url": "https://registry.npmjs.org/@typescript/typescript-linux-arm64/-/typescript-linux-arm64-7.1.2.tgz",
+        "format": "tar.gz",
+        "size": 10239631,
+        "unpacked": 29158964,
+        "sha256": "4a04ab4ee5df406b2de7fa09e8c32bdb6992d759cb7d646e176e19bbd8f2d7ea",
+        "program": "package/lib/tsc"
+      },
+      "linux-x64": {
+        "url": "https://registry.npmjs.org/@typescript/typescript-linux-x64/-/typescript-linux-x64-7.1.2.tgz",
+        "format": "tar.gz",
+        "size": 11185715,
+        "unpacked": 30682668,
+        "sha256": "aebf2043dea481bfe914e5c5243c3cd988ab3b390a412340de0f96583938e866",
+        "program": "package/lib/tsc"
+      }
+    }
+  }
+]

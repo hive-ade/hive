@@ -290,6 +290,10 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::PluginRemove { .. }
         | Control::PluginEnable { .. }
         | Control::PluginGrant { .. }
+        | Control::ListStoredServers
+        | Control::InstallServer { .. }
+        | Control::CancelServer { .. }
+        | Control::RemoveServer { .. }
         | Control::PluginCheckUpdates
         | Control::GetPluginLog { .. }
         | Control::PluginDev { .. }
@@ -461,6 +465,8 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::PluginUpdates { .. }
         | Control::PluginFailed { .. }
         | Control::PluginLog { .. }
+        | Control::StoredServers { .. }
+        | Control::StoredServer { .. }
         | Control::Layout { .. }
         | Control::PluginGrammars { .. }
         | Control::PluginCommandFailed { .. }
@@ -611,6 +617,9 @@ tables! {
             | PluginInstall | PluginDev | PluginReview | PluginConfirm | PluginCancel
             | PluginRemove | PluginEnable | PluginGrant | PluginCheckUpdates | PluginUpdates
             | PluginFailed | GetPluginLog | PluginLog
+            // The programs on the owner's machine (38.21a).
+            | ListStoredServers | StoredServers | InstallServer | CancelServer | RemoveServer
+            | StoredServer
             | ListUninstall | Uninstall | ListAgents | AgentListed | AgentsListed | TerminalsKept
             | WatchTerminal | UnwatchTerminal
             // Every worktree of a repository, a space's not shared too (37.11).

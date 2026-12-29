@@ -746,6 +746,25 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
         ),
         (Control::PluginCheckUpdates, Owner),
         (Control::GetPluginLog { id: "dusk".into() }, Owner),
+        (Control::ListStoredServers, Owner),
+        (
+            Control::InstallServer {
+                plugin: "rust".into(),
+            },
+            Owner,
+        ),
+        (
+            Control::CancelServer {
+                plugin: "rust".into(),
+            },
+            Owner,
+        ),
+        (
+            Control::RemoveServer {
+                plugin: "rust".into(),
+            },
+            Owner,
+        ),
         (
             Control::ListUninstall {
                 keep_data: true,
@@ -1029,6 +1048,8 @@ const SERVICE_MESSAGES: &[&str] = &[
     "PluginUpdates",
     "PluginFailed",
     "PluginLog",
+    "StoredServers",
+    "StoredServer",
     "Layout",
     "PluginGrammars",
     "PluginCommandFailed",

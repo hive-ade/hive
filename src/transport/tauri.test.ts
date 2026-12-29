@@ -248,6 +248,10 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.grantPlugin("dusk", "notify", true);
   await tauriTransport.checkPluginUpdates();
   await tauriTransport.getPluginLog("docker");
+  await tauriTransport.listStoredServers();
+  await tauriTransport.installServer("rust");
+  await tauriTransport.cancelServer("rust");
+  await tauriTransport.removeServer("rust");
   await tauriTransport.runPluginCommand("docker", "restart", "gpu-box", "/r");
   const shown = { plugin: "docker", view: "list", host: null, worktree: "/r" };
   await tauriTransport.showPluginViews([shown]);
@@ -400,6 +404,10 @@ test("terminal and project actions call their commands", async () => {
     ["plugin_grant", { id: "dusk", permission: "notify", granted: true }],
     ["plugin_check_updates", {}],
     ["get_plugin_log", { id: "docker" }],
+    ["list_stored_servers", {}],
+    ["install_server", { plugin: "rust" }],
+    ["cancel_server", { plugin: "rust" }],
+    ["remove_server", { plugin: "rust" }],
     [
       "run_plugin_command",
       { plugin: "docker", command: "restart", shownHost: "gpu-box", worktree: "/r" },

@@ -12,9 +12,13 @@
 //! `hive-plugins host <id> <plugin.wasm>` serves the plugin on stdin and stdout;
 //! `hive-plugins check <plugin.wasm>` says whether a component fits the world, running nothing
 //! of it (spike §7.1).
+//!
+//! `hive-plugins fetch <folder> <download…>` (38.21a) runs no plugin: it downloads one language
+//! server, checks it and unpacks it ([`fetch`]), so the service itself does no network.
 
 pub mod calls;
 pub mod cli;
+pub mod fetch;
 pub mod net;
 pub mod runtime;
 pub mod serve;

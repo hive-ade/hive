@@ -183,53 +183,41 @@ mod tests {
         let worktree = repository.path().to_str().unwrap();
         let worktree = projects.add(worktree).unwrap().id;
         let port = ports.port(&worktree).unwrap();
-        let element = |worktree: &str, page: String, file: &str| Quote::Element {
+        let card = |file: Option<&str>| {
+            Some(Hint {
+                component: Some("Card".into()),
+                file: file.map(str::to_owned),
+                line: Some(3),
+                used: false,
+            })
+        };
+        let element = |worktree: &str, page: &str, hint: Option<Hint>| Quote::Element {
             worktree: worktree.to_owned(),
             picked: Picked {
-                page,
+                page: page.to_owned(),
                 selector: "a".into(),
                 matches: 1,
                 text: String::new(),
-                hint: Some(Hint {
-                    component: Some("Card".into()),
-                    file: Some(file.into()),
-                    line: Some(3),
-                    used: false,
-                }),
+                hint,
             },
             note: "n".into(),
         };
         let page = format!("http://localhost:{port}/a");
-        let asked = element(&worktree, page.clone(), "/src/Card.jsx");
-        let kept = element(&worktree, page.clone(), "web/src/Card.jsx");
+        let asked = element(&worktree, &page, card(Some("/src/Card.jsx")));
+        let kept = element(&worktree, &page, card(Some("web/src/Card.jsx")));
         assert_eq!(checked(&projects, &ports, asked), kept);
         // A page that hints at nothing is given no hint.
-        let mut plain = kept;
-        if let Quote::Element { picked, .. } = &mut plain {
-            picked.hint = None;
-        }
+        let plain = element(&worktree, &page, None);
         assert_eq!(checked(&projects, &ports, plain.clone()), plain);
 
         // The rest of it stays: only the page and the file are left out.
-        let without = |mut quote: Quote| {
-            if let Quote::Element { picked, .. } = &mut quote {
-                picked.page.clear();
-                picked.hint.as_mut().unwrap().file = None;
-            }
-            quote
-        };
-        let other = "http://localhost:80/".to_owned();
-        let foreign = element(&worktree, other, "/etc/passwd");
-        assert_eq!(
-            checked(&projects, &ports, foreign.clone()),
-            without(foreign)
-        );
+        let foreign = element(&worktree, "http://localhost:80/", card(Some("/etc/passwd")));
+        let left = element(&worktree, "", card(None));
+        assert_eq!(checked(&projects, &ports, foreign), left);
         // A folder Hive does not follow has neither, and is given no ports.
-        let stranger = element("/nowhere", page, "/src/Card.jsx");
-        assert_eq!(
-            checked(&projects, &ports, stranger.clone()),
-            without(stranger)
-        );
+        let stranger = element("/nowhere", &page, card(Some("/src/Card.jsx")));
+        let left = element("/nowhere", "", card(None));
+        assert_eq!(checked(&projects, &ports, stranger), left);
         assert!(
             !fs::read_to_string(at("ports.json"))
                 .unwrap()

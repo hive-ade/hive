@@ -16,6 +16,7 @@ pub mod element;
 pub mod keymap;
 pub mod multiplayer;
 pub mod plugin;
+pub mod servers;
 pub mod theme;
 
 /// Bumped on every incompatible change to frames or control messages.
@@ -2351,6 +2352,34 @@ pub enum Control {
     PluginLog {
         id: String,
         text: String,
+    },
+    /// App → service (38.21a): the servers' store. Answered by `StoredServers`, or by
+    /// `PluginFailed` from a remote service.
+    ListStoredServers,
+    /// Service → app (38.21a): every language server Hive can download, by plugin id.
+    StoredServers {
+        servers: Vec<servers::StoredServer>,
+    },
+    /// App → service (38.21a): the user clicked Install, Update or Try again: download, check
+    /// and unpack `plugin`'s server. One already on its way is joined. Told by `StoredServer`
+    /// (to every app) as it goes; refused by `PluginFailed`.
+    InstallServer {
+        plugin: String,
+    },
+    /// App → service (38.21a): stop `plugin`'s download and delete what arrived. Told by
+    /// `StoredServer`; nothing when none is on its way.
+    CancelServer {
+        plugin: String,
+    },
+    /// App → service (38.21a): delete `plugin`'s server, its download stopped first. Told by
+    /// `StoredServer`; refused by `PluginFailed`.
+    RemoveServer {
+        plugin: String,
+    },
+    /// Service → app (38.21a): one server of the store, as it is now: sent as its download goes
+    /// (at most four times a second), when it ends and when it is removed.
+    StoredServer {
+        server: servers::StoredServer,
     },
     /// Service → app (31.2e, spike §5.5): the layout to show, every enabled plugin's changes in
     /// plugin id order and then the user's own `layout` merged. `slots`: each slot's elements in
