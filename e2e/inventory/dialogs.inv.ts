@@ -840,12 +840,12 @@ state(AREA, "confirm: sessions, runs and pull requests; their dialogs", "/", asy
     .click();
   const pulls = page.getByRole("region", { name: "PRs" });
   await expect(pulls.locator(".pull-heading")).toContainText("Fix the login redirect");
-  await pulls.getByRole("button", { name: "Merge", exact: true }).click();
+  await pulls.getByRole("button", { name: "Merge…", exact: true }).click();
   dialog = await confirm(page, "Merge pull request?");
   await park(page);
   await shot("confirm-merge-pull", dialog, AROUND);
   await page.keyboard.press("Escape");
-  await pulls.getByRole("button", { name: "Close", exact: true }).click();
+  await pulls.getByRole("button", { name: "Close…", exact: true }).click();
   dialog = await confirm(page, "Close pull request?");
   await park(page);
   await shot("confirm-close-pull", dialog, AROUND);
@@ -858,7 +858,7 @@ state(AREA, "confirm: sessions, runs and pull requests; their dialogs", "/", asy
     .click();
   const actions = page.getByRole("region", { name: "Actions" });
   await actions.getByRole("button", { name: "Re-run failed jobs" }).click();
-  await actions.getByRole("button", { name: "Cancel", exact: true }).click();
+  await actions.getByRole("button", { name: "Cancel run…", exact: true }).click();
   dialog = await confirm(page, "Cancel run?");
   await park(page);
   await shot("confirm-cancel-run", dialog, AROUND);
@@ -1078,7 +1078,7 @@ state(AREA, "uninstall Hive", "/", async (page, shot) => {
   // The list not answered yet, nothing left to remove, and what could not go: the service's
   // answers the mock never gives, put as its messages leave them.
   await hive(page, "store.useHive.setState({ uninstallList: null })");
-  await expect(dialog).toContainText("Listing…");
+  await expect(dialog).toContainText("Loading…");
   await shot("uninstall-listing", dialog, AROUND);
   await service(page, {
     type: "uninstall_list",

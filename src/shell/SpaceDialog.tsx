@@ -155,9 +155,9 @@ function GhAccountField({ env, setEnv }: { env: SpaceEnv; setEnv: (env: SpaceEnv
         </p>
       ))}
       <p className="field-help">
-        GH_TOKEN and GH_HOST, and GH_CONFIG_DIR for an account of another gh config folder: the
-        account the space's terminals and Hive's gh calls use, without changing gh's active account.
-        Folders are added in Settings → Accounts.
+        The account the space's terminals and Hive's own gh calls use, without changing gh's active
+        account (GH_TOKEN and GH_HOST; also GH_CONFIG_DIR for an account of another gh config
+        folder). Folders are added in Settings → Accounts.
       </p>
     </div>
   );
@@ -186,8 +186,8 @@ function ClaudeAccountField({ env, setEnv }: { env: SpaceEnv; setEnv: (env: Spac
       />
       <p className="field-help">
         {host === null
-          ? "CLAUDE_CONFIG_DIR: the account the space's terminals run Claude as. Accounts are added in Settings → Accounts."
-          : `CLAUDE_CONFIG_DIR: the account the space's terminals run Claude as, one of ${host}'s own (its ~/.hive/settings.json).`}
+          ? "The account the space's terminals run Claude as (CLAUDE_CONFIG_DIR). Accounts are added in Settings → Accounts."
+          : `The account the space's terminals run Claude as (CLAUDE_CONFIG_DIR): one of ${host}'s own, from its ~/.hive/settings.json.`}
       </p>
     </div>
   );

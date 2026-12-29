@@ -74,7 +74,7 @@ fn only_what_changed_since_the_last_message_is_sent_again() {
     assert!(dark.fallback);
     assert_eq!(
         dark.problems,
-        ["dusk can't be used: there is no dusk.json in ~/.hive/themes. Showing One Dark."]
+        ["dusk cannot be used: there is no dusk.json in ~/.hive/themes. Showing One Dark."]
     );
 }
 
@@ -335,7 +335,7 @@ fn a_new_theme_that_cannot_be_written_says_why() {
     let refused = create(dir.path(), &catalog, "dawn", "Dawn", ONE_DARK);
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let why = refused.unwrap_err();
-    assert!(why.starts_with("Can't write dawn.json: "), "{why}");
+    assert!(why.starts_with("Cannot write dawn.json: "), "{why}");
     assert!(!dir.path().join("dawn.json").exists());
 }
 

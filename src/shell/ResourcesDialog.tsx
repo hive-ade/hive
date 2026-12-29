@@ -130,7 +130,7 @@ function Left(props: { host: string | null; of: LeftProcess }) {
             <button
               type="button"
               className="secondary"
-              aria-label={`End ${of.name} (process ${of.pid})`}
+              aria-label={`End ${of.name} (process ${of.pid})…`}
               onClick={() =>
                 ask({
                   title: `End ${of.name}?`,
@@ -141,7 +141,7 @@ function Left(props: { host: string | null; of: LeftProcess }) {
                 })
               }
             >
-              End
+              End…
             </button>
           )}
         </td>

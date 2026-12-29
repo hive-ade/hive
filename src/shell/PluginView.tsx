@@ -64,7 +64,7 @@ function press(place: ShownView, button: Extract<ViewNode, { kind: "button" }>) 
   if (button.style !== "danger") return actOn(place, button.action);
   ask({
     title: `${button.label}?`,
-    text: `This runs the plugin's action "${button.label}". Hive cannot undo it.`,
+    text: `This runs the plugin's action “${button.label}”. Hive cannot undo it.`,
     action: button.label,
     run: () => actOn(place, button.action),
   });

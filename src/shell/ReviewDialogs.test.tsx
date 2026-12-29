@@ -232,7 +232,7 @@ test("bringing changes back shows the commits first and merges only on the click
   act(() => apply({ ...done, fast_forward: true }));
   expect(useHive.getState().modal).toBeNull();
   expect([notice(), noticeKind()]).toEqual([
-    "Brought 2 commits back into worktree-fix-login (fast-forward).",
+    "Brought 2 commits back into worktree-fix-login (fast-forward)",
     "info",
   ]);
   ask.mockRestore();
@@ -272,7 +272,7 @@ test("a plan with more commits than listed, a merge commit, nothing to bring, or
     apply({ type: "brought_back", project, path: reviewPath, commits: 1, fast_forward: false }),
   );
   expect(useHive.getState().modal).toBe("remove-worktree");
-  expect(notice()).toBe("Brought 1 commit back (merge commit).");
+  expect(notice()).toBe("Brought 1 commit back (merge commit)");
 });
 
 test("discarding a review asks first; a refusal offers to force it", () => {

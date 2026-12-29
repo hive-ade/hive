@@ -82,7 +82,7 @@ export function UninstallDialog() {
           )}
           <p>These go to the Trash, so you can put them back:</p>
           {current === null ? (
-            <p className="field-help">Listing…</p>
+            <p className="field-help">Loading…</p>
           ) : current.items.length === 0 ? (
             <p className="field-help">Nothing of Hive's is left to remove.</p>
           ) : (

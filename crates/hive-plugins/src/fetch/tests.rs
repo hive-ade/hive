@@ -175,7 +175,7 @@ fn progress_is_said_no_more_often_than_it_should() {
 #[test]
 fn a_redirect_anywhere_else_is_not_followed() {
     bounded(|| {
-        let elsewhere = network("It is sent from a place Hive does not download from.");
+        let elsewhere = network("The download comes from an address Hive does not allow.");
         for to in [
             "https://evil.example/x",
             "http://github.com/x",
@@ -212,7 +212,7 @@ fn at_most_five_redirects_are_followed() {
             });
             let (said, code, _tmp) = run(&fetcher(&server, GLOBAL), &download(REGISTRY, &body));
             assert_eq!(code == 0, ends);
-            let many = network("It is redirected more than 5 times.");
+            let many = network("The download was redirected more than 5 times.");
             assert_eq!(said == [Said::Failed(many)], !ends);
             assert_eq!(server.seen.lock().unwrap().len(), REDIRECTS + 1);
         }

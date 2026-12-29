@@ -237,7 +237,7 @@ test("the theme shown is applied as it changes, kept, and a fallback says so onc
   const broken = themeOf("broken");
   useHive.setState({ theme: broken });
   const problem = (broken.dark as ResolvedTheme).problems[0];
-  expect(problem).toStartWith("Broken can't be used");
+  expect(problem).toStartWith("Broken cannot be used");
   const toasts = () => useHive.getState().notices.filter((n) => n.text === problem);
   expect(toasts()).toHaveLength(1);
   useHive.setState({ theme: themeOf("one-dark") });

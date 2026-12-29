@@ -69,7 +69,7 @@ export function CommitBox({ worktree }: { worktree: Worktree }) {
           disabled={busy !== null || staged.length === 0 || !message.trim()}
           onClick={() => askCommit(path, worktree.branch, staged.length, message)}
         >
-          {busy === "commit" ? "Committing…" : "Commit"}
+          {busy === "commit" ? "Committing…" : "Commit…"}
         </button>
         {own && (
           <button

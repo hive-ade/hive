@@ -280,11 +280,11 @@ fn check_person(person: &Person, context: &Context<'_>) -> Result<(), String> {
     };
     field("display name", &person.display, DISPLAY_LIMIT)?;
     field("git name", &person.git_name, GIT_NAME_LIMIT)?;
-    field("git e-mail", &person.git_email, GIT_EMAIL_LIMIT)?;
+    field("git email", &person.git_email, GIT_EMAIL_LIMIT)?;
     let email = &person.git_email;
     if !email.is_empty() && (!email.contains('@') || email.contains(char::is_whitespace)) {
         return Err(format!(
-            "{login}'s git e-mail {email:?} is not an e-mail address"
+            "{login}'s git email {email:?} is not an email address"
         ));
     }
     Ok(())
@@ -662,12 +662,12 @@ mod tests {
         assert_eq!(bob(&|p| p.git_email = "bob@example.com".into()), Ok(()));
         assert_eq!(
             bob(&|p| p.git_email = format!("{}@x", "e".repeat(GIT_EMAIL_LIMIT))),
-            Err("bob's git e-mail is at most 254 characters".into())
+            Err("bob's git email is at most 254 characters".into())
         );
         for bad in ["bob", "bob @x", "b@x y"] {
             assert_eq!(
                 bob(&|p| p.git_email = bad.into()),
-                Err(format!("bob's git e-mail {bad:?} is not an e-mail address")),
+                Err(format!("bob's git email {bad:?} is not an email address")),
                 "{bad}"
             );
         }

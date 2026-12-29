@@ -892,16 +892,19 @@ test("a request the role may not make is a toast naming it and the role, never s
   joinedAs("viewer");
   apply({ type: "not_allowed", request: "save_file", host: "alice@gpu" });
   expect([notice(), noticeKind()]).toEqual([
-    "alice@gpu: Your role (Viewer) does not allow save_file",
+    "alice@gpu: Your role (Viewer) does not allow “save file”",
     "error",
   ]);
   // From a joined Hive not shown: its toast all the same, its role's.
   joinedAs("collaborator", false);
   apply({ type: "not_allowed", request: "push", host: "alice@gpu" });
-  expect(notice()).toBe("alice@gpu: Your role (Collaborator) does not allow push");
+  expect(notice()).toBe("alice@gpu: Your role (Collaborator) does not allow “push”");
+  // One the app side does not know has no name to quote.
+  apply({ type: "not_allowed", request: "a request", host: "alice@gpu" });
+  expect(notice()).toBe("alice@gpu: Your role (Collaborator) does not allow a request");
   // From the user's own Hive (none sends one): no role to name.
   apply({ type: "not_allowed", request: "push" });
-  expect(notice()).toBe("This Hive does not allow push");
+  expect(notice()).toBe("This Hive does not allow “push”");
   // The same refusal again while its toast shows: no second toast.
   const count = () => useHive.getState().notices.length;
   const before = count();
@@ -913,11 +916,11 @@ test("a request the role may not make is a toast naming it and the role, never s
     links: { "alice@gpu": { ...s.links["alice@gpu"], state: "connecting", since: 0 } },
   }));
   apply({ type: "not_allowed", request: "commit", host: "alice@gpu" });
-  expect(notice()).toBe("alice@gpu: Your role does not allow commit");
+  expect(notice()).toBe("alice@gpu: Your role does not allow “commit”");
   // The user's own remote host: no role either.
   useHive.setState({ links: { gpu: { state: "connected", since: 0 } } });
   apply({ type: "not_allowed", request: "commit", host: "gpu" });
-  expect(notice()).toBe("gpu: This Hive does not allow commit");
+  expect(notice()).toBe("gpu: This Hive does not allow “commit”");
 });
 
 test("a link dropped by a shared service past a cap is a toast once, while it tries again (29.13c)", () => {

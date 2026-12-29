@@ -59,7 +59,7 @@ test("a check from the menu says so until it answers", async () => {
   expect(slot()).toBe("Checking for updates…");
   act(() => apply({ type: "update_checked", error: null }));
   expect(slot()).toBeNull();
-  expect(notice()).toBe("Hive is up to date.");
+  expect(notice()).toBe("Hive is up to date");
   // A download answers it too.
   act(() => runMenuItem("check-updates"));
   act(() => apply({ type: "update_downloading", version: "0.2.0", percent: 0 }));

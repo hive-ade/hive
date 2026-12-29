@@ -572,7 +572,7 @@ test("the theme shown's problems, hints and contrast warnings show as text under
   // A theme that can't be used: its problem in red; the folder's own problems too.
   act(() => apply(mockThemes().theme({ ...dusk, theme: "broken" })));
   act(() => apply({ type: "themes", themes: listed(), problems: ["Solarized.json: bad name"] }));
-  const problem = screen.getByText(/^Broken can't be used/);
+  const problem = screen.getByText(/^Broken cannot be used/);
   expect(problem.className).toBe("field-error");
   expect(screen.getByText("Solarized.json: bad name").className).toBe("field-error");
   expect(screen.queryByText(/contrast warning/)).toBeNull();
@@ -1386,7 +1386,7 @@ test("Keyboard lists every command with its chords, then the fixed keys", () => 
   expect(fixedRows()).toContain("Paste in the terminalCtrl+Shift+V");
   expect(fixedRows()).not.toContain("Clear the terminal⌘K");
   // Nothing changed: no reset.
-  expect(screen.queryByRole("button", { name: "Reset all" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Reset all…" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Reset Command palette" })).toBeNull();
 });
 
@@ -1484,7 +1484,7 @@ test("a recorded chord is added, saved as a change, and its terminal key named",
   await waitFor(() => expect(keymap().palette).toEqual(["Ctrl+Shift+P", "Ctrl+Alt+K"]));
   expect(chips("Command palette")).toEqual(["Ctrl+Shift+P", "Ctrl+Alt+K"]);
   expect(note()?.textContent).toBe("Ctrl+Alt+K no longer reaches the terminal");
-  expect(screen.getByRole("button", { name: "Reset all" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Reset all…" })).toBeTruthy();
   // The same chord again changes nothing.
   record("Command palette", { key: "k", code: "KeyK", ctrlKey: true, altKey: true });
   expect(note()).toBeNull();
@@ -1630,7 +1630,7 @@ test("a chord is removed with its ×, and Reset all asks first", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Remove Ctrl+Shift+P from Command palette" }));
   await waitFor(() => expect(keymap()).toEqual({ palette: [] }));
   expect(keyRow("Command palette").textContent).toContain("No shortcut");
-  fireEvent.click(screen.getByRole("button", { name: "Reset all" }));
+  fireEvent.click(screen.getByRole("button", { name: "Reset all…" }));
   // Hive's own question (8.20), never `confirm`.
   expect(useHive.getState().question).toMatchObject({
     title: "Reset every shortcut?",
@@ -1912,7 +1912,7 @@ test("Notifications says when the OS keeps Hive from notifying, with a link to i
     section("Notifications");
     const note = await screen.findByRole("note");
     expect(note.textContent).toBe(
-      "Notifications from Hive are turned off in System Settings: alerts show only in the inbox. Open System Settings",
+      "Notifications from Hive are turned off in System Settings: alerts show only in the bell's list. Open System Settings",
     );
     fireEvent.click(within(note).getByRole("button", { name: "Open System Settings" }));
     expect(openPane).toHaveBeenCalledTimes(1);
@@ -1995,7 +1995,7 @@ test("Code intelligence (30.2a): the servers found, a language off, the limits",
   await waitFor(() => expect(settings().code.max_servers).toBe(2));
   fireEvent.change(input("Memory per server (MiB)"), { target: { value: "2048" } });
   await waitFor(() => expect(settings().code.memory_mib).toBe(2048));
-  fireEvent.change(input("Idle minutes"), { target: { value: "5" } });
+  fireEvent.change(input("Stop when idle (minutes)"), { target: { value: "5" } });
   await waitFor(() => expect(settings().code.idle_minutes).toBe(5));
 });
 

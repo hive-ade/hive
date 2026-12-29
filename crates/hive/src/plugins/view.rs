@@ -324,7 +324,7 @@ fn state(state: Option<String>) -> Result<Option<String>, String> {
     match state {
         Some(name) if !STATES.contains(&name.as_str()) => {
             let name = super::clip(&name);
-            Err(format!("the state {name:?} is not a colour of Hive's"))
+            Err(format!("the state {name:?} is not a color of Hive's"))
         }
         state => Ok(state),
     }

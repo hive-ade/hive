@@ -701,49 +701,49 @@ fn a_theme_that_cannot_be_used_shows_the_built_in_of_its_appearance_with_the_rea
     assert_eq!(
         fallback("broken"),
         dark(
-            "broken can't be used: broken.json line 3, column 3: expected `,` or `}`. Showing One Dark.",
+            "broken cannot be used: broken.json line 3, column 3: expected `,` or `}`. Showing One Dark.",
             "broken"
         )
     );
     assert_eq!(
         fallback("list"),
         dark(
-            "list can't be used: list.json: a theme is a JSON object. Showing One Dark.",
+            "list cannot be used: list.json: a theme is a JSON object. Showing One Dark.",
             "list"
         )
     );
     assert_eq!(
         fallback("odd"),
         dark(
-            "Odd can't be used: odd.json: appearance must be \"dark\" or \"light\" (got \"dim\"). Showing One Dark.",
+            "Odd cannot be used: odd.json: appearance must be \"dark\" or \"light\" (got \"dim\"). Showing One Dark.",
             "Odd"
         )
     );
     assert_eq!(
         fallback("nothing"),
         dark(
-            "No look can't be used: nothing.json: a theme without \"extends\" needs \"appearance\": \"dark\" or \"light\". Showing One Dark.",
+            "No look cannot be used: nothing.json: a theme without \"extends\" needs \"appearance\": \"dark\" or \"light\". Showing One Dark.",
             "No look"
         )
     );
     assert_eq!(
         fallback("bad-parent"),
         light(
-            "bad-parent can't be used: bad-parent.json: extends must be a theme's id (got \"Up\"). Showing One Light.",
+            "bad-parent cannot be used: bad-parent.json: extends must be a theme's id (got \"Up\"). Showing One Light.",
             "bad-parent"
         )
     );
     assert_eq!(
         fallback("orphan"),
         light(
-            "orphan can't be used: orphan.json: extends gone, which is not a theme. Showing One Light.",
+            "orphan cannot be used: orphan.json: extends gone, which is not a theme. Showing One Light.",
             "orphan"
         )
     );
     assert_eq!(
         fallback("on-broken"),
         light(
-            "on-broken can't be used: on-broken.json: extends broken, which can't be used. Showing One Light.",
+            "on-broken cannot be used: on-broken.json: extends broken, which cannot be used. Showing One Light.",
             "on-broken"
         )
     );
@@ -751,14 +751,14 @@ fn a_theme_that_cannot_be_used_shows_the_built_in_of_its_appearance_with_the_rea
     assert_eq!(
         fallback("on-bad-parent"),
         light(
-            "on-bad-parent can't be used: on-bad-parent.json: extends bad-parent, which can't be used. Showing One Light.",
+            "on-bad-parent cannot be used: on-bad-parent.json: extends bad-parent, which cannot be used. Showing One Light.",
             "on-bad-parent"
         )
     );
     assert_eq!(
         fallback("self"),
         dark(
-            "Name can't be used: \"extends\" goes round: self → self. Showing One Dark.",
+            "Name cannot be used: \"extends\" goes round: self → self. Showing One Dark.",
             "Name"
         )
     );
@@ -766,14 +766,14 @@ fn a_theme_that_cannot_be_used_shows_the_built_in_of_its_appearance_with_the_rea
     assert_eq!(
         fallback("b"),
         light(
-            "Name can't be used: \"extends\" goes round: b → a → b. Showing One Light.",
+            "Name cannot be used: \"extends\" goes round: b → a → b. Showing One Light.",
             "Name"
         )
     );
     assert_eq!(
         fallback("deep-1"),
         dark(
-            "deep-1 can't be used: more than 8 themes extend each other. Showing One Dark.",
+            "deep-1 cannot be used: more than 8 themes extend each other. Showing One Dark.",
             "deep-1"
         )
     );
@@ -786,7 +786,7 @@ fn a_theme_that_cannot_be_used_shows_the_built_in_of_its_appearance_with_the_rea
     assert!(gone.fallback);
     assert_eq!(
         gone.problems,
-        ["gone can't be used: there is no gone.json in ~/.hive/themes. Showing One Light."]
+        ["gone cannot be used: there is no gone.json in ~/.hive/themes. Showing One Light."]
     );
     assert_eq!(gone.vars["--bg"], "#f0f0ee");
     let long = "x".repeat(QUOTE_LIMIT + 1);
@@ -794,7 +794,7 @@ fn a_theme_that_cannot_be_used_shows_the_built_in_of_its_appearance_with_the_rea
     assert_eq!(
         resolve(&catalog, &long).problems,
         [format!(
-            "{clipped} can't be used: there is no {clipped}.json in ~/.hive/themes. Showing One Dark."
+            "{clipped} cannot be used: there is no {clipped}.json in ~/.hive/themes. Showing One Dark."
         )]
     );
     // The id echoed is clipped too.
@@ -829,12 +829,12 @@ fn a_bad_value_keeps_its_parents_and_the_rest_of_the_theme_applies() {
         theme.problems,
         [
             "dusk.json: name must be 1 to 64 characters, without control characters (got 7)",
-            "dusk.json: colors.accent must be a colour like #rrggbb (got \"blu\")",
+            "dusk.json: colors.accent must be a color like #rrggbb (got \"blu\")",
             "dusk.json: fonts.code.family must be font families separated by commas, each a plain name or quoted, at most 256 bytes (got \"url(x)\")",
             "dusk.json: radius.md must be a number from 0 to 16, whole or with one decimal (got 99)",
             "dusk.json: states must be an object",
             "dusk.json: syntax.comment.italic must be true or false (got \"yes\")",
-            "dusk.json: terminal.search-match must be an opaque colour like #rrggbb (got \"#11223344\")",
+            "dusk.json: terminal.search-match must be an opaque color like #rrggbb (got \"#11223344\")",
         ]
     );
     assert_eq!(
@@ -1281,7 +1281,7 @@ fn the_folder_reads_json_files_named_as_ids_and_lists_the_rest_as_problems() {
     assert_eq!(
         resolve(&catalog, "folder").problems,
         [
-            "folder can't be used: folder.json: not a regular file (links are not followed). Showing One Dark."
+            "folder cannot be used: folder.json: not a regular file (links are not followed). Showing One Dark."
         ]
     );
     assert!(catalog.has("alpha") && catalog.has("folder") && catalog.has(ONE_LIGHT));
@@ -1303,7 +1303,7 @@ fn a_missing_folder_has_only_the_built_ins_and_an_unreadable_one_says_why() {
     };
     assert_eq!(themes.len(), BUILTINS.len());
     assert_eq!(problems.len(), 1);
-    assert!(problems[0].starts_with(&format!("Can't read {}: ", file.display())));
+    assert!(problems[0].starts_with(&format!("Cannot read {}: ", file.display())));
     // The default: the built-ins alone, nothing read.
     let builtins = Catalog::default();
     assert!(builtins.files.is_empty());
@@ -1403,7 +1403,7 @@ fn a_file_of_64_kib_is_read_and_one_byte_more_is_not() {
     assert!(!resolve(&catalog, "exact").fallback);
     assert_eq!(
         resolve(&catalog, "over").problems,
-        ["over can't be used: over.json: input larger than 65536 bytes. Showing One Dark."]
+        ["over cannot be used: over.json: input larger than 65536 bytes. Showing One Dark."]
     );
 }
 
@@ -1422,13 +1422,13 @@ fn a_link_is_never_followed_and_an_unreadable_file_says_why() {
     assert_eq!(
         resolve(&catalog, "link").problems,
         [
-            "link can't be used: link.json: not a regular file (links are not followed). Showing One Dark."
+            "link cannot be used: link.json: not a regular file (links are not followed). Showing One Dark."
         ]
     );
     assert_eq!(resolve(&catalog, "real").vars["--bg"], "#123456");
     let problem = &resolve(&catalog, "locked").problems[0];
     assert!(
-        problem.starts_with("locked can't be used: locked.json: Permission denied"),
+        problem.starts_with("locked cannot be used: locked.json: Permission denied"),
         "{problem}"
     );
     // A file gone between the listing and the read.
@@ -1699,7 +1699,7 @@ fn a_plugins_themes_are_listed_after_yours_by_plugin_and_resolve_as_files_do() {
     let bad = resolve(&catalog, "dusk-pack.bad").problems;
     assert_eq!(bad.len(), 1);
     assert!(
-        bad[0].starts_with("dusk-pack.bad can't be used: dusk-pack/themes/bad.json line 1, "),
+        bad[0].starts_with("dusk-pack.bad cannot be used: dusk-pack/themes/bad.json line 1, "),
         "{bad:?}"
     );
 }
@@ -1719,7 +1719,7 @@ fn a_theme_no_longer_there_is_told_as_a_plugins_only_when_a_plugin_has_its_id() 
     assert_eq!(
         resolve(&catalog, "dusk-pack.dawn").problems,
         [
-            "dusk-pack.dawn can't be used: no plugin in use has the theme dusk-pack.dawn. Showing One Dark."
+            "dusk-pack.dawn cannot be used: no plugin in use has the theme dusk-pack.dawn. Showing One Dark."
         ]
     );
     // A dotted id no plugin has is a file of yours that is not there.
@@ -1782,13 +1782,13 @@ fn a_plugins_theme_never_extends_another_plugins_as_its_check_says() {
     assert_eq!(
         problems("dusk-pack.a"),
         [
-            "dusk-pack.a can't be used: dusk-pack/themes/a.json: extends other.one, another plugin's theme: a plugin's theme extends a built-in, a theme of yours or one of its own. Showing One Dark."
+            "dusk-pack.a cannot be used: dusk-pack/themes/a.json: extends other.one, another plugin's theme: a plugin's theme extends a built-in, a theme of yours or one of its own. Showing One Dark."
         ]
     );
     assert_eq!(
         problems("dusk-pack.b"),
         [
-            "dusk-pack.b can't be used: dusk-pack/themes/b.json: extends dusk-pack.gone, which is not one of the hive-plugin.json file's themes. Showing One Dark."
+            "dusk-pack.b cannot be used: dusk-pack/themes/b.json: extends dusk-pack.gone, which is not one of the hive-plugin.json file's themes. Showing One Dark."
         ]
     );
     // A file of yours may be extended, whatever its id.
@@ -1833,7 +1833,7 @@ fn a_theme_files_errors_and_what_it_extends_are_told_alone() {
     );
     assert_eq!(
         found,
-        [r#"themes/a.json: colors.bg must be a colour like #rrggbb (got "red")"#]
+        [r#"themes/a.json: colors.bg must be a color like #rrggbb (got "red")"#]
     );
     assert_eq!(parent.as_deref(), Some("dusk.b"));
     let (found, parent) = errors("themes/x.json", b"{");

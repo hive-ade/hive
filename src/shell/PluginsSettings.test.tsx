@@ -132,7 +132,7 @@ test("each plugin with its switch, permissions, problems and log", () => {
   expect(getLog.mock.calls.length).toBe(asked);
   // One copied by hand: its problem, no switch to turn on.
   const hand = screen.getByRole("listitem", { name: "handmade" });
-  expect(within(hand).getByText("can't be used")).toBeDefined();
+  expect(within(hand).getByText("cannot be used")).toBeDefined();
   expect(within(hand).getByText("hive-plugin.json: there is none")).toBeDefined();
   expect((within(hand).getByRole("checkbox", { name: "On" }) as HTMLInputElement).disabled).toBe(
     true,

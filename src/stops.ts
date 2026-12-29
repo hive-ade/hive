@@ -8,7 +8,7 @@ import type { Stop, StopReason } from "./protocol";
 /** What stopped them, by reason: of the account named, or of the only one. */
 const CAUSE: Record<StopReason, (account: string | undefined) => string> = {
   rate_limit: (account) => (account ? `${account}'s limit` : "usage limit reached"),
-  authentication_failed: (account) => (account ? `${account}'s sign-in failed` : "sign-in failed"),
+  authentication_failed: (account) => (account ? `${account}'s login failed` : "login failed"),
   oauth_org_not_allowed: (account) =>
     account ? `${account}'s organization is not allowed` : "organization not allowed",
   account_on_hold: (account) => (account ? `${account} is on hold` : "account on hold"),

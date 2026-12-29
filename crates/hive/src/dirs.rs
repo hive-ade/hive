@@ -251,7 +251,7 @@ pub fn existing(path: &str) -> Result<(&Path, PathBuf), (ProjectError, String)> 
         )),
         Ok(real) if !real.is_dir() => Err((
             ProjectError::NotADirectory,
-            format!("{shown} is not a directory"),
+            format!("{shown} is not a folder"),
         )),
         Ok(real) => Ok((path, real)),
     }
@@ -359,7 +359,7 @@ mod tests {
         assert_eq!(refused(&at("gone"), "x"), ProjectError::NotFound);
         let (error, message) = target(&at("file"), "x").unwrap_err();
         assert_eq!(error, ProjectError::NotADirectory);
-        assert_eq!(message, format!("{} is not a directory", at("file")));
+        assert_eq!(message, format!("{} is not a folder", at("file")));
         // A link to a folder is the folder.
         #[cfg(unix)]
         {

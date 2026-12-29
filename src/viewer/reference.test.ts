@@ -89,7 +89,7 @@ test("sending pastes the reference without Enter and shows the agent's tab, or s
   expect(send("a\nb.ts")).toStartWith("Cannot send to the agent: Hive has not seen the program");
   expect(send("a\rb.ts")).toStartWith("Cannot send to the agent: Hive has not seen the program");
   const key =
-    "Cannot send to the agent: it holds a control character, which the program would take for a key";
+    "Cannot send to the agent: the text holds a control character, which the program would take for a key";
   expect(send("a\x1b.ts")).toBe(key);
   await new Promise<void>((resolve) => terminal(id)?.write("\x1b[?2004h", resolve));
   expect(send("a\x1b[201~\n.ts")).toBe(key);

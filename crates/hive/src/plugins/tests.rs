@@ -186,7 +186,7 @@ fn a_theme_is_checked_as_the_themes_folders_are() {
         check(dir).problems,
         [
             "themes/bad.json: a theme without \"extends\" needs \"appearance\": \"dark\" or \"light\"",
-            "themes/value.json: colors.bg must be a colour like #rrggbb (got \"red\")",
+            "themes/value.json: colors.bg must be a color like #rrggbb (got \"red\")",
         ]
     );
 }
@@ -320,7 +320,7 @@ fn a_plugin_is_a_folder() {
     );
     let missing = check(&home.path().join("missing")).problems;
     assert!(
-        missing[0].starts_with("can't read the plugin's folder: "),
+        missing[0].starts_with("cannot read the plugin's folder: "),
         "{missing:?}"
     );
 }
@@ -795,7 +795,7 @@ fn a_missing_folder_has_no_plugin() {
     let found = problems(&hive.read());
     assert_eq!(found.len(), 1);
     assert!(
-        found[0].1.starts_with("Can't read ~/.hive/plugins: "),
+        found[0].1.starts_with("Cannot read ~/.hive/plugins: "),
         "{found:?}"
     );
 }
@@ -1442,7 +1442,7 @@ fn check_command_says_what_it_found() {
     let (ok, out) = run(&empty.path().join("missing"));
     assert!(!ok);
     assert!(
-        out.starts_with("problem: can't read the plugin's folder: "),
+        out.starts_with("problem: cannot read the plugin's folder: "),
         "{out}"
     );
 }
@@ -1864,7 +1864,7 @@ fn the_code_is_checked_by_hive_plugins() {
     assert_eq!(why, format!("plugin.wasm: {}…", "x".repeat(300)));
     let none = dir.path().join("none");
     let why = check_code(&none, &wasm).unwrap_err();
-    let start = format!("plugin.wasm: can't be checked: {}: ", none.display());
+    let start = format!("plugin.wasm: cannot be checked: {}: ", none.display());
     assert!(why.starts_with(&start), "{why}");
     let slow = checker(dir.path(), "exec sleep 30");
     let started = std::time::Instant::now();

@@ -885,7 +885,7 @@ for (const role of ["viewer", "collaborator"] as const) {
           const { transport } = await import(/* @vite-ignore */ url);
           await transport.listScripts("/home/alice/web");
         });
-        await expect(page.locator(".toast-text", { hasText: "list_scripts" })).toBeVisible();
+        await expect(page.locator(".toast-text", { hasText: "list scripts" })).toBeVisible();
         await walk("refused-by-her-hive", toast(page));
         await dismiss(page);
         // Her comment names this user: the bell counts it, and its item goes to the line.

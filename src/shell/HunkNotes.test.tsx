@@ -439,7 +439,7 @@ test("a discard whose answer was lost with the connection says where the old tex
   expect([texts(), Object.keys(s().discards).length]).toEqual([[], 1]);
   act(() => apply(welcome as never));
   expect(texts()).toEqual([
-    'The connection was lost before the discard in a.md was answered. If it was done, the turn history\'s "Before a restore" has what was there.',
+    "The connection was lost before the discard in a.md was answered. If it was done, the turn history's “Before a restore” has what was there.",
   ]);
   expect(s().discards).toEqual({});
   // A remote's, once its link is up again.

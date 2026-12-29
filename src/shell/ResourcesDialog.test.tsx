@@ -161,12 +161,12 @@ test("a left process is ended after a confirmation that names it", async () => {
   const lost = { ...process(7, "postgres"), cwd: null, worktree: null, ...none };
   says({ left: [vite, lost], left_more: 2 });
   expect(rows(LEFT)).toEqual([
-    ["node vite 4201shop / fix-login", "1.0%", "5 MB", "End"],
-    ["postgres 7", "1.0%", "5 MB", "End"],
+    ["node vite 4201shop / fix-login", "1.0%", "5 MB", "End…"],
+    ["postgres 7", "1.0%", "5 MB", "End…"],
   ]);
   expect(dialog().textContent).toContain("and 2 more");
   const button = (name: string) => screen.getByRole("button", { name });
-  fireEvent.click(button("End postgres (process 7)"));
+  fireEvent.click(button("End postgres (process 7)…"));
   const asked = () => screen.queryByRole("dialog", { name: /^End .*\?$/ });
   expect(asked()?.textContent).toContain(
     "postgres (process 7) was left running by a closed terminal. It may have been started on purpose, and other programs may be using it.",
@@ -176,7 +176,7 @@ test("a left process is ended after a confirmation that names it", async () => {
   expect(asked()).toBeNull();
   expect(end).not.toHaveBeenCalled();
 
-  fireEvent.click(button("End node vite (process 4201)"));
+  fireEvent.click(button("End node vite (process 4201)…"));
   expect(asked()?.textContent).toContain("End node vite?");
   expect(asked()?.textContent).toContain("in shop / fix-login. It may have been started");
   // The dialog stays under the question, still measuring.
@@ -187,8 +187,8 @@ test("a left process is ended after a confirmation that names it", async () => {
   act(() => apply({ type: "process_ended", pid: 4201, started: 4201, error: "refused" }));
   expect(screen.getByRole("alert").textContent).toBe("Not ended: refused");
   // Asked again, by the keyboard, it goes, and the keyboard stays in the dialog.
-  act(() => button("End node vite (process 4201)").focus());
-  fireEvent.click(button("End node vite (process 4201)"));
+  act(() => button("End node vite (process 4201)…").focus());
+  fireEvent.click(button("End node vite (process 4201)…"));
   await act(async () => fireEvent.click(button("End")));
   expect(screen.queryByRole("alert")).toBeNull();
   act(() => apply({ type: "process_ended", pid: 4201, started: 4201, error: null }));
@@ -196,7 +196,7 @@ test("a left process is ended after a confirmation that names it", async () => {
   expect(document.activeElement).toBe(within(dialog()).getByRole("button", { name: "Close" }));
   // The app could not even ask.
   end.mockRejectedValue("not connected");
-  fireEvent.click(button("End postgres (process 7)"));
+  fireEvent.click(button("End postgres (process 7)…"));
   await act(async () => fireEvent.click(button("End")));
   expect(screen.getByRole("alert").textContent).toBe("Not ended: not connected");
 });
@@ -218,7 +218,7 @@ test("the focus goes to Close only when what had it is gone", () => {
   open();
   const lost = { ...process(7, "postgres"), cwd: null, worktree: null, ...none };
   const button = (name: string) => screen.getByRole("button", { name });
-  const [first, second] = ["End node vite (process 4201)", "End postgres (process 7)"] as const;
+  const [first, second] = ["End node vite (process 4201)…", "End postgres (process 7)…"] as const;
   const close = () => within(dialog()).getByRole("button", { name: "Close" });
   says({ left: [vite, lost] });
   const focused = button(second);

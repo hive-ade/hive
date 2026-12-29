@@ -223,7 +223,7 @@ test("the preview's button points at the page's elements, on a macOS that can (3
   }
   expect(frameOf()).toBeNull();
   expect(within(view()).getByRole("status").textContent).toBe(
-    "The page took the keyboard, so it is closed until you leave.",
+    "The page took the keyboard, so Hive closed it until you leave (Esc).",
   );
   spyOn(document, "hasFocus").mockRestore();
   fireEvent.keyDown(layer() as HTMLElement, { key: "Escape" });

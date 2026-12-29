@@ -307,7 +307,7 @@ settingsState("Appearance: a theme that can't be used", "/", async (page, snap) 
   const themes = await openSelect(page, dialog, "Theme");
   await themes.getByRole("option", { name: "Broken (dark, 1 problem)" }).click();
   // One Dark is shown in both runs: the fallback of a dark theme that can't be used.
-  await expect(dialog.locator(".field-error")).toContainText("Broken can't be used");
+  await expect(dialog.locator(".field-error")).toContainText("Broken cannot be used");
   await snap(
     "appearance-theme-unusable",
     field(dialog, dialog.getByRole("combobox", { name: "Theme" })),
@@ -690,8 +690,8 @@ settingsState(
     await form.getByLabel("Login name 1").fill("bob");
     await form.getByLabel("Display name 1").fill("Bob Stone");
     await form.getByLabel("Git name 1").fill("Bob Stone");
-    await form.getByLabel("Git e-mail 1").fill("bob@example.com");
-    await form.getByLabel("Git e-mail 1").blur();
+    await form.getByLabel("Git email 1").fill("bob@example.com");
+    await form.getByLabel("Git email 1").blur();
     await snap("sharing-person-filled", form.locator(".sharing-person"));
     await form.getByRole("button", { name: "Remove bob" }).hover();
     await shot("sharing-person-remove-hover", form.locator(".sharing-person"));
@@ -1161,7 +1161,7 @@ settingsState("Keyboard: recording, a conflict, resets", "/", async (page, snap,
   await expect(pending.getByText("No shortcut")).toBeVisible();
   await snap("keyboard-no-shortcut", pending);
   // With a change: "Reset all", which asks first.
-  const reset = dialog.getByRole("button", { name: "Reset all" });
+  const reset = dialog.getByRole("button", { name: "Reset all…" });
   await snap("keyboard-reset-all", reset, 56);
   await reset.click();
   const confirm = page.getByRole("dialog", { name: "Reset every shortcut?" });

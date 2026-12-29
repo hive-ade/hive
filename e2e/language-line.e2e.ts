@@ -40,6 +40,38 @@ const say = (page: Page, message: Record<string, unknown>) =>
     onMessage(message);
   }, message);
 
+/**
+ * Counts, from now on, the page's requests `ask` and the answers the store keeps in `kept`. The
+ * function returned waits until each has its own: React's development mode mounts a view twice, so
+ * it asks twice, and the second answer would come over what a test says after the first.
+ */
+async function answersTo(page: Page, ask: "codeOpen" | "listCodeLanguages", kept: string) {
+  await page.evaluate(
+    async ([ask, kept]) => {
+      const [store, from] = ["/src/store.ts", "/src/transport/index.ts"];
+      const { useHive } = await import(/* @vite-ignore */ store);
+      const { transport } = await import(/* @vite-ignore */ from);
+      const count = { asked: 0, answered: 0 };
+      (window as unknown as { count: typeof count }).count = count;
+      const asks = transport[ask];
+      transport[ask] = (...args: unknown[]) => {
+        count.asked += 1;
+        return asks(...args);
+      };
+      useHive.subscribe((s: Record<string, unknown>, before: Record<string, unknown>) => {
+        if (s[kept] !== before[kept]) count.answered += 1;
+      });
+    },
+    [ask, kept] as const,
+  );
+  const left = () =>
+    page.evaluate(() => {
+      const { count } = window as unknown as { count: { asked: number; answered: number } };
+      return count.asked === 0 ? "nothing asked" : count.asked - count.answered;
+    });
+  return () => expect.poll(left).toBe(0);
+}
+
 for (const theme of ["one-dark", "one-light"]) {
   test(`a language's server is offered, installed, asked about and allowed, by keyboard (${theme})`, async ({
     page,
@@ -83,9 +115,11 @@ for (const theme of ["one-dark", "one-light"]) {
     await page.goto("/");
     await pickTheme(page, theme);
     await select(page);
+    const answered = await answersTo(page, "codeOpen", "codeStatus");
     const line = (await rustFile(page)).locator(".code-status");
     await panelAside(page);
     await expect(line.getByRole("status")).toHaveText(OFFER);
+    await answered();
     const server = { kind: "server", plugin: "rust", size: 14_628_291, report: true };
     const long = "a-project-with-a-name-as-long-as-the-service-ever-shows-one-64-ch…";
     const states: [string, string, unknown, string[]][] = [
@@ -176,11 +210,13 @@ for (const theme of ["one-dark", "one-light"]) {
     await page.setViewportSize({ width: 640, height: 500 });
     await page.goto("/");
     await pickTheme(page, theme);
+    const answered = await answersTo(page, "listCodeLanguages", "codeLanguages");
     await page.keyboard.press(`${mod}+,`);
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await dialog.getByRole("button", { name: "Plugins", exact: true }).click();
     const section = dialog.getByRole("region", { name: "Language servers in your projects" });
     await expect(section.getByText("Not asked yet").first()).toBeVisible();
+    await answered();
     const language = { language: "typescript", name: "TypeScript", allowed: null, before: false };
     await say(page, {
       type: "code_languages",
@@ -234,7 +270,7 @@ test("Not now ends the offer for good; Cancel stops a download; the palette inst
   await line.getByRole("button", { name: "Not now" }).click();
   await expect(line).toBeHidden();
   // The way back is said, its line being gone (38.15).
-  await expect(page.locator(".toast")).toHaveText("Install it later from the palette.");
+  await expect(page.locator(".toast")).toHaveText("Install it later from the palette");
   const other = (await rustFile(page, "lib.rs")).locator(".code-status");
   await expect(other).toBeHidden();
 
@@ -245,7 +281,7 @@ test("Not now ends the offer for good; Cancel stops a download; the palette inst
   await page.getByRole("option", { name: /Install language support: Rust/ }).click();
   // The file is in view: its line says it, and no toast but the one of "Not now", which may last.
   await expect(other.getByRole("status")).toHaveText("Installing Rust");
-  const later = "Install it later from the palette.";
+  const later = "Install it later from the palette";
   await expect(page.locator(".toast").filter({ hasNotText: later })).toHaveCount(0);
   await other.getByRole("button", { name: "Cancel" }).click();
   await expect(other).toBeHidden();

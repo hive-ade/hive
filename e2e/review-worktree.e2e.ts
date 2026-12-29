@@ -39,7 +39,7 @@ test("a review worktree: made under its worktree, brought back on the click, dis
   ]);
   await bring.getByRole("button", { name: "Bring back" }).click();
   await expect(bring).toHaveCount(0);
-  await expect(page.getByText("Brought 2 commits back into main (merge commit).")).toBeVisible();
+  await expect(page.getByText("Brought 2 commits back into main (merge commit)")).toBeVisible();
 
   // A review of a worktree with changes is refused with the service's words.
   await tree.getByRole("button", { name: /^fix-login/ }).click({ button: "right" });

@@ -62,7 +62,7 @@ test("an install that ended out of view shows one toast, however it ended", () =
   expect(texts()).toEqual([["info", "Installed rust-analyzer 2026-12-21"]]);
   tell({ download });
   tell({ failed: { kind: "network", message: "No connection." } });
-  expect(texts().at(-1)).toEqual(["error", "rust-analyzer was not installed: No connection."]);
+  expect(texts().at(-1)).toEqual(["error", "rust-analyzer was not installed. No connection."]);
   // Cancelled, or an update that was: the user's own doing.
   tell({ download });
   tell({});

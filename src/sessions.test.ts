@@ -292,9 +292,9 @@ test("a located log or folder opens, or is revealed, with Windows' apps", async 
 
 test("copying says so in a fading toast, or why not in one that stays", async () => {
   const writeText = spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-  await copy("abc", "session id");
+  await copy("abc", "session ID");
   expect(writeText).toHaveBeenCalledWith("abc");
-  expect([notice(), noticeKind()]).toEqual(["Copied the session id", "info"]);
+  expect([notice(), noticeKind()]).toEqual(["Copied the session ID", "info"]);
   writeText.mockRejectedValue("denied");
   await copy("abc", "log path");
   expect([notice(), noticeKind()]).toEqual(["Cannot copy the log path: denied", "error"]);
@@ -309,7 +309,7 @@ test("deleting asks first in a Hive dialog, never the WebView's", () => {
   expect(modal).toBe("confirm");
   expect([question?.title, question?.text, question?.action]).toEqual([
     "Delete session?",
-    'Delete "Fix the login redirect"? Its log is removed and it cannot be resumed.',
+    "Delete “Fix the login redirect”? Its log is removed and it cannot be resumed.",
     "Delete",
   ]);
   expect(deleted).not.toHaveBeenCalled();

@@ -98,7 +98,7 @@ test("a draft is edited and saved whole; a refusal keeps it and says why", () =>
   type("Login name 1", "bob");
   type("Display name 1", "Bob");
   type("Git name 1", "Bob B");
-  type("Git e-mail 1", "bob@example.com");
+  type("Git email 1", "bob@example.com");
   pick("Role 1", "Collaborator");
   type("Login name 2", "carol");
   // An empty row is named by its place, a named one by its login.

@@ -343,13 +343,13 @@ A theme never crashes Hive or leaves a blank window: the built-ins are compiled 
 
 **A bad value** (a color that is not one, a size out of its range) is ignored: that key keeps its parent's value and the rest of the theme applies. Settings shows a problem, e.g.
 
-> dusk.json: colors.accent must be a colour like #rrggbb (got "gold")
+> dusk.json: colors.accent must be a color like #rrggbb (got "gold")
 
 A `name` that is too long or empty is a problem too: the theme is then named by its id. A section that is not an object (`"colors": "#000"`) is one problem.
 
 **A file that can't be used** shows the built-in of its appearance (when that is not known either: One Dark, or with System the built-in of the slot) and says why, in Settings and once as a notice:
 
-> dusk can't be used: dusk.json line 4, column 12: expected `,` or `}`. Showing One Dark.
+> dusk cannot be used: dusk.json line 4, column 12: expected `,` or `}`. Showing One Dark.
 
 (The theme is named by its id there: a file that is not JSON has no name to read.)
 
@@ -382,7 +382,7 @@ One Light, Hive Dark and Hive Light pass every check. One Dark keeps three pairs
 
 Hive watches the themes folder. Save a theme file and the change shows within a moment (Hive waits for 150 ms without a change, at most one second, so an editor's burst of writes is read once), on the interface, the open terminals and the editor. A change that alters nothing visible sends nothing. Adding, removing or renaming a file updates the Theme select.
 
-A theme file deleted while in use shows the built-in of its appearance with the reason ("dusk can't be used: there is no dusk.json in ~/.hive/themes. Showing One Dark."); the setting keeps naming it (Settings shows "dusk (missing)"), so putting the file back brings it back.
+A theme file deleted while in use shows the built-in of its appearance with the reason ("dusk cannot be used: there is no dusk.json in ~/.hive/themes. Showing One Dark."); the setting keeps naming it (Settings shows "dusk (missing)"), so putting the file back brings it back.
 
 The settings file is not watched: choose a theme in Settings or the palette.
 
@@ -436,7 +436,7 @@ What each part does:
 - `terminal.cursor` matches the accent; `terminal.line-height` spaces the terminal's lines.
 - `radius.md` and `radius.lg` round the cards and dialogs more.
 
-Pick it in Settings → Appearance → Theme, as "Dusk (dark)". Now change `"accent"` to `"gold"` and save: Settings shows "dusk.json: colors.accent must be a colour like #rrggbb (got "gold")" and the accent goes back to One Dark's blue while the rest of Dusk stays. Put the color back and it is gold again.
+Pick it in Settings → Appearance → Theme, as "Dusk (dark)". Now change `"accent"` to `"gold"` and save: Settings shows "dusk.json: colors.accent must be a color like #rrggbb (got "gold")" and the accent goes back to One Dark's blue while the rest of Dusk stays. Put the color back and it is gold again.
 
 A light version needs only what differs from One Light:
 

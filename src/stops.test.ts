@@ -18,8 +18,8 @@ test("a group says how many stopped and why, with the account when it is known",
     "12 agents stopped: usage limit reached",
   ]);
   expect(both("authentication_failed")).toEqual([
-    "12 agents stopped: Work's sign-in failed",
-    "12 agents stopped: sign-in failed",
+    "12 agents stopped: Work's login failed",
+    "12 agents stopped: login failed",
   ]);
   expect(both("oauth_org_not_allowed")).toEqual([
     "12 agents stopped: Work's organization is not allowed",

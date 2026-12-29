@@ -45,7 +45,7 @@ pub const MOVED: &str = "The file or the index changed since this was shown. Loo
                          again, then choose.";
 /// Git's option to take each object as it is, whatever `refs/replace` says of it.
 const EXACT: &str = "--no-replace-objects";
-const CONFLICT: &str = "This file has conflicts: solve them, then stage the whole file.";
+const CONFLICT: &str = "This file has conflicts: resolve them, then stage the whole file.";
 const SKIPPED: &str = "Git is told to skip this file's changes: they cannot be staged one by one.";
 const KIND: &str = "Only a regular file can be staged by change. Stage the whole file instead.";
 const FILTER: &str = "Git passes this file through a filter (as Git LFS does), so it cannot be \

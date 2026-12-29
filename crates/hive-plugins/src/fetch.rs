@@ -151,7 +151,7 @@ impl Fetcher {
                 .ok()
                 .filter(|url| url.port().is_none());
             let Some(url) = url else {
-                let message = "It is sent from a place Hive does not download from.";
+                let message = "The download comes from an address Hive does not allow.";
                 return Err(failed(Kind::Network, message));
             };
             // A URL `granted` passed has a domain.
@@ -172,7 +172,7 @@ impl Fetcher {
                 }
             }
         }
-        let message = format!("It is redirected more than {REDIRECTS} times.");
+        let message = format!("The download was redirected more than {REDIRECTS} times.");
         Err(failed(Kind::Network, message))
     }
 

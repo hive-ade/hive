@@ -344,7 +344,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       return {
         updateChecking: false,
         ...(m.error === null
-          ? withNotice(s, "info", "Hive is up to date.")
+          ? withNotice(s, "info", "Hive is up to date")
           : withNotice(s, "error", `Cannot check for updates: ${m.error}`, m.error)),
       };
     case "version_mismatch": {
@@ -707,7 +707,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         ...withNotice(
           s,
           "info",
-          `Brought ${m.commits} commit${m.commits === 1 ? "" : "s"} back${into} (${how}).`,
+          `Brought ${m.commits} commit${m.commits === 1 ? "" : "s"} back${into} (${how})`,
         ),
       };
     }
@@ -1144,7 +1144,10 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         : role
           ? `Your role (${ROLE_NAME[role]})`
           : "Your role";
-      const text = `${who} does not allow ${m.request}`;
+      // Its name on the wire ("save_file") in words; "a request" is the app side's own word for one
+      // it does not know (`limits::refused`), no name to quote.
+      const named = m.request === "a request" ? m.request : `“${m.request.replaceAll("_", " ")}”`;
+      const text = `${who} does not allow ${named}`;
       const shown = m.host === undefined ? text : `${m.host}: ${text}`;
       const notice = s.notices.some((n) => n.text === shown) ? {} : withNotice(s, "error", text);
       // The answer to a space asked for (36.14): it is not awaited any more.

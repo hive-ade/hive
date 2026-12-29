@@ -177,7 +177,7 @@ pub fn create(
     // Written whole under a hidden name (the catalog skips it), then linked in: a link never
     // replaces a file there.
     let tmp = dir.join(format!(".{id}.json.tmp"));
-    let failed = |err: io::Error| format!("Can't write {id}.json: {err}");
+    let failed = |err: io::Error| format!("Cannot write {id}.json: {err}");
     make(dir).map_err(failed)?;
     let _ = std::fs::remove_file(&tmp);
     let written = crate::mode::private(std::fs::File::options().write(true).create_new(true))

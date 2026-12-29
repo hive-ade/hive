@@ -89,7 +89,7 @@ test("a theme that can't be used shows One Dark, its problem, and a toast once",
   const { dialog, pick } = await appearance(page);
   await pick("Broken (dark, 1 problem)");
   const problem =
-    "Broken can't be used: broken.json: extends nowhere, which is not a theme. Showing One Dark.";
+    "Broken cannot be used: broken.json: extends nowhere, which is not a theme. Showing One Dark.";
   await expect(dialog.locator(".setting").getByText(problem)).toHaveClass("field-error");
   const toasts = page.getByRole("status", { name: "Messages" }).getByText(problem);
   await expect(toasts).toHaveCount(1);

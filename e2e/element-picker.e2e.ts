@@ -448,7 +448,7 @@ test("a page that focuses itself once an element is picked is closed, and the no
   await takes(1);
   await expect(page.locator("iframe.page-frame")).toHaveCount(0);
   await expect(status(page)).toHaveText(
-    "The page took the keyboard, so it is closed until you leave.",
+    "The page took the keyboard, so Hive closed it until you leave (Esc).",
   );
   await expect(note).toBeFocused();
   await page.keyboard.type("wider");

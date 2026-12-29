@@ -46,7 +46,7 @@ test("the dialog lists exactly what the service says goes, grouped, once it answ
   act(() => apply({ type: "uninstall_list", ...mockUninstall(false, false) }));
   open();
   expect(list).toHaveBeenLastCalledWith(false, false);
-  expect(dialog().textContent).toContain("Listing…");
+  expect(dialog().textContent).toContain("Loading…");
   expect(confirm().disabled).toBe(true);
   listed(false, false);
   const expected = mockUninstall(false, false).items;
@@ -74,7 +74,7 @@ test("each box asks the service again, and only its own answer is shown", () => 
   fireEvent.click(keep());
   expect(list).toHaveBeenLastCalledWith(true, false);
   // Still the answer for the boxes before: not shown.
-  expect(dialog().textContent).toContain("Listing…");
+  expect(dialog().textContent).toContain("Loading…");
   expect(accounts().disabled).toBe(true);
   listed(true, false);
   expect(screen.queryByRole("region", { name: KIND_LABEL.data })).toBeNull();

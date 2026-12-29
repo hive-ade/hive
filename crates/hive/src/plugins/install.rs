@@ -376,18 +376,18 @@ fn clone(
     let shown = format!("{} at {}", clip(url), clip(reference));
     let args = clone_args(url, reference, into);
     git.git(dir, &args, CLONE_TIME)
-        .map_err(|why| format!("Can't clone {shown}: {why}"))?;
+        .map_err(|why| format!("Cannot clone {shown}: {why}"))?;
     let head = git.git(into, &local_args(&["rev-parse", "HEAD"]), git::TIME_LIMIT);
-    let head = head.map_err(|why| format!("Can't read the commit of {shown}: {why}"))?;
+    let head = head.map_err(|why| format!("Cannot read the commit of {shown}: {why}"))?;
     let listing = ["ls-tree", "-r", "-l", "-z", "HEAD"];
     let listed = git.git(into, &local_args(&listing), LIST_TIME);
-    let listed = listed.map_err(|why| format!("Can't list the files of {shown}: {why}"))?;
+    let listed = listed.map_err(|why| format!("Cannot list the files of {shown}: {why}"))?;
     tree(&listed).map_err(|why| format!("{shown} is not installed: {why}"))?;
     let checkout = ["checkout", "-q", "HEAD", "--", "."];
     let written = git.git(into, &local_args(&checkout), CLONE_TIME);
-    written.map_err(|why| format!("Can't write the files of {shown}: {why}"))?;
+    written.map_err(|why| format!("Cannot write the files of {shown}: {why}"))?;
     let dropped = git.remove(&into.join(".git"));
-    dropped.map_err(|e| format!("Can't remove the .git of {shown}: {e}"))?;
+    dropped.map_err(|e| format!("Cannot remove the .git of {shown}: {e}"))?;
     Ok(String::from_utf8_lossy(&head).trim().to_owned())
 }
 
@@ -671,7 +671,7 @@ fn stage(folder: &Path, manifest: &manifest::Manifest, code: bool, into: &Path) 
     match copy(folder, manifest, code, into).map(|()| check(into)) {
         Ok(again) if again.manifest.as_ref() == Some(manifest) => again.problems,
         Ok(_) => vec!["the plugin changed while it was copied: try again".into()],
-        Err(e) => vec![format!("can't copy the plugin: {e}")],
+        Err(e) => vec![format!("cannot copy the plugin: {e}")],
     }
 }
 
@@ -745,7 +745,7 @@ pub fn confirm(dir: &Path, file: &Path, pending: &Pending) -> Result<BTreeSet<St
     if let Some(staged) = &pending.staged {
         place(dir, &pending.id, staged).map_err(|e| {
             drop_staged(pending);
-            format!("Can't install {}: {e}", pending.id)
+            format!("Cannot install {}: {e}", pending.id)
         })?;
     }
     let previous = installed.plugins.get(&pending.id);
@@ -788,7 +788,7 @@ pub fn forgotten(file: &Path, id: &str, keys: &BTreeSet<String>) -> Result<(), S
 /// Writes `installed` to `file`, or says why not.
 fn save(installed: &Installed, file: &Path) -> Result<(), String> {
     let saved = installed.save(file);
-    saved.map_err(|e| format!("Can't save plugins.json: {e}"))
+    saved.map_err(|e| format!("Cannot save plugins.json: {e}"))
 }
 
 /// Renames `staged` to `dir/<id>`, the folder there moved aside first and removed after.
@@ -837,7 +837,7 @@ pub fn remove(dir: &Path, file: &Path, data: &Path, id: &str) -> Result<BTreeSet
     let there = match fs::symlink_metadata(&folder) {
         Ok(_) => true,
         Err(e) if e.kind() == io::ErrorKind::NotFound => false,
-        Err(e) => return Err(format!("Can't look at ~/.hive/plugins/{id}: {e}")),
+        Err(e) => return Err(format!("Cannot look at ~/.hive/plugins/{id}: {e}")),
     };
     if entry.is_none() && !there {
         return Err(format!("No plugin {id}"));
@@ -846,11 +846,11 @@ pub fn remove(dir: &Path, file: &Path, data: &Path, id: &str) -> Result<BTreeSet
         // Moved aside first: the catalog never reads it half removed.
         let leaving = hidden(dir, LEAVING);
         let gone = fs::rename(&folder, &leaving).and_then(|()| fs::remove_dir_all(&leaving));
-        gone.map_err(|e| format!("Can't remove {id}: {e}"))?;
+        gone.map_err(|e| format!("Cannot remove {id}: {e}"))?;
     }
     match fs::remove_dir_all(data.join(id)) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => {
-            return Err(format!("Can't remove {id}'s data: {e}"));
+            return Err(format!("Cannot remove {id}'s data: {e}"));
         }
         _ => {}
     }

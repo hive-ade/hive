@@ -518,10 +518,10 @@ export function SessionMenu() {
       {!remote && <hr />}
       {!remote && item("Open log", () => locate(x, "log", "open"))}
       {!remote && item("Reveal log", () => locate(x, "log", "reveal"))}
-      {!remote && item("Open working directory", () => locate(x, "folder", "open"))}
+      {!remote && item("Open its folder", () => locate(x, "folder", "open"))}
       <hr />
       {own && item("Note…", () => openNote({ kind: "session", id: x.id }, sessionName(x)))}
-      {item("Copy session ID", () => void copy(x.id, "session id"))}
+      {item("Copy session ID", () => void copy(x.id, "session ID"))}
       {item("Copy log path", () => void copy(x.log, "log path"))}
       {own && <hr />}
       {own &&

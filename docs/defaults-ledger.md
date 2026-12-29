@@ -1173,3 +1173,7 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 38.16 | Tab skips buttons in the Mac app because the Mac's "Keyboard navigation" setting is off, its default (measured in a WKWebView: ⌥Tab reaches every control). Left to the setting, as 25.3 decided: no `tabindex` added. | pending |
 | 38.16 | The language line and a conflict's banner take at most 60 % of their pane's height, then scroll: in a sliver of a pane at 200 % zoom "Don't allow" was under the window's edge. | pending |
 | 38.16 | The app's axe checks (`e2e/axe.ts`) now ask for `target-size` by name: the rule is off in axe even with its tag, so 24 px had never been checked. | pending |
+| 38.16 | A request a teammate's role refuses is named in words made from its name in the protocol ("Your role (Viewer) does not allow “save file”"), not by a table of names: a new request needs no text of its own. | pending |
+| 38.16 | A button that asks before it acts ends in "…", as Delete… and Push… did: Merge…, Close… and Cancel run… in the PRs and Actions views, Commit…, End…, Reset all…. The button in the question itself has none. | pending |
+| 38.16 | A toast of one sentence has no full stop; one of more has them. | pending |
+| 38.16 | The service says "Cannot", "color", "folder" and "email" everywhere, as the app does; docs written in British English keep their spelling outside the messages they quote. | pending |

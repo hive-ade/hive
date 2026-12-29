@@ -143,9 +143,9 @@ test("the archives are listed with their size, to restore or delete", () => {
   const deleted = spyOn(transport, "deleteArchive").mockResolvedValue();
   show(openArchives);
   expect(list).toHaveBeenCalledTimes(1);
-  expect(said()).toBe("Looking…");
+  expect(said()).toBe("Loading…");
   act(() => apply({ type: "archives", archives: [], error: null }));
-  expect(text()).toContain("None. “Archive…” in a worktree's menu saves it here");
+  expect(text()).toContain("No archived worktrees. “Archive…” in a worktree's menu saves it here");
   const other = { ...ARCHIVE, id: 6, project: "/x/gone", name: "spike", session: null };
   act(() => apply({ type: "archives", archives: [ARCHIVE, other], error: "/a/5: broken" }));
   expect(alerts()).toEqual(["Some cannot be read:\n/a/5: broken"]);

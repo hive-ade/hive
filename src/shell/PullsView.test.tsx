@@ -240,10 +240,10 @@ test("details: merging and closing ask first; a refusal shows gh's message", () 
   // words, so that a screen reader announces them.
   const status = within(body).getByRole("status");
   expect(status.textContent).toBe("");
-  fireEvent.click(within(body).getByRole("button", { name: "Merge" }));
+  fireEvent.click(within(body).getByRole("button", { name: "Merge…" }));
   const confirm = screen.getByRole("dialog", { name: "Merge pull request?" });
   expect(confirm.textContent).toContain(
-    'Merge #12 "Fix the login redirect" into main (squash and merge)?',
+    "Merge #12 “Fix the login redirect” into main (squash and merge)?",
   );
   expect(act_).not.toHaveBeenCalled();
   fireEvent.click(within(confirm).getByRole("button", { name: "Merge" }));
@@ -252,7 +252,7 @@ test("details: merging and closing ask first; a refusal shows gh's message", () 
     method: "squash",
     head: HEAD,
   });
-  const buttons = () => within(body).getAllByRole("button", { name: /^(Merge|Close)$/ });
+  const buttons = () => within(body).getAllByRole("button", { name: /^(Merge|Close)…$/ });
   expect(buttons().every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
   // Busy says so, as the commit box does (35.2).
   expect(within(body).getByRole("status")).toBe(status);
@@ -267,7 +267,7 @@ test("details: merging and closing ask first; a refusal shows gh's message", () 
   // Another method, picked.
   fireEvent.mouseDown(within(body).getByRole("combobox", { name: "Merge method" }));
   fireEvent.click(screen.getByRole("option", { name: "Create a merge commit" }));
-  fireEvent.click(within(body).getByRole("button", { name: "Merge" }));
+  fireEvent.click(within(body).getByRole("button", { name: "Merge…" }));
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Merge" }));
   expect(act_).toHaveBeenLastCalledWith(shop.id, 12, {
     kind: "merge",
@@ -278,12 +278,12 @@ test("details: merging and closing ask first; a refusal shows gh's message", () 
   // Close: asked first; Cancel sends nothing.
   act(() => apply({ type: "pull_done", project: shop.id, number: 12, message: "x" }));
   const calls = act_.mock.calls.length;
-  fireEvent.click(within(body).getByRole("button", { name: "Close" }));
+  fireEvent.click(within(body).getByRole("button", { name: "Close…" }));
   const closing = screen.getByRole("dialog", { name: "Close pull request?" });
-  expect(closing.textContent).toContain('Close #12 "Fix the login redirect" without merging it?');
+  expect(closing.textContent).toContain("Close #12 “Fix the login redirect” without merging it?");
   fireEvent.click(within(closing).getByRole("button", { name: "Cancel" }));
   expect(act_).toHaveBeenCalledTimes(calls);
-  fireEvent.click(within(body).getByRole("button", { name: "Close" }));
+  fireEvent.click(within(body).getByRole("button", { name: "Close…" }));
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
   expect(act_).toHaveBeenLastCalledWith(shop.id, 12, { kind: "close" });
 
@@ -327,7 +327,7 @@ test("a draft is made ready; a checkout runs the setup script and selects the ne
   expect(body.querySelector(".markdown")?.textContent).toBe("No description.");
   expect(within(body).getAllByText("None")).toHaveLength(3);
   // A draft is not merged from here.
-  expect(within(body).queryByRole("button", { name: "Merge" })).toBeNull();
+  expect(within(body).queryByRole("button", { name: "Merge…" })).toBeNull();
   fireEvent.click(within(body).getByRole("button", { name: "Ready for review" }));
   expect(act_).toHaveBeenLastCalledWith(shop.id, 9, { kind: "ready" });
   act(() => apply({ type: "pull_done", project: shop.id, number: 9, message: "ready" }));
