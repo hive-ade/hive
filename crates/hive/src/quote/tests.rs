@@ -131,6 +131,7 @@ fn an_at_that_would_name_a_file_does_not() {
         ("\u{3000}@a", "\u{3000}@ a"),
         // Whatever is dropped from around it: a character apart from the word, or one of it.
         ("x—@a \u{378}@a é@a", "x—@ a \u{378}@ a é@ a"),
+        ("a\u{a0}\u{378}@a", "a\u{a0}\u{378}@ a"),
         ("@\u{378}a @\u{3000}a", "@ \u{378}a @ \u{3000}a"),
         ("\u{FF20}a \u{FE6B}b", "\u{FF20} a \u{FE6B} b"),
         ("@@ -1 +1 @@", "@ @ -1 +1 @ @"),

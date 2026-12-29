@@ -319,7 +319,8 @@ fn no_mentions(line: &str) -> String {
         let at = matches!(c, '@' | '\u{FE6B}' | '\u{FF20}');
         let names = at && !(inside && inside_seen);
         inside = word(c);
-        inside_seen = ascii(c).map_or(inside_seen, word);
+        // A blank that is not ASCII is not dropped: what is after it starts a word.
+        inside_seen = !c.is_whitespace() && ascii(c).map_or(inside_seen, word);
         if names && chars.peek().is_some_and(|&next| next != ' ') {
             out.push(' ');
             inside_seen = false;
