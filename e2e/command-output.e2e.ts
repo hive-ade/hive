@@ -276,6 +276,8 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await bars(page).last().click();
     const menu = page.getByRole("menu", { name: "Command output" });
     await expect(menu).toContainText("--a-very-long-flag-name");
+    // The focus the menu gave back scrolled nothing: the pane stays, and so the menu.
+    expect(await page.locator(".terminal-body").evaluate((el) => el.scrollTop)).toBe(0);
     await expect(menu).toBeInViewport({ ratio: 1 });
     await expectNoAxeViolations(page, [".context-menu"]);
   });

@@ -1515,6 +1515,14 @@ button.presence-chip:focus-visible {
   overflow: hidden;
 }
 
+/* A terminal made shorter leaves xterm's input below the pane, and Chromium scrolls a `hidden` one
+   to it on focus: a blank pane. Clipped, it cannot scroll (the oldest macOS webview has no `clip`). */
+@supports (overflow: clip) {
+  .terminal-body {
+    overflow: clip;
+  }
+}
+
 /* While the first tab is the open one or half of a pair, its outline's left side and the pane's
    are one straight line: the pane's top-left corner is square under it (35.5). A hidden pair counts
    too: it keeps its outline, which would hang over a curve. Under any other first tab, which has no
