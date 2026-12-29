@@ -741,6 +741,7 @@ fn summary(node: &Value, worktrees: &[Worktree]) -> Option<PullSummary> {
         checks: rollup.and_then(check_state),
         updated_at: line(node, "/updatedAt"),
         worktree: worktrees.iter().find(on_branch).map(|w| w.id.clone()),
+        fork: flag("/isCrossRepository") == Some(true),
     })
 }
 

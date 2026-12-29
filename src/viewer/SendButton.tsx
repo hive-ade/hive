@@ -4,6 +4,7 @@ import type { Agent } from "../protocol";
 import { STATE_LABEL, StateCell } from "../shell/StateCell";
 import { ContextMenu } from "../shell/WorktreeMenu";
 import { useHive } from "../store";
+import { enterRepeats } from "./sendEnter";
 import { agentLabel, agentsIn, NO_AGENT, pickOrder, savePick } from "./target";
 
 /** One agent of the picker: its state's cell, its tab's title, its state and activity. */
@@ -42,7 +43,9 @@ export function SendButton(props: {
   const [menu, setMenu] = useState<{ x: number; y: number; agents: Agent[] } | null>(null);
   const close = useCallback(() => setMenu(null), []);
   const several = agents.length > 1;
+  // A held Enter clicks again at each repeat: it would open the menu and pick in it at once.
   const click = () => {
+    if (enterRepeats()) return;
     if (menu) return close();
     const [only] = agents;
     if (!several && only) return onSend(only.terminal);
@@ -50,6 +53,7 @@ export function SendButton(props: {
     setMenu({ x: box.left, y: box.bottom + 4, agents: pickOrder(agents, worktree) });
   };
   const pick = (agent: Agent) => () => {
+    if (enterRepeats()) return;
     close();
     savePick(worktree, agent.id);
     onSend(agent.terminal);

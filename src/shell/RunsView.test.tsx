@@ -249,7 +249,8 @@ test("a failed run re-runs all or its failed jobs and shows its failed job's log
   // Sent to an agent of the worktree on its branch (38.10), as shown.
   const send = () =>
     within(body).queryByRole<HTMLButtonElement>("button", { name: "Send to agent" });
-  const ask = spyOn(transport, "quoteForAgent").mockResolvedValue();
+  // Never sent, so that no wait for its answer outlives the test.
+  const ask = spyOn(transport, "quoteForAgent").mockRejectedValue("not connected");
   expect([send()?.disabled, send()?.title]).toEqual([true, "No agent in this worktree"]);
   const worktree = failed.worktree;
   act(() =>
@@ -259,8 +260,12 @@ test("a failed run re-runs all or its failed jobs and shows its failed job's log
     }),
   );
   fireEvent.click(send() as HTMLElement);
-  const quote = { kind: "job_log", job: "test", workflow: "CI", run: failed.number, log: MOCK_LOG };
-  expect(ask.mock.calls).toEqual([[expect.any(Number), expect.objectContaining(quote)]] as never);
+  const { number, branch, event } = failed;
+  const of = { workflow: "CI", run: number, branch, event };
+  const quote = { kind: "job_log", job: "test", ...of, log: MOCK_LOG };
+  expect(ask.mock.calls).toEqual([
+    [expect.any(Number), expect.objectContaining(quote), 1],
+  ] as never);
   ask.mockRestore();
   // Not a teammate's to send; nor a run's whose branch no worktree is on.
   const you = { name: "bob", role: "collaborator" } as never;

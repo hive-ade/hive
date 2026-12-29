@@ -1114,16 +1114,28 @@ const MOCK_PDF = `data:application/pdf;base64,${[
   "L1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNDAwCiUlRU9GCg==",
 ].join("")}`;
 
+/** What every `.svg` of the fake worktrees holds (38.22): a dark drawing on nothing, 96×64. */
+export const MOCK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64" viewBox="0 0 24 16">
+  <path d="M4 12 12 3l8 9z" fill="none" stroke="#111" stroke-width="2" stroke-linejoin="round"/>
+</svg>
+`;
+
 /**
  * A stand-in for `hive::file::media_type` (24.2, 24.3), by the name: the real one reads the
  * bytes. A `.png` or a `.pdf` shows from a `data:` URL; a `.html` page (24.4) keeps its text
  * and previews from its Windows scheme URL, which nothing serves in a browser but a test's
- * route (`e2e/html-preview.e2e.ts`).
+ * route (`e2e/html-preview.e2e.ts`); a `.svg` (38.22) keeps its text, `content`, which must start
+ * as one to have an image too.
  */
-function mockMedia(path: string): FileMedia | null {
+function mockMedia(path: string, content: string | null): FileMedia | null {
   if (path.endsWith(".html")) {
     const page = { mime: "text/html; charset=utf-8", token: "mock", version: "1-0" };
     return { ...page, url: `http://hive-file.localhost/mock/${encodeURI(path)}?v=1-0` };
+  }
+  if (path.endsWith(".svg")) {
+    if (!content?.trimStart().startsWith("<svg")) return null;
+    const url = `data:image/svg+xml,${encodeURIComponent(content)}`;
+    return { mime: "image/svg+xml", token: "mock", version: "1-0", url };
   }
   const png = path.endsWith(".png");
   if (!png && !path.endsWith(".pdf")) return null;
@@ -1149,13 +1161,13 @@ function file(
     return { ...answer, ...none, error };
   }
   const status = MOCK_CHANGES[worktree]?.find((f) => f.path === path)?.status;
-  const media = mockMedia(path);
-  if (media && !path.endsWith(".html"))
-    return { ...answer, ...none, binary: true, error: null, media };
-  const sample = `// ${path}\nexport const value = 1;\n`;
+  const sample = path.endsWith(".svg") ? MOCK_SVG : `// ${path}\nexport const value = 1;\n`;
   const [text, original] = MOCK_TEXTS[path] ?? [sample.replace("1", "2"), sample];
   const content =
     written.get(`${worktree}/${path}`) ?? (status === "deleted" ? null : status ? text : original);
+  const media = mockMedia(path, content);
+  if (media && /\.(png|pdf)$/.test(path))
+    return { ...answer, ...none, binary: true, error: null, media };
   const base = status === "added" || status === "untracked" ? null : original;
   const version = content && mockVersion(content);
   return { ...answer, content, base, version, error: null, ...(media && { media }) };
@@ -2231,7 +2243,7 @@ export function createMockTransport(
     listPulls: pulls.listPulls,
     openPull: pulls.openPull,
     async quoteForAgent(id, quote) {
-      later({ type: "quoted", id, paste: mockPaste(quote) });
+      later({ type: "quoted", id, paste: mockPaste(quote), error: null });
     },
     async actOnPull(project, number, action) {
       // A checkout is a new worktree `pr-<number>`, as the service makes it.

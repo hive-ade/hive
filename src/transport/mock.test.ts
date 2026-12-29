@@ -49,6 +49,7 @@ import {
   MOCK_SESSIONS,
   MOCK_SHARED,
   MOCK_STATES,
+  MOCK_SVG,
   MOCK_TEXTS,
   MOCK_TIDY,
   MOCK_TURNS,
@@ -1999,6 +2000,20 @@ test("files of a followed worktree as their status says, or why not", async () =
       url: "http://hive-file.localhost/mock/site/a%20b.html?v=1-0",
     },
   ]);
+  // An SVG (38.22) has both a text and an image, as long as its text starts one.
+  messages.length = 0;
+  await transport.openFile(refactor, "art/icon.svg", "head");
+  await transport.saveFile(refactor, "art/icon.svg", "none", mockVersion(MOCK_SVG));
+  await transport.openFile(refactor, "art/icon.svg", "head");
+  await tick();
+  const svgs = messages.flatMap((m) =>
+    m.type === "file" ? [[m.binary, m.content, m.media ?? null]] : [],
+  );
+  const url = `data:image/svg+xml,${encodeURIComponent(MOCK_SVG)}`;
+  expect(svgs).toEqual([
+    [false, MOCK_SVG, { mime: "image/svg+xml", token: "mock", version: "1-0", url }],
+    [false, "none", null],
+  ]);
 });
 
 test("a table file's rows, split on its delimiter, or why not", async () => {
@@ -3466,14 +3481,15 @@ test("the text to paste into an agent answers the question that asked for it (38
   await transport.connect((m) => messages.push(m));
   await tick();
   messages.length = 0;
-  const quote = { kind: "job_log", job: "test", workflow: "CI", run: 1, url: "", log: "boom" };
-  await transport.quoteForAgent(7, quote as Parameters<typeof transport.quoteForAgent>[1]);
+  const quote = { kind: "job_log", job: "test", workflow: "CI", run: 1, branch: "b", log: "boom" };
+  await transport.quoteForAgent(7, quote as Parameters<typeof transport.quoteForAgent>[1], 1);
   await tick();
   expect(messages).toEqual([
     {
       type: "quoted",
       id: 7,
-      paste: expect.stringContaining("> Job: test\n> Run: CI #1\n>\n> boom"),
+      paste: expect.stringContaining("> Job: test\n> Run: CI #1\n> Branch: b\n>\n> boom"),
+      error: null,
     },
   ] as never);
 });

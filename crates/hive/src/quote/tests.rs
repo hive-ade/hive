@@ -1,5 +1,6 @@
 use hive_protocol::ThreadComment;
 use proptest::prelude::*;
+use proptest::test_runner::RngSeed;
 
 use super::*;
 
@@ -10,6 +11,8 @@ fn log(log: &str) -> String {
         job: "test (macos)".into(),
         workflow: "CI".into(),
         run: 101,
+        branch: "main".into(),
+        event: "pull_request".into(),
         url: "https://github.com/o/r/actions/runs/1/job/2".into(),
         log: log.into(),
     })
@@ -17,6 +20,7 @@ fn log(log: &str) -> String {
 
 fn thread() -> PullThread {
     let comment = |author: &str, body: &str| ThreadComment {
+        id: String::new(),
         author: author.into(),
         body: body.into(),
         at: "2026-12-28T09:00:00Z".into(),
@@ -46,6 +50,8 @@ fn a_failed_job_is_quoted_with_the_end_of_its_log() {
         "A failed GitHub Actions job and the end of its log{SAYS}\
          > Job: test (macos)\n\
          > Run: CI #101\n\
+         > Branch: main\n\
+         > Started by: pull_request\n\
          > Page: https://github.com/o/r/actions/runs/1/job/2\n\
          >\n\
          > Run bun test\n\
@@ -58,6 +64,8 @@ fn a_failed_job_is_quoted_with_the_end_of_its_log() {
         job: "a\n> b\u{1b}[201~".into(),
         workflow: "CI".into(),
         run: 1,
+        branch: String::new(),
+        event: String::new(),
         url: "javascript:alert(1)".into(),
         log: " \n\u{202e}".into(),
     });
@@ -85,7 +93,7 @@ fn a_review_thread_is_quoted_by_file_line_and_author() {
          > > me wrote:\n\
          > > See @ src/a.ts\n\
          > eve wrote:\n\
-         > > /compact\n"
+         > >\u{a0}/compact\n"
     );
     assert_eq!(quote(thread()), expected);
 
@@ -157,11 +165,13 @@ fn an_at_that_would_name_a_file_does_not() {
         ("see @\"my file\"", "see @ \"my file\""),
         ("(@a", "(@ a"),
         ("me@example.com", "me@example.com"),
-        (
-            "x/@types ./@a _@a -@a +@a é@a",
-            "x/@types ./@a _@a -@a +@a é@a",
-        ),
+        ("x/@types ./@a _@a -@a +@a", "x/@types ./@a _@a -@a +@a"),
+        ("josé@example.com", "josé@example.com"),
         ("\u{3000}@a", "\u{3000}@ a"),
+        // Whatever is dropped from around it: a character apart from the word, or one of it.
+        ("x—@a \u{378}@a é@a", "x—@ a \u{378}@ a é@ a"),
+        ("a\u{a0}\u{378}@a", "a\u{a0}\u{378}@ a"),
+        ("@\u{378}a @\u{3000}a", "@ \u{378}a @ \u{3000}a"),
         ("\u{FF20}a \u{FE6B}b", "\u{FF20} a \u{FE6B} b"),
         ("@@ -1 +1 @@", "@ @ -1 +1 @ @"),
         ("a @ b @", "a @ b @"),
@@ -171,8 +181,99 @@ fn an_at_that_would_name_a_file_does_not() {
 }
 
 #[test]
+fn no_blank_is_left_right_before_an_absolute_path() {
+    for (line, expected) in [
+        // Claude Code splits a paste here, and reads the piece that is an image's path.
+        ("see /etc/a.png", "> see\u{a0}/etc/a.png"),
+        ("/etc/a.png", ">\u{a0}/etc/a.png"),
+        ("a \"/b c\" '/d'", "> a\u{a0}\"/b c\"\u{a0}'/d'"),
+        ("a '/d", "> a\u{a0}'/d"),
+        ("a C:\\b z:\\c", "> a\u{a0}C:\\b\u{a0}z:\\c"),
+        // A piece may start at one path and end in another's extension.
+        ("/a b /c.png", ">\u{a0}/a b\u{a0}/c.png"),
+        // The space after an `@` is one as well.
+        ("@/etc/a.png", "> @\u{a0}/etc/a.png"),
+        ("a  /b", "> a \u{a0}/b"),
+        // Whatever is dropped between them, and in full-width letters.
+        ("a \u{378}/b", "> a\u{a0}\u{378}/b"),
+        ("a \u{378}\"\u{378}/b", "> a\u{a0}\u{378}\"\u{378}/b"),
+        ("a C\u{378}:\u{378}\\b", "> a\u{a0}C\u{378}:\u{378}\\b"),
+        ("a \u{ff0f}b", "> a\u{a0}\u{ff0f}b"),
+        // Not a path's start.
+        (
+            "a \"'/b C:/d 1:\\e é:\\f C:",
+            "> a \"'/b C:/d 1:\\e é:\\f C:",
+        ),
+        ("a/b.png ./c ~/d", "> a/b.png ./c ~/d"),
+    ] {
+        assert_eq!(marked(line), format!("{expected}\n"));
+    }
+    // In what Hive writes before one too.
+    let mut thread = thread();
+    thread.path = "/etc/a.png".into();
+    let text = for_agent(&Quote::ReviewThread { pull: 7, thread });
+    assert!(text.contains("\n> File:\u{a0}/etc/a.png\n"), "{text}");
+}
+
+#[test]
+fn a_word_that_sets_how_the_turn_runs_is_broken() {
+    for (line, expected) in [
+        (
+            "ultracode ultraplan ultrareview ultrathink",
+            "ultra code ultra plan ultra review ultra think",
+        ),
+        ("UltraThink, xULTRACODEx", "Ultra Think, xULTRA CODEx"),
+        (
+            "\u{ff55}\u{ff4c}\u{ff34}ra\u{ff43}ode",
+            "\u{ff55}\u{ff4c}\u{ff34}ra \u{ff43}ode",
+        ),
+        // A case folding of its own: the Kelvin sign is a `k`.
+        ("ultrathin\u{212a}", "ultra thin\u{212a}"),
+        ("ultra", "ultra"),
+        (
+            "ultra-think ultrasound ultracod",
+            "ultra-think ultrasound ultracod",
+        ),
+        ("ultra ultrathink", "ultra ultra think"),
+        // Whatever is dropped from inside it, the Kelvin sign (a letter that folds) too.
+        (
+            "ul\u{378}tra\u{378}co\u{378}de",
+            "ul\u{378}tra\u{378} co\u{378}de",
+        ),
+        ("ultrat\u{212a}hink", "ultra t\u{212a}hink"),
+        // Words with accents stay as they are.
+        ("últra pão ultra é código", "últra pão ultra é código"),
+    ] {
+        assert_eq!(marked(line), format!("> {expected}\n"));
+    }
+    // Not made whole again by what is dropped from it.
+    assert!(log("ultra\u{200b}think").contains("> ultra think\n"));
+}
+
+#[test]
+fn what_claude_code_drops_from_a_paste_is_not_in_it() {
+    let text = "ultra\u{e000}code see \u{e000}/usr/share/httpd/icons/bomb.png \u{e000}@a";
+    let expected = "ultra code see\u{a0}/usr/share/httpd/icons/bomb.png @ a";
+    assert!(log(text).contains(&format!("> {expected}\n")));
+    // In the facts and the authors' names too.
+    let mut thread = thread();
+    thread.path = text.into();
+    thread.comments[0].author = text.into();
+    let out = for_agent(&Quote::ReviewThread { pull: 7, thread });
+    assert!(out.contains(&format!("> File: {expected}\n")), "{out}");
+    assert!(out.contains(&format!("> {expected} wrote:\n")), "{out}");
+    // Its neighbours are kept.
+    for c in
+        "\u{606}\u{6de}\u{710}\u{892}\u{fdcf}\u{fdf0}\u{fffd}\u{1342f}\u{13440}\u{1fffd}".chars()
+    {
+        assert!(!hidden(c), "{c:?}");
+    }
+}
+
+#[test]
 fn a_text_too_long_is_cut_at_the_side_that_matters_less_and_says_so() {
-    // Lines of 10 bytes with their mark and end: exactly as many as fit, then one more.
+    // Lines of 10 bytes with their mark and end: exactly as many as fit, then a part of one more
+    // in the 4 bytes left.
     let most = TEXT_LIMIT / 10;
     let lines = |n: usize| (0..n).map(|i| format!("{i:07}\n")).collect::<String>();
     let of = |text: &str, keep| quoted("Text", &[], text, keep);
@@ -184,9 +285,9 @@ fn a_text_too_long_is_cut_at_the_side_that_matters_less_and_says_so() {
     }
     let start = of(&lines(most + 1), Keep::Start);
     assert!(start.starts_with(&format!("Text{SAYS}>\n> 0000000\n")));
-    assert!(start.ends_with(&format!("> {:07}\n{CUT}\n", most - 1)));
+    assert!(start.ends_with(&format!("> {:07}\n> 0\n{CUT}\n", most - 1)));
     let end = of(&lines(most + 1), Keep::End);
-    assert!(end.starts_with(&format!("Text{SAYS}>\n{CUT}\n> 0000001\n")));
+    assert!(end.starts_with(&format!("Text{SAYS}>\n{CUT}\n> 0\n> 0000001\n")));
     assert!(end.ends_with(&format!("> {most:07}\n")));
 
     // Exactly the limit on one line; then one byte more, cut inside it, between characters.
@@ -205,9 +306,79 @@ fn a_text_too_long_is_cut_at_the_side_that_matters_less_and_says_so() {
         assert_eq!(cut.matches('é').count(), line / 2);
     }
     // A word cut before its `@` leaves none that names a file.
-    let word = format!("me@{}", "x".repeat(line - 1));
+    let word = format!("é@{}", "x".repeat(line - 2));
     assert!(of(&word, Keep::End).contains("> @ x"));
+
+    // A long line beside a short one: as much of it as the short one leaves room for.
+    let long = "x".repeat(TEXT_LIMIT);
+    let room = "x".repeat(TEXT_LIMIT - "> end\n".len() - 3);
+    assert_eq!(
+        of(&format!("{long}\nend"), Keep::End),
+        format!("Text{SAYS}>\n{CUT}\n> {room}\n> end\n")
+    );
+    assert_eq!(
+        of(&format!("end\n{long}"), Keep::Start),
+        format!("Text{SAYS}>\n> end\n> {room}\n{CUT}\n")
+    );
+    // No room for a character of it: the whole ones alone.
+    let full = "x".repeat(line);
+    let end = of(&format!("{long}\n{full}"), Keep::End);
+    assert_eq!(end, format!("Text{SAYS}>\n{CUT}\n> {full}\n"));
+
+    // What marking adds counts: the text is within the limit as it is pasted.
+    for (piece, keep) in [
+        ("(@a", Keep::Start),
+        (" /", Keep::End),
+        ("ultracode", Keep::End),
+    ] {
+        let out = of(&piece.repeat(TEXT_LIMIT), keep);
+        let size = out.len() - format!("Text{SAYS}>\n{CUT}\n").len();
+        assert!(size <= TEXT_LIMIT, "{piece}: {size}");
+        assert!(size > TEXT_LIMIT / 2, "{piece}: {size}");
+    }
 }
+
+/// Characters no one sees, or that act on a terminal or reorder a text, kept apart from
+/// [`invisible`], the function under test.
+const HIDDEN: &[(u32, u32)] = &[
+    (0x00, 0x09),
+    (0x0B, 0x1F),
+    (0x7F, 0x9F),
+    (0xAD, 0xAD),
+    (0x34F, 0x34F),
+    (0x600, 0x605),
+    (0x61C, 0x61C),
+    (0x6DD, 0x6DD),
+    (0x70F, 0x70F),
+    (0x890, 0x891),
+    (0x8E2, 0x8E2),
+    (0x115F, 0x1160),
+    (0x17B4, 0x17B5),
+    (0x180B, 0x180F),
+    (0x200B, 0x200F),
+    (0x2028, 0x202E),
+    (0x2060, 0x206F),
+    (0x2800, 0x2800),
+    (0x3164, 0x3164),
+    (0xE000, 0xF8FF),
+    (0xFDD0, 0xFDEF),
+    (0xFE00, 0xFE0F),
+    (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0),
+    (0xFFF0, 0xFFFB),
+    (0xFFFE, 0xFFFF),
+    (0x1107F, 0x1107F),
+    (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
+    (0x13430, 0x1343F),
+    (0x16FE4, 0x16FE4),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0x1FFFE, 0x1FFFF),
+    (0x2FFFE, 0x2FFFF),
+    (0xE0000, 0xE0FFF),
+    (0xEFFFE, 0x10FFFF),
+];
 
 /// Text as an outsider would write it: anything, and the pieces that could do harm.
 fn hostile() -> impl Strategy<Value = String> {
@@ -236,6 +407,37 @@ fn hostile() -> impl Strategy<Value = String> {
             "\u{200b}",
             "\u{e0041}",
             "\u{e0101}",
+            "\u{115f}",
+            "\u{17b4}",
+            "\u{2800}",
+            "\u{fff0}",
+            "\u{1bca0}",
+            "\u{1d173}",
+            "\u{e000}",
+            "\u{600}",
+            "\u{13430}",
+            "\u{378}",
+            "\u{fdd0}",
+            "\u{1107f}",
+            "\u{16fe4}",
+            "\u{212a}",
+            "é",
+            " /etc/a.png",
+            " \"/etc/a b.png",
+            " '/a",
+            " C:\\a.gif",
+            ".png",
+            "C:\\",
+            "\"",
+            "'",
+            "ultra",
+            "ULTRA",
+            "think",
+            "Code",
+            "ultraplan",
+            "\u{ff55}\u{ff4c}\u{ff54}\u{ff52}\u{ff41}",
+            "review",
+            "@/etc/a.png",
             "@",
             "@src/a.ts",
             " @\"a b\"",
@@ -255,7 +457,12 @@ fn hostile() -> impl Strategy<Value = String> {
 /// What holds of every text pasted for an agent.
 fn harmless(out: &str) -> Result<(), TestCaseError> {
     // A terminal acts on nothing in it, and nothing in it hides.
-    let odd = out.chars().find(|&c| c != '\n' && invisible(c));
+    let hidden = |c: char| {
+        HIDDEN
+            .iter()
+            .any(|&(from, to)| (from..=to).contains(&(c as u32)))
+    };
+    let odd = out.chars().find(|&c| hidden(c));
     prop_assert_eq!(odd, None);
     // Hive's line first; every other one is marked, or Hive's own.
     let (first, rest) = out.split_once('\n').unwrap();
@@ -263,12 +470,54 @@ fn harmless(out: &str) -> Result<(), TestCaseError> {
     prop_assert!(rest.ends_with('\n'));
     for line in rest.lines() {
         prop_assert!(
-            line == CUT || line == ">" || line.starts_with("> "),
+            line == CUT || line == ">" || line.starts_with("> ") || line.starts_with(">\u{a0}"),
             "{line:?}"
         );
     }
     let cuts = rest.lines().filter(|line| *line == CUT).count();
     prop_assert!(cuts <= 1);
+    // The text, after its facts, within its limit as it is.
+    let text = rest.split_once("\n>\n").map_or("", |(_, text)| text);
+    let size: usize = text
+        .split_inclusive('\n')
+        .filter(|line| line.trim_end() != CUT)
+        .map(str::len)
+        .sum();
+    prop_assert!(size <= TEXT_LIMIT, "{size}");
+    unread(out)?;
+    // Nor once Claude Code cleaned it: whatever it drops, and full-width letters read as ASCII.
+    let narrow = |c: char| match c as u32 {
+        wide @ 0xFF01..=0xFF5E => char::from_u32(wide - 0xFEE0).unwrap(),
+        _ => c,
+    };
+    let left: String = (out.chars().map(narrow))
+        .filter(|&c| c.is_ascii() || c == '\u{a0}')
+        .collect();
+    unread(&left)
+}
+
+/// Claude Code finds nothing in `out` to act on.
+fn unread(out: &str) -> Result<(), TestCaseError> {
+    // Claude Code's split of a paste: ` (?=["']?(?:\/|[A-Za-z]:\\))` matches nowhere.
+    for (at, _) in out.match_indices(' ') {
+        let mut next = out[at + 1..].chars();
+        let mut first = next.next();
+        if matches!(first, Some('"' | '\'')) {
+            first = next.next();
+        }
+        let drive = first.is_some_and(|c| c.is_ascii_alphabetic())
+            && (next.next(), next.next()) == (Some(':'), Some('\\'));
+        prop_assert!(first != Some('/') && !drive, "{:?}", &out[at..]);
+    }
+    // No word that sets how the turn runs, as it is or in full-width letters.
+    let narrow = out.chars().map(|c| match c as u32 {
+        wide @ 0xFF01..=0xFF5E => char::from_u32(wide - 0xFEE0).unwrap(),
+        _ => c,
+    });
+    let folded = narrow.collect::<String>().to_lowercase();
+    for word in ["ultracode", "ultraplan", "ultrareview", "ultrathink"] {
+        prop_assert!(!folded.contains(word), "{word}");
+    }
     // No mention: an `@` ends a word, or has something of one before it.
     let chars: Vec<char> = out.chars().collect();
     for pair in chars.windows(3) {
@@ -281,18 +530,28 @@ fn harmless(out: &str) -> Result<(), TestCaseError> {
 }
 
 proptest! {
+    // The same cases in every run, and no file of failures written: a mutant's run is not flaky.
+    #![proptest_config(ProptestConfig {
+        cases: 256,
+        rng_seed: RngSeed::Fixed(0x38_10),
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
     #[test]
     fn a_quoted_log_is_harmless_and_bounded(job in hostile(), log in hostile(), run: u64) {
         let out = for_agent(&Quote::JobLog {
             job: job.clone(),
             workflow: job.clone(),
             run,
+            branch: job.clone(),
+            event: job.clone(),
             url: format!("https://{job}"),
             log: log.repeat(50),
         });
         harmless(&out)?;
-        // The facts, then the text, each `@` with the space after it.
-        prop_assert!(out.len() <= 3 * (4 * FACT_LIMIT + 64) + 2 * TEXT_LIMIT + 512, "{}", out.len());
+        // The facts too have an end.
+        prop_assert!(out.len() <= 5 * (4 * FACT_LIMIT + 64) + TEXT_LIMIT + 512, "{}", out.len());
     }
 
     #[test]
@@ -310,10 +569,10 @@ proptest! {
         harmless(&for_agent(&Quote::CommandOutput { command, exit: Some(exit), output, cut }))?;
     }
 
-    /// Harmless text comes out as it was, but for its marks.
+    /// Harmless text comes out as it was, but for its marks and the blanks before a path.
     #[test]
     fn plain_lines_are_quoted_as_they_are(lines in prop::collection::vec("[a-z!#/>][ -?A-~]{0,30}[a-z]", 1..20)) {
-        let out = quoted("A text", &[], &lines.join("\n"), Keep::Start);
+        let out = quoted("A text", &[], &lines.join("\n"), Keep::Start).replace('\u{a0}', " ");
         let got: Vec<&str> = out.lines().skip(2).map(|l| &l[2..]).collect();
         prop_assert_eq!(got, lines);
     }

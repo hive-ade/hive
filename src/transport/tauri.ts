@@ -65,6 +65,7 @@ export const tauriTransport: Transport = {
   takeBack: (id) => send("take_back", { id }),
   askToDrive: (id) => send("ask_to_drive", { id }),
   findPaths: (id, query, texts) => send("find_paths", { id, query, texts }),
+  quoteForAgent: (query, quote, id) => send("quote_for_agent", { id, query, quote }),
   writeTerminal: (id, data) => send("write_terminal", { id, data }),
   resizeTerminal: (id, cols, rows) => send("resize_terminal", { id, cols, rows }),
   closeTerminal: (id) => send("close_terminal", { id }),
@@ -90,7 +91,6 @@ export const tauriTransport: Transport = {
   getGhIdentity: (ghConfigDir, account) => hosted("get_gh_identity", { ghConfigDir, account }),
   listPulls: (project, force) => hosted("list_pulls", { project, force }),
   openPull: (project, number) => hosted("open_pull", { project, number }),
-  quoteForAgent: (id, quote) => hosted("quote_for_agent", { id, quote }),
   actOnPull: (project, number, action) => hosted("act_on_pull", { project, number, action }),
   createPull: (worktree, title, body, base, draft, push) =>
     hosted("create_pull", { worktree, form: { title, body, base, draft, push } }),

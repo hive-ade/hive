@@ -1,6 +1,7 @@
 import { activateTab, type HiveState, type Lines, useHive } from "../store";
 import { showTerminal } from "../terminals";
 import { transport } from "../transport";
+import { guardEnter } from "./sendEnter";
 import { terminalIn } from "./target";
 
 // Selection → agent (3.4, 28.21): the viewer's selected lines become a Claude Code `@` reference
@@ -39,10 +40,14 @@ export function referenceTarget(
   return { ...target, text: reference(openFile.path, selectedLines) };
 }
 
-/** Shows the tab of terminal `id`, in front of a file's tab, and gives it the keyboard. */
+/**
+ * Shows the tab of terminal `id`, in front of a file's tab, and gives it the keyboard: every send
+ * to an agent does. The Enter that started the send, held or pressed twice, does not reach it.
+ */
 export function showAgentTerminal(id: number): void {
   const tab = useHive.getState().tabs.find((t) => t.id === id);
   if (tab) activateTab(tab);
+  guardEnter();
   showTerminal(id);
 }
 

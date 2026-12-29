@@ -40,7 +40,7 @@ pub(super) fn answer(project: String, pull: u64, at: &Located) -> Control {
 }
 
 /// The threads of pull request `pull` to send, and how many more there are, asked for from the
-/// newest page back.
+/// newest page back. A later page that fails leaves those already here, the rest counted.
 fn fetch(at: &Located, pull: u64) -> Result<(Vec<PullThread>, u64), String> {
     let Repo { host, owner, name } = &at.repo;
     let fields = [
@@ -65,7 +65,11 @@ fn fetch(at: &Located, pull: u64) -> Result<(Vec<PullThread>, u64), String> {
         for field in fields.iter().chain(&before) {
             args.extend(["-f", field.as_str()]);
         }
-        let page = parse(&at.run(&args, OUTPUT)?)?;
+        let page = match at.run(&args, OUTPUT).and_then(|out| parse(&out)) {
+            Ok(page) => page,
+            Err(_) if before.is_some() => break,
+            Err(err) => return Err(err),
+        };
         // Not held by this page nor by those after it.
         let of = if before.is_none() { page.total } else { left };
         left = of.saturating_sub(page.held);
@@ -116,6 +120,7 @@ fn thread(node: &Value) -> Option<PullThread> {
         .filter(|c| c.pointer("/isMinimized") != Some(&Value::Bool(true)));
     let comments: Vec<ThreadComment> = shown
         .map(|comment| ThreadComment {
+            id: line(comment, "/id"),
             // GitHub's own name for an account that is gone.
             author: match line(comment, "/author/login") {
                 gone if gone.is_empty() => "ghost".to_owned(),
@@ -140,8 +145,10 @@ fn thread(node: &Value) -> Option<PullThread> {
     })
 }
 
-/// The lines a thread is on, else (outdated) those it was on; none for one on the whole file.
+/// The lines a thread is on, else (outdated) those it was on; none for one on the whole file,
+/// which GitHub may give a line.
 fn lines(node: &Value) -> Option<ThreadLines> {
+    (text(node, "/subjectType") != "FILE").then_some(())?;
     let at = |end: &str, start: &str| match (number(node, end), number(node, start)) {
         (0, _) => None,
         (to, 0) => Some((to, to)),

@@ -97,8 +97,9 @@ test("a Viewer's change is refused with not_allowed; a read is served", async ()
   got.length = 0;
   await transport.saveFile(MOCK_SHARED_REPO, "README.md", "x", null);
   await transport.push(MOCK_SHARED_REPO, "main", { remote: "origin", merge: "main" });
-  const quote = { kind: "job_log", job: "t", workflow: "CI", run: 1, url: "", log: "x" } as const;
-  await transport.quoteForAgent(1, quote);
+  const run = { workflow: "CI", run: 1, branch: "b", event: "push", url: "" };
+  const quote = { kind: "job_log" as const, job: "t", ...run, log: "x" };
+  await transport.quoteForAgent(1, quote, 1);
   await expect(transport.openTerminal(MOCK_SHARED_REPO, 80, 24, () => {})).rejects.toThrow(
     "Not allowed",
   );

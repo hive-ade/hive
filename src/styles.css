@@ -305,6 +305,8 @@
   --icon: 14px; /* the icon scale's base (`ICON`, src/shell/icons.tsx) */
   --scrollbar-w: 10px;
   --scrollbar-inset: 3px; /* the thumb's transparent edge */
+  --terminal-scrollbar-out: 7px; /* half of xterm's 14px: how far it is past its pane's edge */
+  --split-pad: 14px; /* beside each pane of a split: the outer edges and the divider's sides */
   --tab-h: 30px; /* a tab of the bar; the open one a border taller, over the pane's edge */
   --tab-min-w: 96px; /* how far a tab shrinks before the strip scrolls */
   --toast-room: 120px; /* past the end of a file's text, while a notice covers its last lines */
@@ -335,6 +337,9 @@
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
 
   --page-bg: #fff; /* a web page's own white, whatever the theme (24.4) */
+  /* The checks under an SVG (38.22): greys on which black and white both show, in every theme. */
+  --svg-check: #767676;
+  --svg-check-alt: #8a8a8a;
 }
 
 :root[data-appearance="light"] {
@@ -1535,13 +1540,25 @@ button.presence-chip:focus-visible {
   height: 100%;
 }
 
+/* The text is centred in its pane (38.23): `--text-inset` is the room on each side of it
+   (`fitEntry`, src/terminals.ts). The terminal starts there and ends at the pane's edge, where
+   its scrollbar is; what floats over the terminal keeps to the text's two sides. */
+.terminal-pane > .xterm {
+  margin-left: var(--text-inset);
+}
+
 /* xterm's own scrollbar (VS Code's, 14px wide) drawn as the app's (D20.5): a thin rounded thumb
    at the same 3px from the edge, the theme's `terminal.scrollbar` colours, no track. It shows at
    once on a scroll and hides at once after it, as Hive's other scrollbars: xterm's fade (100ms
-   in, 800ms out, even under reduced motion) is taken away (33.23 Q8, motion.md §2.3). */
+   in, 800ms out, even under reduced motion) is taken away (33.23 Q8, motion.md §2.3). Half of it
+   is past the pane's edge: with the text centred, only the other half is free inside (38.23). */
 .terminal-pane .xterm .xterm-scrollable-element > .scrollbar,
 .terminal-pane .xterm .xterm-scrollable-element > .scrollbar.fade {
   transition: none;
+}
+
+.terminal-pane .xterm .xterm-scrollable-element > .scrollbar.vertical {
+  margin-right: calc(-1 * var(--terminal-scrollbar-out));
 }
 
 .terminal-pane .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
@@ -1551,13 +1568,13 @@ button.presence-chip:focus-visible {
   background-clip: padding-box;
 }
 
-/* The terminal's search bar (17.21), at the top right of the pane it searches. */
+/* The terminal's search bar (17.21), at the top right of the text it searches. */
 .terminal-search {
   position: absolute;
   top: 0;
-  right: 0;
+  right: var(--text-inset);
   z-index: 10;
-  max-width: 100%;
+  max-width: calc(100% - var(--text-inset));
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -1609,12 +1626,12 @@ button.presence-chip:focus-visible {
 
 /* The resume card (36.12): one line over the top of its agent's pane, or the whole card under it.
    Laid over the terminal, it never takes room from it: the terminal keeps its columns and rows.
-   It ends before the terminal's scrollbar. */
+   As wide as the text, it ends before the terminal's scrollbar. */
 .resume-strip {
   position: absolute;
   top: 0;
-  left: 0;
-  right: var(--space-7);
+  left: var(--text-inset);
+  right: var(--text-inset);
   z-index: 10;
   display: flex;
   flex-direction: column;
@@ -1743,26 +1760,26 @@ button.presence-chip:focus-visible {
   box-shadow: 0 0 0 calc(var(--focus-w) - var(--border-w)) var(--focus);
 }
 
-/* Split terminals (6.11): the left pane ends 12px before the divider at --split (a 0-1 share
-   of the terminal body), the right one starts 12px after it, so the text beside the divider has
-   room as at the pane's outer edges (34.2). */
+/* Split terminals (6.11): the panes end as far from the divider at --split (a 0-1 share of the
+   terminal body) as from the outer edges, so each one's text is centred between the two (38.23). */
 .terminal-host[data-split] {
   display: flex;
-  gap: var(--space-8);
+  gap: calc(2 * var(--split-pad));
+  padding-inline: var(--split-pad);
 }
 
 .terminal-host[data-split] > .terminal-pane[data-pane="left"] {
-  flex: 0 0 calc((100% + 32px) * var(--split) - 28px);
+  flex: 0 0 calc((100% + 2 * var(--split-pad)) * var(--split) - 2 * var(--split-pad));
   min-width: 0;
 }
 
 /* 17.26: in a split, the pane whose agent is pending on a dialog (🟡) or an error (🔴) is
    outlined in its state's colour. An outline, so the terminal keeps its size; it stays clear of
-   the divider's line, 6px away. */
+   the scrollbar's thumb and, 6px away, of the divider's line. */
 .terminal-host[data-split] > .terminal-pane[data-attention],
 .terminal-host[data-half] > .terminal-pane[data-attention] {
   outline: var(--border-w-thick) solid var(--state-permission);
-  outline-offset: var(--space-2);
+  outline-offset: var(--space-3);
   border-radius: var(--radius-md);
 }
 
@@ -2475,6 +2492,22 @@ div.media-view {
   object-fit: contain;
 }
 
+/* An SVG (38.22): checks under what it leaves transparent, so a dark or a light drawing shows on
+   any theme. Each layer draws two corners of a check; not a conic gradient, in which WebKit leaves
+   a pixel here and there to the theme. */
+.media-view .svg-image {
+  --corners: linear-gradient(
+    45deg,
+    var(--svg-check-alt) 25%,
+    transparent 0 75%,
+    var(--svg-check-alt) 0
+  );
+  background:
+    var(--corners) 0 0 / var(--space-6) var(--space-6),
+    var(--corners) var(--space-3) var(--space-3) / var(--space-6) var(--space-6),
+    var(--svg-check);
+}
+
 /* A web page's frame (24.4: an HTML file's Preview, a dev server): white under the page, as a
    browser draws one without a background of its own. */
 .page-frame {
@@ -3014,6 +3047,7 @@ div.media-view {
   flex: 0 1 auto;
   min-height: 0;
   overflow-y: auto;
+  scroll-padding-top: var(--field-h); /* the table's names, which stay over its rows */
 }
 
 .usage-choices {
@@ -4306,6 +4340,13 @@ button.chevron:hover {
   border: var(--border-w) solid var(--border);
   border-radius: var(--radius-md);
   overflow: hidden;
+}
+
+/* One whose rows unfold keeps the top it opened at (38.24): it grows down to 24px from the window's
+   bottom, then its body scrolls, and folded again it is as it opened. */
+.dialog.unfolds {
+  margin-top: var(--dialog-top);
+  max-height: calc(100vh - var(--dialog-top) - var(--space-8));
 }
 
 /* With nothing in it focused the dialog itself holds the focus: it is not a control. */
@@ -8016,6 +8057,9 @@ fieldset.new-account {
   flex: 1 1 0;
   min-height: 0;
   overflow: auto;
+  /* The scrollbar's room is always kept, as `.markdown-view` does (20.1): the review threads come
+     after the details (38.10), and would move what is above them. */
+  overflow-y: scroll;
   display: flex;
   flex-direction: column;
 }
@@ -9165,17 +9209,17 @@ input[type].stage-box {
 /* Who drives a shared terminal (29.14b): a watcher's quiet note on a key, and the driver's
    ask from a teammate, one line in the pane's top-right corner. */
 /* The bars inside a pane (34.2) are one small floating pane each, as the search bar: the raised
-   surface, a hairline, the pane's corner and a short shadow; clear of xterm's scrollbar. */
+   surface, a hairline, the pane's corner and a short shadow; they end where the text does. */
 .drive-note,
 .drive-ask {
   position: absolute;
   top: var(--space-3);
-  right: var(--space-7);
+  right: var(--text-inset);
   z-index: 2;
   display: flex;
   gap: var(--space-4);
   align-items: center;
-  max-width: calc(100% - 2 * var(--space-7));
+  max-width: calc(100% - var(--text-inset));
   padding: var(--space-1) var(--space-3);
   color: var(--text-2);
   font-size: var(--fs-small);
@@ -9208,9 +9252,10 @@ input[type].stage-box {
 
 .watched-label {
   position: absolute;
-  right: var(--space-7);
+  right: var(--text-inset);
   bottom: var(--space-3);
-  max-width: calc(100% - 2 * var(--space-7));
+  z-index: 2; /* over the scaled screen, a layer of its own */
+  max-width: calc(100% - var(--text-inset));
   overflow: hidden;
   padding: var(--space-1) var(--space-3);
   color: var(--text-2);

@@ -1009,8 +1009,7 @@ pub(super) async fn app_frame(
             account,
         }) => state.gh_identity(session, gh_config_dir, account),
         Ok(Control::QuoteForAgent { id, quote }) => {
-            let paste = crate::quote::for_agent(&quote);
-            state.reply(session, 0, &Control::Quoted { id, paste });
+            state.quote_for_agent(session, channel, (id, &quote)).await;
         }
         Ok(
             request @ (Control::ListPulls { .. }

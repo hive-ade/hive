@@ -33,8 +33,8 @@ use hive_protocol::plugin::{
 use super::manifest::SettingKind;
 use super::store::SECRETS_LIMIT;
 use super::{
-    DEPTH_LIMIT, FILE_COUNT, FOLDER_LIMIT, Installed, WASM, WASM_LIMIT, adds, check, clip,
-    describe, is_id, manifest,
+    DEPTH_LIMIT, FILE_COUNT, FOLDER_LIMIT, Installed, Origin, WASM, WASM_LIMIT, adds, check,
+    check_from, clip, describe, is_id, manifest,
 };
 use crate::git::{self, Stdout};
 
@@ -586,7 +586,9 @@ fn examine(
     before: &dyn Fn(&str) -> Option<Before>,
     (number, checker): (u64, &Path),
 ) -> Result<(PluginReview, Option<Pending>), String> {
-    let checked = check(&fetched.folder);
+    let dev = matches!(fetched.source, PluginSource::Dev { .. });
+    let origin = if dev { Origin::Dev } else { Origin::Outside };
+    let checked = check_from(&fetched.folder, origin);
     let Some(manifest) = checked.manifest.clone() else {
         let why = checked.problems.first().cloned().unwrap_or_default();
         return Err(format!("Not a plugin: {why}"));
@@ -602,7 +604,6 @@ fn examine(
     }
     let (installed, _) = Installed::load(file);
     problems.extend(installed.taken(&id, &fetched.source));
-    let dev = matches!(fetched.source, PluginSource::Dev { .. });
     problems.extend(copied_by_hand(dir, &installed, &id).filter(|_| !dev));
     let entry = installed.plugins.get(&id);
     // An installed one not in the catalog: what it was granted stands for what it asked.

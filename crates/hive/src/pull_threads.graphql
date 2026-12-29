@@ -11,6 +11,7 @@ query($owner: String!, $name: String!, $number: Int!, $last: Int!, $before: Stri
           isResolved
           isOutdated
           path
+          subjectType
           diffSide
           line
           startLine
@@ -18,7 +19,7 @@ query($owner: String!, $name: String!, $number: Int!, $last: Int!, $before: Stri
           originalStartLine
           comments(first: 20) {
             totalCount
-            nodes { author { login } body createdAt url isMinimized }
+            nodes { id author { login } body createdAt url isMinimized }
           }
         }
       }

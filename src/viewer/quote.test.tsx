@@ -1,5 +1,5 @@
-import { afterEach, beforeAll, expect, spyOn, test } from "bun:test";
-import { act, cleanup } from "@testing-library/react";
+import { afterEach, beforeAll, expect, jest, spyOn, test } from "bun:test";
+import { act, cleanup, fireEvent } from "@testing-library/react";
 import { notice } from "../../test/notice";
 import { detachAfterAll } from "../../test/transport";
 import { apply } from "../reduce";
@@ -22,7 +22,8 @@ afterEach(() => {
 });
 
 const wt = "/home/u/shop";
-const quote: Quote = { kind: "job_log", job: "test", workflow: "CI", run: 1, url: "", log: "x" };
+const run = { workflow: "CI", run: 1, branch: "b", event: "push", url: "" };
+const quote: Quote = { kind: "job_log", job: "test", ...run, log: "x" };
 const agent = (id: string, terminal: number) => ({
   id,
   terminal,
@@ -55,9 +56,14 @@ test("the service's text is pasted into the agent picked, once, without Enter", 
   const write = spyOn(transport, "writeTerminal");
   sendQuote(wt, quote, two);
   sendQuote(wt, quote, two);
-  const [[first], [id, sent]] = ask.mock.calls as [[number], [number, Quote]];
-  expect(sent).toEqual(quote);
-  const answer = { type: "quoted", id, paste: "> x\n> y\n" } as const;
+  const [[first], [id, sent, to]] = ask.mock.calls as [[number], [number, Quote, number]];
+  expect([sent, to]).toEqual([quote, two]);
+  const answer = { type: "quoted", id, paste: "> x\n> y\n", error: null } as const;
+  // A held Enter's repeats ask nothing more.
+  fireEvent.keyDown(document.body, { key: "Enter", repeat: true });
+  sendQuote(wt, quote, two);
+  fireEvent.keyUp(document.body, { key: "Enter" });
+  expect(ask.mock.calls).toHaveLength(2);
   // Of the click before the last, or from a host that was not asked: nothing.
   quoteAnswered({ ...answer, id: first });
   quoteAnswered({ ...answer, host: "gpu-box" });
@@ -80,36 +86,87 @@ test("a text that cannot be pasted safely says why", async () => {
   const answered = (between = () => {}) => {
     sendQuote(wt, quote, one);
     between();
-    quoteAnswered({ type: "quoted", id: ask.mock.lastCall?.[0] ?? 0, paste: "> x\n" });
+    quoteAnswered({ type: "quoted", id: ask.mock.lastCall?.[0] ?? 0, paste: "> x\n", error: null });
     return useHive.getState().notices.at(-1)?.text;
   };
   // Its program takes no bracketed paste: a line would be an Enter.
   expect(answered()).toBe(
-    "Cannot send to the agent: its terminal is not at a prompt that takes pasted text",
+    "Cannot send to the agent: Hive has not seen the program in its terminal ask for pasted text, without which each line could run on its own",
   );
-  // Too late: the user is on something else by now.
-  const now = spyOn(performance, "now");
-  const at = performance.now();
-  now.mockReturnValueOnce(at).mockReturnValue(at + 5001);
-  expect(answered()).toBe("Cannot send to the agent: the service took too long to answer");
-  now.mockRestore();
   // Another host is shown by now: its agents were not the ones asked for, same folder or not.
   sendQuote(wt, quote, one);
-  const asked = { type: "quoted", id: ask.mock.lastCall?.[0] ?? 0, paste: "> x\n" } as const;
+  const asked = {
+    type: "quoted",
+    id: ask.mock.lastCall?.[0] ?? 0,
+    paste: "> x\n",
+    error: null,
+  } as const;
   useHive.setState({ host: "gpu-box" });
   quoteAnswered(asked);
   expect(useHive.getState().notices.at(-1)?.text).toBe(
     "Cannot send to the agent: another host is shown now",
   );
   useHive.setState({ host: null });
+  // No `claude` runs in it any more, which the service saw: its shell would run the text, though
+  // the terminal still takes bracketed pastes and shows the agent.
+  await parsed(one, "\x1b[?2004h");
+  sendQuote(wt, quote, one);
+  const id = ask.mock.lastCall?.[0] ?? 0;
+  quoteAnswered({ type: "quoted", id, paste: "", error: "Claude Code is not running" });
+  expect(useHive.getState().notices.at(-1)?.text).toBe(
+    "Cannot send to the agent: Claude Code is not running",
+  );
   // The agent ended meanwhile.
   const ends = () => useHive.setState({ agents: { b: agent("b", two) } });
   expect(answered(ends)).toBe("Cannot send to the agent: That agent has ended");
+  // Before the click: nothing is asked, and it says so at once.
+  const before = ask.mock.calls.length;
+  useHive.setState({ notices: [] });
+  sendQuote(wt, quote, one);
+  expect(notice()).toBe("Cannot send to the agent: That agent has ended");
+  expect(ask.mock.calls).toHaveLength(before);
   expect(write.mock.calls).toEqual([]);
-  // Not sent at all (the transport says so): no unhandled failure here.
-  ask.mockRejectedValueOnce("not connected");
-  sendQuote(wt, quote);
-  await Promise.resolve();
+  write.mockRestore();
+  ask.mockRestore();
+  done();
+});
+
+test("a click never ends in silence, and says why once", async () => {
+  const ask = spyOn(transport, "quoteForAgent").mockResolvedValue();
+  const { one, done } = await agents();
+  await parsed(one, "\x1b[?2004h");
+  const write = spyOn(transport, "writeTerminal");
+  const texts = () => useHive.getState().notices.map((n) => n.text);
+  const LATE = "Cannot send to the agent: the service took too long to answer";
+  jest.useFakeTimers();
+  try {
+    // A second click takes the first one's place: one wait, from it.
+    sendQuote(wt, quote, one);
+    jest.advanceTimersByTime(4000);
+    sendQuote(wt, quote, one);
+    jest.advanceTimersByTime(4999);
+    expect(texts()).toEqual([]);
+    jest.advanceTimersByTime(1);
+    expect(texts()).toEqual([LATE]);
+    // Its answer, too late: the user is on something else by now.
+    quoteAnswered({ type: "quoted", id: ask.mock.lastCall?.[0] ?? 0, paste: "> x\n", error: null });
+    expect(write.mock.calls).toEqual([]);
+    // Answered in time: nothing more is said.
+    sendQuote(wt, quote, one);
+    quoteAnswered({ type: "quoted", id: ask.mock.lastCall?.[0] ?? 0, paste: "> x\n", error: null });
+    jest.advanceTimersByTime(5000);
+    expect(write.mock.calls).toHaveLength(1);
+    expect(texts()).toEqual([LATE]);
+    // Not sent at all: the transport said so, and the wait ends with it.
+    ask.mockRejectedValueOnce("not connected");
+    sendQuote(wt, quote);
+    await Promise.resolve();
+    await Promise.resolve();
+    jest.advanceTimersByTime(5000);
+    expect(texts()).toEqual([LATE]);
+  } finally {
+    jest.useRealTimers();
+  }
   write.mockRestore();
   ask.mockRestore();
   done();

@@ -3,7 +3,9 @@ import type { Quote } from "../viewer/quote";
 /** What `quote` is and its text, as `hive::quote` names them; the real one also cleans and cuts. */
 function parts(quote: Quote): [string, string[], string] {
   if (quote.kind === "job_log") {
-    const facts = [`Job: ${quote.job}`, `Run: ${quote.workflow} #${quote.run}`];
+    const { job, workflow, run, branch, event } = quote;
+    const facts = [`Job: ${job}`, `Run: ${workflow} #${run}`, `Branch: ${branch}`];
+    if (event) facts.push(`Started by: ${event}`);
     return ["A failed GitHub Actions job and the end of its log", facts, quote.log];
   }
   if (quote.kind === "command_output") {

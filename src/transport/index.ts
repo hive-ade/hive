@@ -204,8 +204,11 @@ export interface Transport {
   listPulls(project: string, force: boolean): Promise<void>;
   /** One pull request's details; answered by `pull`, then its review threads, `pull_threads`. */
   openPull(project: string, number: number): Promise<void>;
-  /** The text to paste into an agent for someone else's words (38.10); answered by `quoted`. */
-  quoteForAgent(id: number, quote: Quote): Promise<void>;
+  /**
+   * The text to paste into `terminal`, an agent's, for someone else's words (38.10); answered by
+   * `quoted`, with why not when no `claude` runs in it.
+   */
+  quoteForAgent(id: number, quote: Quote, terminal: number): Promise<void>;
   /**
    * Answered by `pull_done` (then `pull` and `pulls` again) or `pull_failed`; a checkout by
    * `worktree_created`. Ask before merging or closing.
