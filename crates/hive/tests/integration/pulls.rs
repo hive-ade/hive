@@ -386,7 +386,7 @@ async fn offers_that_cannot_be_kept_are_not_made() {
 
 /// Waits until a process named `claude` runs in `env`, or none does. Reading the output answers
 /// the shell's terminal queries (`Conn::next`).
-async fn claude_runs(env: &crate::common::Env, app: &mut crate::common::Conn, runs: bool) {
+pub async fn claude_runs(env: &crate::common::Env, app: &mut crate::common::Conn, runs: bool) {
     let start = std::time::Instant::now();
     while env.processes().iter().any(|p| p.comm == "claude") != runs {
         assert!(start.elapsed() < crate::common::TIMEOUT, "{runs}");
@@ -420,6 +420,14 @@ async fn a_failed_jobs_log_is_answered_as_quoted_text() {
     // No terminal at all, then one with its shell alone.
     app.send(0, ask.clone()).await;
     assert_eq!(app.control().await, (0, refused.clone()));
+    // To be shown, it needs none.
+    let Control::QuoteForAgent { quote, .. } = ask.clone() else {
+        unreachable!()
+    };
+    app.send(0, Control::ShowQuote { id: 8, quote }).await;
+    let (0, Control::QuoteShown { id: 8, text }) = app.control().await else {
+        panic!("expected the text to show")
+    };
     app.open_terminal(1, &env.path("home")).await;
     app.send(1, ask.clone()).await;
     assert_eq!(app.control().await, (0, refused.clone()));
@@ -441,6 +449,7 @@ async fn a_failed_jobs_log_is_answered_as_quoted_text() {
         panic!("expected the text")
     };
     assert_eq!(error, None);
+    assert_eq!(paste, text, "what was shown is what is sent");
     assert!(
         paste.starts_with("A failed GitHub Actions job and the end of its log, quoted by Hive.")
     );

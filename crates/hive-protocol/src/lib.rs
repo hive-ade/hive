@@ -12,6 +12,7 @@ use bytes::{Buf, BufMut, Bytes, BytesMut};
 use serde::{Deserialize, Serialize};
 use tokio_util::codec::{Decoder, Encoder};
 
+pub mod element;
 pub mod keymap;
 pub mod multiplayer;
 pub mod plugin;
@@ -826,6 +827,18 @@ pub enum Control {
         id: u64,
         paste: String,
         error: Option<String>,
+    },
+    /// App → service (38.14): the text `quote_for_agent` would give for `quote`, only to be shown
+    /// to the user before it is sent. It names no terminal, so its answer, `QuoteShown` with `id`,
+    /// is another message: nothing pastes it.
+    ShowQuote {
+        id: u64,
+        quote: Quote,
+    },
+    /// The answer to `show_quote` `id`, on channel 0.
+    QuoteShown {
+        id: u64,
+        text: String,
     },
     /// App → service: acts on a pull request (the app asks before merging or closing).
     /// Answered by `PullDone` (then the pull request and the list again) or `PullFailed`; a
@@ -3430,6 +3443,12 @@ pub enum Quote {
         /// The beginning of `output` is not there: the terminal no longer had it, or it was too
         /// long to send.
         cut: bool,
+    },
+    /// An element of `worktree`'s previewed page (38.14), and the user's own `note` on it.
+    Element {
+        worktree: String,
+        picked: element::Picked,
+        note: String,
     },
 }
 
@@ -8487,10 +8506,45 @@ mod tests {
                     cut: true,
                 },
             },
+            Control::QuoteForAgent {
+                id: 5,
+                quote: Quote::Element {
+                    worktree: "/w".into(),
+                    picked: element::Picked {
+                        page: "http://localhost:20000/".into(),
+                        selector: "button#save".into(),
+                        matches: 1,
+                        text: "Save".into(),
+                        hint: Some(element::Hint {
+                            component: Some("Save".into()),
+                            file: None,
+                            line: None,
+                            used: true,
+                        }),
+                    },
+                    note: String::new(),
+                },
+            },
             Control::Quoted {
                 id: 3,
                 paste: "p".into(),
                 error: None,
+            },
+            Control::ShowQuote {
+                id: 5,
+                quote: Quote::JobLog {
+                    job: "test".into(),
+                    workflow: "CI".into(),
+                    run: 36,
+                    branch: String::new(),
+                    event: String::new(),
+                    url: String::new(),
+                    log: "x".into(),
+                },
+            },
+            Control::QuoteShown {
+                id: 5,
+                text: "p".into(),
             },
             Control::Pulls {
                 project: "/r".into(),

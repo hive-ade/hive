@@ -100,6 +100,7 @@ test("a Viewer's change is refused with not_allowed; a read is served", async ()
   const run = { workflow: "CI", run: 1, branch: "b", event: "push", url: "" };
   const quote = { kind: "job_log" as const, job: "t", ...run, log: "x" };
   await transport.quoteForAgent(1, quote, 1);
+  await transport.showQuote(2, quote);
   await expect(transport.openTerminal(MOCK_SHARED_REPO, 80, 24, () => {})).rejects.toThrow(
     "Not allowed",
   );
@@ -114,6 +115,7 @@ test("a Viewer's change is refused with not_allowed; a read is served", async ()
     [ALICE, "save_file"],
     [ALICE, "push"],
     [ALICE, "quote_for_agent"],
+    [ALICE, "show_quote"],
     [ALICE, "open_terminal"],
     [ALICE, "list_scripts"],
   ]);

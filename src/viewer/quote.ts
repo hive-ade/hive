@@ -1,3 +1,4 @@
+import type { Picked } from "../elementPicker";
 import type { HostMessage } from "../protocol";
 import type { PullThread } from "../pulls";
 import { showNotice, useHive } from "../store";
@@ -32,7 +33,9 @@ export type Quote =
       exit: number | null;
       output: string;
       cut: boolean;
-    };
+    }
+  // An element of `worktree`'s previewed page, and the user's own note on it (38.14).
+  | { kind: "element"; worktree: string; picked: Picked; note: string };
 
 /** How long an answer is waited for (ms): a later one would take the user by surprise. */
 const LATE = 5000;
@@ -44,8 +47,33 @@ type Asked = {
   worktree: string;
   terminal: number;
   timer: ReturnType<typeof setTimeout>;
+  /** Once it is pasted. */
+  pasted: (() => void) | undefined;
 };
 let asked: Asked | null = null;
+
+/** The last text asked to be shown before it is sent, and whom to show it. */
+let looked: { id: number; host: string | null; show: (text: string) => void } | null = null;
+
+/**
+ * Asks for `quote`'s text and hands it to `show`, until the function returned is called. It is only
+ * looked at: `sendQuote` asks the service anew, for the terminal the text goes to.
+ */
+export function quoteText(quote: Quote, show: (text: string) => void): () => void {
+  const id = nextQueryId();
+  looked = { id, host: useHive.getState().host, show };
+  transport.showQuote(id, quote).catch(() => {});
+  return () => {
+    if (looked?.id === id) looked = null;
+  };
+}
+
+/** `quote_shown`: the text asked for, unless it is no longer wanted. */
+export function quoteShown(message: Extract<HostMessage, { type: "quote_shown" }>): void {
+  if (looked?.id !== message.id || looked.host !== (message.host ?? null)) return;
+  looked.show(message.text);
+  looked = null;
+}
 
 /** Ends the wait for the question `id`, if it is still the last one, and gives it. */
 function taken(id: number): Asked | null {
@@ -67,9 +95,14 @@ const refuse = (why: string) => {
  * of the terminal `chosen`, picked in the menu, else the target (28.21). The service looks at that
  * terminal, so the text goes to it alone. A click before the last one's answer takes its place, so
  * a double click pastes once; a held Enter's repeats ask nothing. No click ends in silence: with no
- * answer in time, a notice.
+ * answer in time, a notice. `pasted` is called once the text is.
  */
-export function sendQuote(worktree: string, quote: Quote, chosen?: number): void {
+export function sendQuote(
+  worktree: string,
+  quote: Quote,
+  chosen?: number,
+  pasted?: () => void,
+): void {
   if (enterRepeats()) return;
   const state = useHive.getState();
   const target = terminalIn(state, worktree, chosen);
@@ -83,7 +116,7 @@ export function sendQuote(worktree: string, quote: Quote, chosen?: number): void
     asked = null;
     refuse("the service took too long to answer");
   }, LATE);
-  asked = { id, host: state.host, worktree, terminal: target.terminal, timer };
+  asked = { id, host: state.host, worktree, terminal: target.terminal, timer, pasted };
   // Not sent (the link is down): the transport says so.
   transport.quoteForAgent(id, quote, target.terminal).catch(() => void taken(id));
 }
@@ -117,4 +150,5 @@ export function quoteAnswered(message: Quoted): void {
   const ask = taken(message.id);
   const why = ask && paste(ask, message);
   if (why) refuse(why);
+  else ask?.pasted?.();
 }

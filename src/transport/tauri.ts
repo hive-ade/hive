@@ -1,4 +1,5 @@
 import { Channel, type InvokeArgs, invoke } from "@tauri-apps/api/core";
+import type { PickAnswer } from "../elementPicker";
 import type { ServiceMessage } from "../protocol";
 import { showFailure, useHive } from "../store";
 import type { Transport } from ".";
@@ -91,6 +92,12 @@ export const tauriTransport: Transport = {
   getGhIdentity: (ghConfigDir, account) => hosted("get_gh_identity", { ghConfigDir, account }),
   listPulls: (project, force) => hosted("list_pulls", { project, force }),
   openPull: (project, number) => hosted("open_pull", { project, number }),
+  showQuote: (id, quote) => hosted("show_quote", { id, quote }),
+  pickElement: (port, ask) =>
+    new Promise((resolve, reject) => {
+      const onAnswer = new Channel<PickAnswer>(resolve);
+      quiet("pick_element", { port, ask, onAnswer }).catch(reject);
+    }),
   actOnPull: (project, number, action) => hosted("act_on_pull", { project, number, action }),
   createPull: (worktree, title, body, base, draft, push) =>
     hosted("create_pull", { worktree, form: { title, body, base, draft, push } }),

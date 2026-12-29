@@ -6,7 +6,7 @@ import { apply } from "../reduce";
 import { initialState, useHive } from "../store";
 import { closeTerminal, mountTerminals, openTerminal, terminal } from "../terminals";
 import { transport } from "../transport";
-import { type Quote, quoteAnswered, sendQuote } from "./quote";
+import { type Quote, quoteAnswered, quoteShown, quoteText, sendQuote } from "./quote";
 
 detachAfterAll();
 
@@ -54,8 +54,9 @@ test("the service's text is pasted into the agent picked, once, without Enter", 
   const { two, done } = await agents();
   await parsed(two, "\x1b[?2004h");
   const write = spyOn(transport, "writeTerminal");
+  let pasted = 0;
   sendQuote(wt, quote, two);
-  sendQuote(wt, quote, two);
+  sendQuote(wt, quote, two, () => pasted++);
   const [[first], [id, sent, to]] = ask.mock.calls as [[number], [number, Quote, number]];
   expect([sent, to]).toEqual([quote, two]);
   const answer = { type: "quoted", id, paste: "> x\n> y\n", error: null } as const;
@@ -71,12 +72,39 @@ test("the service's text is pasted into the agent picked, once, without Enter", 
   quoteAnswered(answer);
   quoteAnswered(answer);
   expect(write.mock.calls).toEqual([[two, "\x1b[200~> x\r> y\r\x1b[201~"]]);
+  expect(pasted).toBe(1);
   expect(useHive.getState().activeTab).toBe(two);
   expect(document.activeElement).toBe(terminal(two)?.textarea as Element);
   expect(notice()).toBeNull();
   write.mockRestore();
   ask.mockRestore();
   done();
+});
+
+test("a text can be shown before it is sent, and is then pasted nowhere (38.14)", async () => {
+  const ask = spyOn(transport, "showQuote").mockResolvedValue();
+  const write = spyOn(transport, "writeTerminal");
+  const shown: string[] = [];
+  const answer = (text: string, host?: string) =>
+    quoteShown({ type: "quote_shown", id: ask.mock.lastCall?.[0] ?? 0, text, host });
+  quoteText(quote, (text) => shown.push(text));
+  answer("of another host", "gpu-box");
+  answer("> x\n");
+  answer("again");
+  expect(shown).toEqual(["> x\n"]);
+  // No longer wanted, or not sent.
+  quoteText(quote, (text) => shown.push(text))();
+  answer("late");
+  ask.mockRejectedValueOnce("not connected");
+  const first = quoteText(quote, (text) => shown.push(text));
+  quoteText(quote, (text) => shown.push(text));
+  first();
+  answer("newer");
+  expect(shown).toEqual(["> x\n", "newer"]);
+  await Promise.resolve();
+  expect(write).not.toHaveBeenCalled();
+  write.mockRestore();
+  ask.mockRestore();
 });
 
 test("a text that cannot be pasted safely says why", async () => {

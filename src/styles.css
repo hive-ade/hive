@@ -8873,9 +8873,117 @@ button.link:hover {
   color: var(--text-3);
 }
 
-.scripts-preview .page-frame {
+/* The page over the whole room; while the user points at an element of it (38.14), a layer over
+   the page takes the pointer and the keys, and what it found shows under it. */
+.scripts-preview-page {
   flex: 1;
   min-height: 0;
+  display: grid;
+  /* The page keeps some room of a short panel; the picked element's card gives way. */
+  grid-template: "page" minmax(4rem, 1fr) "status" auto "card" minmax(0, max-content) / minmax(
+      0,
+      1fr
+    );
+}
+
+.scripts-preview-page > :is(.page-frame, .element-layer) {
+  grid-area: page;
+  width: 100%;
+  height: 100%;
+}
+
+.element-layer {
+  position: relative;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  cursor: crosshair;
+}
+
+.element-layer:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+/* Two rings, one of them seen on whatever the page has there. */
+.element-layer:focus-visible {
+  box-shadow:
+    inset 0 0 0 var(--focus-w) var(--focus),
+    inset 0 0 0 calc(2 * var(--focus-w)) var(--bg);
+}
+
+.element-outline {
+  position: absolute;
+  pointer-events: none;
+  outline: var(--focus-w) solid var(--focus);
+  box-shadow: 0 0 0 calc(2 * var(--focus-w)) var(--bg);
+  background: color-mix(in srgb, var(--focus) 16%, transparent);
+}
+
+/* Always as tall as its three lines, so that the page does not move as the pointer does. */
+.element-status {
+  grid-area: status;
+  margin: 0;
+  min-height: calc(3 * 1.4 * var(--fs-meta) + 2 * var(--space-2) + var(--border-w));
+  padding: var(--space-2) var(--space-6);
+  border-top: var(--border-w) solid var(--border-subtle);
+  font-size: var(--fs-meta);
+  line-height: 1.4;
+  color: var(--text-2);
+}
+
+.element-status > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The end of a selector names the element: a long one is cut at its start. */
+.element-selector {
+  direction: rtl;
+  text-align: left;
+  font-family: var(--font-mono);
+  color: var(--text);
+}
+
+.element-card {
+  grid-area: card;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--space-6) var(--space-3);
+}
+
+.element-paste {
+  margin: 0 0 var(--space-2);
+  min-height: 0;
+  max-height: 11em;
+  overflow: auto;
+  padding: var(--space-2);
+  border: var(--border-w) solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: var(--fs-meta);
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+}
+
+.element-send {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.element-send input {
+  flex: 1 1 8em;
+  min-width: 0;
+  font-size: var(--fs-small);
 }
 
 .scripts-code {

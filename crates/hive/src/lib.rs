@@ -20,6 +20,7 @@ pub mod contrast;
 pub mod cow;
 pub mod daemon;
 pub mod dirs;
+pub mod element;
 pub mod fanout;
 #[cfg(unix)]
 pub mod fds;

@@ -47,6 +47,8 @@ mod limits;
 /// The app's log and panic hook (D18.6).
 #[cfg(unix)]
 pub mod log;
+/// Pointing at an element of the previewed page (38.14).
+pub mod picker;
 
 /// App version, compared with the `hive` binary's in the handshake (#29).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -381,7 +383,9 @@ pub fn dev_server_url(url: &tauri::Url) -> bool {
 /// the navigation guard). A file of the `hive-file:` scheme, or what it asks for, stays in the
 /// scheme: a page that reached a dev server would run there without the scheme's CSP. A dev
 /// server loads only in a frame already at one, or on its first load asked by the app (at
-/// [`app_url`], `dev_url` its dev server): the Scripts tab's frame.
+/// [`app_url`], `dev_url` its dev server): the Scripts tab's frame, which stays at the dev
+/// servers. Any other frame loads a file only when the app asks for it, never one that a page
+/// made. No frame loads the app itself (R32.5.19): framed, it is the app's own origin.
 pub fn frame_navigation(
     main: bool,
     current: &str,
@@ -395,9 +399,15 @@ pub fn frame_navigation(
     if file(current) || file(source) {
         return file(to);
     }
+    if main {
+        return !dev(to);
+    }
     let fresh = current.is_empty() || current == "about:blank";
-    let by_app = fresh && ipc_from_app(source, true, dev_url);
-    !dev(to) || (!main && (by_app || dev(current)))
+    let from_app = ipc_from_app(source, true, dev_url);
+    if dev(to) {
+        return (fresh && from_app) || dev(current);
+    }
+    to == "about:blank" || (file(to) && !dev(current) && from_app)
 }
 
 /// Whether an IPC call from `text`, its caller's URL or `Origin`, comes from the app (24.14):
@@ -492,6 +502,9 @@ pub struct Hive {
     /// Reads the files copied to the clipboard; given by `main.rs` on macOS (`with_clipboard`,
     /// 18.3).
     clipboard: Option<Box<dyn Clipboard>>,
+    /// Points at an element of the previewed page; given by `main.rs` on macOS (`with_picker`,
+    /// 38.14).
+    picker: Option<Arc<picker::Picker>>,
     /// The update checks running and done (33.17).
     checks: Mutex<update::Checks>,
     /// [`update::CHECK_EVERY`]; shorter in tests.
@@ -1532,6 +1545,7 @@ impl Hive {
             app_bundle: None,
             tray: None,
             clipboard: None,
+            picker: None,
             checks: Mutex::default(),
             check_every: update::CHECK_EVERY,
             tick: update::TICK,
@@ -1767,6 +1781,13 @@ impl Hive {
         quote::typed(&paths)
     }
 
+    /// Lets the user point at an element of the previewed page (38.14, macOS): every UI is told
+    /// at `connect` (`element_picker`).
+    pub fn with_picker(mut self, picker: Arc<picker::Picker>) -> Self {
+        self.picker = Some(picker);
+        self
+    }
+
     /// Tells the UI the bridge runs the installer's `hive` (see `bridge_command`).
     pub fn with_bundled(mut self, bundled: bool) -> Self {
         self.bridge.2 = bundled;
@@ -1995,6 +2016,9 @@ impl Hive {
             let notice = !std::mem::replace(&mut link.translocation_told, true);
             link.to_ui(json!({"type": "translocated", "notice": notice}));
         }
+        if let Some(picker) = &self.picker {
+            link.to_ui(picker.told());
+        }
         // Started by the update it installed (33.17): "Hive updated to vX", once.
         if let Some(version) = link.updated.take() {
             link.to_ui(json!({"type": "update_installed", "version": version}));
@@ -2186,8 +2210,8 @@ impl Hive {
     }
 
     /// A request on terminal `id`'s channel, to the service it runs on: its driving (29.14b,
-    /// `hand_over`, `take_back` or `ask_to_drive`) `find_paths` (36.19) or `quote_for_agent` (38.10); that service checks
-    /// who may.
+    /// `hand_over`, `take_back` or `ask_to_drive`) `find_paths` (36.19) or `quote_for_agent` (38.10); that
+    /// service checks who may.
     pub fn terminal_request(&self, id: u32, request: &Control) -> Result<(), String> {
         let (host, channel) = self.terminal(id);
         let sent = host.link().send(channel, request);
@@ -3210,6 +3234,11 @@ impl Host {
             force,
         };
         self.link().send(0, &list)
+    }
+
+    /// The answer arrives as `quote_shown` with `id`.
+    pub fn show_quote(&self, id: u64, quote: Quote) -> Result<(), String> {
+        self.link().send(0, &Control::ShowQuote { id, quote })
     }
 
     /// The answer arrives as `run`.
@@ -5410,6 +5439,17 @@ pub mod commands {
         hive.on(host.as_deref())?.list_runs(project, branch, force)
     }
 
+    /// The text of `quote` only to be shown before it is sent (38.14); arrives as `quote_shown`.
+    #[tauri::command]
+    pub fn show_quote(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: u64,
+        quote: Quote,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.show_quote(id, quote)
+    }
+
     #[tauri::command]
     pub fn open_run(
         hive: State<'_, Hive>,
@@ -5688,6 +5728,24 @@ pub mod commands {
     #[tauri::command]
     pub fn pasted_files(hive: State<'_, Hive>) -> String {
         hive.pasted_files()
+    }
+
+    /// What is at a point of the previewed page, or beside the last element answered (38.14):
+    /// one answer in `on_answer`, `{element}` (null: nothing there) or `{problem}`. `port` is
+    /// the one the preview shows.
+    #[tauri::command]
+    pub fn pick_element(
+        hive: State<'_, Hive>,
+        port: u16,
+        ask: hive_protocol::element::Ask,
+        on_answer: Channel<Value>,
+    ) -> Result<(), String> {
+        let picker = hive.picker.clone();
+        let picker = picker.ok_or("this app cannot point at an element")?;
+        tauri::async_runtime::spawn(async move {
+            let _ = on_answer.send(picker.answer(port, ask).await);
+        });
+        Ok(())
     }
 
     /// The menu bar icon (17.22) for what the UI sent: `shown` (the setting), the most urgent

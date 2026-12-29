@@ -191,6 +191,24 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             },
             Owner,
         ),
+        // Only shown, and the owner's all the same: it reads their worktree's files.
+        (
+            Control::ShowQuote {
+                id: 1,
+                quote: hive_protocol::Quote::Element {
+                    worktree: w(),
+                    picked: hive_protocol::element::Picked {
+                        page: String::new(),
+                        selector: "a".into(),
+                        matches: 1,
+                        text: String::new(),
+                        hint: None,
+                    },
+                    note: String::new(),
+                },
+            },
+            Owner,
+        ),
         (
             Control::ActOnPull {
                 project: w(),
@@ -950,6 +968,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "Pull",
     "PullThreads",
     "Quoted",
+    "QuoteShown",
     "PullDone",
     "PullFailed",
     "PullEnded",

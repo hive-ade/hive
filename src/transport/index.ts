@@ -1,4 +1,5 @@
 import { isTauri } from "@tauri-apps/api/core";
+import type { PickAnswer, PickAsk } from "../elementPicker";
 import type { PushAt, WorkflowValue } from "../git";
 import type { HunkAsk } from "../hunks";
 import type {
@@ -209,6 +210,13 @@ export interface Transport {
    * `quoted`, with why not when no `claude` runs in it.
    */
   quoteForAgent(id: number, quote: Quote, terminal: number): Promise<void>;
+  /** That text only to be shown before it is sent (38.14); answered by `quote_shown`. */
+  showQuote(id: number, quote: Quote): Promise<void>;
+  /**
+   * What is at a point of the page previewed at `port`, or beside the last element answered
+   * (38.14, macOS): answered within a second or two, by the app, never the service.
+   */
+  pickElement(port: number, ask: PickAsk): Promise<PickAnswer>;
   /**
    * Answered by `pull_done` (then `pull` and `pulls` again) or `pull_failed`; a checkout by
    * `worktree_created`. Ask before merging or closing.

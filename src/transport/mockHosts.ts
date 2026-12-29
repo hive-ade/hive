@@ -88,6 +88,7 @@ const HOSTED = [
   "listPulls",
   "openPull",
   "quoteForAgent",
+  "showQuote",
   "actOnPull",
   "createPull",
   "listWorkflows",

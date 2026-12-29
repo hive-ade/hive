@@ -587,8 +587,11 @@ impl State {
         &self,
         session: &Session,
         channel: u32,
-        (id, quote): (u64, &Quote),
+        id: u64,
+        quote: Quote,
     ) {
+        // First: git may take a while, and what runs there is to be known at the end.
+        let text = self.quoted(quote);
         let terminal = self.terminal_for(session, channel);
         let shell = {
             let terminals = self.terminals.lock().await;
@@ -601,10 +604,18 @@ impl State {
             !watch::claude_sessions(&tokio::task::block_in_place(list)).is_empty()
         });
         let (paste, error) = match runs {
-            true => (crate::quote::for_agent(quote), None),
+            true => (text, None),
             false => (String::new(), Some(NO_CLAUDE.to_owned())),
         };
         self.reply(session, 0, &Control::Quoted { id, paste, error });
+    }
+
+    /// `quote`'s text, with what a page says of an element checked (38.14). Blocks on git.
+    pub(super) fn quoted(&self, quote: Quote) -> String {
+        tokio::task::block_in_place(|| {
+            let quote = crate::element::checked(&self.projects, &self.ports, quote);
+            crate::quote::for_agent(&quote)
+        })
     }
 
     /// Ends the processes of the terminals `ids` (the service's), each exit reported by

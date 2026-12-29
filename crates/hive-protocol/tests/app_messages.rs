@@ -61,6 +61,7 @@ sort! {
         | ListPulls
         | OpenPull
         | QuoteForAgent
+        | ShowQuote
         | ActOnPull
         | CreatePull
         | ListRuns
@@ -237,6 +238,7 @@ sort! {
         | Pull
         | PullThreads
         | Quoted
+        | QuoteShown
         | PullDone
         | PullFailed
         | PullEnded
@@ -767,6 +769,10 @@ fn samples() -> Vec<Control> {
             id: 1,
             paste: s("> text\n"),
             error: None,
+        },
+        QuoteShown {
+            id: 1,
+            text: s("> text\n"),
         },
         PullDone {
             project: s("/r"),

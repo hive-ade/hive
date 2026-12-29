@@ -438,6 +438,23 @@ test("terminal and project actions call their commands", async () => {
   ]);
 });
 
+test("an element of the page is asked for on a channel of its own (38.14)", async () => {
+  const calls = record();
+  const ask = { kind: "point", x: 1, y: 2 } as const;
+  const answer = tauriTransport.pickElement(20_000, ask);
+  type Args = { port: number; ask: unknown; onAnswer: Channel<unknown> };
+  const [name, args] = calls[0] as [string, Args];
+  expect([name, args.port, args.ask]).toEqual(["pick_element", 20_000, ask]);
+  args.onAnswer.onmessage({ element: null });
+  expect(await answer).toEqual({ element: null });
+  // The layer says it, without a toast.
+  mockIPC(() => {
+    throw "this app cannot point at an element";
+  });
+  const failed = await tauriTransport.pickElement(20_000, ask).catch((error) => error);
+  expect([failed, notice()]).toEqual(["this app cannot point at an element", null]);
+});
+
 test("pull request actions call their commands", async () => {
   const calls = record();
   await tauriTransport.listPulls("/r", true);
@@ -496,6 +513,7 @@ test("a command that fails shows why as an error toast, and rejects already hand
     "findReferences",
     "findDefinition",
     "outline",
+    "pickElement",
   ];
   const methods = Object.entries(tauriTransport).filter(([name]) => !own.includes(name));
   expect(methods.length).toBe(Object.keys(tauriTransport).length - own.length);
