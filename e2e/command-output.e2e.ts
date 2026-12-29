@@ -39,6 +39,14 @@ const prompts = (page: Page, id: number) =>
     return marksOf(id).list().length as number;
   }, id);
 
+/** How many columns terminal `id` has. */
+const cols = (page: Page, id: number) =>
+  page.evaluate(async (id) => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    return terminal(id).cols as number;
+  }, id);
+
 /** Has terminal `id` print `data`, as its program would. */
 const print = (page: Page, id: number, data: string) =>
   page.evaluate(
@@ -206,15 +214,9 @@ test("resized, the output is still whole", async ({ page }) => {
   const seen = await record(page);
   const long = "0123456789".repeat(40);
   await print(page, 1, ran("cat", `${long}\r\nend\r\n`));
-  const cols = () =>
-    page.evaluate(async () => {
-      const url = "/src/terminals.ts";
-      const { terminal } = await import(/* @vite-ignore */ url);
-      return terminal(1).cols as number;
-    });
-  const before = await cols();
+  const before = await cols(page, 1);
   await page.setViewportSize({ width: 900, height: 600 });
-  await expect.poll(cols).toBeLessThan(before);
+  await expect.poll(() => cols(page, 1)).toBeLessThan(before);
   await palette(page, "Copy the command's output");
   await expect.poll(seen.copied).toEqual([`${long}\nend`]);
 });
@@ -249,7 +251,10 @@ for (const theme of ["hive-dark", "hive-light"]) {
     const command = `cargo test ${"--a-very-long-flag-name ".repeat(30)}`;
     await print(page, 2, ran(command, "ok\r\n"));
     await print(page, 2, ran(command, `${"line of text\r\n".repeat(9000)}`, 101));
+    // The side panel hidden first: beside it, a window this small leaves a terminal no room at all.
+    await palette(page, "Show or hide the side panel's view");
     await page.setViewportSize({ width: 640, height: 500 });
+    await expect.poll(() => cols(page, 2)).toBeLessThan(60);
     await palette(page, "Open the command's output");
     await expect(dialog(page)).toBeInViewport({ ratio: 1 });
     const box = await dialog(page).boundingBox();
@@ -265,9 +270,8 @@ for (const theme of ["hive-dark", "hive-light"]) {
       parts.map((part) => `.command-output ${part}`),
     );
     await page.keyboard.press("Escape");
-    // The side panel hidden, the terminal has room, and the last prompt is on its screen.
-    await palette(page, "Show or hide the side panel's view");
-    await expect(page.locator(".terminal-pane:visible")).toBeVisible();
+    await expect(dialog(page)).toBeHidden();
+    expect(await cols(page, 2)).toBeGreaterThan(20);
     await print(page, 2, ran(command.slice(0, 240), "short\r\n", 1));
     await bars(page).last().click();
     const menu = page.getByRole("menu", { name: "Command output" });
