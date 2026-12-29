@@ -35,6 +35,8 @@ use crate::plugins::is_id;
 const RECORD: &str = "installed.json";
 /// The most bytes of it.
 const RECORD_LIMIT: u64 = 256 << 10;
+/// The most characters shown of a server's name and of its version, read from it.
+const SHOWN: usize = 64;
 /// The hidden folders of the store: a download on its way, and one being deleted.
 const STAGING: &str = ".get-";
 const LEAVING: &str = ".old-";
@@ -188,6 +190,11 @@ impl Store {
                 && folder.is_ok_and(|folder| !folder.contains('/'))
                 && archive::path(installed.program.as_bytes()).is_ok()
         });
+        // Shown, for one whose plugin Hive no longer lists (38.21d).
+        for installed in record.servers.values_mut() {
+            installed.name = crate::adapter::clip(&installed.name, SHOWN);
+            installed.version = crate::adapter::clip(&installed.version, SHOWN);
+        }
         record
     }
 

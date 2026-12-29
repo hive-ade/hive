@@ -4539,6 +4539,9 @@ pub enum CodeHelp {
     Tool { name: String, url: String },
     /// A command the user runs in a terminal; Hive never does.
     Command { command: String },
+    /// Nothing could limit the server, so the line asks: restarting it tries again, and its log
+    /// says what went wrong.
+    Unconfined,
 }
 
 /// A language Hive can install a server for (38.21d): its plugin's id, its name ("Rust") and

@@ -115,6 +115,12 @@ function Actions({ status, language }: { status: Status; language: string }) {
   const trust = (allowed: boolean) => transport.trustProject(project, language, allowed, host);
   const restart = () => transport.restartCodeServer(worktree, language);
   const checkAgain = button("Check again", restart);
+  const again = (
+    <>
+      {button("Restart", restart)}
+      {button("Show log", () => transport.getCodeLog(worktree, language))}
+    </>
+  );
   const server = help?.kind === "server" && host === null ? help : null;
   const install = (label: string) =>
     server && button(label, () => transport.installServer(server.plugin));
@@ -125,6 +131,7 @@ function Actions({ status, language }: { status: Status; language: string }) {
         <>
           {button("Allow", () => trust(true))}
           {button("Don't allow", () => trust(false))}
+          {help?.kind === "unconfined" && again}
         </>
       );
     // Only a remote host's says so here (38.21d); this Mac's are in Settings → Plugins.
@@ -132,12 +139,7 @@ function Actions({ status, language }: { status: Status; language: string }) {
       return button("Allow", () => trust(true));
     case "stopped":
     case "crashed":
-      return (
-        <>
-          {button("Restart", restart)}
-          {button("Show log", () => transport.getCodeLog(worktree, language))}
-        </>
-      );
+      return again;
     case "missing":
       return button("Install a server", () => openLink(CODE_DOCS_URL));
     case "offer":

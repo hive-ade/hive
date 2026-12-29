@@ -32,6 +32,18 @@ async fn languages(app: &mut Conn) -> (Vec<CodeLanguage>, Vec<CodeProject>) {
     }
 }
 
+/// Whether Hive can install Rust's server here: it has a build for this computer, and
+/// `hive-plugins`, which downloads it, is built beside `hive`.
+async fn installable(app: &mut Conn) -> bool {
+    app.send(0, Control::ListStoredServers).await;
+    loop {
+        if let Control::StoredServers { servers } = app.control().await.1 {
+            let rust = servers.iter().find(|s| s.plugin == "rust").unwrap();
+            return rust.offered.is_some();
+        }
+    }
+}
+
 fn message(status: Control) -> (Option<String>, Option<CodeHelp>) {
     match status {
         Control::CodeStatus { message, help, .. } => (message, help),
@@ -70,30 +82,42 @@ async fn rusts_server_is_offered_once_on_this_mac_and_the_projects_answers_are_k
     };
     let (mut daemon, mut app) = start(&repo.env).await;
     follow(&mut app, &root).await;
-    app.send(0, open(&root, "a.rs", "fn main() {}")).await;
-    let (text, help) = message(reaches(&mut app, CodeState::Offer).await);
-    assert_eq!(
-        text.as_deref(),
-        Some("Rust can show definitions, references and errors here.")
-    );
-    let Some(CodeHelp::Server { plugin, size, .. }) = help else {
-        panic!("{help:?}");
-    };
-    assert_eq!(plugin, "rust");
-    wait_until(|| recorded() == Some(json!(["rust"])));
-    let (available, projects) = languages(&mut app).await;
-    let rust = available.iter().find(|l| l.plugin == "rust").unwrap();
-    assert_eq!((&*rust.name, rust.size), ("Rust", size));
+    let installable = installable(&mut app).await;
+    let first = open(&root, "a.rs", "fn main() {}");
+    // The line of a language not offered: nothing once it was, else that there is no server.
+    let quiet = (!installable).then(|| "No Rust server: rust-analyzer not found on PATH".into());
+    if installable {
+        app.send(0, first).await;
+        let (text, help) = message(reaches(&mut app, CodeState::Offer).await);
+        assert_eq!(
+            text.as_deref(),
+            Some("Rust can show definitions, references and errors here.")
+        );
+        let Some(CodeHelp::Server { plugin, size, .. }) = help else {
+            panic!("{help:?}");
+        };
+        assert_eq!(plugin, "rust");
+        wait_until(|| recorded() == Some(json!(["rust"])));
+        let (available, _) = languages(&mut app).await;
+        let rust = available.iter().find(|l| l.plugin == "rust").unwrap();
+        assert_eq!((&*rust.name, rust.size), ("Rust", size));
+        let dismiss = Control::DismissCodeOffer {
+            language: "rust".into(),
+        };
+        app.send(0, dismiss).await;
+        let (text, _) = message(reaches(&mut app, CodeState::Missing).await);
+        assert_eq!(text, None);
+    } else {
+        app.send(0, first).await;
+        let missing = message(reaches(&mut app, CodeState::Missing).await);
+        assert_eq!(missing, (quiet.clone(), None));
+        assert_eq!(languages(&mut app).await.0, []);
+    }
+    let (_, projects) = languages(&mut app).await;
     assert_eq!(projects.len(), 1);
     assert_eq!(projects[0].id, root);
     assert_eq!(answers(&projects[0]), (false, None, None));
 
-    let dismiss = Control::DismissCodeOffer {
-        language: "rust".into(),
-    };
-    app.send(0, dismiss).await;
-    let (text, _) = message(reaches(&mut app, CodeState::Missing).await);
-    assert_eq!(text, None);
     // Checked again on the `PATH`: still none, and still quiet.
     let again = Control::RestartCodeServer {
         worktree: root.clone(),
@@ -101,7 +125,7 @@ async fn rusts_server_is_offered_once_on_this_mac_and_the_projects_answers_are_k
     };
     app.send(0, again).await;
     let (text, _) = message(reaches(&mut app, CodeState::Missing).await);
-    assert_eq!(text, None);
+    assert_eq!(text, quiet);
 
     // Refused as a whole; then one language allowed, for it alone.
     app.send(0, trust(&root, None, false)).await;
@@ -120,7 +144,7 @@ async fn rusts_server_is_offered_once_on_this_mac_and_the_projects_answers_are_k
     let (mut daemon, mut app) = start(&repo.env).await;
     app.send(0, open(&root, "b.rs", "")).await;
     let (text, _) = message(reaches(&mut app, CodeState::Missing).await);
-    assert_eq!(text, None);
+    assert_eq!(text, quiet);
     drop(app);
     assert!(daemon.wait_exit().success());
 }
@@ -134,7 +158,7 @@ async fn a_server_hive_installed_asks_starts_once_allowed_and_stops_when_removed
         .path("data/hive/servers/rust/darwin-arm64-000000000000");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::rename(fake_server(&repo.env), folder.join("rust-analyzer")).unwrap();
-    let old = json!({"version": "2026-01-01", "folder": "darwin-arm64-000000000000",
+    let old = json!({"name": "rust-analyzer", "version": "2026-01-01", "folder": "darwin-arm64-000000000000",
                      "program": "rust-analyzer", "bytes": 3});
     let record = json!({"servers": {"rust": old}}).to_string();
     let store = repo.env.path("data/hive/servers/installed.json");
@@ -142,6 +166,10 @@ async fn a_server_hive_installed_asks_starts_once_allowed_and_stops_when_removed
 
     let (mut daemon, mut app) = start(&repo.env).await;
     follow(&mut app, &root).await;
+    let after = match installable(&mut app).await {
+        true => CodeState::Offer,
+        false => CodeState::Missing,
+    };
     app.send(0, open(&root, "a.rs", "fn main() {}")).await;
     let (text, help) = message(reaches(&mut app, CodeState::Ask).await);
     let name = repo
@@ -165,7 +193,7 @@ async fn a_server_hive_installed_asks_starts_once_allowed_and_stops_when_removed
         plugin: "rust".into(),
     };
     app.send(0, remove).await;
-    reaches(&mut app, CodeState::Offer).await;
+    reaches(&mut app, after).await;
     wait_until(|| !folder.exists());
     drop(app);
     assert!(daemon.wait_exit().success());

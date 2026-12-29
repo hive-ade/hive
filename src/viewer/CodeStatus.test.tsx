@@ -80,6 +80,18 @@ test("nothing shows before the answer, for a file with no server, or once ready"
   expect(notices).toEqual([`Only the Hive app opens links: ${CODE_DOCS_URL}`]);
 });
 
+test("a server nothing could limit asks, and may be started again or its log read", () => {
+  const restart = spyOn(transport, "restartCodeServer").mockImplementation(async () => {});
+  const log = spyOn(transport, "getCodeLog").mockImplementation(async () => {});
+  line();
+  shown("ask", "macOS could not limit Python's server. Allow it in p?", { kind: "unconfined" });
+  expect(buttons()).toEqual(["Allow", "Don't allow", "Restart", "Show log"]);
+  press("Restart");
+  press("Show log");
+  expect(restart.mock.calls).toEqual([[worktree, "rust"]]);
+  expect(log.mock.calls).toEqual([[worktree, "rust"]]);
+});
+
 test("the question allows the language in the project or not; a refusal here says nothing", () => {
   const trust = spyOn(transport, "trustProject").mockImplementation(async () => {});
   line();

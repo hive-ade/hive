@@ -1770,7 +1770,9 @@ export type CodeHelp =
   /** The page that says how to install the program `name`. */
   | { kind: "tool"; name: string; url: string }
   /** A command the user runs in a terminal; Hive never does. */
-  | { kind: "command"; command: string };
+  | { kind: "command"; command: string }
+  /** Nothing could limit the server, so the line asks: a restart tries again, its log says why. */
+  | { kind: "unconfined" };
 
 /** Mirrors `hive_protocol::CodeLanguage`: a language Hive can install a server for. */
 export type CodeLanguage = { plugin: string; name: string; size: number };
