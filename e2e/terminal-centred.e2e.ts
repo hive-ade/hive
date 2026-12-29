@@ -37,10 +37,14 @@ const fontSize = (page: Page, size: number) =>
 
 /**
  * The room beside the text of `pane`, from what bounds it (the terminals' box, or the divider),
- * its columns, and how many would fit beside the scrollbar's room.
+ * its columns, and how many would fit beside the scrollbar's room. All read at once: Hive fits a
+ * terminal a moment after its pane changes, so what is read apart can be of two sizes.
  */
 const room = (pane: Locator) =>
-  pane.evaluate((el, scrollbar) => {
+  pane.evaluate(async (el, scrollbar) => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    const cols = terminal(Number((el as HTMLElement).dataset.terminal)).cols as number;
     const host = (el.closest(".terminal-host") as HTMLElement).getBoundingClientRect();
     const share = Number(getComputedStyle(el).getPropertyValue("--split"));
     const middle = host.left + host.width * share;
@@ -48,37 +52,40 @@ const room = (pane: Locator) =>
     const screen = (el.querySelector(".xterm-screen") as HTMLElement).getBoundingClientRect();
     const canvas = el.querySelector(".xterm-screen canvas")?.getBoundingClientRect();
     const width = Number.parseInt(getComputedStyle(el).width, 10);
+    const fits = Math.floor((width - scrollbar) / (screen.width / cols) + 1e-6);
     return {
+      page: innerWidth,
       left: screen.left - (side === "right" ? middle : host.left),
       right: (side === "left" ? middle : host.right) - screen.right,
       drawn: canvas && canvas.left - screen.left,
-      text: screen.width,
-      fits: width - scrollbar,
+      cols,
+      fits: Math.max(2, fits),
       whole: Math.abs(screen.left * devicePixelRatio - Math.round(screen.left * devicePixelRatio)),
     };
   }, SCROLLBAR);
 
-const columns = (pane: Locator) =>
-  pane.evaluate(async (el) => {
-    const url = "/src/terminals.ts";
-    const { terminal } = await import(/* @vite-ignore */ url);
-    return terminal(Number((el as HTMLElement).dataset.terminal)).cols as number;
-  });
-
-/** Once `pane` is fitted: its two sides are equal, and no column that fits is left out. */
+/**
+ * Waits until `pane` is fitted to the page's size: its two sides are equal, no column that fits is
+ * left out, and its text is drawn where it is, on a whole device pixel (so, sharp). Returns it.
+ */
 async function centred(pane: Locator, what: string) {
-  const apart = async () => {
-    const r = await room(pane);
-    return Math.abs(r.left - r.right);
+  const page = pane.page().viewportSize()?.width;
+  let r!: Awaited<ReturnType<typeof room>>;
+  const state = async () => {
+    r = await room(pane);
+    const apart = Math.abs(r.left - r.right);
+    return {
+      page: r.page,
+      sides: apart <= 1 || apart,
+      columns: r.cols === r.fits || `${r.cols}, not ${r.fits}`,
+      drawn: r.drawn,
+      sharp: r.whole < 0.02 || r.whole,
+    };
   };
-  await expect.poll(apart, `${what}: the sides`).toBeLessThanOrEqual(1);
-  const [r, cols] = [await room(pane), await columns(pane)];
-  const cell = r.text / cols;
-  expect(cols, `${what}: the columns`).toBe(Math.max(2, Math.floor(r.fits / cell + 1e-6)));
-  expect(r.drawn, `${what}: drawn where it is`).toBe(0);
-  // On a whole device pixel: the text is drawn sharp.
-  expect(r.whole, `${what}: on a pixel`).toBeLessThan(0.02);
-  return { ...r, cols };
+  await expect
+    .poll(state, what)
+    .toEqual({ page, sides: true, columns: true, drawn: 0, sharp: true });
+  return r;
 }
 
 for (const deviceScaleFactor of [1, 1.5, 2]) {
@@ -152,7 +159,7 @@ test("cells that change size with nothing else changing are centred again", asyn
     const { terminal } = await import(/* @vite-ignore */ url);
     terminal(1).options.letterSpacing = 1;
   });
-  await expect.poll(() => columns(pane)).toBeLessThan(before.cols);
+  await expect.poll(async () => (await room(pane)).cols).toBeLessThan(before.cols);
   await centred(pane, "wider cells");
 });
 
