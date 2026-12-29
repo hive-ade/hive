@@ -249,6 +249,51 @@ test("Restart to update is filled with the primary's colours, AA at rest and hov
   }
 });
 
+test("a placeholder reads as the tertiary text, AA in a field, in every built-in theme (38.16)", () => {
+  const inks = rules
+    .filter((d) => d.selector.includes("::placeholder") && d.property === "color")
+    .map((d) => d.value);
+  expect(inks).toEqual(["var(--text-3)"]);
+  for (const theme of [
+    fixture.dark["hive-dark"],
+    fixture.light["hive-light"],
+    fixture.dark["one-dark"],
+    fixture.light["one-light"],
+  ]) {
+    const vars: Record<string, string> = theme.vars;
+    const rgb = (name: string) => parseHex(vars[name] ?? "")?.rgb ?? [0, 0, 0];
+    expect(contrast(rgb("--text-3"), rgb("--bg"))).toBeGreaterThanOrEqual(AA_TEXT);
+    expect(contrast(rgb("--text-3"), rgb("--panel"))).toBeGreaterThanOrEqual(AA_TEXT);
+  }
+});
+
+test("a pull request's number is AA on the sidebar, in every built-in theme (38.16)", () => {
+  const badge = sheet.filter((d) => d.selector.startsWith(".pull-badge"));
+  const color = badge.find((d) => d.property === "color")?.value ?? "";
+  const share = Number(
+    /^color-mix\(in srgb, var\(--ink\) (\d+)%, var\(--text\)\)$/.exec(color)?.[1],
+  );
+  const inks = badge
+    .filter((d) => d.property === "--ink")
+    .map((d) => /^var\((.*)\)$/.exec(d.value)?.[1] ?? "");
+  expect(inks).toEqual(["--git-added", "--text-3", "--merged", "--git-deleted"]);
+  for (const theme of [
+    fixture.dark["hive-dark"],
+    fixture.light["hive-light"],
+    fixture.dark["one-dark"],
+    fixture.light["one-light"],
+  ]) {
+    const vars: Record<string, string> = theme.vars;
+    const rgb = (name: string) => parseHex(vars[name] ?? "")?.rgb ?? [0, 0, 0];
+    const text = rgb("--text");
+    for (const ink of inks) {
+      const of = rgb(ink);
+      const mix = (i: 0 | 1 | 2) => (of[i] * share + text[i] * (100 - share)) / 100;
+      expect(contrast([mix(0), mix(1), mix(2)], rgb("--window"))).toBeGreaterThanOrEqual(AA_TEXT);
+    }
+  }
+});
+
 test("black and white drawings both show on an SVG's checks, whatever the theme (38.22)", () => {
   const under = sheet
     .filter((d) => d.selector === ".media-view .svg-image")

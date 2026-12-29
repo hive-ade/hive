@@ -375,7 +375,7 @@ export function HostPicker({
         role="listbox"
         tabIndex={0}
         aria-labelledby="space-host-label"
-        aria-activedescendant={`space-host-${hostKey(value)}`}
+        aria-activedescendant={hosts.includes(value) ? `space-host-${hostKey(value)}` : undefined}
         onKeyDown={onKeyDown}
       >
         {hosts.map((host) => {

@@ -247,8 +247,13 @@ test("the new space's host picker: this Mac or a host, by click, keys or filter 
   ]);
   fireEvent.keyDown(filter, { key: "ArrowDown" });
   expect(onChange).toHaveBeenCalledWith("c1");
+  // The list points at the host picked, and at nothing while the filter hides it (38.16).
+  const points = () => screen.getByRole("listbox").getAttribute("aria-activedescendant");
+  const at = points();
+  expect(document.getElementById(at ?? "")?.textContent).toBe("This Mac");
   fireEvent.change(filter, { target: { value: "zzz" } });
   expect(screen.getByText("No host matches")).toBeDefined();
+  expect(points()).toBeNull();
 });
 
 test("Settings → Hosts filters a long list (27.8)", () => {

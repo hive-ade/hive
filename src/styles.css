@@ -352,8 +352,12 @@
   box-sizing: border-box;
 }
 
-/* A placeholder is never selected (8.19): Ctrl+A or a drag over the page would highlight it. */
+/* A placeholder is never selected (8.19): Ctrl+A or a drag over the page would highlight it.
+   Its words are read: in the tertiary text's ink, not the engine's grey, 2.3:1 on Hive Light
+   (38.16). */
 ::placeholder {
+  color: var(--text-3);
+  opacity: 1;
   -webkit-user-select: none;
   user-select: none;
 }
@@ -5747,8 +5751,11 @@ input[type="checkbox"]:focus-visible {
 
 .statusbar .not-logged-in-mark {
   display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
   height: 20px;
-  padding: 0 var(--space-2);
+  padding: 0;
   color: var(--warning);
 }
 
@@ -8478,23 +8485,26 @@ button.link:hover {
   color: var(--text);
 }
 
+/* Eleven pixels of a state's colour on the frame, darkened by the text's ink to be read: a light
+   theme's green alone is 3.8:1 (38.16). */
 .pull-badge {
+  --ink: var(--git-added);
   flex: none;
   margin-right: var(--space-2);
   font-size: var(--fs-meta);
-  color: var(--git-added);
+  color: color-mix(in srgb, var(--ink) 70%, var(--text));
 }
 
 .pull-badge[data-state="draft"] {
-  color: var(--text-3);
+  --ink: var(--text-3);
 }
 
 .pull-badge[data-state="merged"] {
-  color: var(--merged);
+  --ink: var(--merged);
 }
 
 .pull-badge[data-state="closed"] {
-  color: var(--git-deleted);
+  --ink: var(--git-deleted);
 }
 
 .pull-badge:hover {
@@ -9235,10 +9245,6 @@ button.link:hover {
   color: var(--text);
   font-family: inherit;
   font-size: var(--fs-small);
-}
-
-:is(.cm-editor .cm-panel.cm-search, .table-find).find-bar input::placeholder {
-  color: var(--text-4);
 }
 
 :is(.cm-editor .cm-panel.cm-search, .table-find).find-bar button {

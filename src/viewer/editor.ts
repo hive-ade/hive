@@ -340,6 +340,13 @@ export function commentMarks(ranges: Lines[]): Extension {
 }
 
 /**
+ * What a screen reader calls the text of the file at `path`: its name (38.16). Last of a view's
+ * extensions, so a name of `extra`'s wins.
+ */
+const named = (path: string): Extension =>
+  EditorView.contentAttributes.of({ "aria-label": path.slice(path.lastIndexOf("/") + 1) });
+
+/**
  * A read-only CodeMirror view for one open file; `show` replaces what it shows, `mark` the
  * lines marked as commented, `bars` the buttons of its hunks (37.15), which `show` takes away
  * (null: the text's hunks are not known yet).
@@ -413,6 +420,8 @@ export function createViewer(
             hunks.of([]),
             over.of(drawn),
             extra,
+            named(path),
+            EditorView.contentAttributes.of({ "aria-readonly": "true" }),
             EditorView.updateListener.of((u) => {
               if (!u.selectionSet) return;
               left = null;
@@ -571,6 +580,7 @@ export function createEditor(
         language.extension(),
         comparing.of([]),
         extra,
+        named(path),
         EditorView.updateListener.of((u) => {
           if (u.docChanged) on.change(u.state.doc, u.changes);
           if (u.selectionSet) on.select(selectedLines(u.state));

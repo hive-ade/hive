@@ -204,3 +204,25 @@ for (const theme of ["one-dark", "one-light"]) {
     expect(await closed(page)).toBe(false);
   });
 }
+
+// Windows' contrast themes drop every shadow, which the focus rings are (38.16). WebKit has none.
+test("under forced colours the focus shows as an outline", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "forced colours are Chromium's (Windows' WebView2)");
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.goto("/");
+  const main = row(page, "fix-login").locator(".row-main");
+  await main.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(main).toBeFocused();
+  await expect(main).toHaveCSS("box-shadow", "none");
+  await expect(main).toHaveCSS("outline-style", "solid");
+  await expect(main).toHaveCSS("outline-width", "2px");
+
+  // A dialog's button too, and a field.
+  await page.keyboard.press(`${mod}+Shift+P`);
+  await expect(page.getByRole("combobox", { name: /Search commands/ })).toHaveCSS(
+    "outline-style",
+    "solid",
+  );
+});

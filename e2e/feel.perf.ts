@@ -165,14 +165,14 @@ const openBig = (page: Page, lines: number, editing: boolean) =>
       ];
       const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
       const file = { worktree: cwd, path: "src/auth/session.ts" };
-      const text = (mark: string) =>
+      const text = (mark: string, run: number) =>
         Array.from(
           { length: lines },
-          (_, i) => `export const value${i} = "${i % 10 ? "same" : mark}"; // line ${i} of many`,
+          (_, n) => `export const value${n}r${run} = "${n % 10 ? "same" : mark}"; // of many`,
         ).join("\n");
-      const [base, content] = [text("old"), text("new")];
       const out: number[] = [];
       for (let i = 0; i < 7; i++) {
+        const [base, content] = [text("old", i), text("new", i)];
         setOpenFile(null);
         await wait(300);
         setOpenFile(file, editing);
@@ -181,7 +181,7 @@ const openBig = (page: Page, lines: number, editing: boolean) =>
         const rest = { binary: false, too_large: false, error: null, version: `v${i}` };
         onMessage({ type: "file", ...file, ...rest, base, content });
         const shown = () =>
-          document.querySelector(".cm-content")?.textContent?.includes("value3 = ") ?? false;
+          document.querySelector(".cm-content")?.textContent?.includes(`value3r${i} = `) ?? false;
         await new Promise<void>((done) => {
           const frame = () => (shown() ? done() : requestAnimationFrame(frame));
           requestAnimationFrame(frame);
