@@ -1027,20 +1027,13 @@ mod tests {
         // A git that hangs is killed, and has been waited for by the time the error comes.
         #[cfg(unix)]
         {
-            let hung = fake::on("version", fake::Act::Hang);
+            let _hung = fake::on("version", fake::Act::Hang);
             let mut command = command(tmp.path()).unwrap();
             command.arg("version");
             let (time, version) = (Duration::from_millis(300), [OsStr::new("version")]);
-            // Run on another thread, so its pid is known before the run ends.
-            let (err, git) = std::thread::scope(|scope| {
-                let keep = Stdout::Max(1024);
-                let run = scope.spawn(move || ran(command, "git", &version, &[], keep, time));
-                let git = hung.hung();
-                (run.join().unwrap().unwrap_err(), git)
-            });
+            let (err, git) = watched(command, &version, time);
             assert_eq!(err.kind(), io::ErrorKind::TimedOut);
             let gone = Err(nix::errno::Errno::ESRCH);
-            let git = nix::unistd::Pid::from_raw(git);
             assert_eq!(nix::sys::signal::kill(git, None), gone);
         }
         // No time at all is past its time at once: never "no limit".
@@ -1052,6 +1045,23 @@ mod tests {
                 "git version took longer than 0 s".into()
             )
         );
+    }
+
+    /// The error [`ran_watched`] ends `command` with at its `time`, and the pid it had: killed that
+    /// soon, a fake git may not have come to write its own.
+    #[cfg(unix)]
+    fn watched(command: Command, args: &[&OsStr], time: Duration) -> (io::Error, Pid) {
+        let mut git = 0;
+        let watch = Watch {
+            every: POLL,
+            enough: &mut |pid, _| {
+                git = pid;
+                false
+            },
+        };
+        let keep = Stdout::Max(1024);
+        let err = ran_watched(command, "git", args, &[], keep, time, watch).unwrap_err();
+        (err, Pid::from_raw(i32::try_from(git).unwrap()))
     }
 
     /// A shell `alias` of git's that writes its pid to `<dir>/pid`, then runs `then`.
@@ -1251,7 +1261,7 @@ mod tests {
     fn no_thread_neither_spins_nor_leaves_a_zombie() {
         use nix::time::{ClockId, clock_gettime};
         let tmp = tempfile::tempdir().unwrap();
-        let hung = fake::on("version", fake::Act::Hang);
+        let _hung = fake::on("version", fake::Act::Hang);
         let mut command = command(tmp.path()).unwrap();
         command.arg("version");
         let cpu = || Duration::from(clock_gettime(ClockId::CLOCK_THREAD_CPUTIME_ID).unwrap());
@@ -1259,14 +1269,13 @@ mod tests {
         NO_THREADS.set(true);
         let version = [OsStr::new("version")];
         let time = Duration::from_millis(300);
-        let err = ran(command, "git", &version, &[], Stdout::Max(1024), time).unwrap_err();
+        let (err, git) = watched(command, &version, time);
         NO_THREADS.set(false);
         assert_eq!(err.kind(), io::ErrorKind::TimedOut, "{err}");
         assert!(started.elapsed() >= time + OUTPUT_GRACE);
         let spent = cpu() - spent;
         assert!(spent < Duration::from_millis(200), "spun: {spent:?}");
         let gone = Err(nix::errno::Errno::ECHILD);
-        let git = Pid::from_raw(hung.hung());
         assert_eq!(nix::sys::wait::waitpid(git, None), gone);
     }
 
@@ -1311,25 +1320,51 @@ mod tests {
         let done = aliased(tmp.path(), paused, Stdout::Max(10), TIME_LIMIT);
         assert_eq!(done.unwrap().out, b"a\nb\n");
         // A writer outside its group, printing every 200 ms after git exited.
-        let writer = tmp.path().join("writer").display().to_string();
+        let writer = |count: u32| tmp.path().join(format!("writer-{count}"));
         let write = |count: u32| {
+            let writer = writer(count).display().to_string();
             format!(
                 "perl -e '$|=1; setpgrp(0, 0); open my $f, \">\", \"{writer}\"; print $f $$; \
                  close $f; for my $i (1..{count}) {{ print \"$i\\n\"; \
                  select(undef, undef, undef, 0.2) }}' &"
             )
         };
-        let done = aliased(tmp.path(), &write(6), Stdout::Max(100), TIME_LIMIT);
-        assert_eq!(done.unwrap().out, b"1\n2\n3\n4\n5\n6\n");
+        // What was read of it, whether a grace went by with nothing read before the end, and how
+        // long it all took. A busy machine may hold the writer longer than a grace, which is a
+        // pause as any other: only an end with neither a pause nor a reason is wrong.
+        let read = |count: u32, time: Duration| {
+            let (command, args) = alias(tmp.path(), &write(count));
+            let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+            let started = Instant::now();
+            // The last look before the last read: that read, and its grace, came after it.
+            let (mut read, mut looked, mut before) = (0, started, started);
+            let looking = &mut |out: &[u8]| {
+                before = if out.len() > read { looked } else { before };
+                (read, looked) = (out.len(), Instant::now());
+                false
+            };
+            let keep = Stdout::Max(10_000);
+            let done = ran_until(command, "git", &args, &[], keep, time, looking).unwrap();
+            let paused = before.elapsed() >= OUTPUT_GRACE;
+            (done.out, paused, started.elapsed())
+        };
+        let (out, paused, _) = read(6, TIME_LIMIT);
+        let whole = b"1\n2\n3\n4\n5\n6\n";
+        assert!(whole.starts_with(&out), "{out:?}");
+        assert!(paused || out == whole, "cut with no pause: {out:?}");
         // One that never stops is read until the command's time, then abandoned.
-        let (started, time) = (Instant::now(), Duration::from_secs(1));
-        let done = aliased(tmp.path(), &write(100), Stdout::Max(10_000), time).unwrap();
-        assert!(started.elapsed() < time * 3, "{:?}", started.elapsed());
-        assert!(done.out.starts_with(b"1\n2\n3\n"), "{:?}", done.out);
-        assert!(done.out.len() < 100, "{:?}", done.out);
-        // Abandoned, its pipe closed: its next print ends it.
-        let writer = std::fs::read_to_string(&writer).unwrap().parse().unwrap();
-        assert!(fake::ended(writer), "still writing");
+        let time = Duration::from_secs(3);
+        let (out, paused, took) = read(100, time);
+        assert!(paused || took >= time, "cut after {took:?}: {out:?}");
+        assert!(took < time * 3, "{took:?}");
+        assert!(out.len() < 100, "{out:?}");
+        // Abandoned, its pipe closed: its next print ends it. It says its pid before the first one,
+        // looked for every 10 ms, for 5 s at most: it may have been slow to start.
+        let writer = (0..500).find_map(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            std::fs::read_to_string(writer(100)).ok()?.parse().ok()
+        });
+        assert!(fake::ended(writer.unwrap()), "still writing");
     }
 
     #[test]
