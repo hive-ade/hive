@@ -9,7 +9,7 @@ import { transport } from "../transport";
 /** One project's answers in a few words, for its closed row. */
 export function answersText(project: CodeProject): string {
   if (project.refused) return "No language allowed";
-  const parts = [STATE.true, STATE.before, STATE.false].flatMap((state) => {
+  const parts = [STATE.true, STATE.before, STATE.limited, STATE.false].flatMap((state) => {
     const names = project.languages.filter((l) => stateOf(l) === state).map((l) => l.name);
     return names.length > 0 ? [`${state}: ${names.join(", ")}`] : [];
   });
@@ -20,18 +20,24 @@ const STATE = {
   true: "Allowed",
   // One answer for every language, from before each had its own: Hive's copy still asks.
   before: "Allowed for a server of your own",
+  // Never asked: Hive's own copy, in its sandbox (38.21c).
+  limited: "Limited to the project",
   false: "Not allowed",
   null: "Not asked yet",
 } as const;
 
-const stateOf = ({ allowed, before }: CodeAnswer) =>
-  STATE[before ? "before" : (`${allowed}` as const)];
+function stateOf({ allowed, before, limited }: CodeAnswer): string {
+  if (before) return STATE.before;
+  return allowed === null && limited ? STATE.limited : STATE[`${allowed}` as const];
+}
 
 /** The section. */
 export function CodeProjects() {
   const projects = useHive((s) => s.codeLanguages?.projects);
   // Asked as the section opens, and again after any answer, the editor's too.
   const settings = useHive((s) => s.settings.projects);
+  const answers = (projects ?? []).flatMap((project) => project.languages);
+  const limited = [...new Set(answers.filter((l) => l.limited).map((l) => l.name))];
   // biome-ignore lint/correctness/useExhaustiveDependencies: asked again when they change.
   useEffect(() => void transport.listCodeLanguages(), [settings]);
   return (
@@ -41,6 +47,13 @@ export function CodeProjects() {
         A language's server can run a project's code and any program, as you. Hive asks once for
         each project and language; installing one allows nothing.
       </p>
+      {limited.length > 0 && (
+        <p className="field-help">
+          {new Intl.ListFormat("en").format(limited)}: Hive's own server starts without asking. It
+          reads the project's files. macOS stops it from reading your other files, starting programs
+          and using the network. Allowed, it runs without these limits.
+        </p>
+      )}
       {projects === undefined ? (
         <p className="field-help">Loading projects…</p>
       ) : projects.length === 0 ? (

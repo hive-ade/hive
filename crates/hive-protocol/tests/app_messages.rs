@@ -138,6 +138,7 @@ sort! {
         | CodeEdit
         | CodeClose
         | RestartCodeServer
+        | ShowCodeErrors
         | TrustProject
         | DismissCodeOffer
         | ListCodeLanguages

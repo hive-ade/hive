@@ -56,7 +56,7 @@ pub(super) async fn wait_for(mut done: impl FnMut() -> bool) {
 
 impl Manager {
     /// The process groups of the servers running.
-    fn pids(&self) -> Vec<u32> {
+    pub(crate) fn pids(&self) -> Vec<u32> {
         let state = self.state();
         let running = state.servers.values().filter_map(|s| s.running.as_ref());
         running.map(|running| running.pid).collect()
@@ -2988,6 +2988,51 @@ async fn hives_own_copy_hides_the_errors_of_a_project_on_an_older_typescript() {
         fixture.settings_changed();
         assert_eq!(hidden(&mut fixture).await, (0, None));
     }
+}
+
+/// "Show errors": they come for every open file of the worktree's TypeScript, also one opened or
+/// read again later, never for another language's or worktree's, nor once they are turned off.
+#[tokio::test(flavor = "multi_thread")]
+async fn hidden_errors_are_shown_when_the_user_asks() {
+    let why = "Read with TypeScript 7; this project uses 5.9, so its errors are hidden.";
+    let mut fixture = Fixture::typescript(&["pull=2"], true);
+    let w = fixture.worktree("w");
+    let package = fixture.dir.path().join("w/node_modules/typescript");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("package.json"), r#"{"version":"5.9.3"}"#).unwrap();
+    // No file of it is open: nothing is kept.
+    fixture.manager.show_errors(&w, "typescript");
+    assert!(fixture.manager.state().shown.is_empty());
+    for file in ["a.ts", "b.ts"] {
+        fixture.open(file, "abc\ndef\n");
+        assert_eq!(hidden(&mut fixture).await, (0, Some(why.into())));
+    }
+    fixture.manager.show_errors(&w, "rust");
+    fixture
+        .manager
+        .show_errors(&fixture.worktree("v"), "typescript");
+    fixture.no_diagnostics().await;
+    fixture.manager.show_errors(&w, "typescript");
+    for _ in 0..2 {
+        assert_eq!(hidden(&mut fixture).await, (2, None));
+    }
+    fixture.open("c.ts", "abc\ndef\n");
+    assert_eq!(hidden(&mut fixture).await, (2, None));
+    // Turned off, asking brings none back.
+    fixture.settings.code.diagnostics_off = vec!["typescript".into()];
+    fixture.settings_changed();
+    for _ in 0..3 {
+        assert_eq!(hidden(&mut fixture).await, (0, None));
+    }
+    let id = (w.clone(), "a.ts".to_owned());
+    let mut state = fixture.manager.state();
+    state.docs.get_mut(&id).unwrap().hidden = Some(why.into());
+    drop(state);
+    fixture.manager.show_errors(&w, "typescript");
+    fixture.no_diagnostics().await;
+    // No longer followed: forgotten.
+    fixture.manager.retain(&HashSet::new());
+    assert!(fixture.manager.state().shown.is_empty());
 }
 
 /// The project's TypeScript is read off the frame loop, after the file is opened: until then what

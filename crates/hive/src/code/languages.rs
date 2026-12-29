@@ -10,6 +10,7 @@ use hive_protocol::CodeSettings;
 
 use super::discover::{matches, turned_off};
 use crate::plugins::manifest::Language;
+use crate::plugins::manifest::language::Access;
 use crate::plugins::shipped;
 
 /// A language in use, and the plugin it is of.
@@ -21,6 +22,13 @@ pub struct Plugged {
     /// Whether it comes with Hive.
     pub shipped: bool,
     pub language: Language,
+}
+
+impl Plugged {
+    /// Whether its server only reads the project, so it may start limited to it (38.21b2).
+    pub fn reads(&self) -> bool {
+        self.language.server.access == Access::Read
+    }
 }
 
 /// The languages in use, in the order they are looked at: a language's id and its name are one

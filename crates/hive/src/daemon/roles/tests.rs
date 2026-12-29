@@ -790,6 +790,13 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             Owner,
         ),
         (
+            Control::ShowCodeErrors {
+                worktree: "/r".into(),
+                language: "typescript".into(),
+            },
+            Owner,
+        ),
+        (
             Control::DismissCodeOffer {
                 language: "rust".into(),
             },

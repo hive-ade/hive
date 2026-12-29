@@ -1781,13 +1781,15 @@ export type CodeLanguage = { plugin: string; name: string; size: number };
 
 /**
  * Mirrors `hive_protocol::CodeAnswer`: `allowed` is null until the user answered; `before`: no
- * answer, but the project was allowed before 38.21d, for a server of the user's own alone.
+ * answer, but the project was allowed before 38.21d, for a server of the user's own alone;
+ * `limited`: until it is answered, Hive's own copy runs unasked, limited to the project (38.21c).
  */
 export type CodeAnswer = {
   language: string;
   name: string;
   allowed: boolean | null;
   before: boolean;
+  limited: boolean;
 };
 
 /** Mirrors `hive_protocol::CodeProject`; `refused`: every language at once. */

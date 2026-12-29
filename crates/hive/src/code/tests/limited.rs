@@ -385,6 +385,44 @@ async fn never_asked_where_nothing_limits_a_server_it_waits_for_the_answer() {
     fixture.nothing_started().await;
 }
 
+/// What Settings says of a language nobody answered for: limited where Hive's own copy would start
+/// so, installed or carried by the app.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_language_is_limited_when_hives_copy_of_a_server_that_reads_is_there() {
+    let limited = |fixture: &Fixture| {
+        let askable = fixture.manager.askable(&fixture.settings).into_iter();
+        askable.filter(|l| l.id == "fake" && l.limited).count() == 1
+    };
+    let mut fixture = Fixture::plugged(Access::Read, &[]);
+    assert!(!limited(&fixture));
+    fixture.host(|host| host.carried = Box::new(|plugin| plugin == "fake-plugin"));
+    assert!(limited(&fixture));
+    fixture.host(|_| {});
+    fixture.installed();
+    assert!(limited(&fixture));
+    // Not with nothing to limit it, nor a server that runs the project, another author's or one
+    // the settings name.
+    fixture.host(|host| host.sandbox = None);
+    assert!(!limited(&fixture));
+    fixture.host(|_| {});
+    fixture.language(Access::Project, &[]);
+    assert!(!limited(&fixture));
+    let mut theirs = plugged(Access::Read, Vec::new());
+    theirs.shipped = false;
+    fixture.told(theirs);
+    assert!(!limited(&fixture));
+    fixture.language(Access::Read, &[]);
+    assert!(limited(&fixture));
+    fixture.settings.code.servers = vec![CodeServerSetting {
+        language: "fake".into(),
+        files: vec!["*.fk".into()],
+        program: "fake-ls".into(),
+        args: Vec::new(),
+        plugin: false,
+    }];
+    assert!(!limited(&fixture));
+}
+
 /// Until the service says what it has, there is no copy to start.
 #[tokio::test(flavor = "multi_thread")]
 async fn without_a_host_there_is_no_copy() {

@@ -1763,6 +1763,13 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         language: "rust".into(),
     };
     assert_eq!(service.control().await, (0, restart));
+    hive.show_code_errors("/r".into(), "typescript".into())
+        .unwrap();
+    let show = Control::ShowCodeErrors {
+        worktree: "/r".into(),
+        language: "typescript".into(),
+    };
+    assert_eq!(service.control().await, (0, show));
     hive.trust_project("/r".into(), Some("rust".into()), true)
         .unwrap();
     let trust = Control::TrustProject {
@@ -3051,6 +3058,10 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
         hive.restart_code_server("/r".into(), "rust".into()),
         not_connected
     );
+    assert_eq!(
+        hive.show_code_errors("/r".into(), "rust".into()),
+        not_connected
+    );
     assert_eq!(hive.trust_project("/r".into(), None, false), not_connected);
     assert_eq!(hive.dismiss_code_offer("rust".into()), not_connected);
     assert_eq!(hive.list_code_languages(), not_connected);
@@ -3412,6 +3423,7 @@ fn commands_reach_the_managed_hive() {
             code_edit,
             code_close,
             restart_code_server,
+            show_code_errors,
             trust_project,
             get_code_log,
             list_code_servers,
@@ -3713,6 +3725,7 @@ fn commands_reach_the_managed_hive() {
         ("code_edit", &code_edit),
         ("code_close", &code_close),
         ("restart_code_server", &code_server),
+        ("show_code_errors", &code_server),
         ("trust_project", &trust),
         ("get_code_log", &code_server),
         ("list_code_servers", &json!({})),
@@ -3935,6 +3948,7 @@ fn commands_reach_the_managed_hive() {
         ("code_edit", code_edit),
         ("code_close", code_close),
         ("restart_code_server", code_server.clone()),
+        ("show_code_errors", code_server.clone()),
         ("trust_project", trust),
         ("get_code_log", code_server),
         ("list_code_servers", json!({})),

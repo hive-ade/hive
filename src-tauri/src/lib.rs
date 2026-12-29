@@ -2793,6 +2793,12 @@ impl Host {
         self.link().send(0, &restart)
     }
 
+    /// "Show errors" (38.21c); told by `code_diagnostics`.
+    pub fn show_code_errors(&self, worktree: String, language: String) -> Result<(), String> {
+        let show = Control::ShowCodeErrors { worktree, language };
+        self.link().send(0, &show)
+    }
+
     /// The answer arrives as `settings` or `settings_failed`.
     pub fn trust_project(
         &self,
@@ -4660,6 +4666,17 @@ pub mod commands {
     ) -> Result<(), String> {
         hive.on(host.as_deref())?
             .restart_code_server(worktree, language)
+    }
+
+    #[tauri::command]
+    pub fn show_code_errors(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        worktree: String,
+        language: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?
+            .show_code_errors(worktree, language)
     }
 
     #[tauri::command]

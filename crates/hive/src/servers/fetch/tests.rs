@@ -668,9 +668,12 @@ async fn what_the_app_carries_is_installed_when_it_is_first_needed() {
     assert_eq!(needed(&on.servers), Err(Missing::NotInstalled));
     std::fs::remove_dir(at.path("app/rust-darwin-arm64.tgz")).unwrap();
     assert_eq!(at.ran(), "");
+    assert!(!on.servers.carries("rust"));
 
     at.carry("app's own.");
+    assert!(on.servers.carries("rust"));
     assert_eq!(needed(&on.servers).as_deref(), Ok("app's own."));
+    assert!(!on.servers.carries("rust"));
     // Once: it is there now, and another plugin's is not carried.
     assert_eq!(needed(&on.servers).as_deref(), Ok("app's own."));
     assert_eq!(at.ran(), "unpack\n");
@@ -690,6 +693,7 @@ async fn a_removed_server_comes_back_only_by_a_click_and_without_the_network() {
     let mut on = at.carrying("2", EITHER);
     on.servers.sweep();
     assert_eq!(needed(&on.servers), Err(Missing::NotInstalled));
+    assert!(!on.servers.carries("rust"));
     // Nor one found due just before it was removed.
     on.servers.begin("rust", false).unwrap();
     assert_eq!(on.ended().await.installed, None);

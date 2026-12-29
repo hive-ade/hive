@@ -299,6 +299,7 @@ fn main() {
             commands::code_edit,
             commands::code_close,
             commands::restart_code_server,
+            commands::show_code_errors,
             commands::trust_project,
             commands::get_code_log,
             commands::list_code_servers,

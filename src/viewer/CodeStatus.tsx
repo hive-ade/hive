@@ -12,7 +12,7 @@ import { countText, worstOf } from "./diagnostics";
 
 // The file's language server under its header (30.2a, spike §6.6): nothing while it is ready,
 // else the line the service wrote and what the user can do about it, and the count of the file's
-// diagnostics (30.4b) whatever the state. The service decides the language, the state and the
+// diagnostics (30.4b) whatever the state, or why they are not shown (38.21c). The service decides the language, the state and the
 // text (#37).
 
 /** Where the docs say which servers Hive looks for and how to install one. */
@@ -44,7 +44,9 @@ export function CodeStatusLine(props: { worktree: string; path: string; leave: (
   const host = useHive((s) => s.host);
   const language = status?.language ?? null;
   const state = status?.state ?? "unsupported";
-  const text = status && language !== null ? statusText(status) : null;
+  // The server's own line first: why the errors are hidden is all there is to say once it is ready.
+  const hidden = (language !== null && found?.hidden) || null;
+  const text = status && language !== null ? (statusText(status) ?? hidden) : null;
   const count = found && language !== null ? countText(found.items) : null;
   const shown = log?.worktree === worktree && log.language === language ? log : null;
   const line = useRef<HTMLDivElement>(null);
@@ -76,7 +78,7 @@ export function CodeStatusLine(props: { worktree: string; path: string; leave: (
     const lost = held.current && !held.current.isConnected;
     if (lost) held.current = null;
     if (lost && document.activeElement === document.body) leave();
-  }, [state]);
+  }, [state, hidden]);
   // The command itself is the line; why it is there is read out.
   const command = status?.help?.kind === "command" && host === null ? status.help.command : null;
   return (
@@ -100,7 +102,7 @@ export function CodeStatusLine(props: { worktree: string; path: string; leave: (
         {command && <code title={text ?? undefined}>{command}</code>}
       </span>
       {status && language !== null && text !== null && (
-        <Actions key={state} status={status} language={language} />
+        <Actions key={state} status={status} language={language} hidden={hidden !== null} />
       )}
       {shown && <CodeLogDialog text={shown.text} />}
     </div>
@@ -108,7 +110,8 @@ export function CodeStatusLine(props: { worktree: string; path: string; leave: (
 }
 
 /** What the user can do about the state. What Hive downloads is this Mac's alone. */
-function Actions({ status, language }: { status: Status; language: string }) {
+function Actions(props: { status: Status; language: string; hidden: boolean }) {
+  const { status, language, hidden } = props;
   const { worktree, project, state, help } = status;
   const host = useHive((s) => s.host);
   const button = (label: string, run: () => unknown) => (
@@ -180,6 +183,8 @@ function Actions({ status, language }: { status: Status; language: string }) {
           {checkAgain}
         </>
       );
+    case "ready":
+      return hidden && button("Show errors", () => transport.showCodeErrors(worktree, language));
     default:
       return null;
   }

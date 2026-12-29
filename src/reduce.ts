@@ -980,7 +980,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       // remote's for any path, is dropped).
       const key = codeKey(m.worktree, m.path);
       if (!(key in s.codeFiles)) return {};
-      const shown = { seq: m.seq, items: m.items };
+      const shown = { seq: m.seq, items: m.items, hidden: m.hidden };
       return { codeDiagnostics: { ...s.codeDiagnostics, [key]: shown } };
     }
     case "code_servers":

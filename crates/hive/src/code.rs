@@ -127,6 +127,9 @@ pub type Tree = Box<dyn Fn(&str) -> std::io::Result<(PathBuf, Option<PathBuf>)> 
 /// The folders whose programs only a project's answer lets run.
 pub type Folders = Box<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
 
+/// Whether something is so of a plugin, by its id.
+pub type Carried = Box<dyn Fn(&str) -> bool + Send + Sync>;
+
 /// What the service gives the servers (38.21b2, 38.21d).
 pub struct Host {
     pub stored: Copies,
@@ -137,6 +140,9 @@ pub struct Host {
     pub remote: Option<String>,
     /// The folders of every followed project and of its worktrees; blocks (git may be asked).
     pub folders: Folders,
+    /// Whether [`Host::stored`] of a plugin installs its copy when it is asked for (38.21c): the
+    /// app carries it, and the user neither removed it nor has to click; blocks on the disk.
+    pub carried: Carried,
 }
 
 /// No copy, no sandbox, on this Mac, and no project; every worktree in a repository.
@@ -148,6 +154,7 @@ impl Default for Host {
             tree: Box::new(|worktree| Ok((worktree.into(), None))),
             remote: None,
             folders: Box::new(Vec::new),
+            carried: Box::new(|_| false),
         }
     }
 }
@@ -326,6 +333,9 @@ struct State {
     /// The servers whose files' TypeScript is being read ([`Manager::read_all_older`]), and
     /// whether that was asked again since.
     reading: HashMap<Key, bool>,
+    /// The servers whose files' errors the user asked for although they would be hidden
+    /// ([`Manager::show_errors`]).
+    shown: HashSet<Key>,
 }
 
 /// An open file.
@@ -805,6 +815,7 @@ impl Manager {
         let mut state = self.state();
         // Turned off meanwhile, nothing is shown.
         let shown = diagnostics::copied(&state, key) && Self::diagnosing(&state, &key.1);
+        let hidden = hidden.filter(|_| !state.shown.contains(key));
         let Some(doc) = (state.docs.get_mut(id)).filter(|d| d.language == key.1) else {
             return;
         };
@@ -814,6 +825,25 @@ impl Manager {
         let held = std::mem::take(&mut doc.held);
         if shown && (held || changed) {
             self.send_diagnostics(id, doc, true);
+        }
+    }
+
+    /// `show_code_errors`: the diagnostics of `language`'s files in `worktree` are no longer
+    /// hidden, however old its TypeScript, until the service ends.
+    pub fn show_errors(&self, worktree: &str, language: &str) {
+        let key = (worktree.to_owned(), language.to_owned());
+        let mut state = self.state();
+        // Nothing is kept for what no file of was open: any app can ask.
+        if !(state.docs.iter()).any(|((w, _), d)| *w == key.0 && d.language == key.1) {
+            return;
+        }
+        state.shown.insert(key.clone());
+        let sent = diagnostics::copied(&state, &key) && Self::diagnosing(&state, &key.1);
+        for (id, doc) in &mut state.docs {
+            let hidden = id.0 == key.0 && doc.language == key.1 && doc.hidden.take().is_some();
+            if hidden && sent {
+                self.send_diagnostics(id, doc, true);
+            }
         }
     }
 
@@ -1480,6 +1510,7 @@ impl Manager {
         }
         (state.sent).retain(|(worktree, _), _| followed.contains(worktree));
         (state.looked).retain(|(worktree, _), _| followed.contains(worktree));
+        (state.shown).retain(|(worktree, _)| followed.contains(worktree));
         state.end_offers(self.now());
     }
 

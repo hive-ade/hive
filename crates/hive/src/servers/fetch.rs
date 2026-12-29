@@ -265,6 +265,12 @@ impl Servers {
         self.lease(plugin)
     }
 
+    /// Whether [`Servers::need`] of `plugin` would install what the app carries first. Blocks on the
+    /// disk.
+    pub fn carries(&self, plugin: &str) -> bool {
+        self.due(plugin).is_some()
+    }
+
     /// The archive the app carries of `plugin`'s server when it is to be installed without a click,
     /// none being installed, or an older version, or a damaged one (`true`, once). Never one
     /// the user removed, nor again after a failure or a cancel ([`Jobs::asks`]). Blocks on the

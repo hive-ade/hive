@@ -17,13 +17,19 @@ use crate::servers::{Platform, pins};
 
 /// A state whose servers are Hive's own pins, downloaded by a child that runs `script`.
 fn state(dir: &Path, script: &str) -> Arc<State> {
+    state_with(dir, script, |_| {})
+}
+
+/// [`state`], its installs made as `change`d.
+fn state_with(dir: &Path, script: &str, change: impl FnOnce(&mut Config)) -> Arc<State> {
     let program = dir.join("hive-plugins");
     write_program(&program, format!("#!/bin/sh\n{script}\n"));
-    let config = Config {
+    let mut config = Config {
         // rust-analyzer's build there is signed by no team: nothing asks `codesign`.
         platform: Some(Platform::DarwinArm64),
         ..Config::new(program)
     };
+    change(&mut config);
     let servers = Servers::new(Store::new(dir.join("servers")), pins(), config);
     let state = Arc::try_unwrap(test_state(dir)).ok().unwrap();
     Arc::new(state.with_servers(servers))
@@ -188,5 +194,79 @@ async fn a_removal_stops_the_servers_that_run_from_it() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert_eq!(folders(), 0);
+    driving.abort();
+}
+
+/// Asked about by nobody.
+struct Signed;
+
+impl crate::servers::publisher::Publisher for Signed {
+    fn check(&self, _: &Path, _: &str) -> Result<(), crate::servers::publisher::Unsigned> {
+        Ok(())
+    }
+}
+
+/// What the app carries is installed while the first file waits for its server: every change of that
+/// install is told meanwhile, and the server starts once.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_install_is_told_while_a_server_waits_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let go = dir.path().join("go");
+    // It says how far it is, then waits to be let go.
+    let script = format!(
+        "echo '{{\"received\":7}}'; while [ ! -e '{}' ]; do sleep 0.05; done; \
+         mkdir -p \"$2/files/package/lib\"; program=\"$2/files/package/lib/tsc\"; \
+         printf '#!/bin/sh\\nexec cat\\n' > \"$program\"; chmod 500 \"$program\"; \
+         echo '{{\"unpacked\":18}}'",
+        go.display()
+    );
+    let app = dir.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    let pins = pins();
+    let pin = pins.iter().find(|pin| pin.plugin == "typescript").unwrap();
+    let size = pin.get[&Platform::DarwinArm64].size;
+    let archive = std::fs::File::create(app.join("typescript-darwin-arm64.tgz")).unwrap();
+    archive.set_len(size).unwrap();
+    let state = state_with(dir.path(), &script, |config| {
+        config.carried = app;
+        config.publisher = Arc::new(Signed);
+    });
+    let host = crate::daemon::code::host(&state, dir.path().join("cache"), false);
+    state.code.set_host(host);
+    assert!(tokio::task::block_in_place(
+        || state.server_carried("typescript")
+    ));
+    let offers = tokio::task::block_in_place(|| state.server_store.all());
+    state.code.set_offers(offers, Default::default());
+    let (_app, mut told, _) = test_app(&state, None);
+    let driving = tokio::spawn(drive(state.clone()));
+    let w = dir.path().join("w").display().to_string();
+    std::fs::create_dir(&w).unwrap();
+    let mut settings = hive_protocol::Settings::default();
+    let project = settings.projects.entry(w.clone()).or_default();
+    // It runs without the sandbox, which only a Mac has.
+    (project.code_languages).insert("typescript".into(), true.into());
+    let waiting = state.clone();
+    let opened = tokio::task::spawn_blocking(move || {
+        let read = waiting.code.read(|| settings);
+        let place = (&*w, &*w, "a.ts");
+        let opening = waiting.code.open(1, place, Some("x".into()), &read);
+        waiting.code.start(opening.unwrap(), "/none".into())
+    });
+    loop {
+        if let Control::StoredServer { server } = next(&mut told).await
+            && server.download.is_some_and(|d| d.received == 7)
+        {
+            break;
+        }
+    }
+    assert!(!opened.is_finished());
+    std::fs::write(&go, "").unwrap();
+    assert!(ended(&mut told).await.installed.is_some());
+    let Control::CodeStatus { state: said, .. } = opened.await.unwrap() else {
+        panic!("not a status");
+    };
+    assert_eq!(said, hive_protocol::CodeState::Starting);
+    assert_eq!(state.code.pids().len(), 1);
     driving.abort();
 }

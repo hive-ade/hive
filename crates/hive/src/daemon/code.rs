@@ -49,12 +49,16 @@ const HOST_NAME: usize = 64;
 /// files and the projects' folders are.
 pub(super) fn host(state: &Arc<State>, cache: PathBuf, remote: bool) -> Host {
     let state = Arc::downgrade(state);
-    let (store, tree) = (state.clone(), state.clone());
+    let (store, app, tree) = (state.clone(), state.clone(), state.clone());
     let name = || host_name(Path::new("/proc/sys/kernel/hostname"));
     Host {
         stored: Box::new(move |plugin| {
             let here = store.upgrade().filter(|_| !remote);
             here.ok_or(NoCopy::NotInstalled)?.server_copy(plugin)
+        }),
+        carried: Box::new(move |plugin| {
+            let here = app.upgrade().filter(|_| !remote);
+            here.is_some_and(|state| state.server_carried(plugin))
         }),
         sandbox: Sandbox::here(cache, remote),
         tree: Box::new(move |worktree| {
@@ -126,6 +130,7 @@ fn answers(project: Option<&ProjectSettings>, languages: &[Askable]) -> Vec<Code
             before: language.before && project.is_some_and(|p| p.before(&language.id)),
             language: language.id.clone(),
             name: language.name.clone(),
+            limited: language.limited,
         })
         .collect()
 }
@@ -597,6 +602,7 @@ mod tests {
         let host = host(&state, dir.path().join("cache"), true);
         assert!(host.sandbox.is_none() && host.remote.is_some());
         assert_eq!((host.folders)(), Vec::<PathBuf>::new());
+        assert!(!(host.carried)("typescript"));
         assert_eq!(
             (host.stored)("typescript").err(),
             Some(NoCopy::NotInstalled)
@@ -737,6 +743,7 @@ mod tests {
             id: id.into(),
             name: id.to_uppercase(),
             before,
+            limited: before,
         };
         let languages = [askable("rust", true), askable("zig", false)];
         let of = |project: Option<&ProjectSettings>| {

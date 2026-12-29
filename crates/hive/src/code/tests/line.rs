@@ -831,6 +831,13 @@ async fn the_languages_to_install_are_those_with_no_server_here() {
     assert_eq!(available(&line), []);
     line.stored(|s| s.installed = None);
     assert_eq!(available(&line), plug);
+    // One the app installs by itself is not downloaded.
+    line.manager().set_host(Host {
+        carried: Box::new(|plugin| plugin == "p"),
+        ..Host::default()
+    });
+    assert_eq!(available(&line), []);
+    line.manager().set_host(Host::default());
     // The user's own server, by an entry of the settings or on the `PATH`.
     let mut mine = line.fixture.settings.code.servers[0].clone();
     mine.language = "plug".into();
@@ -848,6 +855,7 @@ async fn a_project_can_be_asked_about_the_settings_own_languages_and_every_plugi
         id: id.to_owned(),
         name: name.to_owned(),
         before,
+        limited: false,
     };
     let askable = line.manager().askable(&line.fixture.settings);
     assert_eq!(

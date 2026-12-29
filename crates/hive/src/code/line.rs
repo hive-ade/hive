@@ -78,6 +78,9 @@ pub struct Askable {
     /// Whether the one answer for every language given before 38.21d is about it too: the
     /// user's own of the settings and Hive's ([`Looked::was_there`]).
     pub before: bool,
+    /// Whether Hive's own copy of it runs limited in a project never asked: there is one, or it
+    /// comes with the app ([`super::Host::carried`]).
+    pub limited: bool,
 }
 
 /// The servers Hive can install, and the languages one was offered for.
@@ -144,8 +147,7 @@ impl State {
     /// Whether Hive's own copy of `language`'s server can be limited to a project never asked
     /// about it: it only reads, and there is a sandbox.
     pub(super) fn limits(&self, language: &str) -> bool {
-        let reads = |l: &Arc<Plugged>| l.language.server.access == Access::Read;
-        self.confines && self.language(language).is_some_and(reads)
+        self.confines && self.language(language).is_some_and(|l| l.reads())
     }
 
     /// Whether a program of `project` may run to be checked while `language`'s server is looked
@@ -456,8 +458,11 @@ impl Manager {
                 size,
             })
         };
+        let host = self.host();
         (languages.iter())
             .filter_map(|l| Some((l, offered(l)?)))
+            // One the app installs by itself has nothing to download.
+            .filter(|(l, _)| !(host.carried)(&l.plugin))
             .filter(|(l, _)| {
                 let id = l.language.id.as_str();
                 // No worktree: only what is on the `PATH` counts, and of no project's answer.
@@ -468,10 +473,25 @@ impl Manager {
             .collect()
     }
 
+    /// Whether the store has `plugin`'s server.
+    fn installed(&self, plugin: &str) -> bool {
+        let state = self.state();
+        let server = state.offers.store.get(plugin);
+        server.is_some_and(|server| server.installed.is_some())
+    }
+
     /// The languages whose server a project can be asked about: the settings' own first, then
-    /// those in use.
+    /// those in use. Blocks on the disk.
     pub fn askable(&self, settings: &Settings) -> Vec<Askable> {
         let languages = self.languages();
+        let host = self.host();
+        let limited = |id: &str| {
+            let language = languages.get(&settings.code, id);
+            language.is_some_and(|l| {
+                let limits = self.state().confines && l.shipped && l.reads();
+                limits && (self.installed(&l.plugin) || (host.carried)(&l.plugin))
+            }) && discover::own(&settings.code, id).is_none()
+        };
         let own = settings
             .code
             .servers
@@ -485,6 +505,7 @@ impl Manager {
                 id: id.clone(),
                 name: languages.name(id),
                 before,
+                limited: limited(id),
             })
             .collect()
     }

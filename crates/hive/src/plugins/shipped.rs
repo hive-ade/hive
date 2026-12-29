@@ -27,6 +27,18 @@ mod tests {
     use super::*;
     use crate::plugins::manifest::language::Access;
 
+    /// A server that starts unasked is Hive's own copy: the store has it by the manifest's names.
+    #[test]
+    fn a_server_that_may_start_unasked_is_one_of_the_stores_by_its_name() {
+        let pins = crate::servers::pins();
+        for manifest in manifests() {
+            let server = &manifest.languages[0].server;
+            let pin = pins.iter().find(|pin| pin.plugin == manifest.id);
+            let named = pin.is_some_and(|pin| pin.name == server.name);
+            assert!(server.access != Access::Read || named, "{}", manifest.id);
+        }
+    }
+
     #[test]
     fn every_manifest_hive_ships_is_right_and_only_typescripts_server_may_start_unasked() {
         for json in MANIFESTS {

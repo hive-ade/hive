@@ -53,6 +53,12 @@ impl State {
         })
     }
 
+    /// Whether [`State::server_copy`] of `plugin` installs it first, from what the app carries.
+    /// Blocks on the disk.
+    pub(super) fn server_carried(&self, plugin: &str) -> bool {
+        self.has_store().is_ok() && self.server_store.carries(plugin)
+    }
+
     /// Starts the install the user of `session` clicked; told by `stored_server` to every app.
     pub(super) fn install_server(&self, session: &Session, plugin: &str) {
         let started = self

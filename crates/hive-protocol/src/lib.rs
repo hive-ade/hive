@@ -2003,6 +2003,13 @@ pub enum Control {
         language: Option<String>,
         allowed: bool,
     },
+    /// App → service (38.21c): "Show errors" of a file whose diagnostics are hidden
+    /// (`CodeDiagnostics::hidden`): those of `language`'s files in `worktree` come as any other's
+    /// from now on.
+    ShowCodeErrors {
+        worktree: String,
+        language: String,
+    },
     /// App → service (38.21d): "Not now" to the offer of `language`'s server
     /// ([`CodeState::Offer`]): it goes, for every app. It was made its one time already.
     DismissCodeOffer {
@@ -4588,6 +4595,10 @@ pub struct CodeAnswer {
     pub name: String,
     pub allowed: Option<bool>,
     pub before: bool,
+    /// Whether, while it is not answered, Hive's own copy of the server runs with no question,
+    /// limited to reading the project (38.21c).
+    #[serde(default)]
+    pub limited: bool,
 }
 
 /// A language server Settings shows (30.2a): where it was found, if it was, and its version.
