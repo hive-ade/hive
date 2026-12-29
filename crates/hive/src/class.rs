@@ -1281,7 +1281,7 @@ f\0linguist-generated\0false\0g\0linguist-generated\0maybe\0h\0linguist-generate
         assert_eq!(kept(&[(0, big.trim()), (1, &b), (2, &b)]), [1, 2]);
     }
 
-    /// A small deterministic generator (no `proptest` in the workspace), as `mentions`'.
+    /// A small deterministic generator, as `mentions`'.
     struct Rng(u64);
 
     impl Rng {

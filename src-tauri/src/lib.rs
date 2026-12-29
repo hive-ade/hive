@@ -2210,8 +2210,8 @@ impl Hive {
     }
 
     /// A request on terminal `id`'s channel, to the service it runs on: its driving (29.14b,
-    /// `hand_over`, `take_back` or `ask_to_drive`) or `find_paths` (36.19); that service checks
-    /// who may.
+    /// `hand_over`, `take_back` or `ask_to_drive`) `find_paths` (36.19) or `quote_for_agent` (38.10); that
+    /// service checks who may.
     pub fn terminal_request(&self, id: u32, request: &Control) -> Result<(), String> {
         let (host, channel) = self.terminal(id);
         let sent = host.link().send(channel, request);
@@ -3185,11 +3185,6 @@ impl Host {
         self.link().send(0, &Control::OpenPull { project, number })
     }
 
-    /// The text to paste into an agent for `quote` (38.10); arrives as `quoted` with `id`.
-    pub fn quote_for_agent(&self, id: u64, quote: Quote) -> Result<(), String> {
-        self.link().send(0, &Control::QuoteForAgent { id, quote })
-    }
-
     /// The answer arrives as `pull_done` or `pull_failed` (a checkout: `worktree_created`).
     pub fn act_on_pull(
         &self,
@@ -3239,6 +3234,11 @@ impl Host {
             force,
         };
         self.link().send(0, &list)
+    }
+
+    /// The answer arrives as `quote_shown` with `id`.
+    pub fn show_quote(&self, id: u64, quote: Quote) -> Result<(), String> {
+        self.link().send(0, &Control::ShowQuote { id, quote })
     }
 
     /// The answer arrives as `run`.
@@ -4267,6 +4267,18 @@ pub mod commands {
         hive.terminal_request(id, &Control::FindPaths { query, texts })
     }
 
+    /// The text to paste into terminal `id`, an agent's, for `quote` (38.10); arrives as `quoted`
+    /// with `query`.
+    #[tauri::command]
+    pub fn quote_for_agent(
+        hive: State<'_, Hive>,
+        id: u32,
+        query: u64,
+        quote: Quote,
+    ) -> Result<(), String> {
+        hive.terminal_request(id, &Control::QuoteForAgent { id: query, quote })
+    }
+
     #[tauri::command]
     pub fn write_terminal(hive: State<'_, Hive>, id: u32, data: String) -> Result<(), String> {
         hive.write_terminal(id, &data)
@@ -5281,16 +5293,6 @@ pub mod commands {
     }
 
     #[tauri::command]
-    pub fn quote_for_agent(
-        hive: State<'_, Hive>,
-        host: Option<String>,
-        id: u64,
-        quote: Quote,
-    ) -> Result<(), String> {
-        hive.on(host.as_deref())?.quote_for_agent(id, quote)
-    }
-
-    #[tauri::command]
     pub fn act_on_pull(
         hive: State<'_, Hive>,
         host: Option<String>,
@@ -5415,6 +5417,17 @@ pub mod commands {
         force: bool,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.list_runs(project, branch, force)
+    }
+
+    /// The text of `quote` only to be shown before it is sent (38.14); arrives as `quote_shown`.
+    #[tauri::command]
+    pub fn show_quote(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: u64,
+        quote: Quote,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.show_quote(id, quote)
     }
 
     #[tauri::command]

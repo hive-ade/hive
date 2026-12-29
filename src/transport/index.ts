@@ -205,8 +205,13 @@ export interface Transport {
   listPulls(project: string, force: boolean): Promise<void>;
   /** One pull request's details; answered by `pull`, then its review threads, `pull_threads`. */
   openPull(project: string, number: number): Promise<void>;
-  /** The text to paste into an agent for someone else's words (38.10); answered by `quoted`. */
-  quoteForAgent(id: number, quote: Quote): Promise<void>;
+  /**
+   * The text to paste into `terminal`, an agent's, for someone else's words (38.10); answered by
+   * `quoted`, with why not when no `claude` runs in it.
+   */
+  quoteForAgent(id: number, quote: Quote, terminal: number): Promise<void>;
+  /** That text only to be shown before it is sent (38.14); answered by `quote_shown`. */
+  showQuote(id: number, quote: Quote): Promise<void>;
   /**
    * What is at a point of the page previewed at `port`, or beside the last element answered
    * (38.14, macOS): answered within a second or two, by the app, never the service.

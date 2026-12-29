@@ -1,8 +1,11 @@
-//! Which language a file is and which server serves it (30.2a, spike §6.1): the settings' own
-//! servers first (`code.servers`), then Hive's table. A server is found in the project (its
-//! `node_modules`, its `.venv`) or on the service's login `PATH`; Hive never installs or
-//! downloads one. Programs and arguments stay separate, never a shell string.
+//! Which server serves a language (30.2a, spike §6.1; 38.21b): the settings' own servers first
+//! (`code.servers`), then the language's plugin's ([`Languages`], those that come with Hive
+//! included). A server is found in the project (its `node_modules`, its `.venv`) or on the
+//! service's login `PATH`; nothing is installed or downloaded here. Programs and arguments stay
+//! separate, never a shell string.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -10,108 +13,43 @@ use std::time::Duration;
 
 use hive_protocol::{CodeServerInfo, CodeServerSetting, CodeSettings};
 
-/// A language Hive knows a server for.
-pub struct Language {
-    pub id: &'static str,
-    pub name: &'static str,
-    extensions: &'static [&'static str],
-    /// The servers to look for, in order.
-    servers: &'static [Candidate],
-}
+use super::languages::Languages;
+use crate::plugins::manifest::language::{Language, LanguageServer, PLATFORM, program_of};
 
-/// A server to look for: in the project at `project` (relative; `{platform}` is this
+/// A server to look for: in the project at `project` (relative; [`PLATFORM`] in it is this
 /// machine's, as npm names it: `darwin-arm64`), else `program` on the `PATH` (when `on_path`),
 /// started with `args`.
-struct Candidate {
-    program: &'static str,
-    project: Option<&'static str>,
-    /// Whether it is looked for on the `PATH` too: never TypeScript 7's, whose name `tsc` is
-    /// any TypeScript's compiler there.
+struct Candidate<'l> {
+    program: &'l str,
+    project: Option<&'l str>,
+    /// Whether it is looked for on the `PATH` too: never the server's `project`, whose name
+    /// (TypeScript 7's `tsc`) is another program's there.
     on_path: bool,
-    args: &'static [&'static str],
+    args: &'l [String],
     /// Checked by running `--version`, which must succeed (a rustup proxy without the
     /// component fails).
     check: bool,
 }
 
-/// TypeScript 7's own server, in the project's `node_modules` (spike §6.1).
-const TSC: Candidate = Candidate {
-    program: "tsc",
-    project: Some("node_modules/@typescript/typescript-{platform}/lib/tsc"),
-    on_path: false,
-    args: &["--lsp", "--stdio"],
-    check: false,
-};
-
-pub const LANGUAGES: &[Language] = &[
-    Language {
-        id: "typescript",
-        name: "TypeScript",
-        extensions: &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
-        servers: &[
-            TSC,
-            Candidate {
-                program: "typescript-language-server",
-                project: None,
-                on_path: true,
-                args: &["--stdio"],
-                check: false,
-            },
-            Candidate {
-                program: "vtsls",
-                project: None,
-                on_path: true,
-                args: &["--stdio"],
-                check: false,
-            },
-        ],
-    },
-    Language {
-        id: "rust",
-        name: "Rust",
-        extensions: &["rs"],
-        servers: &[Candidate {
-            program: "rust-analyzer",
-            project: None,
-            on_path: true,
-            args: &[],
-            check: true,
-        }],
-    },
-    Language {
-        id: "python",
-        name: "Python",
-        extensions: &["py", "pyi"],
-        servers: &[
-            Candidate {
-                program: "basedpyright-langserver",
-                project: Some(".venv/bin/basedpyright-langserver"),
-                on_path: true,
-                args: &["--stdio"],
-                check: false,
-            },
-            Candidate {
-                program: "pyright-langserver",
-                project: Some(".venv/bin/pyright-langserver"),
-                on_path: true,
-                args: &["--stdio"],
-                check: false,
-            },
-        ],
-    },
-    Language {
-        id: "go",
-        name: "Go",
-        extensions: &["go"],
-        servers: &[Candidate {
-            program: "gopls",
-            project: None,
-            on_path: true,
-            args: &[],
-            check: false,
-        }],
-    },
-];
+/// The programs that may serve as `server`, in order: the project's own, then those the user
+/// may already have.
+fn candidates(server: &LanguageServer) -> impl Iterator<Item = Candidate<'_>> {
+    let project = server.project.as_deref().map(|path| Candidate {
+        program: program_of(path),
+        project: Some(path),
+        on_path: false,
+        args: &server.args,
+        check: false,
+    });
+    let existing = server.existing.iter().map(|existing| Candidate {
+        program: &existing.program,
+        project: existing.project.as_deref(),
+        on_path: true,
+        args: &existing.args,
+        check: existing.check,
+    });
+    project.into_iter().chain(existing)
+}
 
 /// How long a server's `--version` may take.
 const VERSION_TIME: Duration = Duration::from_secs(5);
@@ -129,7 +67,8 @@ pub struct Server {
     pub program: PathBuf,
     pub args: Vec<String>,
     /// The settings' entry it was found from (the user's own or a plugin's, 31.2c); `None` for
-    /// Hive's table. A server whose entry is gone from the settings is never started again.
+    /// a language's plugin ([`Languages`]). A server whose entry is gone from the settings is
+    /// never started again.
     pub own: Option<CodeServerSetting>,
 }
 
@@ -142,57 +81,51 @@ pub struct PluginServer {
 }
 
 /// The settings code intelligence uses (31.2c): the user's own `code.servers`, which win, then
-/// the plugins' — but for one with a pattern that takes files of a language of Hive's that is
-/// off (`code.off`): a plugin never turns on a language the user turned off. A pattern takes
-/// them when it matches as an ending (`*.rs`, `*rs`, `*x` for `.tsx`) or names a whole file
-/// of that extension (`build.rs`).
+/// the plugins' — but for one [`turned_off`].
 pub fn view(settings: &CodeSettings, plugins: &[PluginServer]) -> CodeSettings {
     let mut view = settings.clone();
+    let theirs = plugins.iter().map(|p| &p.server);
+    let theirs = theirs.filter(|s| !turned_off(settings, &s.files));
+    view.servers.extend(theirs.cloned());
+    view
+}
+
+/// Whether one of a plugin's patterns `files` takes files of a language of Hive's that is off
+/// (`code.off`): a plugin never turns on a language the user turned off. A pattern takes them
+/// when it matches as an ending (`*.rs`, `*rs`, `*x` for `.tsx`) or names a whole file of that
+/// extension (`build.rs`).
+pub(super) fn turned_off(settings: &CodeSettings, files: &[String]) -> bool {
+    let hive = Languages::default();
+    takes_off(hive.iter().map(|l| &l.language), settings, files)
+}
+
+/// [`turned_off`], `hive` the languages of Hive's. One with markers shares its files with
+/// another, which may be on: it is not looked at.
+fn takes_off<'l>(
+    mut hive: impl Iterator<Item = &'l Language>,
+    settings: &CodeSettings,
+    files: &[String],
+) -> bool {
     let takes = |pattern: &str, extension: &str| {
         let named = pattern
             .rsplit_once('.')
             .is_some_and(|(_, ext)| ext == extension);
         named || matches(pattern, &format!("a.{extension}"))
     };
-    let off = |server: &CodeServerSetting| {
-        let languages = LANGUAGES
-            .iter()
-            .filter(|l| settings.off.iter().any(|o| o == l.id));
-        let extensions: Vec<&str> = languages
-            .flat_map(|l| l.extensions.iter().copied())
-            .collect();
-        (server.files.iter()).any(|p| extensions.iter().any(|ext| takes(p, ext)))
-    };
-    let theirs = plugins.iter().map(|p| &p.server).filter(|s| !off(s));
-    view.servers.extend(theirs.cloned());
-    view
-}
-
-/// The language of the file `path` (its name decides): the settings' first server whose
-/// files match it, else Hive's table. `None` for a file of no known language.
-pub fn language(settings: &CodeSettings, path: &str) -> Option<String> {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let own = (settings.servers.iter()).find(|s| s.files.iter().any(|f| matches(f, name)));
-    if let Some(own) = own {
-        return Some(own.language.clone());
-    }
-    let extension = name.rsplit_once('.').map(|(_, ext)| ext)?;
-    let known = LANGUAGES.iter().find(|l| l.extensions.contains(&extension));
-    known.map(|l| l.id.to_owned())
+    hive.any(|l| {
+        let mut extensions = l.files.iter().filter_map(|f| f.strip_prefix("*."));
+        l.markers.is_empty()
+            && settings.off.contains(&l.id)
+            && extensions.any(|ext| files.iter().any(|p| takes(p, ext)))
+    })
 }
 
 /// Whether the file name `name` matches `pattern`: `*.ext` its ending, else the whole name.
-fn matches(pattern: &str, name: &str) -> bool {
+pub(super) fn matches(pattern: &str, name: &str) -> bool {
     match pattern.strip_prefix('*') {
         Some(ending) => name.len() > ending.len() && name.ends_with(ending),
         None => pattern == name,
     }
-}
-
-/// The language's name to show ("Rust"); a settings' language shows its id.
-pub fn name(language: &str) -> String {
-    let known = LANGUAGES.iter().find(|l| l.id == language);
-    known.map_or_else(|| language.to_owned(), |l| l.name.to_owned())
 }
 
 /// LSP's `languageId` of the file `path` of `language` (TypeScript's family has four).
@@ -207,48 +140,119 @@ pub fn language_id(language: &str, path: &str) -> String {
     id.to_owned()
 }
 
-/// The program `language`'s server is known by, for "No Rust server: rust-analyzer not
-/// found".
-pub fn program(settings: &CodeSettings, language: &str) -> String {
-    let own = own(settings, language).map(|s| s.program.clone());
-    let known = LANGUAGES.iter().find(|l| l.id == language);
-    let first = known
-        .and_then(|l| l.servers.iter().find(|c| c.on_path))
-        .map(|c| c.program.to_owned());
-    own.or(first).unwrap_or_default()
-}
-
 /// The settings' entry serving `language`, the first (the user's own before the plugins').
 pub fn own<'s>(settings: &'s CodeSettings, language: &str) -> Option<&'s CodeServerSetting> {
     settings.servers.iter().find(|s| s.language == language)
 }
 
-/// The server for `language` in the worktree `root`, looked for in the project and on `path`
-/// (the login `PATH`); `None` when none is there.
-pub fn find(settings: &CodeSettings, language: &str, root: &Path, path: &OsStr) -> Option<Server> {
-    if let Some(own) = own(settings, language) {
-        let program = absolute(&own.program, path)?;
-        let args = own.args.clone();
-        let own = Some(own.clone());
-        return Some(Server { program, args, own });
-    }
-    let known = LANGUAGES.iter().find(|l| l.id == language)?;
-    known.servers.iter().find_map(|candidate| {
-        let in_project = candidate
-            .project
-            .map(|rel| root.join(rel.replace("{platform}", &platform())));
-        let on_path = || which(candidate.program, path).filter(|_| candidate.on_path);
-        let program = (in_project.filter(|p| executable(p))).or_else(on_path)?;
-        if candidate.check && version(&program).is_none() {
-            return None;
+impl Languages {
+    /// The server for `language` in the worktree `root`, looked for in the project and on
+    /// `path` (the login `PATH`); `None` when none is there.
+    pub fn find(
+        &self,
+        settings: &CodeSettings,
+        language: &str,
+        root: &Path,
+        path: &OsStr,
+    ) -> Option<Server> {
+        if let Some(own) = own(settings, language) {
+            let program = absolute(&own.program, path)?;
+            let args = own.args.clone();
+            let own = Some(own.clone());
+            return Some(Server { program, args, own });
         }
-        let args = candidate.args.iter().map(|&a| a.to_owned()).collect();
-        Some(Server {
-            program,
-            args,
-            own: None,
+        let server = &self.get(settings, language)?.language.server;
+        candidates(server).find_map(|candidate| {
+            let in_project = candidate
+                .project
+                .map(|rel| root.join(rel.replace(PLATFORM, &platform())));
+            let on_path = || which(candidate.program, path).filter(|_| candidate.on_path);
+            let program = (in_project.filter(|p| executable(p))).or_else(on_path)?;
+            if candidate.check && version(&program).is_none() {
+                return None;
+            }
+            Some(Server {
+                program,
+                args: candidate.args.to_vec(),
+                own: None,
+            })
         })
-    })
+    }
+
+    /// The program `language`'s server is known by, for "No Rust server: rust-analyzer not
+    /// found"; empty for a language with no server.
+    pub fn program(&self, settings: &CodeSettings, language: &str) -> String {
+        if let Some(own) = own(settings, language) {
+            return own.program.clone();
+        }
+        let server = self.get(settings, language).map(|l| &l.language.server);
+        let name = server.map(|server| {
+            let first = candidates(server).find(|c| c.on_path);
+            first.map_or(&*server.name, |c| c.program)
+        });
+        name.unwrap_or_default().to_owned()
+    }
+
+    /// Every server Settings shows: the settings' own, then the plugins' (31.2c; 38.21b's
+    /// languages after them), then Hive's, each found on `path` or not. One program's
+    /// `--version` runs once, however many list it.
+    pub fn list(
+        &self,
+        settings: &CodeSettings,
+        plugins: &[PluginServer],
+        path: &OsStr,
+    ) -> Vec<CodeServerInfo> {
+        let versions = RefCell::new(HashMap::new());
+        let version_of = |program: &PathBuf| {
+            let mut known = versions.borrow_mut();
+            let version = known
+                .entry(program.clone())
+                .or_insert_with(|| version(program));
+            version.clone()
+        };
+        let row = |language: &str, program: &str, on_path: bool, note: Option<String>| {
+            let found = absolute(program, path).filter(|_| on_path);
+            let version = found.as_ref().and_then(version_of);
+            info(
+                (language, self.name(language)),
+                program,
+                (found, version),
+                note,
+            )
+        };
+        let own = settings.servers.iter();
+        let own = own.map(|own| row(&own.language, &own.program, true, None));
+        let theirs = plugins.iter().map(|plugin| {
+            let server = &plugin.server;
+            let shown = row(&server.language, &server.program, true, None);
+            from((&plugin.plugin, &plugin.name), shown)
+        });
+        let known = self.iter().flat_map(|l| {
+            candidates(&l.language.server).map(|c| {
+                let note = c.project.map(|rel| {
+                    let folder = rel.split('/').next().unwrap_or(rel);
+                    let when = if c.on_path { "first" } else { "only" };
+                    format!("Looked for in each project's {folder} {when}")
+                });
+                let shown = row(&l.language.id, c.program, c.on_path, note);
+                match l.shipped {
+                    true => shown,
+                    false => from((&l.plugin, &l.plugin_name), shown),
+                }
+            })
+        });
+        own.chain(theirs).chain(known).collect()
+    }
+}
+
+/// `shown` saying which plugin it is of, by its id too: two plugins may have one name.
+fn from((id, name): (&str, &str), mut shown: CodeServerInfo) -> CodeServerInfo {
+    let from = format!("From the plugin {name} ({id})");
+    shown.note = Some(match shown.note {
+        Some(note) => format!("{from}. {note}"),
+        None => from,
+    });
+    shown
 }
 
 /// This machine's platform as npm names it (`darwin-arm64`, `linux-x64`).
@@ -343,50 +347,13 @@ pub fn version(program: &Path) -> Option<String> {
     status.success().then_some(line)
 }
 
-/// Every server Settings shows: the settings' own, then the plugins' (31.2c), then Hive's, each
-/// found on `path` or not.
-pub fn list(
-    settings: &CodeSettings,
-    plugins: &[PluginServer],
-    path: &OsStr,
-) -> Vec<CodeServerInfo> {
-    let own = settings.servers.iter().map(|own| {
-        let found = absolute(&own.program, path);
-        info(&own.language, &own.program, found, None)
-    });
-    let theirs = plugins.iter().map(|plugin| {
-        let server = &plugin.server;
-        let found = absolute(&server.program, path);
-        let mut shown = info(&server.language, &server.program, found, None);
-        // By its id too: two plugins may have one name.
-        let from = format!("From the plugin {} ({})", plugin.name, plugin.plugin);
-        shown.note = Some(match shown.note {
-            Some(note) => format!("{from}. {note}"),
-            None => from,
-        });
-        shown
-    });
-    let known = LANGUAGES.iter().flat_map(|l| {
-        l.servers.iter().map(|c| {
-            let found = which(c.program, path).filter(|_| c.on_path);
-            let note = c.project.map(|rel| {
-                let folder = rel.split('/').next().unwrap_or(rel);
-                let when = if c.on_path { "first" } else { "only" };
-                format!("Looked for in each project's {folder} {when}")
-            });
-            info(l.id, c.program, found, note)
-        })
-    });
-    own.chain(theirs).chain(known).collect()
-}
-
+/// The row of `program` of the language `(id, name)`, found or not, with its version.
 fn info(
-    language: &str,
+    (language, name): (&str, String),
     program: &str,
-    found: Option<PathBuf>,
+    (found, version): (Option<PathBuf>, Option<String>),
     note: Option<String>,
 ) -> CodeServerInfo {
-    let version = found.as_deref().and_then(version);
     let note = note.or_else(|| match (&found, &version) {
         (None, _) => Some("Not found on PATH".to_owned()),
         (Some(_), None) => Some("Its --version failed".to_owned()),
@@ -394,7 +361,7 @@ fn info(
     });
     CodeServerInfo {
         language: language.to_owned(),
-        name: name(language),
+        name,
         program: program.to_owned(),
         path: found.map(|p| p.to_string_lossy().into_owned()),
         version,
@@ -408,6 +375,37 @@ pub fn search_path(login: Option<OsString>) -> OsString {
         .filter(|p| !p.is_empty())
         .or_else(|| std::env::var_os("PATH"))
         .unwrap_or_default()
+}
+
+/// What the tests ask of the languages that come with Hive, with no plugin.
+#[cfg(test)]
+#[cfg(unix)]
+fn language(settings: &CodeSettings, path: &str) -> Option<String> {
+    Languages::default().pick(settings, Path::new("/"), path)
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+fn name(language: &str) -> String {
+    Languages::default().name(language)
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+fn find(settings: &CodeSettings, language: &str, root: &Path, path: &OsStr) -> Option<Server> {
+    Languages::default().find(settings, language, root, path)
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+fn program(settings: &CodeSettings, language: &str) -> String {
+    Languages::default().program(settings, language)
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+fn list(settings: &CodeSettings, plugins: &[PluginServer], path: &OsStr) -> Vec<CodeServerInfo> {
+    Languages::default().list(settings, plugins, path)
 }
 
 #[cfg(test)]

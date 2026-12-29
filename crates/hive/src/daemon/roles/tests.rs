@@ -183,8 +183,28 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
                     job: "test".into(),
                     workflow: "CI".into(),
                     run: 1,
+                    branch: String::new(),
+                    event: String::new(),
                     url: String::new(),
                     log: "x".into(),
+                },
+            },
+            Owner,
+        ),
+        // Only shown, and the owner's all the same: it reads their worktree's files.
+        (
+            Control::ShowQuote {
+                id: 1,
+                quote: hive_protocol::Quote::Element {
+                    worktree: w(),
+                    picked: hive_protocol::element::Picked {
+                        page: String::new(),
+                        selector: "a".into(),
+                        matches: 1,
+                        text: String::new(),
+                        hint: None,
+                    },
+                    note: String::new(),
                 },
             },
             Owner,
@@ -929,6 +949,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "Pull",
     "PullThreads",
     "Quoted",
+    "QuoteShown",
     "PullDone",
     "PullFailed",
     "PullEnded",

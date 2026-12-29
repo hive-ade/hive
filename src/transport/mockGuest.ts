@@ -118,6 +118,7 @@ const OWNERS = [
   "switchGhAccount",
   "actOnPull",
   "quoteForAgent",
+  "showQuote",
   "createPull",
   "runWorkflow",
   "push",

@@ -1049,6 +1049,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     case "terminal_paths":
     // Pasted into an agent's terminal (38.10): `quoteAnswered` takes it.
     case "quoted":
+    // Shown before it is sent (38.14): `quoteShown` takes it.
+    case "quote_shown":
     case "notification_clicked":
     case "quit_requested":
     case "menu":

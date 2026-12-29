@@ -702,7 +702,7 @@ fn a_clock_set_back_makes_no_time_negative() {
     );
 }
 
-/// A small deterministic generator for the property tests (no `proptest` in the workspace).
+/// A small deterministic generator for the property tests.
 struct Rng(u64);
 
 impl Rng {

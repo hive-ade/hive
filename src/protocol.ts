@@ -266,7 +266,9 @@ export type ServiceMessage =
   | ({ type: "pull_threads"; project: string; number: number } & PullThreads)
   // `quote_for_agent`'s answer (38.10), handled by `quoteAnswered` (src/viewer/quote.ts), not
   // stored.
-  | { type: "quoted"; id: number; paste: string }
+  | { type: "quoted"; id: number; paste: string; error: string | null }
+  // `show_quote`'s (38.14), by `quoteShown` there: only looked at.
+  | { type: "quote_shown"; id: number; text: string }
   | { type: "pull_done"; project: string; number: number; message: string }
   | { type: "pull_failed"; project: string; number: number | null; message: string }
   // A worktree's pull request merged or closed (17.27): the inbox offers to remove the worktree.

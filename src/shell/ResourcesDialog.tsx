@@ -4,7 +4,7 @@ import type { LeftProcess, ProcessUse, Resources, TerminalUse } from "../protoco
 import { cpuText, memoryText, processKey } from "../resources";
 import { ask, everyHost, findWorktree, hostView, owner, useHive } from "../store";
 import { transport } from "../transport";
-import { CANCEL, Dialog } from "../ui/Dialog";
+import { CANCEL, Dialog, UNFOLDS, useUnfolded } from "../ui/Dialog";
 import { ChevronIcon } from "./icons";
 import { StateCell } from "./StateCell";
 
@@ -43,15 +43,12 @@ const ProcessName = ({ of }: { of: ProcessUse }) => (
 function Terminal(props: { host: string | null; of: TerminalUse; unfolded: boolean }) {
   const { host, of } = props;
   const [open, setOpen] = useState(props.unfolded);
-  const row = useRef<HTMLTableSectionElement>(null);
+  // The one the dialog was opened for too, however many are above it.
+  const row = useUnfolded<HTMLTableSectionElement>(open);
   const key = of.agent && agentKey(host, of.agent.id);
   const state = useHive((s) => (key ? everyHost(s).agentStates[key]?.state : undefined));
   const place = usePlace(host, of.worktree, of.cwd);
   const name = of.agent ? (of.agent.title ?? "Claude") : "Terminal";
-  // The one it was opened for is in view, however many are above it.
-  useEffect(() => {
-    if (props.unfolded) row.current?.scrollIntoView({ block: "nearest" });
-  }, [props.unfolded]);
   return (
     <tbody ref={row}>
       <tr className="terminal-use">
@@ -254,7 +251,7 @@ export function ResourcesDialog() {
   }, [asked, sent, ending]);
   if (!view) return null;
   return (
-    <Dialog className="resources">
+    <Dialog className={`resources ${UNFOLDS}`}>
       <Dialog.Header subject={host}>CPU and memory</Dialog.Header>
       <Dialog.Body>
         <div

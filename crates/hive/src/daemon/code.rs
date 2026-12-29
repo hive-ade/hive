@@ -340,8 +340,9 @@ impl State {
             let (settings, _) = state.settings.get();
             let plugins = state.plugin_servers();
             let path = discover::search_path(Some(login));
+            let languages = state.code.languages();
             let servers =
-                tokio::task::block_in_place(|| discover::list(&settings.code, &plugins, &path));
+                tokio::task::block_in_place(|| languages.list(&settings.code, &plugins, &path));
             state.reply(&session, 0, &Control::CodeServers { servers });
         });
     }

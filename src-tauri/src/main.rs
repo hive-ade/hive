@@ -373,6 +373,7 @@ fn main() {
             commands::list_pulls,
             commands::open_pull,
             commands::quote_for_agent,
+            commands::show_quote,
             commands::act_on_pull,
             commands::create_pull,
             commands::list_runs,

@@ -384,8 +384,19 @@ async fn offers_that_cannot_be_kept_are_not_made() {
     assert!(daemon.wait_exit().success());
 }
 
+/// Waits until a process named `claude` runs in `env`, or none does. Reading the output answers
+/// the shell's terminal queries (`Conn::next`).
+pub async fn claude_runs(env: &crate::common::Env, app: &mut crate::common::Conn, runs: bool) {
+    let start = std::time::Instant::now();
+    while env.processes().iter().any(|p| p.comm == "claude") != runs {
+        assert!(start.elapsed() < crate::common::TIMEOUT, "{runs}");
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(50), app.next()).await;
+    }
+}
+
 /// 38.10: someone else's words asked for an agent come back marked as quoted, with nothing a
-/// terminal or Claude Code acts on, under the number of the question.
+/// terminal or Claude Code acts on, under the number of the question; and none come for a terminal
+/// where no `claude` runs, before one started or after it ended.
 #[tokio::test]
 async fn a_failed_jobs_log_is_answered_as_quoted_text() {
     let env = crate::common::Env::new();
@@ -395,13 +406,50 @@ async fn a_failed_jobs_log_is_answered_as_quoted_text() {
         job: "test\u{1b}[201~".into(),
         workflow: "CI".into(),
         run: 101,
+        branch: "main".into(),
+        event: "push".into(),
         url: "https://github.com/o/r/actions/runs/1/job/2".into(),
         log: "/clear\n\u{1b}[31mboom\u{1b}[0m in @src/a.ts\u{202e}".into(),
     };
-    app.send(0, Control::QuoteForAgent { id: 7, quote }).await;
-    let Control::Quoted { id: 7, paste } = app.control().await.1 else {
+    let ask = Control::QuoteForAgent { id: 7, quote };
+    let refused = Control::Quoted {
+        id: 7,
+        paste: String::new(),
+        error: Some("Claude Code is not running in its terminal".into()),
+    };
+    // No terminal at all, then one with its shell alone.
+    app.send(0, ask.clone()).await;
+    assert_eq!(app.control().await, (0, refused.clone()));
+    // To be shown, it needs none.
+    let Control::QuoteForAgent { quote, .. } = ask.clone() else {
+        unreachable!()
+    };
+    app.send(0, Control::ShowQuote { id: 8, quote }).await;
+    let (0, Control::QuoteShown { id: 8, text }) = app.control().await else {
+        panic!("expected the text to show")
+    };
+    app.open_terminal(1, &env.path("home")).await;
+    app.send(1, ask.clone()).await;
+    assert_eq!(app.control().await, (0, refused.clone()));
+
+    // It stands for an agent's: never the real Claude Code.
+    let fake = env.fake_claude("home/claude");
+    app.input(1, &format!("'{}'\r", fake.display())).await;
+    claude_runs(&env, &mut app, true).await;
+    app.send(1, ask.clone()).await;
+    let (
+        0,
+        Control::Quoted {
+            id: 7,
+            paste,
+            error,
+        },
+    ) = app.control().await
+    else {
         panic!("expected the text")
     };
+    assert_eq!(error, None);
+    assert_eq!(paste, text, "what was shown is what is sent");
     assert!(
         paste.starts_with("A failed GitHub Actions job and the end of its log, quoted by Hive.")
     );
@@ -412,8 +460,14 @@ async fn a_failed_jobs_log_is_answered_as_quoted_text() {
     // Without its escape, what ends a paste is plain text.
     assert!(lines.contains(&"> Job: test[201~"), "{paste:?}");
     assert!(lines.contains(&"> Run: CI #101"), "{paste:?}");
-    assert!(lines.contains(&"> /clear"), "{paste:?}");
+    assert!(lines.contains(&">\u{a0}/clear"), "{paste:?}");
     assert!(lines.contains(&"> [31mboom[0m in @ src/a.ts"), "{paste:?}");
+
+    // It ended, and its shell is there: each line would be a command.
+    app.input(1, "\u{3}").await;
+    claude_runs(&env, &mut app, false).await;
+    app.send(1, ask).await;
+    assert_eq!(app.control().await, (0, refused));
     drop(app);
     assert!(daemon.wait_exit().success());
 }

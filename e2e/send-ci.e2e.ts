@@ -66,7 +66,7 @@ test("a failed job's log goes to the agent as quoted text, without Enter", async
   expect(terminal).toBe(1);
   expect(text.startsWith("\x1b[200~A failed GitHub Actions job ")).toBe(true);
   expect(text).toContain("quoted by Hive");
-  expect(text).toContain("\r> Job: test\r> Run: CI #101\r");
+  expect(text).toContain("\r> Job: test\r> Run: CI #101\r> Branch: worktree-fix-login\r");
   const end = "\r> ##[error]Process completed with exit code 1.\r\x1b[201~";
   expect(text.endsWith(end)).toBe(true);
   await expect(page.locator(".terminal-pane:visible textarea")).toBeFocused();
@@ -103,6 +103,59 @@ test("a review thread goes to the agent picked in the menu, by keyboard", async 
   await expect(outdated.getByText("Rename this.")).toBeVisible();
 });
 
+/** Enter as a finger that holds it gives it: one press, its repeats, its release. */
+async function holdEnter(page: Page) {
+  for (let n = 0; n < 12; n++) {
+    await page.keyboard.down("Enter");
+    await page.waitForTimeout(30);
+  }
+  await page.keyboard.up("Enter");
+}
+
+/** Two presses, 150 ms apart. */
+async function doubleEnter(page: Page) {
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(150);
+  await page.keyboard.press("Enter");
+}
+
+// The agent's terminal has the keyboard as soon as the text is in it: what is left of the Enter
+// that sent it would submit someone else's words (#52).
+for (const [how, enter] of [
+  ["held", holdEnter],
+  ["pressed twice", doubleEnter],
+] as const) {
+  for (const agents of [1, 2]) {
+    const on = agents === 1 ? "the button" : "an agent of the menu";
+    test(`an Enter ${how} on ${on} sends once and submits nothing`, async ({ page }) => {
+      await page.goto("/");
+      await startAgents(page, agents);
+      const writes = await recordWrites(page);
+      await row(page).locator(".pull-badge").click();
+      const threads = page.getByRole("region", { name: "Review threads (4)" });
+      await threads.getByRole("button", { name: "Send to agent: README.md" }).focus();
+      if (agents === 2) {
+        // Held, it opens the menu and picks nothing in it.
+        await holdEnter(page);
+        await expect(page.getByRole("menu", { name: "Send to agent" })).toBeVisible();
+        await expect(page.getByRole("menuitem").first()).toBeFocused();
+        expect(await writes()).toEqual([]);
+      }
+      await enter(page);
+      await expect.poll(writes).not.toEqual([]);
+      await expect(page.locator(".terminal-pane:visible textarea")).toBeFocused();
+      // The user's own, once they have seen the text, is as any other: the only one there.
+      await page.waitForTimeout(700);
+      await page.keyboard.press("Enter");
+      await expect.poll(async () => (await writes()).at(-1)?.[1]).toBe("\r");
+      const [[, text], ...after] = (await writes()) as [[number, string], ...[number, string][]];
+      expect(text.startsWith("\x1b[200~A review thread ")).toBe(true);
+      expect(text.indexOf("\x1b[201~")).toBe(text.length - "\x1b[201~".length);
+      expect(after.map(([, typed]) => typed)).toEqual(["\r"]);
+    });
+  }
+}
+
 test("an agent not at a prompt gets nothing, and Hive says why", async ({ page }) => {
   await page.goto("/");
   await startAgents(page, 1, false);
@@ -110,7 +163,9 @@ test("an agent not at a prompt gets nothing, and Hive says why", async ({ page }
   await row(page).locator(".pull-badge").click();
   const threads = page.getByRole("region", { name: "Review threads (4)" });
   await threads.getByRole("button", { name: "Send to agent: README.md" }).click();
-  await expect(page.getByText(/Cannot send to the agent: its terminal is not/)).toBeVisible();
+  await expect(
+    page.getByText(/Cannot send to the agent: Hive has not seen the program/),
+  ).toBeVisible();
   expect((await writes()).filter(([, text]) => text.includes("quoted by Hive"))).toEqual([]);
 });
 
@@ -129,6 +184,43 @@ test("no worktree, no thread, and a GitHub that has none to give each say so", a
   await panel.getByRole("button", { name: /New checkout flow/ }).click();
   await expect(panel.getByRole("alert")).toContainText("Cannot load the review threads: gh api");
   await expect(panel.getByRole("region", { name: "Files (1)" })).toBeVisible();
+});
+
+test("threads that come after the details move nothing above them", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  // The threads are held back until the details are measured.
+  await page.evaluate(async () => {
+    const url = "/src/store.ts";
+    const { useHive } = await import(/* @vite-ignore */ url);
+    const w = window as unknown as { threads: unknown; release: () => void };
+    const stop = useHive.subscribe((s: { openPull: { threads: unknown } | null }) => {
+      if (!s.openPull?.threads) return;
+      stop();
+      w.threads = s.openPull.threads;
+      const without = { ...s.openPull, threads: null };
+      useHive.setState({ openPull: without });
+      w.release = () => useHive.setState({ openPull: { ...without, threads: w.threads } });
+    });
+  });
+  await row(page).locator(".pull-badge").click();
+  const panel = page.locator(".pulls");
+  await expect(panel.locator(".pull-heading")).toBeVisible();
+  await page.waitForFunction(() => "release" in window);
+  const places = () =>
+    panel.evaluate((el) =>
+      [...el.querySelectorAll(".pulls-bar, .pull-heading, .pull-meta, .pull-actions")].map((e) => {
+        const { x, y, width, height } = e.getBoundingClientRect();
+        return [x, y, width, height];
+      }),
+    );
+  const before = await places();
+  expect(before).toHaveLength(4);
+  await page.evaluate(() => (window as unknown as { release: () => void }).release());
+  await expect(page.getByRole("region", { name: "Review threads (4)" })).toBeVisible();
+  expect(await places()).toEqual(before);
+  // Scrolled now, by the threads.
+  expect(await panel.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
 });
 
 for (const theme of ["hive-dark", "hive-light"]) {

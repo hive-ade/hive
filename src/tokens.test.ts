@@ -249,6 +249,22 @@ test("Restart to update is filled with the primary's colours, AA at rest and hov
   }
 });
 
+test("black and white drawings both show on an SVG's checks, whatever the theme (38.22)", () => {
+  const under = sheet
+    .filter((d) => d.selector === ".media-view .svg-image")
+    .map((d) => d.value)
+    .join();
+  const names = new Set([...under.matchAll(/var\((--svg-[a-z-]+)\)/g)].map(([, name]) => name));
+  const checks = [...names].map((name) => sheet.find((d) => d.property === name)?.value ?? "");
+  expect(checks).toHaveLength(2);
+  for (const check of checks) {
+    const grey = parseHex(check)?.rgb ?? [0, 0, 0];
+    // WCAG 1.4.11's contrast of a graphic.
+    expect(contrast(grey, [0, 0, 0])).toBeGreaterThanOrEqual(3);
+    expect(contrast(grey, [255, 255, 255])).toBeGreaterThanOrEqual(3);
+  }
+});
+
 test("every token the rules use is defined, and every token defined is used", () => {
   const defined = new Set(sheet.filter((d) => d.property.startsWith("--")).map((d) => d.property));
   const used = new Set(
@@ -261,6 +277,8 @@ test("every token the rules use is defined, and every token defined is used", ()
     "--toast-life",
     "--drop",
     "--split",
+    // The room beside a terminal's centred text (38.23).
+    "--text-inset",
     "--depth",
     "--dialog-height",
     "--docs-width",

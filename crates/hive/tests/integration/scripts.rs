@@ -3,6 +3,7 @@ use hive_protocol::{
 };
 
 use crate::common::Conn;
+use crate::pulls::claude_runs;
 use crate::worktree::Repo;
 
 async fn request(conn: &mut Conn, message: Control) -> Control {
@@ -69,6 +70,11 @@ async fn an_element_of_the_preview_is_quoted_with_the_worktrees_own_file() {
     let mut daemon = repo.env.daemon();
     let mut app = repo.env.connect(Role::App).await;
     follow(&mut app, &root).await;
+    // An agent's terminal to send it to: never the real Claude Code.
+    let fake = repo.env.fake_claude("home/claude");
+    app.open_terminal(1, &repo.root).await;
+    app.input(1, &format!("'{}'\r", fake.display())).await;
+    claude_runs(&repo.env, &mut app, true).await;
     let hint = |file: &str| hive_protocol::element::Hint {
         component: Some("Card".into()),
         file: Some(file.into()),
@@ -97,15 +103,30 @@ async fn an_element_of_the_preview_is_quoted_with_the_worktrees_own_file() {
                 text: String::new(),
                 hint: Some(hint(file)),
             },
-            note: String::new(),
+            note: "make it wider".into(),
         };
-        app.send(0, Control::QuoteForAgent { id: 9, quote }).await;
-        let paste = loop {
-            if let Control::Quoted { id: 9, paste } = app.control().await.1 {
-                break paste;
+        let show = quote.clone();
+        app.send(0, Control::ShowQuote { id: 9, quote: show }).await;
+        let shown = loop {
+            if let Control::QuoteShown { id: 9, text } = app.control().await.1 {
+                break text;
             }
         };
-        assert!(paste.ends_with(told), "{paste}");
+        let told = format!("{told}Note: make it wider\n");
+        assert!(shown.ends_with(&told), "{shown}");
+        // Sent, it is made again and is the same.
+        app.send(1, Control::QuoteForAgent { id: 9, quote }).await;
+        let sent = loop {
+            if let Control::Quoted {
+                id: 9,
+                paste,
+                error,
+            } = app.control().await.1
+            {
+                break (paste, error);
+            }
+        };
+        assert_eq!(sent, (shown, None));
     }
     drop(app);
     assert!(daemon.wait_exit().success());

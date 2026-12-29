@@ -61,12 +61,21 @@ class FakeWebgl {
 mock.module("@xterm/addon-webgl", () => ({ WebglAddon: FakeWebgl }));
 
 // Only the manager's ResizeObserver exists in these tests; it is triggered by hand.
-let observed: { fire: () => void; disconnected: boolean } | null = null;
+let observed: { fire: (target?: Element) => void; disconnected: boolean; on: Element[] } | null =
+  null;
 globalThis.ResizeObserver = class {
   constructor(callback: ResizeObserverCallback) {
-    observed = { fire: () => callback([], this), disconnected: false };
+    observed = {
+      // The host's size changed, or `target`'s.
+      fire: (target: Element = host) =>
+        callback([{ target } as unknown as ResizeObserverEntry], this),
+      disconnected: false,
+      on: [],
+    };
   }
-  observe() {}
+  observe(el: Element) {
+    observed?.on.push(el);
+  }
   unobserve() {}
   disconnect() {
     if (observed) observed.disconnected = true;
@@ -114,6 +123,7 @@ const {
   terminal,
   terminalAction,
   terminalAt,
+  textInset,
   watchTerminal,
   zoomTerminals,
 } = await import("./terminals");
@@ -153,6 +163,13 @@ afterEach(async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   useHive.setState(initialState, true);
 });
+
+/** Terminal `id`'s pane laid out as `width` × `height`; happy-dom lays out nothing. */
+function laidOut(id: number, width = 800, height = 600): HTMLElement {
+  const pane = paneOf(id) as HTMLElement;
+  pane.getBoundingClientRect = () => new DOMRect(16, 12, width, height);
+  return pane;
+}
 
 async function open(cwd = "/w") {
   const id = await openTerminal(cwd);
@@ -688,6 +705,111 @@ test("resizes of the host are debounced into one fit of the shown terminal", asy
   expect(fit).toHaveBeenCalledTimes(1);
   unmount = mountTerminals(host);
   fit.mockRestore();
+});
+
+test("a fit that changes its own screen's size causes no other one; other cells do (38.23)", async () => {
+  const { id, term } = await open();
+  const pane = laidOut(id);
+  showTerminal(id);
+  const screen = pane.querySelector(".xterm-screen") as HTMLElement;
+  let text = 770;
+  Object.defineProperty(screen, "offsetWidth", { get: () => text });
+  type Core = { _renderService: { dimensions: { device: { cell: Record<string, number> } } } };
+  const { cell } = (term as unknown as { _core: Core })._core._renderService.dimensions.device;
+  const inset = () => pane.style.getPropertyValue("--text-inset");
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 80));
+  const fit = spyOn(FitAddon.prototype, "fit");
+  // Fitted, its screen has another size, its cells of the same device pixels: it is centred again
+  // and never fitted again, which could undo that fit, and so on without end.
+  text = 760;
+  observed?.fire(screen);
+  await wait();
+  expect(fit).not.toHaveBeenCalled();
+  expect(inset()).toBe("20px");
+  // Cells of other pixels, by either side, or of a display of another density: one fit each.
+  const density = spyOn(globalThis, "devicePixelRatio", "get");
+  const others = [
+    () => (cell.width = 15),
+    () => (cell.height = 33),
+    () => density.mockReturnValue(3),
+  ];
+  for (const [i, change] of others.entries()) {
+    change();
+    observed?.fire(screen);
+    observed?.fire(screen);
+    await wait();
+    expect(fit).toHaveBeenCalledTimes(i + 1);
+    observed?.fire(screen);
+    await wait();
+    expect(fit).toHaveBeenCalledTimes(i + 1);
+  }
+  // The host's own size, and a screen's right after it: fitted.
+  observed?.fire();
+  observed?.fire(screen);
+  await wait();
+  expect(fit).toHaveBeenCalledTimes(4);
+  density.mockRestore();
+  fit.mockRestore();
+});
+
+test("a fit during which the cells changed is made again, once (38.23)", async () => {
+  const { id, term } = await open();
+  const pane = laidOut(id);
+  showTerminal(id);
+  const screen = pane.querySelector(".xterm-screen") as HTMLElement;
+  type Core = { _renderService: { dimensions: { device: { cell: Record<string, number> } } } };
+  const { cell } = (term as unknown as { _core: Core })._core._renderService.dimensions.device;
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 80));
+  // xterm measures its font again as it is resized: these columns were counted with the old cells.
+  const fit = spyOn(FitAddon.prototype, "fit").mockImplementation(() => {
+    cell.width = 21;
+  });
+  observed?.fire();
+  await wait();
+  expect(fit).toHaveBeenCalledTimes(1);
+  for (let i = 0; i < 2; i++) {
+    observed?.fire(screen);
+    await wait();
+    expect(fit).toHaveBeenCalledTimes(2);
+  }
+  fit.mockRestore();
+});
+
+test("a text's room on the left is half of what is left, on a device pixel, never negative (38.23)", () => {
+  expect(textInset({ left: 16, width: 800 }, 760, 1)).toBe(20);
+  // To the nearest whole pixel of the page, or half of one on a denser display.
+  expect(textInset({ left: 16, width: 800 }, 761, 1)).toBe(20);
+  expect(textInset({ left: 16, width: 800 }, 761, 2)).toBe(19.5);
+  // A split's right pane begins between two pixels: its text does not.
+  expect(textInset({ left: 412.25, width: 300 }, 280, 1)).toBeCloseTo(9.75, 9);
+  // Too narrow for two columns: the text begins where the pane does.
+  expect(textInset({ left: 16, width: 10 }, 30, 2)).toBe(0);
+});
+
+test("a terminal's text is centred in its pane, and again as its cells change size (38.23)", async () => {
+  const { id, term } = await open();
+  const pane = laidOut(id);
+  showTerminal(id);
+  const screen = pane.querySelector(".xterm-screen") as HTMLElement;
+  let text = 770;
+  Object.defineProperty(screen, "offsetWidth", { get: () => text });
+  showTerminal(id);
+  const inset = () => pane.style.getPropertyValue("--text-inset");
+  expect(inset()).toBe("15px");
+  expect(term.element?.style.width).toBe("");
+  // Its screen is followed, once for each host it is shown in.
+  expect(observed?.on.filter((el) => el === screen)).toHaveLength(1);
+  text = 780;
+  observed?.fire();
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  expect(inset()).toBe("10px");
+  unmount();
+  unmount = mountTerminals(host);
+  expect(observed?.on).toEqual([host, screen]);
+  // Hidden with its host, it has no size: it is as it was when it is shown again.
+  laidOut(id, 0, 0);
+  showTerminal(id);
+  expect(inset()).toBe("10px");
 });
 
 function press(term: Terminal, key: string, init: KeyboardEventInit = {}, type = "keydown") {
@@ -2090,6 +2212,7 @@ test("a shared terminal is watched read-only at its driver's size, and its tab's
   // At its driver's size, whatever its pane, and it takes no input: it is its driver's.
   expect([term.cols, term.rows]).toEqual([shared.cols, shared.rows]);
   expect(term.options.disableStdin).toBe(true);
+  laidOut(id);
   showTerminal(id);
   observed?.fire();
   await new Promise((resolve) => setTimeout(resolve, 60));
@@ -2103,20 +2226,30 @@ test("a shared terminal is watched read-only at its driver's size, and its tab's
   expect(pane?.getAttribute("aria-label")).toBe("Alice's terminal, read-only");
   expect(term.element?.style.transform).toStartWith("scale(");
   expect(pane?.style.transform).toBe("");
-  // Its screen 960×640 px: in a pane half as wide, at half its size; in a larger one, at its own.
+  // Its screen 960×640 px: in a pane with room for half of it beside the scrollbar's 14 px, at half
+  // its size; in a larger one, at its own. Centred (38.23), it ends at the pane's edge.
   const sized = (el: Element | null | undefined, sizes: Record<string, number>) => {
     for (const [key, value] of Object.entries(sizes)) {
       Object.defineProperty(el, key, { configurable: true, value });
     }
   };
   sized(pane?.querySelector(".xterm-screen"), { offsetWidth: 960, offsetHeight: 640 });
-  sized(pane?.parentElement, { clientWidth: 480, clientHeight: 2000 });
-  followWatched([shared], null);
+  const inPane = (width: number, height: number) => {
+    laidOut(id, width, height);
+    followWatched([shared], null);
+  };
+  const inset = () => pane?.style.getPropertyValue("--text-inset");
+  inPane(494, 2000);
   expect(term.element?.style.transform).toBe("scale(0.5)");
+  expect([inset(), term.element?.style.width]).toEqual(["7px", "974px"]);
   expect(term.element?.style.transformOrigin).toBe("top left");
-  sized(pane?.parentElement, { clientWidth: 4000, clientHeight: 4000 });
-  followWatched([shared], null);
+  // Too low for it: its height decides.
+  inPane(4000, 160);
+  expect(term.element?.style.transform).toBe("scale(0.25)");
+  expect(inset()).toBe("1880px");
+  inPane(4000, 4000);
   expect(term.element?.style.transform).toBe("scale(1)");
+  expect([inset(), term.element?.style.width]).toEqual(["1520px", "2480px"]);
   expect(pane?.style.transform).toBe("");
   term.input("rm -rf /\r");
   term.resize(10, 5);
@@ -2238,6 +2371,7 @@ test("this app's own terminal another app drives offers Take back, and an ask to
   const take = spyOn(transport, "takeBack");
   const over = spyOn(transport, "handOver");
   const id = await openTerminal("/w");
+  laidOut(id);
   showTerminal(id);
   const pane = host.querySelector<HTMLElement>(`[data-terminal="${id}"]`);
   // Its own, nothing said: it drives it; no note, no ask.
@@ -2291,6 +2425,7 @@ test("this app's own terminal another app drives offers Take back, and an ask to
   applyDriving(id);
   expect(term.options.disableStdin).toBe(false);
   expect(term.element?.style.transform).toBe("");
+  expect(term.element?.style.width).toBe("");
   closeTerminal(id);
   take.mockRestore();
   over.mockRestore();

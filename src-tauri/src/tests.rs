@@ -29,6 +29,8 @@ fn failed_job() -> Quote {
         job: "test".into(),
         workflow: "CI".into(),
         run: 9,
+        branch: "main".into(),
+        event: "push".into(),
         url: "https://github.com/o/r/actions/runs/9/job/4".into(),
         log: "1 fail".into(),
     }
@@ -2046,10 +2048,6 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         number: 7,
     };
     assert_eq!(service.control().await, (0, open));
-    let quote = failed_job();
-    hive.quote_for_agent(3, quote.clone()).unwrap();
-    let ask = Control::QuoteForAgent { id: 3, quote };
-    assert_eq!(service.control().await, (0, ask));
     hive.act_on_pull("/r".into(), 7, PullAction::Close).unwrap();
     let act = Control::ActOnPull {
         project: "/r".into(),
@@ -2362,7 +2360,11 @@ async fn a_terminals_own_requests_go_on_its_channel() {
         query: 8,
         texts: vec!["a.rs:4".into()],
     };
-    for (id, request) in [(2, find), (1, Control::TakeBack)] {
+    let quote = Control::QuoteForAgent {
+        id: 3,
+        quote: failed_job(),
+    };
+    for (id, request) in [(2, find), (1, Control::TakeBack), (2, quote)] {
         hive.terminal_request(id, &request).unwrap();
         assert_eq!(service.control().await, (id, request));
     }
@@ -2966,7 +2968,6 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     assert_eq!(hive.switch_gh_account(None, account), not_connected);
     assert_eq!(hive.list_pulls("/r".into(), false), not_connected);
     assert_eq!(hive.open_pull("/r".into(), 1), not_connected);
-    assert_eq!(hive.quote_for_agent(1, failed_job()), not_connected);
     assert_eq!(
         hive.act_on_pull("/r".into(), 1, PullAction::Ready),
         not_connected
@@ -3441,6 +3442,7 @@ fn commands_reach_the_managed_hive() {
             list_pulls,
             open_pull,
             quote_for_agent,
+            show_quote,
             act_on_pull,
             create_pull,
             list_runs,
@@ -3536,6 +3538,11 @@ fn commands_reach_the_managed_hive() {
     assert_eq!(invoke(&webview, "ask_to_drive", one), not_connected);
     let texts = json!({"id": 1, "query": 8, "texts": ["a.rs:4"]});
     assert_eq!(invoke(&webview, "find_paths", texts.clone()), not_connected);
+    let quote = json!({"id": 1, "query": 3, "quote": failed_job()});
+    assert_eq!(
+        invoke(&webview, "quote_for_agent", quote.clone()),
+        not_connected
+    );
     let attach = json!({"id": 1, "onData": "__CHANNEL__:2"});
     assert_eq!(
         invoke(&webview, "attach_terminal", attach),
@@ -3620,10 +3627,10 @@ fn commands_reach_the_managed_hive() {
     let switch_gh = json!({"account": {"host": "h", "login": "me"}});
     let list_pulls = json!({"project": "/r", "force": false});
     let open_pull = json!({"project": "/r", "number": 7});
-    let quote_for_agent = json!({"id": 3, "quote": failed_job()});
     let act_on_pull = json!({"project": "/r", "number": 7, "action": {"kind": "checkout"}});
     let list_runs = json!({"project": "/r", "branch": "b", "force": false});
     let open_run = json!({"project": "/r", "run": 9});
+    let show_quote = json!({"id": 3, "quote": failed_job()});
     let open_job_log = json!({"project": "/r", "job": 4});
     let act_on_run =
         json!({"project": "/r", "run": 9, "action": {"kind": "cancel"}, "branch": null});
@@ -3744,11 +3751,11 @@ fn commands_reach_the_managed_hive() {
         ("get_gh_identity", &switch_gh),
         ("list_pulls", &list_pulls),
         ("open_pull", &open_pull),
-        ("quote_for_agent", &quote_for_agent),
         ("act_on_pull", &act_on_pull),
         ("create_pull", &create_pull),
         ("list_runs", &list_runs),
         ("open_run", &open_run),
+        ("show_quote", &show_quote),
         ("open_job_log", &open_job_log),
         ("act_on_run", &act_on_run),
         ("list_workflows", &list_workflows),
@@ -3856,6 +3863,7 @@ fn commands_reach_the_managed_hive() {
         Ok(Value::Null)
     );
     assert_eq!(invoke(&webview, "find_paths", texts), Ok(Value::Null));
+    assert_eq!(invoke(&webview, "quote_for_agent", quote), Ok(Value::Null));
     assert_eq!(
         invoke(&webview, "list_projects", json!({})),
         Ok(Value::Null)
@@ -3942,11 +3950,11 @@ fn commands_reach_the_managed_hive() {
         ("select_space", space),
         ("list_pulls", list_pulls),
         ("open_pull", open_pull),
-        ("quote_for_agent", quote_for_agent),
         ("act_on_pull", act_on_pull),
         ("create_pull", create_pull),
         ("list_runs", list_runs),
         ("open_run", open_run),
+        ("show_quote", show_quote),
         ("open_job_log", open_job_log),
         ("act_on_run", act_on_run),
         ("list_workflows", list_workflows),

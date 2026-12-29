@@ -2,6 +2,7 @@
 //! per worktree and language, started lazily when the editor opens a file of that language
 //! (`code_open`), only for a project the user allowed (Q4: a server runs the project's build
 //! tools), found on the login `PATH` or in the project ([`discover`]) and never installed.
+//! Which language a file is, and which plugin's, is [`languages`]' (38.21b).
 //!
 //! - **Limits:** at most `code.max_servers` running (one more stops the least recently used),
 //!   each process group's resident memory polled every [`Config::memory_every`] and stopped
@@ -20,6 +21,7 @@ mod completion;
 mod diagnostics;
 pub mod discover;
 mod hover;
+pub mod languages;
 pub mod lsp;
 pub mod occurrences;
 pub mod outline;
@@ -32,7 +34,7 @@ pub mod text;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -44,6 +46,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 use crate::ring::Ring;
+use languages::{Languages, Plugged};
 use server::{Event, Running};
 
 /// A server's worktree and language.
@@ -189,6 +192,10 @@ struct Inner {
 #[derive(Default)]
 struct State {
     settings: Settings,
+    /// The languages in use, and those told since ([`Manager::set_languages`]), in use from the
+    /// next [`Manager::take`].
+    languages: Languages,
+    told: Option<Languages>,
     /// The login `PATH`, for finding and starting servers.
     path: OsString,
     /// The open files, by worktree and path.
@@ -240,6 +247,8 @@ struct Server {
     generation: u64,
     phase: Phase,
     found: discover::Server,
+    /// The language it was found from, when no entry of the settings names its server.
+    language: Option<Arc<Plugged>>,
     running: Option<Arc<Running>>,
     progress: Option<String>,
     crashes: Vec<Instant>,
@@ -278,31 +287,6 @@ fn gib(bytes: u64) -> String {
     format!("{:.1} GiB", bytes as f64 / f64::from(1u32 << 30))
 }
 
-/// Why no server runs for `language` in `project`, as the settings say: never asked, not
-/// allowed, or off.
-fn gate(settings: &Settings, project: &str, language: &str) -> Option<Status> {
-    let name = discover::name(language);
-    let trusted = settings.projects.get(project).and_then(|p| p.code);
-    match trusted {
-        None => Some((
-            CodeState::Ask,
-            Some("Code intelligence runs this project's build tools".to_owned()),
-            None,
-        )),
-        Some(false) => Some((
-            CodeState::NotTrusted,
-            Some("Not allowed for this project".to_owned()),
-            None,
-        )),
-        Some(true) if settings.code.off.iter().any(|off| off == language) => Some((
-            CodeState::Off,
-            Some(format!("{name}: off in Settings")),
-            None,
-        )),
-        Some(true) => None,
-    }
-}
-
 /// The first `most` items of the list `value`, and whether there were more (a server's answer
 /// is untrusted: 30.2b–30.4c cap each list, spike §6.3). Anything but a list is empty.
 pub fn capped(value: Value, most: usize) -> (Vec<Value>, bool) {
@@ -326,6 +310,50 @@ pub fn provides(capabilities: &Value, provider: &str) -> bool {
 }
 
 impl State {
+    /// The language `id` a server is found from: `None` when an entry of the settings names its
+    /// server, or nothing does.
+    fn language(&self, id: &str) -> Option<&Arc<Plugged>> {
+        let own = discover::own(&self.settings.code, id);
+        match own {
+            Some(_) => None,
+            None => self.languages.get(&self.settings.code, id),
+        }
+    }
+
+    /// Whether what `found` and `language` were found from is still what serves `id`: a plugin
+    /// turned off, or its program no longer granted, is not.
+    fn serves(&self, id: &str, found: &discover::Server, language: Option<&Arc<Plugged>>) -> bool {
+        found.own.as_ref() == discover::own(&self.settings.code, id)
+            && language == self.language(id)
+    }
+
+    /// Why no server runs for `language` in `project`, as the settings say: never asked, not
+    /// allowed, or off.
+    fn gate(&self, project: &str, language: &str) -> Option<Status> {
+        let trusted = self.settings.projects.get(project).and_then(|p| p.code);
+        match trusted {
+            None => Some((
+                CodeState::Ask,
+                Some("Code intelligence runs this project's build tools".to_owned()),
+                None,
+            )),
+            Some(false) => Some((
+                CodeState::NotTrusted,
+                Some("Not allowed for this project".to_owned()),
+                None,
+            )),
+            Some(true) if self.settings.code.off.iter().any(|off| off == language) => Some((
+                CodeState::Off,
+                Some(format!(
+                    "{}: off in Settings",
+                    self.languages.name(language)
+                )),
+                None,
+            )),
+            Some(true) => None,
+        }
+    }
+
     /// A generation never used before (a server started, or stopped).
     fn generation(&mut self) -> u64 {
         self.next_generation += 1;
@@ -401,23 +429,39 @@ impl Manager {
         }
     }
 
-    /// The settings and the login `PATH` in use from now on. A server found from an entry of
-    /// `code.servers` that is no longer there (a plugin turned off or its program no longer
-    /// granted, 31.2c; the user's own changed) is stopped and forgotten: it is never started
-    /// again, by a crash, a file opened or "Restart", before it is found again.
+    /// The settings and the login `PATH` in use from now on, and the languages last told. A
+    /// server found from an entry of `code.servers` or a language that is no longer there (a
+    /// plugin turned off or its program no longer granted, 31.2c; the user's own changed) is
+    /// stopped and forgotten: it is never started again, by a crash, a file opened or
+    /// "Restart", before it is found again.
     fn take(&self, state: &mut State, settings: &Settings, path: OsString) {
         state.settings = settings.clone();
+        if let Some(told) = state.told.take() {
+            state.languages = told;
+        }
         if !path.is_empty() {
             state.path = path;
         }
-        let code = &state.settings.code;
         let stale: Vec<Key> = (state.servers.iter())
-            .filter(|(key, s)| s.found.own.as_ref() != discover::own(code, &key.1))
+            .filter(|(key, s)| !state.serves(&key.1, &s.found, s.language.as_ref()))
             .map(|(key, _)| key.clone())
             .collect();
         for key in &stale {
             self.remove(state, key);
         }
+    }
+
+    /// The languages in use from the next change of the settings or file opened on (38.21b): the
+    /// plugins changed, and [`Manager::settings_changed`] follows.
+    pub fn set_languages(&self, languages: Languages) {
+        self.state().told = Some(languages);
+    }
+
+    /// The languages in use, the ones last told: which one a file is of ([`Languages::pick`]),
+    /// its plugin and its server ([`Languages::get`]).
+    pub fn languages(&self) -> Languages {
+        let state = self.state();
+        state.told.as_ref().unwrap_or(&state.languages).clone()
     }
 
     /// `code_open` of the session `session`: the editor shows `path` of `worktree` (of
@@ -432,10 +476,13 @@ impl Manager {
         settings: &Settings,
     ) -> Result<Opening, Box<Control>> {
         let now = self.now();
+        // The markers are looked for on the disk: never under the lock.
+        let languages = self.languages();
+        let language = languages.pick(&settings.code, Path::new(worktree), path);
         let mut state = self.state();
         self.take(&mut state, settings, OsString::new());
         let id = (worktree.to_owned(), path.to_owned());
-        let Some(language) = discover::language(&state.settings.code, path) else {
+        let Some(language) = language else {
             self.leave(&mut state, session, &id);
             return Err(Box::new(unsupported(worktree, project, path)));
         };
@@ -503,7 +550,7 @@ impl Manager {
     /// Whether `key`'s server should be started for a file just opened: allowed, and none runs
     /// (or one stopped only for another one). Marks it used.
     fn wanted(&self, state: &mut State, key: &Key, project: &str, now: Instant) -> bool {
-        if gate(&state.settings, project, &key.1).is_some() {
+        if state.gate(project, &key.1).is_some() {
             return false;
         }
         match state.servers.get_mut(key) {
@@ -522,18 +569,19 @@ impl Manager {
     /// Starts `key`'s server unless one is there: found first (outside the lock: a version
     /// check runs a program), or `missing` told to every app.
     fn ensure(&self, key: &Key, project: &str) {
-        let (code, path) = {
+        let (code, path, languages, language) = {
             let state = self.state();
-            (state.settings.code.clone(), state.path.clone())
+            let language = state.language(&key.1).cloned();
+            let code = state.settings.code.clone();
+            (code, state.path.clone(), state.languages.clone(), language)
         };
         let root = PathBuf::from(&key.0);
-        let found = discover::find(&code, &key.1, &root, &path);
+        let found = languages.find(&code, &key.1, &root, &path);
         let now = self.now();
         let mut state = self.state();
         // Taken meanwhile, or its entry gone meanwhile (a plugin revoked while it was looked
         // for): never started.
-        let current = discover::own(&state.settings.code, &key.1);
-        let found = found.filter(|found| found.own.as_ref() == current);
+        let found = found.filter(|found| state.serves(&key.1, found, language.as_ref()));
         if state.servers.contains_key(key) {
             return;
         }
@@ -546,6 +594,7 @@ impl Manager {
             generation: 0,
             phase: Phase::Starting,
             found,
+            language,
             running: None,
             progress: None,
             crashes: Vec::new(),
@@ -572,7 +621,7 @@ impl Manager {
         for (_, oldest) in others.into_iter().take(over) {
             let message = format!(
                 "{} server stopped: at most {most} servers run at once",
-                discover::name(&oldest.1)
+                state.languages.name(&oldest.1)
             );
             let phase = Phase::Stopped {
                 message,
@@ -582,8 +631,9 @@ impl Manager {
         }
         let generation = state.generation();
         let path = state.path.clone();
+        let name = state.languages.name(&key.1);
         if let Some(server) = state.servers.get_mut(key) {
-            self.launch(server, key, generation, path, now);
+            self.launch((server, &name), key, generation, path, now);
             let project = server.project.clone();
             self.unsync(state, key);
             self.publish(state, key, &project);
@@ -593,7 +643,7 @@ impl Manager {
     /// Starts `server`'s process as `generation` of `key`.
     fn launch(
         &self,
-        server: &mut Server,
+        (server, name): (&mut Server, &str),
         key: &Key,
         generation: u64,
         path: OsString,
@@ -616,6 +666,10 @@ impl Manager {
             server.log.clone(),
         ) {
             Ok(running) => {
+                let language = server.language.as_ref().map(|l| &l.language.server);
+                if let Some(init) = language.and_then(|server| server.init.as_ref()) {
+                    running.tell(init);
+                }
                 server.phase = Phase::Starting;
                 server.running = Some(running.clone());
                 let (key, root) = (key.clone(), key.0.clone());
@@ -631,7 +685,6 @@ impl Manager {
                 });
             }
             Err(err) => {
-                let name = discover::name(&key.1);
                 server.phase = Phase::Stopped {
                     message: format!("{name} server could not start: {err}"),
                     restart: false,
@@ -871,7 +924,7 @@ impl Manager {
                 .map(|(_, d)| d.project.clone());
             let project = open.or_else(|| state.servers.get(&key).map(|s| s.project.clone()))?;
             self.remove(&mut state, &key);
-            let allowed = gate(&state.settings, &project, language).is_none();
+            let allowed = state.gate(&project, language).is_none();
             (project, allowed)
         };
         if allowed {
@@ -900,7 +953,7 @@ impl Manager {
                 .collect();
             self.take(&mut state, settings, login);
             let gone: Vec<Key> = (state.servers.iter())
-                .filter(|(key, s)| gate(&state.settings, &s.project, &key.1).is_some())
+                .filter(|(key, s)| state.gate(&s.project, &key.1).is_some())
                 .map(|(key, _)| key.clone())
                 .collect();
             for key in &gone {
@@ -920,8 +973,7 @@ impl Manager {
             }
             (open.into_iter())
                 .filter(|(key, project)| {
-                    !state.servers.contains_key(key)
-                        && gate(&state.settings, project, &key.1).is_none()
+                    !state.servers.contains_key(key) && state.gate(project, &key.1).is_none()
                 })
                 .collect()
         };
@@ -1169,6 +1221,7 @@ impl Manager {
             } => {
                 let window = self.inner.config.crash_window;
                 let after = self.inner.config.restart_after;
+                let name = state.languages.name(&key.1);
                 // One stopped or removed has a generation of its own: its end is no crash.
                 let Some(server) = current(&mut state, &key, generation) else {
                     return;
@@ -1177,7 +1230,6 @@ impl Manager {
                 server.progress = None;
                 server.crashes.retain(|&at| now.duration_since(at) < window);
                 server.crashes.push(now);
-                let name = discover::name(&key.1);
                 let why = why.as_deref().unwrap_or("it ended");
                 let crashes = server.crashes.len();
                 server.phase = match crashes {
@@ -1261,7 +1313,7 @@ impl Manager {
         for (key, used) in over {
             let message = format!(
                 "{} server stopped: used {}",
-                discover::name(&key.1),
+                state.languages.name(&key.1),
                 gib(used)
             );
             self.stop(
@@ -1287,12 +1339,12 @@ impl Manager {
 
     /// `key`'s status: its server's, else why none runs.
     fn current(&self, state: &mut State, key: &Key, project: &str) -> Status {
-        if let Some(status) = gate(&state.settings, project, &key.1) {
+        if let Some(status) = state.gate(project, &key.1) {
             return status;
         }
-        let name = discover::name(&key.1);
+        let name = state.languages.name(&key.1);
         let Some(server) = state.servers.get(key) else {
-            let program = discover::program(&state.settings.code, &key.1);
+            let program = state.languages.program(&state.settings.code, &key.1);
             // No server known for it at all (its entry gone): as a file of no language.
             if program.is_empty() {
                 return (CodeState::Unsupported, None, None);

@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { notice } from "../../test/notice";
-import type { OpenPull, PullThread } from "../pulls";
+import type { OpenPull, PullDetail, PullThread } from "../pulls";
 import { initialState, useHive } from "../store";
 import { transport } from "../transport";
 import { MOCK_THREADS } from "../transport/mockPulls";
@@ -62,7 +62,8 @@ test("the threads show by file and line; the resolved and outdated ones are fold
 });
 
 test("a thread goes to an agent of the pull request's worktree, by a click", () => {
-  const ask = spyOn(transport, "quoteForAgent").mockResolvedValue();
+  // Never sent, so that no wait for its answer outlives the test.
+  const ask = spyOn(transport, "quoteForAgent").mockRejectedValue("not connected");
   const [first] = threads as [PullThread];
   const view = render(<PullThreads open={found([first])} worktree={null} />);
   const send = () =>
@@ -73,12 +74,20 @@ test("a thread goes to an agent of the pull request's worktree, by a click", () 
   expect([send().disabled, send().title]).toEqual([true, "No worktree is on its branch"]);
   view.rerender(<PullThreads open={found([first])} worktree={wt} />);
   expect([send().disabled, send().title]).toEqual([true, "No agent in this worktree"]);
+  // A fork's branch may be in a worktree Hive made for it, so it says what it does not know.
+  const summary = { fork: true } as PullDetail["summary"];
+  const fork = { ...found([first]), detail: { summary } as PullDetail };
+  view.rerender(<PullThreads open={fork} worktree={null} />);
+  expect([send().disabled, send().title]).toEqual([
+    true,
+    "From a fork: Hive does not know which worktree has its branch",
+  ]);
   withAgent();
   view.rerender(<PullThreads open={found([first])} worktree={wt} />);
   expect(send().disabled).toBe(false);
   fireEvent.click(send());
   const quote = { kind: "review_thread", pull: 12, thread: first };
-  expect(ask.mock.calls).toEqual([[expect.any(Number), quote]] as never);
+  expect(ask.mock.calls).toEqual([[expect.any(Number), quote, 1]] as never);
   ask.mockRestore();
 });
 
@@ -102,7 +111,7 @@ test("loading, none, more than are shown, and why there are none", () => {
   view.rerender(<PullThreads open={found([], 3)} worktree={wt} />);
   expect(section().textContent).toBe("Review threads 03 more on GitHub");
   const [one] = threads as [PullThread];
-  const odd = { ...one, more: 1, comments: [{ author: "x", body: "y", at: "bad" }] };
+  const odd = { ...one, more: 1, comments: [{ id: "c", author: "x", body: "y", at: "bad" }] };
   view.rerender(<PullThreads open={found([odd])} worktree={wt} />);
   expect(screen.getByText("1 more reply on GitHub")).toBeTruthy();
   expect(section().querySelector(".pull-note")?.textContent).toBe("xy");

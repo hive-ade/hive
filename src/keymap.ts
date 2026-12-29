@@ -18,8 +18,8 @@ export type Platform = "mac" | "windows";
 export const platform = (): Platform => (isMac() ? "mac" : "windows");
 
 /**
- * Where a command runs: anywhere, or only while a terminal (or a Markdown file) is shown, its
- * chord left to the terminal otherwise. `terminal` and `markdown` never meet.
+ * Where a command runs: anywhere, or only while a terminal (or a Markdown file or an SVG) is
+ * shown, its chord left to the terminal otherwise. `terminal` and `markdown` never meet.
  */
 export type Context = "any" | "terminal" | "markdown" | "editor";
 
@@ -604,9 +604,10 @@ export const COMMAND_TABLE: readonly Bindable[] = [
     defaults: { windows: none, mac: none },
   },
   {
-    // 11.2: VS Code's key, the terminal's paste everywhere but on a Markdown file's tab.
+    // 11.2: VS Code's key, the terminal's paste everywhere but on a Markdown file's or an SVG's
+    // (38.22) tab.
     id: "toggle-markdown",
-    label: "Show a Markdown file rendered or as text",
+    label: "Show a Markdown or SVG file rendered or as text",
     context: "markdown",
     defaults: { windows: ["Ctrl+Shift+V"], mac: ["Shift+Cmd+V"] },
   },

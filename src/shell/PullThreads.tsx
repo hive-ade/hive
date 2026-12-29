@@ -9,6 +9,8 @@ import { Meta, PanelHead } from "./panelParts";
 
 /** Why a run's log or a pull request's thread has no agent to go to: its branch is not here. */
 export const NO_WORKTREE = "No worktree is on its branch";
+/** A fork's branch may be in one Hive made (`pr-<number>-…`), which it does not match (38.10). */
+const FORK = "From a fork: Hive does not know which worktree has its branch";
 
 /** ":12" or ":12–14"; "" for a thread on the whole file. */
 const linesOf = (lines: ThreadLines | null) => {
@@ -26,7 +28,12 @@ const since = (iso: string) => {
  * One review thread: its file and lines, then its comments and Send to agent. Resolved, or on
  * code that changed since, it is folded and says so.
  */
-function Thread(props: { pull: number; thread: PullThread; worktree: string | null }) {
+function Thread(props: {
+  pull: number;
+  thread: PullThread;
+  worktree: string | null;
+  none: string;
+}) {
   const { thread: t, worktree } = props;
   // The owner's agents take the owner's words only (D29.4): a teammate reads.
   const acts = useHive(mayOwn);
@@ -52,9 +59,8 @@ function Thread(props: { pull: number; thread: PullThread; worktree: string | nu
           />
         </summary>
         <ul className="pull-thread-comments">
-          {t.comments.map((c, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: a thread's comments only grow at its end
-            <li key={i} className="pull-note">
+          {t.comments.map((c) => (
+            <li key={c.id} className="pull-note">
               <Meta items={[<b key="who">{c.author}</b>, since(c.at)]} />
               <Markdown text={c.body} />
             </li>
@@ -67,7 +73,7 @@ function Thread(props: { pull: number; thread: PullThread; worktree: string | nu
           {acts && (
             <SendButton
               worktree={worktree ?? ""}
-              why={worktree ? null : NO_WORKTREE}
+              why={worktree ? null : props.none}
               className="ghost text"
               label={`Send to agent: ${where}`}
               title="Paste the thread into the agent's terminal, without Enter"
@@ -105,6 +111,7 @@ function Thread(props: { pull: number; thread: PullThread; worktree: string | nu
 export function PullThreads({ open, worktree }: { open: OpenPull; worktree: string | null }) {
   const { threads: found, number } = open;
   const threads = found?.threads ?? [];
+  const none = open.detail?.summary.fork ? FORK : NO_WORKTREE;
   const count = found && !found.error ? threads.length : undefined;
   return (
     <section aria-label={`Review threads${count === undefined ? "" : ` (${count})`}`}>
@@ -119,7 +126,7 @@ export function PullThreads({ open, worktree }: { open: OpenPull; worktree: stri
       {threads.length > 0 && (
         <ul>
           {threads.map((t) => (
-            <Thread key={t.id} pull={number} thread={t} worktree={worktree} />
+            <Thread key={t.id} pull={number} thread={t} worktree={worktree} none={none} />
           ))}
         </ul>
       )}

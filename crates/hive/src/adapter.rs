@@ -182,8 +182,10 @@ fn file(payload: &Value) -> Option<&str> {
 
 /// Control characters, and the format, separator and filler characters that would make shown text
 /// invisible or reorder it (zero-width, bidi controls, line/paragraph separators, BOM, soft hyphen,
-/// variation selectors, blank Hangul fillers, interlinear annotations, tags and the rest of their
-/// plane's ignorable characters, which can hide a text in one an agent reads, 38.10).
+/// variation selectors, blank Hangul fillers, the blank Braille pattern, inherent Khmer vowels,
+/// shorthand and musical controls, interlinear annotations and the unassigned before them, tags and
+/// the rest of their plane's ignorable characters, which can hide a text in one an agent reads,
+/// 38.10).
 pub fn invisible(c: char) -> bool {
     c.is_control()
         || matches!(
@@ -191,15 +193,22 @@ pub fn invisible(c: char) -> bool {
             '\u{00AD}'
                 | '\u{034F}'
                 | '\u{061C}'
+                | '\u{115F}'
+                | '\u{1160}'
+                | '\u{17B4}'
+                | '\u{17B5}'
                 | '\u{180B}'..='\u{180F}'
                 | '\u{200B}'..='\u{200F}'
                 | '\u{2028}'..='\u{202E}'
                 | '\u{2060}'..='\u{206F}'
+                | '\u{2800}'
                 | '\u{3164}'
                 | '\u{FE00}'..='\u{FE0F}'
                 | '\u{FEFF}'
                 | '\u{FFA0}'
-                | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{FFF0}'..='\u{FFFB}'
+                | '\u{1BCA0}'..='\u{1BCA3}'
+                | '\u{1D173}'..='\u{1D17A}'
                 | '\u{E0000}'..='\u{E0FFF}'
         )
 }
@@ -469,14 +478,23 @@ mod tests {
             '\u{00AD}',
             '\u{034F}',
             '\u{061C}',
+            '\u{115F}',
+            '\u{1160}',
+            '\u{17B4}',
+            '\u{17B5}',
             '\u{180B}',
             '\u{180F}',
+            '\u{2800}',
             '\u{3164}',
             '\u{FE00}',
             '\u{FE0F}',
             '\u{FFA0}',
-            '\u{FFF9}',
+            '\u{FFF0}',
             '\u{FFFB}',
+            '\u{1BCA0}',
+            '\u{1BCA3}',
+            '\u{1D173}',
+            '\u{1D17A}',
             '\u{E0000}',
             '\u{E007F}',
             '\u{E0100}',
@@ -487,7 +505,20 @@ mod tests {
         }
         // Their neighbours are text.
         for c in [
-            '\u{00AE}', '\u{034E}', '\u{1810}', '\u{3165}', '\u{FE10}', '\u{FFA1}',
+            '\u{00AE}',
+            '\u{034E}',
+            '\u{115E}',
+            '\u{1161}',
+            '\u{17B6}',
+            '\u{1810}',
+            '\u{2801}',
+            '\u{3165}',
+            '\u{FE10}',
+            '\u{FFA1}',
+            '\u{FFEF}',
+            '\u{FFFC}',
+            '\u{1BCA4}',
+            '\u{1D17B}',
         ] {
             assert_eq!(clip(&c.to_string(), 5), c.to_string(), "{:X}", c as u32);
         }

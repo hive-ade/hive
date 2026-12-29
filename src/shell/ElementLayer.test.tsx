@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import type { PickAnswer, PickAsk, Picked } from "../elementPicker";
 import { initialState, useHive } from "../store";
 import { transport } from "../transport";
-import { type Quote, quoteAnswered } from "../viewer/quote";
+import { type Quote, quoteShown } from "../viewer/quote";
 import { ElementLayer } from "./ElementLayer";
 
 /** Tells the layer that its frame has another size. */
@@ -29,6 +29,7 @@ afterEach(() => {
   spyOn(transport, "pickElement").mockRestore();
   spyOn(document, "hasFocus").mockRestore();
   spyOn(transport, "quoteForAgent").mockRestore();
+  spyOn(transport, "showQuote").mockRestore();
 });
 
 const save: Picked = {
@@ -51,8 +52,12 @@ function layer(answer: (ask: PickAsk) => PickAnswer, frame: HTMLIFrameElement | 
     return answer(ask);
   });
   const quotes: [number, Quote][] = [];
-  spyOn(transport, "quoteForAgent").mockImplementation(async (...ask) => {
+  spyOn(transport, "showQuote").mockImplementation(async (...ask) => {
     quotes.push(ask);
+  });
+  const sent: [number, Quote, number][] = [];
+  spyOn(transport, "quoteForAgent").mockImplementation(async (...ask) => {
+    sent.push(ask);
   });
   const left = { times: 0, taken: 0 };
   const { unmount } = render(
@@ -66,7 +71,7 @@ function layer(answer: (ask: PickAsk) => PickAnswer, frame: HTMLIFrameElement | 
     />,
   );
   const button = screen.getByRole("button", { name: "Point at an element of the page" });
-  return { asked, quotes, left, button, unmount };
+  return { asked, quotes, sent, left, button, unmount };
 }
 
 const settled = () => act(() => new Promise((done) => setTimeout(done, 0)));
@@ -128,7 +133,7 @@ test("a click picks what is under it, Enter what is outlined; the whole text sho
   expect(send.title).toBe("Preparing the text…");
   const [[id, quote]] = quotes as [[number, Quote]];
   expect(quote).toEqual({ kind: "element", worktree: "/w", picked: save, note: "" });
-  act(() => quoteAnswered({ type: "quoted", id, paste: "> Selector: a\n" }));
+  act(() => quoteShown({ type: "quote_shown", id, text: "> Selector: a\n" }));
   expect(text.textContent).toBe("> Selector: a\n");
   expect(send.title).toBe("No agent in this worktree");
   // Esc from the note leaves; another key, or one a menu took, does not.
@@ -139,7 +144,7 @@ test("a click picks what is under it, Enter what is outlined; the whole text sho
 });
 
 test("the note goes with the element to the worktree's agent", async () => {
-  const { asked, quotes, button } = layer(() => element(save));
+  const { asked, quotes, sent, button } = layer(() => element(save));
   useHive.setState({
     agents: { a: { id: "a", terminal: 1, project: "/w", worktree: "/w", cwd: "/w" } },
     tabs: [{ id: 1, kind: "terminal", title: "claude", worktree: "/w" }] as never,
@@ -148,26 +153,27 @@ test("the note goes with the element to the worktree's agent", async () => {
   fireEvent.click(button, { detail: 0 });
   await settled();
   expect(asked).toEqual([{ kind: "choose" }]);
-  act(() => quoteAnswered({ type: "quoted", id: quotes[0]?.[0] ?? 0, paste: "> a\n" }));
+  act(() => quoteShown({ type: "quote_shown", id: quotes[0]?.[0] ?? 0, text: "> a\n" }));
   const note = screen.getByRole("textbox", { name: "Note for the agent" });
   fireEvent.change(note, { target: { value: "wider" } });
   fireEvent.click(screen.getByRole("button", { name: "Send to agent" }));
-  expect(quotes[1]?.[1]).toEqual({ kind: "element", worktree: "/w", picked: save, note: "wider" });
+  const noted = { kind: "element" as const, worktree: "/w", picked: save, note: "wider" };
+  expect(sent.map(([, ...ask]) => ask)).toEqual([[noted, 1]]);
 });
 
 test("Enter in the note sends nothing: only the button does", async () => {
-  const { quotes, button } = layer(() => element(save));
+  const { quotes, sent, button } = layer(() => element(save));
   useHive.setState({
     agents: { a: { id: "a", terminal: 1, project: "/w", worktree: "/w", cwd: "/w" } },
     tabs: [{ id: 1, kind: "terminal", title: "claude", worktree: "/w" }] as never,
   });
   fireEvent.click(button, { detail: 0 });
   await settled();
-  act(() => quoteAnswered({ type: "quoted", id: quotes[0]?.[0] ?? 0, paste: "> a\n" }));
+  act(() => quoteShown({ type: "quote_shown", id: quotes[0]?.[0] ?? 0, text: "> a\n" }));
   const note = screen.getByRole("textbox", { name: "Note for the agent" });
   fireEvent.keyDown(note, { key: "Enter" });
   fireEvent.keyDown(note, { key: "Enter", repeat: true });
-  expect(quotes).toHaveLength(1);
+  expect([quotes.length, sent.length]).toEqual([1, 0]);
 });
 
 test("a text lost with the service is asked for again once it is back, the note kept", async () => {
@@ -183,7 +189,7 @@ test("a text lost with the service is asked for again once it is back, the note 
   expect([quotes.length, text()]).toEqual([1, "Preparing the text…"]);
   act(() => useHive.setState({ connection: { status: "connected", version: "1", distro: null } }));
   expect(quotes).toHaveLength(2);
-  act(() => quoteAnswered({ type: "quoted", id: quotes[1]?.[0] ?? 0, paste: "> a\n" }));
+  act(() => quoteShown({ type: "quote_shown", id: quotes[1]?.[0] ?? 0, text: "> a\n" }));
   expect([text(), note.value]).toEqual(["> a\n", "wider"]);
 });
 

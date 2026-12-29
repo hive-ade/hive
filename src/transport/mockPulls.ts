@@ -101,8 +101,8 @@ const thread = (id: number, extra: Partial<PullThread>): PullThread => ({
   outdated: false,
   url: `${REPO.url}/pull/12#discussion_r${id}`,
   comments: [
-    { author: "octo-reviewer", body: "Rename this.", at: "2026-09-27T09:00:00Z" },
-    { author: "mock-work", body: "Done.", at: "2026-09-27T09:30:00Z" },
+    { id: "PRRC_1", author: "octo-reviewer", body: "Rename this.", at: "2026-09-27T09:00:00Z" },
+    { id: "PRRC_2", author: "mock-work", body: "Done.", at: "2026-09-27T09:30:00Z" },
   ],
   more: 0,
   ...extra,
@@ -117,6 +117,7 @@ export const MOCK_THREADS: Record<number, PullThread[]> = {
     thread(3, {
       comments: [
         {
+          id: "PRRC_3",
           author: "octo-reviewer",
           body: 'This loses the page asked for:\n\n```ts\nredirect("/")\n```\n\nSee @src/auth/session.ts.',
           at: "2026-09-27T09:00:00Z",

@@ -240,6 +240,8 @@ mod tests {
             job: "j".into(),
             workflow: "w".into(),
             run: 1,
+            branch: "b".into(),
+            event: "push".into(),
             url: String::new(),
             log: "l".into(),
         };

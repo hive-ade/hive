@@ -1,3 +1,5 @@
+import { watchFocus } from "../window";
+
 /** Thefts of the keyboard count together within this long (ms). */
 export const SPAN = 5000;
 
@@ -12,7 +14,8 @@ const FRAMES = "iframe, object, embed";
  * What is typed between the two still reaches the page, so `taken` is told once there are
  * `limit` thefts within [`SPAN`], to close it. A page may hold the thread, read the keys that
  * wait and give the focus back before anything here runs: so a theft is that the window lost the
- * focus and the app still has it, not that the frame does.
+ * focus and the app still has it, not that the frame does. Nor is another frame's page innocent:
+ * this one may give it the focus, to take it again from there unseen.
  */
 export function keepKeys(
   frame: HTMLIFrameElement,
@@ -31,12 +34,12 @@ export function keepKeys(
     const to = last?.isConnected && !last.matches(`body, ${FRAMES}`) ? last : options.home();
     (to as HTMLElement | null)?.focus();
   };
+  const framed = () => document.activeElement?.matches(FRAMES);
   const lost = () => {
-    // Not to the page: another app has it, or a dialog or menu of the system's.
-    if (!frame.isConnected || !document.hasFocus()) return;
-    // Nor to it: the user clicked in another frame, where the pointer is.
-    const now = document.activeElement;
-    if (now !== frame && now?.matches(`:is(${FRAMES}):hover`)) return;
+    if (!frame.isConnected) return;
+    // Another app has it, or a dialog or menu of the system's; but the page may take its place
+    // here meanwhile, for when the user comes back.
+    if (!framed() && !document.hasFocus()) return;
     back();
     const at = performance.now();
     thefts = [...thefts.filter((theft) => at - theft < SPAN), at];
@@ -49,10 +52,15 @@ export function keepKeys(
   };
   document.addEventListener("focusin", moved);
   window.addEventListener("blur", left);
-  // The user was in the page: no theft.
-  if (document.activeElement === frame) back();
+  // The user was in a page: no theft.
+  if (framed()) back();
+  // Taken while the app was not in front, which may tell nothing at the time.
+  const unwatch = watchFocus((focused) => {
+    if (focused && framed()) left();
+  });
   return () => {
     clearTimeout(timer);
+    unwatch();
     document.removeEventListener("focusin", moved);
     window.removeEventListener("blur", left);
   };

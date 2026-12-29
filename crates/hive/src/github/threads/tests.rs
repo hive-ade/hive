@@ -13,6 +13,7 @@ fn thread_of(id: &str, resolved: bool, outdated: bool, body: usize) -> PullThrea
         outdated,
         url: None,
         comments: vec![ThreadComment {
+            id: String::new(),
             author: String::new(),
             body: "b".repeat(body),
             at: String::new(),
@@ -40,7 +41,8 @@ fn threads_have_their_file_lines_and_comments_fit_to_show() {
     assert!(resolved.resolved && resolved.outdated);
     assert_eq!(removed.lines, at(40, 40, true));
     assert!(!removed.resolved && removed.outdated);
-    let comment = |author: &str, body: &str, at: &str| ThreadComment {
+    let comment = |id: &str, author: &str, body: &str, at: &str| ThreadComment {
+        id: id.into(),
         author: author.into(),
         body: body.into(),
         at: at.into(),
@@ -54,17 +56,18 @@ fn threads_have_their_file_lines_and_comments_fit_to_show() {
         url: Some("https://github.com/cli/cli/pull/14337#discussion_r3".into()),
         comments: vec![
             comment(
+                "PRRC_3",
                 "octo-2",
                 "This leaks\nthe [31mhost.",
                 "2026-09-24T09:00:00Z",
             ),
-            comment("ghost", "Agreed.", "2026-09-24T09:02:00Z"),
+            comment("PRRC_5", "ghost", "Agreed.", "2026-09-24T09:02:00Z"),
         ],
         // 23, less the three GitHub gave (one of them hidden).
         more: 20,
     };
     assert_eq!(open, &expected);
-    // On the whole file; a link that is not `https://` is none.
+    // On the whole file, whatever line GitHub gives it; a link that is not `https://` is none.
     assert_eq!((file.lines, file.url.as_deref()), (None, None));
 }
 

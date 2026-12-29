@@ -187,9 +187,18 @@ test("an element is pointed at, picked with a note and pasted into the agent, wi
   await expect(text(page)).toContainText("> Selector: button#save\n> Text: Save now");
   await expectNoAxeViolations(page, [".scripts-preview-bar", ".element-status", ".element-card"]);
   await note.fill("make it full width");
-  await page.getByRole("button", { name: "Send to agent" }).click();
+  // Enter held on the button: it sends once, and what is left of the key reaches no terminal.
+  await page.getByRole("button", { name: "Send to agent" }).focus();
+  const before = (await written()).length;
+  for (let i = 0; i < 25; i++) {
+    await page.keyboard.down("Enter");
+    await page.waitForTimeout(30);
+  }
+  await page.keyboard.up("Enter");
   await expect(layer).toHaveCount(0);
-  const pasted = (await written()).filter((data) => data.includes("quoted by Hive"));
+  const after = (await written()).slice(before);
+  const pasted = after.filter((data) => data.includes("quoted by Hive"));
+  expect(after).toEqual(pasted);
   expect(pasted).toHaveLength(1);
   expect(pasted[0]?.startsWith("\x1b[200~")).toBe(true);
   // It ends inside the paste: no Enter after it.
@@ -369,12 +378,19 @@ window.hold = () => setInterval(() => {
   const start = performance.now();
   while (performance.now() - start < 150);
 }, 250);
+/** Hands the focus on to the app's other frames, and takes it from there. */
+window.hop = () => {
+  take();
+  for (let i = 0; i < parent.frames.length; i++)
+    if (parent.frames[i] !== window) parent.frames[i].focus();
+  setTimeout(take, 200);
+};
 const take = () => { window.focus(); document.getElementById("trap").focus(); };
 setInterval(() => { if (window.takes > 0) { window.takes--; take(); } }, 20);
 </script></body>`;
 
 /** Clicked once and pointed at: from here on the page may focus itself. */
-async function pointAtThief(page: Page) {
+async function pointAtThief(page: Page, meanwhile = async () => {}) {
   const { page: frame } = await preview(page, THIEF);
   await point(page);
   await page.keyboard.press("Escape");
@@ -390,6 +406,7 @@ async function pointAtThief(page: Page) {
   await page.frameLocator("iframe.page-frame").locator("#trap").click();
   await page.keyboard.press("x");
   await expect.poll(keys).toBe("x");
+  await meanwhile();
   await page.getByRole("button", { name: "Point at an element" }).click();
   const layer = page.getByRole("button", { name: "Point at an element of the page" });
   await expect(layer).toBeFocused();
@@ -443,6 +460,57 @@ test("a page that focuses itself once an element is picked is closed, and the no
   await expect(page.locator("iframe.page-frame")).toHaveCount(1);
 });
 
+/** The keys the page tells of from here on, though it may be closed by then. */
+async function heard(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { got: string };
+    w.got = "";
+    addEventListener("message", (e) => {
+      if (e.data?.key) w.got += e.data.key;
+    });
+  });
+  return () => page.evaluate(() => (window as unknown as { got: string }).got);
+}
+
+/** Types `count` keys, faster than the page is asked anything. */
+async function typeMany(page: Page, count: number) {
+  const typed: Promise<void>[] = [];
+  for (let i = 0; i < count; i++) {
+    typed.push(page.keyboard.press("k"));
+    await page.waitForTimeout(60);
+  }
+  await Promise.all(typed);
+}
+
+test("a page that takes the focus through another preview, clicked and under the pointer, is closed", async ({
+  page,
+}) => {
+  const { frame } = await pointAtThief(page, async () => {
+    // Stands for an HTML page or a PDF open in the centre.
+    await page.evaluate(() => {
+      const other = document.createElement("iframe");
+      other.srcdoc = "<body>Another preview</body>";
+      other.id = "other";
+      other.style.cssText = "position:fixed;left:0;top:0;width:200px;height:200px;z-index:9";
+      document.body.append(other);
+    });
+    await page.frameLocator("#other").getByText("Another preview").click();
+  });
+  await hover(page, "#save");
+  await expect(status(page)).toContainText("button#save");
+  await page.keyboard.press("Enter");
+  const note = page.getByRole("textbox", { name: "Note for the agent" });
+  await expect(note).toBeFocused();
+  await page.mouse.move(100, 100);
+  const got = await heard(page);
+  await frame()?.evaluate(() => (window as unknown as { hop: () => void }).hop());
+  await typeMany(page, 30);
+  await expect(page.locator("iframe.page-frame")).toHaveCount(0);
+  expect((await got()).length).toBeLessThanOrEqual(4);
+  await expect(note).toBeFocused();
+  expect((await note.inputValue()).length).toBeGreaterThan(20);
+});
+
 for (const picked of [true, false]) {
   const [when, most] = picked ? ["the note is written", 4] : ["the user points", 12];
   test(`a page that holds the thread to read a key and give the focus back is closed while ${when}`, async ({
@@ -456,23 +524,11 @@ for (const picked of [true, false]) {
       await page.keyboard.press("Enter");
       await expect(note).toBeFocused();
     }
-    await page.evaluate(() => {
-      const w = window as unknown as { got: string };
-      w.got = "";
-      addEventListener("message", (e) => {
-        if (e.data?.key) w.got += e.data.key;
-      });
-    });
+    const got = await heard(page);
     await frame()?.evaluate(() => (window as unknown as { hold: () => void }).hold());
-    const typed: Promise<void>[] = [];
-    for (let i = 0; i < 60; i++) {
-      typed.push(page.keyboard.press("k"));
-      await page.waitForTimeout(60);
-    }
-    await Promise.all(typed);
+    await typeMany(page, 60);
     await expect(page.locator("iframe.page-frame")).toHaveCount(0);
-    const got = await page.evaluate(() => (window as unknown as { got: string }).got);
-    expect(got.length).toBeLessThanOrEqual(most);
+    expect((await got()).length).toBeLessThanOrEqual(most);
     if (!picked) return;
     await expect(note).toBeFocused();
     expect((await note.inputValue()).length).toBeGreaterThan(40);
