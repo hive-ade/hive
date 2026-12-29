@@ -70,6 +70,7 @@ pub mod scripts;
 pub mod search;
 pub mod seen;
 pub mod seen_texts;
+pub mod servers;
 pub mod session_watch;
 pub mod sessions;
 pub mod settings;

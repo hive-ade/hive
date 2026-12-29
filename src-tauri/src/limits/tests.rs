@@ -828,6 +828,10 @@ fn a_remote_host_s_link_asks_for_nothing_the_app_would_open() {
     assert_eq!(host.plugin_grant("d".into(), files, true), refused);
     assert_eq!(host.plugin_check_updates(), refused);
     assert_eq!(host.get_plugin_log("d".into()), refused);
+    assert_eq!(host.list_stored_servers(), refused);
+    assert_eq!(host.install_server("d".into()), refused);
+    assert_eq!(host.cancel_server("d".into()), refused);
+    assert_eq!(host.remove_server("d".into()), refused);
     // So are plugins (31.2d).
     let run = host.run_plugin_command("d".into(), "r".into(), None, None);
     assert_eq!(run, refused);

@@ -2091,6 +2091,7 @@ dependencies = [
  "calamine",
  "clap",
  "csv",
+ "flate2",
  "futures-util",
  "hive-protocol",
  "libc",
@@ -2103,11 +2104,14 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_norway",
+ "sha2 0.11.3",
  "sysinfo",
+ "tar",
  "tempfile",
  "tokio",
  "tokio-util",
  "windows-sys 0.101.0",
+ "zip",
 ]
 
 [[package]]
@@ -2144,12 +2148,14 @@ name = "hive-plugins"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "flate2",
  "hive",
  "hive-protocol",
  "nix",
  "reqwest",
  "rustls",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "tokio",
  "tokio-util",

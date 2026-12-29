@@ -3,8 +3,13 @@ use std::io::Cursor;
 use super::*;
 use crate::components::{self, OK};
 
-/// The exit code and what was said, of `args`.
+/// The exit code and what was said, of `args`. Without the cap on this process's memory, which
+/// other tests run in: the tests of `tests/` start the binary, which sets it.
 fn said(args: &[&str]) -> (u8, String) {
+    said_within(args, || Ok(()))
+}
+
+fn said_within(args: &[&str], cap: Cap) -> (u8, String) {
     let args: Vec<OsString> = std::iter::once("hive-plugins")
         .chain(args.iter().copied())
         .map(OsString::from)
@@ -12,7 +17,7 @@ fn said(args: &[&str]) -> (u8, String) {
     crate::bounded(move || {
         let mut errors = Vec::new();
         let link = Link::new(Cursor::new(Vec::new()), Vec::new());
-        let code = run(args, link, &mut errors);
+        let code = run(args, link, &mut errors, cap);
         (code, String::from_utf8(errors).unwrap())
     })
 }
@@ -70,14 +75,34 @@ fn anything_else_is_its_usage() {
         &["check"],
         &["run", "x"],
         &["host", "a"],
+        &["fetch"],
     ] {
         assert_eq!(said(args), (2, usage.clone()), "{args:?}");
     }
 }
 
-/// `host` caps the whole process's memory on Linux, so it runs in its own process: the tests
-/// of `tests/` start the binary.
-#[cfg(not(target_os = "linux"))]
+#[test]
+fn fetch_takes_only_a_download_that_passes_its_checks() {
+    let sha = "0".repeat(64);
+    let refused = said(&[
+        "fetch",
+        "/none",
+        "gz",
+        "1",
+        &sha,
+        "1",
+        "x",
+        "--",
+        "file:///etc/passwd",
+    ]);
+    let why = "url: a file of registry.npmjs.org or of a github.com release";
+    assert_eq!(refused, (2, format!("{why}\n{USAGE}\n")));
+    // One that passes them is run: here its folder is not there, before anything is asked.
+    let url = "https://registry.npmjs.org/a";
+    let ran = said(&["fetch", "/none", "gz", "1", &sha, "1", "x", "--", url]);
+    assert_eq!(ran, (1, String::new()));
+}
+
 #[test]
 fn host_serves_the_plugin_until_its_input_ends() {
     let dir = tempfile::tempdir().unwrap();
@@ -91,4 +116,9 @@ fn host_serves_the_plugin_until_its_input_ends() {
         why.starts_with("hive-plugins: dusk: /nonexistent/plugin.wasm: "),
         "{why}"
     );
+    // Not even read when its memory cannot be capped.
+    let refused = said_within(&["host", "dusk", path], || {
+        Err(std::io::Error::other("no cap"))
+    });
+    assert_eq!(refused, (1, "hive-plugins: dusk: no cap\n".into()));
 }
