@@ -174,7 +174,7 @@ test("sending pastes the comments without Enter, shows the terminal and keeps th
     sendComments(wt, comments);
     expect(useHive.getState()).toMatchObject({ fileShown: true, activeTab: plain });
     expect(refused()).toBe(
-      "Cannot send to the agent: Hive has not seen the program in its terminal ask for pasted text, so it could run each line on its own",
+      "Cannot send to the agent: Hive has not seen the program in its terminal ask for pasted text, so that program could run each line on its own",
     );
   }
   // The user's own of one line runs nothing.

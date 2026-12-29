@@ -73,7 +73,7 @@ export function pasteToAgent(id: number, text: string, own = false): string | nu
   const term = terminal(id);
   const oneLine = term && own && !/[\n\r]/.test(text);
   if (!oneLine && !term?.modes.bracketedPasteMode)
-    return "Hive has not seen the program in its terminal ask for pasted text, so it could run each line on its own";
+    return "Hive has not seen the program in its terminal ask for pasted text, so that program could run each line on its own";
   // A comment's (another person's, in a shared Hive) or a file's name may hold one.
   if (KEYS.test(text))
     return "the text holds a control character, which the program would take for a key";

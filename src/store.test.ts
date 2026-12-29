@@ -899,6 +899,9 @@ test("a request the role may not make is a toast naming it and the role, never s
   joinedAs("collaborator", false);
   apply({ type: "not_allowed", request: "push", host: "alice@gpu" });
   expect(notice()).toBe("alice@gpu: Your role (Collaborator) does not allow “push”");
+  // One the app side does not know has no name to quote.
+  apply({ type: "not_allowed", request: "a request", host: "alice@gpu" });
+  expect(notice()).toBe("alice@gpu: Your role (Collaborator) does not allow a request");
   // From the user's own Hive (none sends one): no role to name.
   apply({ type: "not_allowed", request: "push" });
   expect(notice()).toBe("This Hive does not allow “push”");

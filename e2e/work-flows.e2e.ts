@@ -93,7 +93,7 @@ test("comments a program would run line by line stay unsent, and it says why", a
   await icon(page, "Comments").click();
   const send = side(page).getByRole("button", { name: "Send all open (2)" });
   await send.click();
-  await expect(page.getByText(/so it could run each line on its own/)).toBeVisible();
+  await expect(page.getByText(/so that program could run each line on its own/)).toBeVisible();
   const screen = await page.evaluate(async () => {
     const url = "/src/terminals.ts";
     const { terminal } = await import(/* @vite-ignore */ url);

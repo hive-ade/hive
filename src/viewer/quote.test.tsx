@@ -119,7 +119,7 @@ test("a text that cannot be pasted safely says why", async () => {
   };
   // Its program takes no bracketed paste: a line would be an Enter.
   expect(answered()).toBe(
-    "Cannot send to the agent: Hive has not seen the program in its terminal ask for pasted text, so it could run each line on its own",
+    "Cannot send to the agent: Hive has not seen the program in its terminal ask for pasted text, so that program could run each line on its own",
   );
   // Outside text of one line too: only the user's own words are let through (38.15).
   sendQuote(wt, quote, one);

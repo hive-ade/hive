@@ -1144,8 +1144,10 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         : role
           ? `Your role (${ROLE_NAME[role]})`
           : "Your role";
-      // Its name on the wire ("save_file") in words.
-      const text = `${who} does not allow “${m.request.replaceAll("_", " ")}”`;
+      // Its name on the wire ("save_file") in words; "a request" is the app side's own word for one
+      // it does not know (`limits::refused`), no name to quote.
+      const named = m.request === "a request" ? m.request : `“${m.request.replaceAll("_", " ")}”`;
+      const text = `${who} does not allow ${named}`;
       const shown = m.host === undefined ? text : `${m.host}: ${text}`;
       const notice = s.notices.some((n) => n.text === shown) ? {} : withNotice(s, "error", text);
       // The answer to a space asked for (36.14): it is not awaited any more.
