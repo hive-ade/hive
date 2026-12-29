@@ -397,6 +397,18 @@ state(AREA, "the language server's line under the header", "/", async (page, sho
   await expect(status.locator(".code-status-count")).toHaveText("1 error, 1 warning");
   await park(page);
   await shot("code-status-ready-diagnostics", await line(), 0);
+  // 38.21c: the project's TypeScript is older than Hive's.
+  await say(page, {
+    type: "code_diagnostics",
+    worktree: FIX_LOGIN,
+    path: "src/server.ts",
+    seq: 0,
+    items: [],
+    hidden: "Read with TypeScript 7; this project uses 5.9, so its errors are hidden.",
+  });
+  await expect(status.getByRole("button")).toHaveText(["Show errors"]);
+  await park(page);
+  await shot("code-status-errors-hidden", await line(), 0);
   // The states the fake server passes through or never reaches, as the service would say them.
   const server = {
     type: "code_status",

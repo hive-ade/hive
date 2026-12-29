@@ -43,10 +43,10 @@ const RUNS_COMMANDS: &str = "runExternalCode";
 pub(super) const LANGUAGE_KEYS: &[&str] = &["id", "name", "files", "markers", "server"];
 pub(super) const SERVER_KEYS: &[&str] = &[
     "name", "version", "license", "home", "team", "args", "access", "needs", "existing", "project",
-    "init", "setup", "get",
+    "init", "setup", "told", "get",
 ];
 pub(super) const NEED_KEYS: &[&str] = &["program", "name", "url"];
-const EXISTING_KEYS: &[&str] = &["program", "args", "project", "check"];
+const EXISTING_KEYS: &[&str] = &["program", "args", "project", "folder", "check"];
 pub(super) const PLATFORM_KEYS: &[&str] =
     &["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"];
 pub(super) const GET_KEYS: &[&str] = &["url", "format", "size", "unpacked", "program", "sha256"];
@@ -100,6 +100,9 @@ pub struct LanguageServer {
     /// The command that installs it, where Hive downloads none: shown to copy, never run, and
     /// only in Hive's own manifests, since a user would paste it into a terminal.
     pub setup: Option<String>,
+    /// Whether the server Hive downloads never looks for the files changed on disk, in the
+    /// sandbox or not, so Hive always tells it of them; only in Hive's own manifests.
+    pub told: bool,
     /// Where it is downloaded from, by platform.
     pub get: BTreeMap<Platform, Get>,
 }
@@ -122,13 +125,16 @@ pub struct Need {
 }
 
 /// A server the user may already have, started with `args`. All but `program` are only Hive's
-/// own manifests' to say: from elsewhere the server's `args`, no `project` and no `check`.
+/// own manifests' to say: from elsewhere the server's `args`, no `project`, no `folder` and no `check`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Existing {
     /// Looked for on the login `PATH`.
     pub program: String,
     /// Looked for in the project first, relative to it.
     pub project: Option<String>,
+    /// Where else its publisher's own tool puts it, a folder of the user's home (Go's `go/bin`):
+    /// looked in last.
+    pub folder: Option<String>,
     pub args: Vec<String>,
     /// Whether its `--version` must succeed (a rustup proxy without the component fails).
     pub check: bool,
@@ -318,6 +324,12 @@ impl Reader {
                 "{at}.setup: only a server that comes with Hive may show a command to run"
             ));
         }
+        let told = self.yes(at, "told", map);
+        if told && origin != Origin::Shipped {
+            self.problem(format!(
+                "{at}.told: only a server that comes with Hive is told of changes on disk everywhere"
+            ));
+        }
         if existing.is_empty() && project.is_none() && get.is_empty() {
             self.problem(format!(
                 "{at} needs a program: \"get\", \"existing\" or \"project\""
@@ -336,6 +348,7 @@ impl Reader {
             project,
             init,
             setup,
+            told,
             get,
         };
         if origin != Origin::Shipped {
@@ -424,6 +437,7 @@ impl Reader {
                 return self.program(at, Some(name)).map(|program| Existing {
                     program,
                     project: None,
+                    folder: None,
                     args: args.to_vec(),
                     check: false,
                 });
@@ -436,18 +450,28 @@ impl Reader {
             None => args.to_vec(),
             own => self.args(at, own),
         };
-        let check = map.get("check").is_some_and(|value| {
-            if !value.is_boolean() {
-                let got = quote(value);
-                self.problem(format!("{at}.check must be true or false (got {got})"));
-            }
-            value == &Json::Bool(true)
+        let folder = map.get("folder").and_then(|value| {
+            let what = "a folder of the user's home, relative and without \"..\"";
+            self.checked(&format!("{at}.folder"), Some(value), is_inner, what)
         });
+        let check = self.yes(at, "check", map);
         Some(Existing {
             program: program?,
             project,
+            folder,
             args,
             check,
+        })
+    }
+
+    /// Whether `key` of `map`, at `at`, is true.
+    fn yes(&mut self, at: &str, key: &str, map: &Map<String, Json>) -> bool {
+        map.get(key).is_some_and(|value| {
+            if !value.is_boolean() {
+                let got = quote(value);
+                self.problem(format!("{at}.{key} must be true or false (got {got})"));
+            }
+            value == &Json::Bool(true)
         })
     }
 

@@ -5,7 +5,9 @@
 //! untrusted all the same: a file that cannot be read is ignored with a problem (every plugin
 //! then off, nothing granted), kept as it is until the next save moves it aside; an entry that
 //! is not right is dropped with a problem, the others kept. It also has the languages whose
-//! server Hive offered on this Mac, once each (38.21d).
+//! server Hive offered on this Mac, once each (38.21d), and whether the settings from before the
+//! languages were plugins were changed (38.21e): keys of their own, never among `plugins`, where an
+//! outside plugin may have the id of one of Hive's.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -32,6 +34,8 @@ pub const SECRETS_LIMIT: usize = 2 * SETTING_LIMIT;
 pub const OFFERED_LIMIT: usize = 256;
 /// Their key.
 const OFFERED: &str = "offered";
+/// Whether today's settings were changed ([`Installed::languages_changed`]).
+const CHANGED: &str = "languages_changed";
 
 /// One installed plugin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +59,10 @@ pub struct Installed {
     /// The languages whose server was offered in the editor, by id.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub offered: BTreeSet<String>,
+    /// Whether the settings from before the languages were plugins were changed (38.21e): once on
+    /// this Mac. An older Hive that saves the file drops it, and the change is made again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub languages_changed: bool,
 }
 
 impl Installed {
@@ -99,16 +107,33 @@ impl Installed {
 /// already. The rest of the file stays as it is, whatever it holds: a file that cannot be used
 /// is left alone, with why.
 pub fn offer(file: &Path, language: &str) -> io::Result<()> {
-    let mut json = match read(file) {
-        Ok(bytes) => serde_json::from_slice(&bytes)?,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Json::Object(Map::new()),
-        Err(e) => return Err(e),
-    };
-    let offered = json.as_object_mut().map(|map| {
-        map.entry(OFFERED)
-            .or_insert_with(|| Json::Array(Vec::new()))
-    });
-    let Some(Json::Array(offered)) = offered else {
+    amend(file, &|json| add_offered(json, language))
+}
+
+/// Records in `file`, as [`offer`] does, that today's settings were changed (38.21e), and that
+/// each of `answered`, a language turned off that has no plugin, was offered.
+pub fn changed(file: &Path, answered: &[String]) -> io::Result<()> {
+    amend(file, &|json| {
+        for language in answered {
+            add_offered(json, language)?;
+        }
+        json.insert(CHANGED.to_owned(), true.into());
+        Ok(())
+    })
+}
+
+/// Whether `file` says which plugins there are: right, or not there (none are).
+pub fn usable(file: &Path) -> io::Result<()> {
+    match parse(file) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Adds `language` to those offered.
+fn add_offered(json: &mut Map<String, Json>, language: &str) -> io::Result<()> {
+    let offered = (json.entry(OFFERED)).or_insert_with(|| Json::Array(Vec::new()));
+    let Json::Array(offered) = offered else {
         return Err(io::Error::other("plugins.json is not as Hive writes it"));
     };
     if offered.iter().any(|id| id == language) {
@@ -120,7 +145,25 @@ pub fn offer(file: &Path, language: &str) -> io::Result<()> {
         )));
     }
     offered.push(language.into());
-    write(file, &serde_json::to_vec_pretty(&json)?)
+    Ok(())
+}
+
+/// Changes `file`'s JSON by `change`, the rest kept as it is; written only when that changes it.
+fn amend(file: &Path, change: &dyn Fn(&mut Map<String, Json>) -> io::Result<()>) -> io::Result<()> {
+    let before = match read(file) {
+        Ok(bytes) => serde_json::from_slice(&bytes)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Json::Object(Map::new()),
+        Err(e) => return Err(e),
+    };
+    let Json::Object(mut json) = before.clone() else {
+        return Err(io::Error::other("plugins.json is not as Hive writes it"));
+    };
+    change(&mut json)?;
+    let json = Json::Object(json);
+    match json == before {
+        true => Ok(()),
+        false => write(file, &serde_json::to_vec_pretty(&json)?),
+    }
 }
 
 /// Whether `json` may be the file.
@@ -187,6 +230,7 @@ fn parse(file: &Path) -> io::Result<(Installed, Vec<String>)> {
             .take(OFFERED_LIMIT)
             .map(str::to_owned)
             .collect(),
+        languages_changed: json.get(CHANGED) == Some(&Json::Bool(true)),
         ..Installed::default()
     };
     for (id, value) in entries.iter().take(PLUGIN_LIMIT) {

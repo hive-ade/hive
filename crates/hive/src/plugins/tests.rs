@@ -2154,3 +2154,33 @@ fn the_mock_transports_example_plugin_is_written_by_the_service() {
     stale.then(|| std::fs::write(path, &now).unwrap());
     assert!(!stale, "{path} was stale and has been rewritten: commit it");
 }
+
+/// A plugin of API 1.0 named as one of Hive's, installed before those came, is as it was.
+#[test]
+fn a_1_0_plugin_with_the_id_of_one_of_hives_goes_on() {
+    let hive = Hive::new();
+    for id in ["typescript", "deno", "rust", "python"] {
+        let extra = json!({
+            "api": "1.0",
+            "servers": [{"language": id, "files": ["*.zz"], "program": "zz-ls"}],
+            "permissions": {"process": ["zz-ls"]},
+            "views": [{"id": "v", "label": "V", "icon": "box", "place": "tab"}],
+        });
+        plugin(&hive.dir.join(id), id, extra);
+        write(&hive.dir.join(id), &[(WASM, "code")]);
+        hive.install(json!({id: {
+            "enabled": true, "source": {"kind": "folder", "path": abs(id)},
+            "granted": {"process": ["zz-ls"]},
+        }}));
+        let catalog = hive.read();
+        assert_eq!(problems(&catalog), [], "{id}");
+        let servers: Vec<_> = catalog.servers().into_iter().map(|s| s.plugin).collect();
+        assert_eq!(servers, [id]);
+        let used = catalog
+            .enabled()
+            .find(|plugin| plugin.info.id == id)
+            .unwrap();
+        assert_eq!(used.enabled().unwrap().views.len(), 1);
+        std::fs::remove_dir_all(hive.dir.join(id)).unwrap();
+    }
+}

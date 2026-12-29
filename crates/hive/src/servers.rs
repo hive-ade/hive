@@ -10,6 +10,10 @@
 //! Hive downloads from, that the sizes are within the limits and that the paths stay inside the
 //! folder. No check can be skipped.
 //!
+//! The macOS app carries TypeScript's archives (38.21c, §4.3), the very files its pin names:
+//! `hive-plugins unpack` checks and unpacks one as `fetch` does what it downloaded, with no
+//! network, the first time the server is needed ([`fetch::Servers::need`]).
+//!
 //! What may be downloaded is the list of [`Pin`]s given to [`fetch::Servers::new`]: today
 //! [`pins`], data inside Hive. Hive's signed list (39.12) gives them from there.
 
@@ -285,6 +289,15 @@ pub enum Said {
     /// Checked and unpacked: the bytes of its files.
     Unpacked(u64),
     Failed(ServerFailure),
+}
+
+/// Whether the version `is` is older than `than`, both numbers with `.` or `-` between them
+/// (`7.1.2`, `2026-12-21`); not when either is anything else.
+fn older(is: &str, than: &str) -> bool {
+    let numbers = |version: &str| -> Option<Vec<u64>> {
+        (version.split(['.', '-']).map(|part| part.parse().ok())).collect()
+    };
+    (numbers(is).zip(numbers(than))).is_some_and(|(is, than)| is < than)
 }
 
 /// The archive in the folder `hive-plugins fetch` is given, and the folder it unpacks it into.

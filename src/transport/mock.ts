@@ -3166,6 +3166,9 @@ export function createMockTransport(
     async restartCodeServer(worktree, language) {
       code.restartCodeServer(worktree, language);
     },
+    async showCodeErrors(worktree, language) {
+      code.showCodeErrors(worktree, language);
+    },
     async trustProject(project, language, allowed) {
       code.trustProject(project, language, allowed);
     },

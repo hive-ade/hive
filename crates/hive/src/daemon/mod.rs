@@ -14,6 +14,7 @@ mod archiving;
 #[cfg(unix)]
 mod claim;
 mod code;
+mod code_change;
 mod conflicts;
 mod drive;
 mod history;
@@ -692,6 +693,8 @@ struct State {
     /// Whether the plugins were read once (31.2c): until then a new app's themes, a theme
     /// setting and a file's language server wait for them, at most [`PLUGINS_WAIT`].
     plugins_read: tokio::sync::watch::Sender<bool>,
+    /// The one change of today's settings (38.21e), once the plugins were read.
+    code_change: tokio::sync::watch::Sender<code_change::Change>,
     ports: Ports,
     /// The pull requests already offered for removing their worktree (17.27).
     offers: crate::offers::Offers,
@@ -743,7 +746,7 @@ struct State {
     /// The user's `PATH` ([`wrapper::user_path`]), asked for when first needed (diagnostics,
     /// `gh`), never at start (9.20), and again, in the background, while no `claude` is on it.
     /// Once known, git and the scripts get it too ([`crate::login_path`], 17.5).
-    user_path: tokio::sync::watch::Sender<Option<OsString>>,
+    user_path: tokio::sync::watch::Sender<Option<wrapper::UserPath>>,
     /// Whether the user's `PATH` is being asked for.
     asking_path: std::sync::atomic::AtomicBool,
     /// The pull requests lists fetched (9.31).
@@ -803,7 +806,7 @@ struct State {
     /// The language servers Hive downloads (38.21a), in `~/.hive/servers`.
     server_store: crate::servers::fetch::Servers,
     /// Each change of one, until [`serve`] takes them.
-    servers_changed: Mutex<Option<mpsc::UnboundedReceiver<hive_protocol::servers::StoredServer>>>,
+    servers_changed: Mutex<Option<mpsc::UnboundedReceiver<crate::servers::fetch::Changed>>>,
     /// The plugins turned off for their crashes, until [`serve`] takes them.
     plugins_off: std::sync::Mutex<Option<mpsc::UnboundedReceiver<crate::plugins::host::TurnedOff>>>,
     /// The followed worktree the owner's app shows, for the plugins' events (31.2g).
@@ -911,6 +914,7 @@ impl State {
             plugins_poke: Default::default(),
             plugin_servers: Default::default(),
             plugins_read: tokio::sync::watch::Sender::new(false),
+            code_change: Default::default(),
             ports,
             offers,
             // In Hive's folder, with the open sessions: `<data>/seen.json`.
@@ -1041,7 +1045,7 @@ impl State {
         mut self,
         (servers, changed): (
             crate::servers::fetch::Servers,
-            mpsc::UnboundedReceiver<hive_protocol::servers::StoredServer>,
+            mpsc::UnboundedReceiver<crate::servers::fetch::Changed>,
         ),
     ) -> Self {
         self.server_store = servers;
@@ -1087,20 +1091,26 @@ impl State {
             // Done before the answer wakes anyone waiting for it.
             state.asking_path.store(false, Ordering::SeqCst);
             // Every program the service starts from now on gets it (17.5).
-            crate::login_path::set(path.clone());
+            crate::login_path::set(path.path.clone());
             state.user_path.send_replace(Some(path));
         });
     }
 
     /// The user's `PATH`: asked for the first time it is needed, then the last answer.
     async fn users_path(self: &Arc<Self>) -> OsString {
+        let path = self.users_path_known().await;
+        path.map(|path| path.path).unwrap_or_default()
+    }
+
+    /// [`State::users_path`], with whether the user's shell said it.
+    async fn users_path_known(self: &Arc<Self>) -> Option<wrapper::UserPath> {
         let mut known = self.user_path.subscribe();
         let unknown = known.borrow().is_none();
         if unknown {
             self.ask_user_path();
         }
         let path = known.wait_for(Option::is_some).await.ok();
-        path.and_then(|path| path.clone()).unwrap_or_default()
+        path.and_then(|path| path.clone())
     }
 
     /// The user's `PATH`, asked for again: it may have changed since.
@@ -1110,7 +1120,8 @@ impl State {
         self.ask_user_path();
         // The sender is this state's: it is never gone.
         let _ = known.changed().await;
-        known.borrow().clone().unwrap_or_default()
+        let path = known.borrow().clone();
+        path.map(|path| path.path).unwrap_or_default()
     }
 
     /// The real `claude` the user's terminals would run (waits only for the user's first
@@ -1627,15 +1638,28 @@ impl State {
         let servers = self.server_store.clone();
         let read = tokio::task::spawn_blocking(move || {
             let (installed, _) = crate::plugins::store::Installed::load(&file);
-            let offers = (servers.all(), installed.offered);
+            let offers = (
+                servers.all(),
+                installed.offered,
+                installed.languages_changed,
+            );
             (crate::plugins::Catalog::read(&dir, &file), offers)
         });
-        let read = read.await.ok().map(|(catalog, (servers, offered))| {
-            // Before the servers follow the plugins: what the editor's line may offer (38.21d).
-            self.code.set_offers(servers, offered);
-            catalog
-        });
+        let mut change = false;
+        let read = read
+            .await
+            .ok()
+            .map(|(catalog, (servers, offered, changed))| {
+                // Before the servers follow the plugins: what the editor's line may offer (38.21d),
+                // and what the projects' answers mean (38.21e).
+                self.code.set_offers(servers, offered);
+                change = self.code_change_due(changed);
+                catalog
+            });
         self.plugins_changed(read).await;
+        if change {
+            tokio::spawn(self.clone().change_code());
+        }
         // Read once (or failed): nothing waits for them any longer.
         self.plugins_read.send_replace(true);
     }
@@ -1779,12 +1803,16 @@ impl State {
     }
 
     /// The settings as code intelligence uses them: `code.servers` with the plugins' servers
-    /// after the user's own (31.2c, `discover::view`).
+    /// after the user's own (31.2c, `discover::view`), and the projects' answers as they mean
+    /// since they were changed (38.21e).
     fn code_view(&self) -> hive_protocol::Settings {
         let (mut settings, _) = self.settings.get();
         let plugins = self.plugin_servers_held();
         settings.code = crate::code::discover::view(&settings.code, &plugins);
-        settings
+        match self.code_changed() {
+            true => crate::code::change::changed(settings),
+            false => settings,
+        }
     }
 
     /// The plugins' language servers.

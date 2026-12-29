@@ -15,7 +15,8 @@
         "name": "gopls",
         "home": "https://go.dev/gopls",
         "access": "project",
-        "existing": ["gopls"]
+        "existing": [{ "program": "gopls", "folder": "go/bin" }],
+        "setup": "go install golang.org/x/tools/gopls@v0.25.0"
       }
     }
   ]

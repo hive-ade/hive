@@ -6,7 +6,11 @@
       "resources/hive": "hive",
       "resources/hive-plugins": "hive-plugins",
       "resources/hive-linux-x86_64": "hive-linux-x86_64",
-      "resources/hive-linux-aarch64": "hive-linux-aarch64"
+      "resources/hive-linux-aarch64": "hive-linux-aarch64",
+      "resources/servers/typescript-darwin-arm64.tgz": "servers/typescript-darwin-arm64.tgz",
+      "resources/servers/typescript-darwin-x64.tgz": "servers/typescript-darwin-x64.tgz",
+      "resources/licenses/LICENSE-TypeScript.txt": "licenses/LICENSE-TypeScript.txt",
+      "resources/licenses/NOTICE-TypeScript.txt": "licenses/NOTICE-TypeScript.txt"
     },
     "macOS": {
       "signingIdentity": "-",

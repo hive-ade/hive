@@ -319,3 +319,34 @@ test("the file's diagnostics are counted beside the state, an error's colour whe
   shown("ready");
   expect(container.textContent).toBe("");
 });
+
+// 38.21c, §7: a project whose TypeScript is older than Hive's.
+test("errors hidden for an older project say why, and are shown when asked", () => {
+  const show = spyOn(transport, "showCodeErrors").mockImplementation(async () => {});
+  const { container } = line();
+  const why = "Read with TypeScript 7; this project uses 5.9, so its errors are hidden.";
+  const told = (hidden?: string) =>
+    act(() => {
+      const items = hidden
+        ? []
+        : [{ from: 0, to: 1, severity: "error" as const, message: "m", code: null }];
+      apply({ type: "code_diagnostics", worktree, path: "a.rs", seq: 0, items, hidden });
+    });
+  shown("ready");
+  told(why);
+  expect(screen.getByRole("status").textContent).toBe(why);
+  expect(buttons()).toEqual(["Show errors"]);
+  // The server's own line comes first.
+  shown("indexing", "TypeScript: indexing…");
+  expect(screen.getByRole("status").textContent).toBe("TypeScript: indexing…");
+  expect(buttons()).toEqual([]);
+  shown("ready");
+  screen.getByRole("button", { name: "Show errors" }).focus();
+  press("Show errors");
+  expect(show.mock.calls).toEqual([[worktree, "rust"]]);
+  told();
+  // Its button gone, the file has the focus; the errors are counted.
+  expect(leave).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("status").textContent).toBe("");
+  expect(container.querySelector(".code-status-count")?.textContent).toBe("1 error");
+});

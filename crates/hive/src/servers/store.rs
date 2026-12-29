@@ -64,6 +64,9 @@ pub struct Installed {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Record {
     servers: BTreeMap<String, Installed>,
+    /// The plugins whose server the user removed: never installed again but by a click (38.21c).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    removed: BTreeSet<String>,
 }
 
 /// Why there is no server to start.
@@ -105,11 +108,17 @@ struct Held {
 /// A server in use: its folder stays while this is held.
 pub struct Lease {
     store: Store,
+    name: String,
     folder: PathBuf,
     program: PathBuf,
 }
 
 impl Lease {
+    /// The server's name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     /// Its folder: all that it may read of the store.
     pub fn folder(&self) -> &Path {
         &self.folder
@@ -190,6 +199,7 @@ impl Store {
                 && folder.is_ok_and(|folder| !folder.contains('/'))
                 && archive::path(installed.program.as_bytes()).is_ok()
         });
+        record.removed.retain(|plugin| is_id(plugin));
         // Shown, for one whose plugin Hive no longer lists (38.21d).
         for installed in record.servers.values_mut() {
             installed.name = crate::adapter::clip(&installed.name, SHOWN);
@@ -208,6 +218,12 @@ impl Store {
     pub fn installed(&self, plugin: &str) -> Option<Installed> {
         let _held = self.held();
         self.record().servers.remove(plugin)
+    }
+
+    /// Whether the user removed `plugin`'s server, and installed none since.
+    pub fn removed(&self, plugin: &str) -> bool {
+        let _held = self.held();
+        self.record().removed.contains(plugin)
     }
 
     /// The bytes of `plugin`'s server a removal could not delete.
@@ -235,6 +251,7 @@ impl Store {
         *held.leases.entry(folder.clone()).or_default() += 1;
         Ok(Lease {
             store: self.clone(),
+            name: installed.name,
             folder,
             program,
         })
@@ -303,6 +320,7 @@ impl Store {
             bytes,
         };
         let before = record.servers.insert(pin.plugin.clone(), installed);
+        record.removed.remove(&pin.plugin);
         let placed = fs::rename(files, &target).and_then(|()| self.inner.record.write(&record));
         if let Err(e) = placed {
             let undone = self.aside(&target).ok();
@@ -346,13 +364,23 @@ impl Store {
     }
 
     /// Removes `plugin`'s server: no longer recorded, then its folders deleted (one still in use
-    /// with its last lease). `false` when it had none. What cannot be deleted is told by
+    /// with its last lease). `false` when it had none; that it was removed is recorded then too
+    /// when its first install was `stopped` for it. What cannot be deleted is told by
     /// [`Store::left`] and tried again by [`Store::sweep`].
-    pub fn remove(&self, plugin: &str) -> io::Result<bool> {
+    pub fn remove(&self, plugin: &str, stopped: bool) -> io::Result<bool> {
         let mut held = self.held();
         self.open(&held)?;
         let mut record = self.record();
-        if record.servers.remove(plugin).is_none() {
+        let was = record.servers.remove(plugin).is_some();
+        if was || stopped {
+            record.removed.insert(plugin.to_owned());
+        }
+        if !was {
+            if stopped {
+                crate::mode::folder(DirBuilder::new().recursive(true), 0o700)
+                    .create(&self.inner.dir)?;
+                self.inner.record.write(&record)?;
+            }
             return Ok(false);
         }
         // A recorded one is an id: a folder of the store.

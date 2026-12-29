@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use hive_protocol::{CodeServerInfo, CodeServerSetting, CodeSettings};
@@ -131,13 +131,15 @@ pub(super) fn matches(pattern: &str, name: &str) -> bool {
     }
 }
 
-/// LSP's `languageId` of the file `path` of `language` (TypeScript's family has four).
+/// LSP's `languageId` of the file `path` of `language` (TypeScript's family has four, and Deno's
+/// files are of it).
 pub fn language_id(language: &str, path: &str) -> String {
     let extension = path.rsplit_once('.').map_or("", |(_, ext)| ext);
     let id = match (language, extension) {
-        ("typescript", "tsx") => "typescriptreact",
-        ("typescript", "js" | "mjs" | "cjs") => "javascript",
-        ("typescript", "jsx") => "javascriptreact",
+        ("typescript" | "deno", "tsx") => "typescriptreact",
+        ("typescript" | "deno", "js" | "mjs" | "cjs") => "javascript",
+        ("typescript" | "deno", "jsx") => "javascriptreact",
+        ("deno", _) => "typescript",
         (language, _) => language,
     };
     id.to_owned()
@@ -149,6 +151,20 @@ pub fn own<'s>(settings: &'s CodeSettings, language: &str) -> Option<&'s CodeSer
 }
 
 impl Languages {
+    /// `path` (the login `PATH`), then the folders of the user's `home` where the servers of
+    /// `language` (`None`: of every one) may be too (Go's `go/bin`): where one is looked for, never
+    /// what it is started with.
+    pub fn reach(&self, language: Option<&str>, path: &OsStr, home: Option<&Path>) -> OsString {
+        let these = (self.iter().map(|l| &l.language))
+            .filter(|l| language.is_none_or(|language| l.id == language));
+        let folders =
+            these.flat_map(|l| l.server.existing.iter().filter_map(|e| e.folder.as_ref()));
+        let folders = folders.filter_map(|folder| Some(home?.join(folder)));
+        let all = std::env::split_paths(path).chain(folders);
+        // A home with a `:` in its name has none.
+        std::env::join_paths(all).unwrap_or_else(|_| path.to_owned())
+    }
+
     /// The server for `language` in the worktree `root` (without one: on this computer), looked
     /// for in the project and on `path` (the login `PATH`); `None` when none is there. A
     /// program that is to be checked runs only if it `may` (38.21d): else it is as found.
@@ -158,6 +174,18 @@ impl Languages {
         (language, root): (&str, Option<&Path>),
         path: &OsStr,
         may: &dyn Fn(&Path) -> bool,
+    ) -> Option<Server> {
+        let right = |program: &Path| !may(program) || version(program).is_some();
+        self.look_for(settings, (language, root), path, &right)
+    }
+
+    /// [`Languages::look`], a program that is to be checked taken when it is `right`.
+    pub fn look_for(
+        &self,
+        settings: &CodeSettings,
+        (language, root): (&str, Option<&Path>),
+        path: &OsStr,
+        right: &dyn Fn(&Path) -> bool,
     ) -> Option<Server> {
         if let Some(own) = own(settings, language) {
             let program = absolute(&own.program, path)?;
@@ -172,7 +200,7 @@ impl Languages {
                 in_project.map(|(rel, root)| root.join(rel.replace(PLATFORM, &platform())));
             let on_path = || which(candidate.program, path).filter(|_| candidate.on_path);
             let program = in_project.filter(|p| executable(p)).or_else(on_path)?;
-            if candidate.check && may(&program) && version(&program).is_none() {
+            if candidate.check && !right(&program) {
                 return None;
             }
             Some(Server {
@@ -314,16 +342,35 @@ fn executable(path: &Path) -> bool {
 }
 
 /// Whether `program` is in the folder `root`, by its name or by where it leads; one that cannot
-/// be told is.
+/// be told is. A folder that is gone, or not mounted, holds only what is under it by name.
 pub(super) fn inside(root: &Path, program: &Path) -> bool {
     let real = |path: &Path| path.canonicalize().ok();
-    program.starts_with(root)
-        || (real(program).zip(real(root))).is_none_or(|(program, root)| program.starts_with(root))
+    let root = (root, real(root).unwrap_or_else(|| root.to_owned()));
+    program.starts_with(root.0) || real(program).is_none_or(|program| program.starts_with(root.1))
 }
 
 /// The first line of `program --version`, run from the home folder (a rustup proxy reads a
 /// `rust-toolchain.toml` where it runs), or `None` when it fails or takes too long.
 pub fn version(program: &Path) -> Option<String> {
+    match check(program) {
+        Check::Right(line) => Some(line),
+        Check::Wrong | Check::Unsaid => None,
+    }
+}
+
+/// What a program's `--version` says of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Check {
+    /// It is right: the first line it printed.
+    Right(String),
+    /// It ran, and failed.
+    Wrong,
+    /// It did not start, or did not end in time: another time it may.
+    Unsaid,
+}
+
+/// Runs `program --version`, as [`version`].
+pub fn check(program: &Path) -> Check {
     let mut command = Command::new(program);
     command
         .arg("--version")
@@ -333,7 +380,9 @@ pub fn version(program: &Path) -> Option<String> {
     let home = std::env::var_os(crate::dirs::HOME).unwrap_or("/".into());
     command.current_dir(home);
     crate::login_path::apply(&mut command);
-    let mut child = command.spawn().ok()?;
+    let Ok(mut child) = command.spawn() else {
+        return Check::Unsaid;
+    };
     // Looked at until `VERSION_TIME` is spent: bounded by a count, not a clock.
     let polls = VERSION_TIME.as_millis() / VERSION_POLL.as_millis();
     let mut waited = Ok(None);
@@ -347,16 +396,22 @@ pub fn version(program: &Path) -> Option<String> {
     let Ok(Some(status)) = waited else {
         let _ = child.kill();
         let _ = child.wait();
-        return None;
+        return Check::Unsaid;
     };
+    match first_line(&mut child).filter(|_| status.success()) {
+        Some(line) => Check::Right(line),
+        None => Check::Wrong,
+    }
+}
+
+/// The first line `child`, which ended, printed.
+fn first_line(child: &mut Child) -> Option<String> {
     let mut stdout = child.stdout.take()?;
     let bytes = crate::git::read_limited(&mut stdout, VERSION_LIMIT).ok()?;
     let line = String::from_utf8_lossy(&bytes);
     let line = line.lines().next().unwrap_or_default().trim();
-    let line: String = (line.chars().filter(|c| !c.is_control()))
-        .take(VERSION_LINE)
-        .collect();
-    status.success().then_some(line)
+    let line = line.chars().filter(|c| !c.is_control());
+    Some(line.take(VERSION_LINE).collect())
 }
 
 /// The row of `program` of the language `(id, name)`, found or not, with its version.

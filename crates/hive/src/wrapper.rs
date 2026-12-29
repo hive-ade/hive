@@ -225,6 +225,15 @@ fn login_shell_of(shell: Option<OsString>, path: Option<&OsStr>) -> (OsString, V
     (program, vec!["-l".into(), "-c".into(), PRINT_PATH.into()])
 }
 
+/// The user's `PATH` as [`user_path`] found it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserPath {
+    pub path: OsString,
+    /// Whether it is the one the user's shell has. Else that shell did not say it, or not in time,
+    /// and a program not found on `path` may still be where the user's terminals find it.
+    pub said: bool,
+}
+
 /// The `PATH` the user's terminals get, for finding the real `claude`: the one `shell` (see
 /// [`path_shell`]) prints, else the service's `path` (started through `wsl.exe`, it lacks what
 /// the user's config adds; on Windows, with no shell to ask, it is the user's, inherited from
@@ -235,11 +244,14 @@ pub async fn user_path(
     path: Option<OsString>,
     home: Option<OsString>,
     timeout: Duration,
-) -> OsString {
+) -> UserPath {
+    // With no shell to ask, `path` is the user's.
+    let ask = shell.is_some();
     let printed = match shell {
         Some((program, args)) => shell_path(&program, &args, timeout).await,
         None => None,
     };
+    let said = !ask || printed.is_some();
     let path = printed.or(path).unwrap_or_default();
     let installs = home.map(PathBuf::from).into_iter().flat_map(|home| {
         let local = home.join(".local").join("bin");
@@ -251,9 +263,10 @@ pub async fn user_path(
     let found: Vec<PathBuf> = std::env::split_paths(&path).filter(absolute).collect();
     let dirs = found.iter().cloned().chain(installs.filter(absolute));
     // A home that cannot go on a `PATH` (it holds the separator): without the install dirs.
-    std::env::join_paths(dirs)
+    let path = std::env::join_paths(dirs)
         .or_else(|_| std::env::join_paths(found))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    UserPath { path, said }
 }
 
 /// The last line `program` prints with `args` (stdin and stderr closed), when it exits
@@ -351,8 +364,9 @@ mod portable_tests {
         let dirs = [PathBuf::from(a), PathBuf::from(b)]
             .into_iter()
             .chain(installs);
-        assert_eq!(found, std::env::join_paths(dirs).unwrap());
-        assert_eq!(user_path(None, None, None, SHELL_TIMEOUT).await, "");
+        assert_eq!(found.path, std::env::join_paths(dirs).unwrap());
+        assert!(found.said);
+        assert_eq!(user_path(None, None, None, SHELL_TIMEOUT).await.path, "");
     }
 
     #[tokio::test]
@@ -371,7 +385,7 @@ mod portable_tests {
         ];
         let path = std::env::join_paths(entries).unwrap();
         let found = user_path(None, Some(path), Some("home".into()), SHELL_TIMEOUT).await;
-        assert_eq!(found, std::env::join_paths([b, a]).unwrap());
+        assert_eq!(found.path, std::env::join_paths([b, a]).unwrap());
     }
 }
 
@@ -388,7 +402,7 @@ mod tests {
     use std::process::{Command, Output, Stdio};
 
     /// [`user_path`] with `sh -c script` as the user's shell.
-    async fn sh_path(script: &str, path: &str, home: Option<&str>, timeout: u64) -> OsString {
+    async fn sh_path(script: &str, path: &str, home: Option<&str>, timeout: u64) -> UserPath {
         let shell = ("sh".into(), vec!["-c".into(), script.into()]);
         let timeout = Duration::from_millis(timeout);
         user_path(
@@ -403,7 +417,8 @@ mod tests {
     #[tokio::test]
     async fn the_user_path_is_the_last_line_the_shell_prints_then_claudes_install_dirs() {
         let printed = sh_path("echo config says hi; echo /a:/b", "/s", Some("/h"), 5000).await;
-        assert_eq!(printed, "/a:/b:/h/.local/bin:/h/.claude/local");
+        assert!(printed.said);
+        assert_eq!(printed.path, "/a:/b:/h/.local/bin:/h/.claude/local");
         // The shell's own `PATH`, printed as fish is asked for it.
         let (program, args) = path_shell();
         #[cfg(target_os = "linux")]
@@ -434,11 +449,11 @@ mod tests {
         let expected: Vec<_> = std::env::split_paths(&service)
             .filter(|dir| dir.is_absolute())
             .collect();
-        assert_eq!(printed, std::env::join_paths(expected).unwrap());
+        assert_eq!(printed.path, std::env::join_paths(expected).unwrap());
         // Exactly the most it may print.
         let full = "printf /; head -c 65534 /dev/zero | tr '\\0' a; echo";
         let long = format!("/{}", "a".repeat(65534));
-        assert_eq!(sh_path(full, "/s", None, 5000).await, *long);
+        assert_eq!(sh_path(full, "/s", None, 5000).await.path, *long);
     }
 
     #[tokio::test]
@@ -450,19 +465,23 @@ mod tests {
             // One byte too many: cut at the limit, it would end in a whole line.
             "head -c 65535 /dev/zero | tr '\\0' a; echo; echo",
         ] {
+            let found = sh_path(script, "/s::/t", None, 5000).await;
             assert_eq!(
-                sh_path(script, "/s::/t", None, 5000).await,
-                "/s:/t",
+                (&*found.path, found.said),
+                ("/s:/t".as_ref(), false),
                 "{script}"
             );
         }
-        assert_eq!(sh_path("exec sleep 5", "/s", None, 50).await, "/s");
+        let late = sh_path("exec sleep 5", "/s", None, 50).await;
+        assert_eq!((&*late.path, late.said), ("/s".as_ref(), false));
         let missing = ("/nonexistent/sh".into(), vec![]);
         let home = Some("/h".into());
         let path = user_path(Some(missing), None, home, SHELL_TIMEOUT).await;
-        assert_eq!(path, "/h/.local/bin:/h/.claude/local");
+        assert_eq!(path.path, "/h/.local/bin:/h/.claude/local");
+        assert!(!path.said);
         // A home that cannot go on a `PATH`.
-        assert_eq!(sh_path("echo /a", "/s", Some("/h:x"), 5000).await, "/a");
+        let without = sh_path("echo /a", "/s", Some("/h:x"), 5000).await;
+        assert_eq!(without.path, "/a");
     }
 
     const FAKE_CLAUDE: &str = "#!/bin/sh\nprintf 'wrapped=%s\\n' \"${HIVE_WRAPPED-unset}\"\nfor a in \"$@\"; do printf '[%s]\\n' \"$a\"; done\n";

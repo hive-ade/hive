@@ -67,7 +67,7 @@ Every install shows what the plugin adds and asks for each permission by name; n
 | `$schema` | Anything: ignored, for editors that read it |
 | `schema` | `1`, the only manifest schema. Required |
 | `api` | The plugin API it was built for, `"<major>.<minor>"`: `"1.0"`, or `"1.1"` for a manifest with `languages`. Required. See [Versions](#versions) |
-| `id` | Lower case letters, digits and `-`, starting with a letter or a digit, at most 48 characters; never `titlebar`, `statusbar` or `panel`. Installed, it is the plugin's folder name. Required |
+| `id` | Lower case letters, digits and `-`, starting with a letter or a digit, at most 48 characters; never `titlebar`, `statusbar` or `panel`; nor, for a plugin with `languages`, `typescript`, `python`, `rust` or `deno` (the plugins that come with Hive). Installed, it is the plugin's folder name. Required |
 | `name` | 1–64 characters. Required |
 | `version` | `MAJOR.MINOR.PATCH`, optionally `-pre.1`, at most 64 characters. Required |
 | `description` | At most 256 characters |
@@ -96,6 +96,7 @@ Every install shows what the plugin adds and asks for each permission by name; n
 | `languages[].server.project` | The server's path inside the project, looked for before `existing`: relative, no `..`, at most 256 characters: letters, digits and `._+-@` between `/` |
 | `languages[].server.init` | Only for what comes with Hive: the options the server is told at its start (`initializationOptions`) |
 | `languages[].server.setup` | Only for what comes with Hive: the command that installs the server, at most 256 characters, which the editor shows to copy when there is none |
+| `languages[].server.told` | Only for what comes with Hive: `true` for a server that never looks for the files changed on disk by itself, so Hive tells it of them wherever it runs |
 | `languages[].server.needs` | At most 4 programs the server needs on the `PATH` |
 | `languages[].server.needs[].program`, `languages[].server.needs[].name`, `languages[].server.needs[].url` | The program's name, what it is of ("Rust"), and the `https://` page that says how to install it. All required |
 | `languages[].server.version`, `languages[].server.license`, `languages[].server.home` | At most 64 characters, at most 128, and an `https://` page of a public host. Required with `get` |
@@ -174,7 +175,7 @@ A `servers` entry is a `code.servers` entry of the settings: `language`, `files`
 
 ### Languages
 
-A `languages` entry (plugin API 1.1) is a language: its files, and the server that gives them definitions, references, completion and errors. Hive's own TypeScript, Rust, Python and Go are written this way. It does more than `servers`: several programs that may serve it, the project's own first, and markers.
+A `languages` entry (plugin API 1.1) is a language: its files, and the server that gives them definitions, references, completion and errors. Hive's own TypeScript, Rust, Python, Go and Deno are written this way. It does more than `servers`: several programs that may serve it, the project's own first, and markers.
 
 ```json
 {
@@ -201,7 +202,7 @@ A `languages` entry (plugin API 1.1) is a language: its files, and the server th
 2. A marker: of the languages that take the file, the one whose marker is in the nearest folder above it, inside the worktree (a link is no marker, and a folder linked from outside has none). A worktree can use Deno in one folder and TypeScript in another. Two in one folder: the plugin first by id.
 3. The first language without markers whose `files` match: the plugins' by id, then Hive's.
 
-So a plugin's language comes before Hive's for the same files, and a language with markers serves no file outside its folders. A language with the id or the name of one of Hive's, or of an earlier plugin's, is not used, with a problem. One that takes files of a language of Hive's you turned off (`code.off`) is not used either.
+So a plugin's language comes before Hive's for the same files, and a language with markers serves no file outside its folders. A language with the id or the name of one of Hive's, or of an earlier plugin's, is not used, with a problem. One that takes files of a language of Hive's you turned off (`code.off`) is not used either; so with TypeScript off, Hive's Deno is not.
 
 **Which program serves it**: `project` in the project, then each of `existing` on the login `PATH`. It starts only in a project you allowed, as every server. Settings lists them with the plugin's name.
 
@@ -209,7 +210,7 @@ So a plugin's language comes before Hive's for the same files, and a language wi
 
 - `get` is refused: only plugins of Hive's list may download a program. A folder loaded with `hive plugin dev` may name a file already on this disk (`"url": "file:///…"`, a path of letters, digits and `._+-@` between `/`, at most 256 characters), so its shape can be tried; nothing downloads or starts it yet.
 - `access` is `"project"`: `"read"`, a server that works inside a sandbox, is only for what comes with Hive.
-- `init` is refused: a server's options can name a program to start (rust-analyzer's `cargo.buildScripts.overrideCommand`), one that no permission would show. So is `setup`: a command to paste into a terminal.
+- `init` is refused: a server's options can name a program to start (rust-analyzer's `cargo.buildScripts.overrideCommand`), one that no permission would show. So is `setup`: a command to paste into a terminal. So is `told`, which would have Hive watch the disk for the server.
 - Every program of `existing` and the file name of `project` must be one `permissions.process` names, so the install dialog says the plugin runs it. One you did not grant is not looked for.
 
 No key says what a server may do: those sentences are Hive's own, chosen by `access`.

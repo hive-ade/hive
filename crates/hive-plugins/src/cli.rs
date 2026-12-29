@@ -1,6 +1,6 @@
 //! The command line: `host <id> <plugin.wasm>`, `check <plugin.wasm>`, `fetch <folder>
-//! <download…>`, `--version`. The service is the only caller of `host` and `fetch`; `check` is
-//! what `hive plugin check` asks about a plugin's code.
+//! <download…>`, `unpack <folder> <archive> <download…>`, `--version`. The service is the only
+//! caller of all but `check`, which is what `hive plugin check` asks about a plugin's code.
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -8,7 +8,7 @@ use std::path::Path;
 
 use hive::servers::Download;
 
-use crate::fetch::Fetcher;
+use crate::fetch::{self, Fetcher};
 use crate::runtime::Runtime;
 use crate::serve::{Link, serve};
 
@@ -21,7 +21,8 @@ pub const WASM_LIMIT: u64 = 32 << 20;
 pub const MEMORY_LIMIT: u64 = 1_073_741_824;
 
 const USAGE: &str = "usage: hive-plugins host <id> <plugin.wasm> | check <plugin.wasm> | \
-                     fetch <folder> <format> <size> <sha256> <unpacked> <program> -- <url>";
+                     fetch <folder> <format> <size> <sha256> <unpacked> <program> -- <url> | \
+                     unpack <folder> <archive> <format> <size> <sha256> <unpacked> <program> -- <url>";
 
 /// What caps the memory of the whole process before a plugin runs in it.
 pub type Cap = fn() -> std::io::Result<()>;
@@ -47,6 +48,13 @@ pub fn run(args: Vec<OsString>, link: Link, errors: &mut dyn Write, cap: Cap) ->
             Ok(download) => {
                 let mut said = link.into_output();
                 return Fetcher::default().run(Path::new(into), &download, &mut said);
+            }
+            Err(why) => (2, format!("{why}\n{USAGE}")),
+        },
+        ["unpack", into, archive, download @ ..] => match Download::from_args(download) {
+            Ok(download) => {
+                let (into, archive) = (Path::new(into), Path::new(archive));
+                return fetch::unpack(into, archive, &download, &mut link.into_output());
             }
             Err(why) => (2, format!("{why}\n{USAGE}")),
         },

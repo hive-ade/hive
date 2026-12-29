@@ -75,6 +75,27 @@ async fn exited(rx: &mut mpsc::UnboundedReceiver<Event>) -> Option<String> {
 
 const SECOND: Duration = Duration::from_secs(10);
 
+/// Deno's looks for a newer version of itself at each start (38.21e): not when Hive starts it.
+#[test]
+fn deno_alone_is_started_without_its_own_look_for_a_newer_version() {
+    for (program, expected) in [("/srv/deno", Some("1")), ("/srv/denos", None)] {
+        let spec = Spec {
+            program: PathBuf::from(program),
+            args: vec!["lsp".into()],
+            root: PathBuf::from("/w"),
+            path: OsString::from("/login/bin"),
+            confined: None,
+            told: true,
+            stored: None,
+        };
+        let command = command(&spec, None);
+        let mut envs = command.as_std().get_envs();
+        let given = envs.find(|(key, _)| *key == "DENO_NO_UPDATE_CHECK");
+        let given = given.and_then(|(_, value)| value);
+        assert_eq!(given, expected.map(std::ffi::OsStr::new), "{program}");
+    }
+}
+
 #[test]
 fn the_command_runs_the_server_through_nice_when_there_in_its_own_group() {
     let spec = Spec {

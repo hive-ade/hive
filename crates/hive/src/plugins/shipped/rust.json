@@ -13,8 +13,13 @@
       "files": ["*.rs"],
       "server": {
         "name": "rust-analyzer",
+        "license": "MIT OR Apache-2.0",
         "home": "https://rust-analyzer.github.io",
         "access": "project",
+        "needs": [
+          { "program": "cargo", "name": "Rust", "url": "https://www.rust-lang.org/tools/install" },
+          { "program": "rustc", "name": "Rust", "url": "https://www.rust-lang.org/tools/install" }
+        ],
         "existing": [{ "program": "rust-analyzer", "check": true }]
       }
     }

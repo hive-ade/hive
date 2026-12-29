@@ -208,6 +208,13 @@ export function wholeWords(text: string, symbol: string) {
   });
 }
 
+/** What the service says of a file whose project's TypeScript is older (38.21c). */
+export const MOCK_HIDDEN =
+  "Read with TypeScript 7; this project uses 5.9, so its errors are hidden.";
+
+/** Whether the fake project's TypeScript is older for the file: one named `legacy…`. */
+const isOlder = (path: string) => /(^|\/)legacy[^/]*$/.test(path);
+
 /** How long an offer stands once no file of its language is open, as the service has it. */
 const OFFER_KEPT_MS = 60_000;
 
@@ -258,6 +265,8 @@ export function createMockCode(
   /** The languages offered, and those whose offer still stands (38.21d). */
   const offered = new Set<string>();
   const standing = new Set<string>();
+  /** The worktrees whose hidden errors were asked for (38.21c). */
+  const shown = new Set<string>();
   /** When the last Rust file was closed; none while one is open. */
   let closed: number | null = null;
   /** The files open in the editor, by worktree and path, with the text they were opened with. */
@@ -329,6 +338,10 @@ export function createMockCode(
     const ready = [indexing, status(worktree, null, lang, "ready")];
     if (lang === "rust" || settings().code.diagnostics_off.includes(lang)) return ready;
     const text = open.get(`${worktree}\n${path}`)?.text ?? "";
+    if (isOlder(path) && !shown.has(worktree)) {
+      const hidden = MOCK_HIDDEN;
+      return [...ready, { type: "code_diagnostics", worktree, path, seq: 0, items: [], hidden }];
+    }
     const items = mockDiagnostics(text);
     return [...ready, { type: "code_diagnostics", worktree, path, seq: 0, items }];
   }
@@ -457,7 +470,8 @@ export function createMockCode(
           refused: settings().projects[id]?.code === false,
           languages: Object.entries(NAMES).map(([language, name]) => {
             const allowed = answerOf(settings(), id, language);
-            return { language, name, allowed, before: isBefore(settings(), id, language) };
+            const before = isBefore(settings(), id, language);
+            return { language, name, allowed, before, limited: false };
           }),
         })),
       });
@@ -469,6 +483,10 @@ export function createMockCode(
     },
     restartCodeServer(worktree: string, lang: string) {
       send(status(worktree, null, lang, "ready"));
+    },
+    showCodeErrors(worktree: string, lang: string) {
+      shown.add(worktree);
+      tell({ lang });
     },
     getCodeLog(worktree: string, lang: string) {
       send({ type: "code_log", worktree, language: lang, text: MOCK_CODE_LOG });
