@@ -162,10 +162,8 @@ mod unix {
         let Some(aside) = aside else {
             return Ok(false);
         };
-        let number = aside.moved.to_string();
-        again(&[path, at], || {
-            renameat(dir, name, &aside.dir, number.as_str())
-        })?;
+        let (to, number) = (&aside.dir, aside.moved.to_string());
+        again(&[path, at], || renameat(dir, name, to, &*number))?;
         aside.moved += 1;
         Ok(true)
     }
