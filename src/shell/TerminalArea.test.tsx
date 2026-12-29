@@ -895,3 +895,74 @@ test("a tab dropped on the bar past the last tab, or on +, goes to the end (34.2
   expect(order()).toEqual([two, three, one]);
   fireEvent.dragEnd(tab(0));
 });
+
+test("the strip keeps the shown tab in sight as widths change, unless the user scrolled it away (38.15)", () => {
+  const own = globalThis.ResizeObserver;
+  const observers: { fire: () => void; on: Element[] }[] = [];
+  globalThis.ResizeObserver = class {
+    on: Element[] = [];
+    constructor(readonly fire: () => void) {
+      observers.push(this);
+    }
+    observe(el: Element) {
+      this.on.push(el);
+    }
+    unobserve() {}
+    disconnect() {
+      this.on = [];
+    }
+  } as unknown as typeof ResizeObserver;
+  try {
+    show();
+    act(() => addTab(1, fixLogin.path));
+    const strip = screen.getByRole("tablist", { name: "Open terminals and files" });
+    const shown = strip.querySelector('.tab[data-active="true"]') as HTMLElement;
+    // A strip 100 px wide; the shown tab at 80 of what scrolls in it.
+    let wide = 60;
+    let at = 0;
+    Object.defineProperty(strip, "scrollLeft", {
+      get: () => at,
+      set: (to: number) => {
+        at = to;
+      },
+    });
+    const box = (left: number, width: number) => ({ left, right: left + width, width }) as DOMRect;
+    strip.getBoundingClientRect = () => box(0, 100);
+    shown.getBoundingClientRect = () => box(80 - at, wide);
+    const resized = () => {
+      for (const o of observers) if (o.on.includes(shown)) o.fire();
+    };
+    const scrolled = (to: number) => {
+      at = to;
+      fireEvent.scroll(strip);
+    };
+    resized();
+    expect(at).toBe(40);
+    // Its name grows: still whole.
+    wide = 80;
+    resized();
+    expect(at).toBe(60);
+    // Grown again before the event of that scroll came: not the user's doing.
+    wide = 90;
+    fireEvent.scroll(strip);
+    resized();
+    expect(at).toBe(70);
+    // The user looks at the other tabs: a new name moves nothing.
+    scrolled(0);
+    wide = 70;
+    resized();
+    expect(at).toBe(0);
+    // Back at it, it is kept in sight again; wider than the strip, by its start.
+    scrolled(50);
+    wide = 120;
+    resized();
+    expect(at).toBe(80);
+    fireEvent.scroll(strip);
+    wide = 60;
+    at = 90;
+    resized();
+    expect(at).toBe(80);
+  } finally {
+    globalThis.ResizeObserver = own;
+  }
+});
