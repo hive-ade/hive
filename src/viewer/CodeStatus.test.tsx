@@ -350,3 +350,25 @@ test("errors hidden for an older project say why, and are shown when asked", () 
   expect(screen.getByRole("status").textContent).toBe("");
   expect(container.querySelector(".code-status-count")?.textContent).toBe("1 error");
 });
+
+// 38.15: the line goes with the answer, so the way back is said once.
+test("a refusal, or an offer put off, says where it is changed; a remote host's line stays", () => {
+  spyOn(transport, "trustProject").mockImplementation(async () => {});
+  spyOn(transport, "dismissCodeOffer").mockImplementation(async () => {});
+  const notices = () => useHive.getState().notices.map((n) => n.text);
+  line();
+  shown("ask", "Allow it in p?");
+  press("Allow");
+  expect(notices()).toEqual([]);
+  press("Don't allow");
+  const refused = "Not allowed. Settings → Plugins changes it.";
+  expect(notices()).toEqual([refused]);
+  shown("offer", "Rust can show errors here.", server());
+  press("Not now");
+  const later = "Not offered again. “Install language support” in the palette installs it.";
+  expect(notices()).toEqual([refused, later]);
+  act(() => useHive.setState({ host: "devbox" }));
+  shown("ask", "Allow it in p?");
+  press("Don't allow");
+  expect(notices()).toEqual([refused, later]);
+});

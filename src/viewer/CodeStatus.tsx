@@ -5,7 +5,7 @@ import type { CodeStatus as Status } from "../protocol";
 import { copy } from "../sessions";
 import { openLink } from "../shell/Markdown";
 import { openSettings } from "../shell/SettingsDialog";
-import { closeCodeLog, codeStatusOf, diagnosticsOf, useHive } from "../store";
+import { closeCodeLog, codeStatusOf, diagnosticsOf, showNotice, useHive } from "../store";
 import { transport } from "../transport";
 import { CANCEL, Dialog } from "../ui/Dialog";
 import { countText, worstOf } from "./diagnostics";
@@ -120,6 +120,15 @@ function Actions(props: { status: Status; language: string; hidden: boolean }) {
     </button>
   );
   const trust = (allowed: boolean) => transport.trustProject(project, language, allowed, host);
+  // On this Mac a refusal, or an offer put off, leaves no line behind: where it is changed.
+  const refuse = () => {
+    void trust(false);
+    if (host === null) showNotice("info", "Not allowed. Settings → Plugins changes it.");
+  };
+  const notNow = () => {
+    void transport.dismissCodeOffer(language);
+    showNotice("info", "Not offered again. “Install language support” in the palette installs it.");
+  };
   const restart = () => transport.restartCodeServer(worktree, language);
   const checkAgain = button("Check again", restart);
   const again = (
@@ -136,7 +145,7 @@ function Actions(props: { status: Status; language: string; hidden: boolean }) {
       return (
         <>
           {button("Allow", () => trust(true))}
-          {button("Don't allow", () => trust(false))}
+          {button("Don't allow", refuse)}
           {help?.kind === "unconfined" && again}
         </>
       );
@@ -152,7 +161,7 @@ function Actions(props: { status: Status; language: string; hidden: boolean }) {
       return (
         <>
           {install(`Install, ${megabytes(server?.size ?? 0)}`)}
-          {server && button("Not now", () => transport.dismissCodeOffer(language))}
+          {server && button("Not now", notNow)}
         </>
       );
     case "installing":
