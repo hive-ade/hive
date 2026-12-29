@@ -112,7 +112,12 @@ test("without an output, each action says why, and nothing is copied, opened or 
 test("it is pasted as a quote of its own, its end when it is long", async () => {
   const id = await open();
   await parsed(id, `${ran("1 fail\r\n")}${A}$ `);
+  // With no agent there, nothing is asked.
   act(() => pasteOutput(id));
+  expect(quoted).not.toHaveBeenCalled();
+  act(() => useHive.setState({ agents: { a: agent("a", id) } }));
+  act(() => pasteOutput(id));
+  expect(quoted.mock.calls.at(-1)?.[2]).toBe(id);
   expect(sent()).toEqual({
     kind: "command_output",
     command: "bun test",
@@ -134,6 +139,7 @@ test("it is pasted as a quote of its own, its end when it is long", async () => 
 test("the palette's three commands act on the terminal shown; a guest pastes into no agent", async () => {
   const id = await open();
   await parsed(id, `${ran("out\r\n")}${A}$ `);
+  act(() => useHive.setState({ agents: { a: agent("a", id) } }));
   const command = (name: string) =>
     COMMANDS.find((c) => c.id === name) as (typeof COMMANDS)[number];
   const names = ["copy-output", "open-output", "paste-output"];
