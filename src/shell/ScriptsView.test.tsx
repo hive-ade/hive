@@ -6,9 +6,11 @@ import { apply } from "../reduce";
 import { askToPoint, initialState, select, setPanelView, useHive } from "../store";
 import { transport } from "../transport";
 import { MOCK_REPOS } from "../transport/mock";
+import { forgetViewPlaces } from "./panelPlace";
 
 afterEach(() => {
   cleanup();
+  forgetViewPlaces();
   useHive.setState(initialState, true);
 });
 

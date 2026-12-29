@@ -80,6 +80,9 @@ export function useKept<T>(key: string, initial: T): [T, (next: T | ((was: T) =>
   return [choice(key, initial), set];
 }
 
+/** Forgets choice `key`: `initial` again for what shows next. */
+export const dropKept = (key: string): void => void choices.delete(key);
+
 /**
  * Puts back the scroll of the element `ref` holds as view `key` was left, when that view shows
  * again: once `ready` (its rows are listed, so the saved scroll fits), and whenever `key`

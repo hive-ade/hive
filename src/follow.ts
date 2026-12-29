@@ -14,6 +14,7 @@ import {
   hostKey,
   linkDown,
   type OpenFile,
+  panelOpen,
   panelWorktree,
   setSaveAfterAsks,
   setTableSentFrom,
@@ -40,7 +41,7 @@ export function followPanel(transport: Transport): () => void {
   let expanded: string[] = [];
   const sync = (s: HiveState) => {
     const connected = s.connection.status === "connected" && !linkDown(s, s.host);
-    const open = connected && s.rightPanel === "files";
+    const open = connected && panelOpen(s);
     const shown = open ? (panelWorktree(s)?.worktree.path ?? null) : null;
     // A new base is watched anew: the service lists its changes against it.
     const base = shown && diffBase(s, shown);

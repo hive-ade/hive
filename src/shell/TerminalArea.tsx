@@ -425,8 +425,8 @@ function PluginTabPane({ id }: { id: string }) {
 
 /**
  * Keeps the tab shown in sight in the strip (38.15), which scrolls once its tabs do not fit: when
- * another is shown (a key, F8, a text sent to an agent), and when the strip or that tab changes
- * width (the side panel opens, the agent is named). One the user scrolled to stays there.
+ * another is shown (a key, F8, a text sent to an agent), and, unless the user scrolled it out of
+ * sight, when the strip or that tab changes width (the side panel opens, the agent is named).
  */
 function useShownTabInSight(shown: PaneId | null): RefObject<HTMLDivElement | null> {
   const strip = useRef<HTMLDivElement>(null);
@@ -435,7 +435,15 @@ function useShownTabInSight(shown: PaneId | null): RefObject<HTMLDivElement | nu
     const tabs = strip.current as HTMLDivElement;
     const tab = tabs.querySelector<HTMLElement>('.tab[data-active="true"]');
     if (!tab) return;
+    let seen = true;
+    const look = () => {
+      const [room, box] = [tabs.getBoundingClientRect(), tab.getBoundingClientRect()];
+      // Whole, or filling the strip; a scroll is in whole pixels, a tab's width is not.
+      const [start, end] = [box.left - room.left, room.right - box.right];
+      seen = Math.min(start, end) > -1 || (Math.abs(start) < 1 && end < 0);
+    };
     const show = () => {
+      if (!seen) return;
       const [room, box] = [tabs.getBoundingClientRect(), tab.getBoundingClientRect()];
       // Of one wider than the strip, its start.
       const over = Math.min(box.right - room.right, box.left - room.left);
@@ -446,7 +454,11 @@ function useShownTabInSight(shown: PaneId | null): RefObject<HTMLDivElement | nu
     const sizes = new ResizeObserver(show);
     sizes.observe(tabs);
     sizes.observe(tab);
-    return () => sizes.disconnect();
+    tabs.addEventListener("scroll", look);
+    return () => {
+      sizes.disconnect();
+      tabs.removeEventListener("scroll", look);
+    };
   }, [shown]);
   return strip;
 }

@@ -32,6 +32,7 @@ import {
   openModal,
   openTimeline,
   owner,
+  panelOpen,
   pendingAgents,
   renderedShown,
   selectedPlace,
@@ -277,7 +278,7 @@ const RUNS: Record<string, () => void> = {
     else openModal("add-project");
   },
   "split-terminal": () => showOpenFailure(splitTerminal(shownPane(useHive.getState()))),
-  "toggle-panel": () => setRightPanel(useHive.getState().rightPanel ? null : "files"),
+  "toggle-panel": () => setRightPanel(panelOpen(useHive.getState()) ? null : "files"),
   "add-project": () => openModal("add-project"),
   "send-reference": () => sendReference(),
   comment: startComment,

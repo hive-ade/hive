@@ -1,5 +1,5 @@
 import { ArrowLeftIcon } from "@phosphor-icons/react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Project, Worktree } from "../protocol";
 import {
@@ -30,6 +30,7 @@ import { ExternalIcon, RefreshIcon } from "./icons";
 import { Markdown, openLink } from "./Markdown";
 import { PullThreads } from "./PullThreads";
 import { ListError, Meta, PanelHead } from "./panelParts";
+import { useKept, viewKey } from "./panelPlace";
 
 const STATE: Record<PullState, string> = {
   open: "Open",
@@ -218,7 +219,9 @@ function PullDetails({ open, repo }: { open: OpenPull; repo: PullRepo | null }) 
     s.pullError?.project === project && s.pullError.number === number ? s.pullError.message : null,
   );
   const methods = repo?.merge_methods ?? [];
-  const [method, setMethod] = useState<MergeMethod | null>(null);
+  const host = useHive((s) => s.host);
+  const kept = viewKey(`merge-method ${number}`, host, project);
+  const [method, setMethod] = useKept<MergeMethod | null>(kept, null);
   const chosen = method ?? repo?.default_merge ?? methods[0] ?? "merge";
   const bar = (
     <div className="pulls-bar">

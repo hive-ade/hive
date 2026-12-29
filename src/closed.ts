@@ -4,6 +4,7 @@ import {
   type HiveState,
   hostView,
   inPlaces,
+  makeRoom,
   type PaneId,
   type Split,
   setSplit,
@@ -160,6 +161,7 @@ function reopened(state: HiveState, closed: ClosedTab): HiveState {
     if (edit && isDirty(edit)) next = { ...next, editing, edit };
   }
   next = { ...next, tabOrder: placed(next, paneIdOf(item), closed.bar) };
+  next = { ...next, ...makeRoom(s) };
   return closed.pinned && !isPinned(next, item) ? { ...next, ...withPin(next, item) } : next;
 }
 

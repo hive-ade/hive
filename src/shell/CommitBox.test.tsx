@@ -2,7 +2,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ChangedFile } from "../protocol";
 import { apply } from "../reduce";
-import { initialState, useHive } from "../store";
+import { initialState, showHost, useHive } from "../store";
 import { transport } from "../transport";
 import { MOCK_REPOS } from "../transport/mock";
 import { CommitBox } from "./CommitBox";
@@ -93,6 +93,38 @@ test("Commit needs a message and staged files, asks first, and empties once done
   act(() => apply({ type: "git_done", worktree: login.path, action: "commit", message: "ok" }));
   expect(message().value).toBe("");
   commit.mockRestore();
+});
+
+test("the message is each worktree's and host's, kept while the box is gone, until its commit is made", () => {
+  const write = (text: string) => fireEvent.change(message(), { target: { value: text } });
+  show([file("a", "yes")]);
+  write("Fix login");
+  cleanup();
+  show([file("a", "yes")]);
+  expect(message().value).toBe("Fix login");
+  const main = { ...login, path: shop.worktrees[0].path };
+  act(() =>
+    useHive.setState((s) => ({
+      changes: { ...s.changes, [main.path]: s.changes[login.path] as never },
+    })),
+  );
+  cleanup();
+  render(<CommitBox worktree={main} />);
+  expect(message().value).toBe("");
+  write("Another");
+  // Another host has the same path.
+  act(() => apply({ type: "host_link", host: "gpu", state: "connected" }));
+  act(() => showHost("gpu"));
+  expect(useHive.getState().commitMessages).toEqual({});
+  act(() => showHost(null));
+  // Staged: it stays. Made with the box gone: it is empty the next time, that worktree's alone.
+  cleanup();
+  const done = (action: "stage" | "commit") =>
+    act(() => apply({ type: "git_done", worktree: login.path, action, message: "ok" }));
+  done("stage");
+  expect(useHive.getState().commitMessages[login.path]).toBe("Fix login");
+  done("commit");
+  expect(useHive.getState().commitMessages).toEqual({ [main.path]: "Another" });
 });
 
 test("Push… opens the push dialog; a detached worktree cannot push", () => {

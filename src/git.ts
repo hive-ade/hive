@@ -53,6 +53,10 @@ export type GitState = {
 const setGit = (worktree: string, state: GitState) =>
   useHive.setState((s) => ({ git: { ...s.git, [worktree]: state } }));
 
+/** Keeps `message` as the one being written in `worktree`. */
+export const setCommitMessage = (worktree: string, message: string) =>
+  useHive.setState((s) => ({ commitMessages: { ...s.commitMessages, [worktree]: message } }));
+
 /** Stages (or unstages) `paths` of `worktree`; the files watch brings the new changes. */
 export function stageFiles(worktree: string, paths: string[], staged: boolean): void {
   if (paths.length === 0) return;

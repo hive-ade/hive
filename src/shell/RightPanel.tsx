@@ -73,6 +73,7 @@ import {
   onRemote,
   openFileMenu,
   type PanelView,
+  panelOpen,
   panelWorktree,
   previewOf,
   renderedShown,
@@ -720,7 +721,7 @@ function PanelPluginView({ view, worktree }: { view: string; worktree: string })
 export function RightPanel() {
   const project = useHive((s) => panelWorktree(s)?.project);
   const selected = useHive((s) => s.panelView);
-  const open = useHive((s) => s.rightPanel === "files");
+  const open = useHive(panelOpen);
   const plugins = useHive((s) => s.plugins.plugins);
   const views = [...panelViews(project), ...pluginPanelViews(plugins)];
   const order = useHive((s) => inSlot(s.layout, "panel.rail"));
@@ -1807,14 +1808,16 @@ const PREVIEW_TITLE = { markdown: "Show rendered", svg: "Show as an image" };
 const LOADING = <div className="hint file-why">Loading…</div>;
 
 /**
- * Puts the focus in the file view `el`: its editor; without one the view itself, or its first
- * action when it is alone (only a pane of a pair takes the focus). By CodeMirror's own `focus`:
- * on the element's, WebKit scrolls the text to the caret, `preventScroll` or not.
+ * Puts the focus in the file view `el`: its editor; without one the view itself, whose editor
+ * takes it once it is there (`FileView`), never one of its buttons, which an Enter would press.
+ * By CodeMirror's own `focus`: on the element's, WebKit scrolls the text to the caret,
+ * `preventScroll` or not.
  */
 function focusFile(el: HTMLElement) {
   const editor = EditorView.findFromDOM(el);
-  const view = el.dataset.pane ? el : el.querySelector<HTMLElement>("button:not([disabled])");
-  (editor ?? view)?.focus();
+  // Alone, a click leaves the focus where it is: only this gives it to the view.
+  if (!editor) el.tabIndex = -1;
+  (editor ?? el).focus();
 }
 
 /** Puts the focus in the file shown, when one is and it is alone (a pair's pane takes its own). */
@@ -1884,6 +1887,12 @@ export function FileView(props: {
     if (!focused || !el || el.contains(document.activeElement)) return;
     focusFile(el);
   }, [focused]);
+  // The focus given to the view while its text was on its way goes to the text (38.15).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: what brings an editor
+  useEffect(() => {
+    const el = section.current;
+    if (el && document.activeElement === el) focusFile(el);
+  }, [text, edit]);
   if (openFile?.worktree !== worktree) return null;
   const why = text && notice(text);
   const external = !!text?.external;

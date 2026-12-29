@@ -21,6 +21,7 @@ import { useHive } from "../store";
 import { quoteText, sendQuote } from "../viewer/quote";
 import { SendButton } from "../viewer/SendButton";
 import { keepKeys } from "./keepKeys";
+import { useKept, viewKey } from "./panelPlace";
 
 const STEPS: Record<string, PickStep> = {
   ArrowUp: "parent",
@@ -76,10 +77,16 @@ function Status(props: { answer: PickAnswer | null; port: number; taken: boolean
   );
 }
 
+/** Where the note being written on an element of `worktree`'s page is kept. */
+export const elementNoteKey = (host: string | null, worktree: string) =>
+  viewKey("element-note", host, worktree);
+
 /** The element picked: the text for the agent, whole, the user's note, and Send to agent. */
 function PickedCard(props: { worktree: string; picked: Picked; onLeave: () => void }) {
   const { worktree, picked, onLeave } = props;
-  const [note, setNote] = useState("");
+  const host = useHive((s) => s.host);
+  // Kept while the panel's view goes and comes; dropped once sent or left (`ScriptsView`).
+  const [note, setNote] = useKept(elementNoteKey(host, worktree), "");
   // The service's text for the pick alone: the note is in its own field.
   const [text, setText] = useState<string | null>(null);
   // Asked again when the service is back: an answer lost with it never comes.

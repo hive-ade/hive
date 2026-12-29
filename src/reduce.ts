@@ -42,6 +42,7 @@ import {
   inCurrentSpace,
   leaveSinceSeen,
   leaveSpace,
+  makeRoom,
   noteKey,
   type OpenFile,
   onHost,
@@ -618,7 +619,11 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       // Staging shows in the list itself; a commit or a push says so.
       if (m.action === "stage" || m.action === "unstage") return { git };
       const pushed = m.action === "push" && s.modal === "push";
-      return { git, ...withNotice(s, "info", m.message), modal: pushed ? null : s.modal };
+      // The commit is made: its message is no longer one being written.
+      const { [m.worktree]: _, ...others } = s.commitMessages;
+      const commitMessages = m.action === "commit" ? others : s.commitMessages;
+      const modal = pushed ? null : s.modal;
+      return { git, commitMessages, ...withNotice(s, "info", m.message), modal };
     }
     case "file_hunks": {
       const { type: _, ...told } = m;
@@ -925,6 +930,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       // The new file opens in its own tab as editable text.
       return {
         ...opened(s, { worktree: m.worktree, path: m.path }, true),
+        ...makeRoom(s),
         ...fileDialogDone(s, m.worktree),
       };
     case "file_renamed": {

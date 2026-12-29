@@ -276,7 +276,7 @@ export const forgetMentions = () => knownMentions.clear();
 
 /**
  * Goes to a mention's comment (29.17): its host, its worktree selected (its space with it, as
- * for an agent), its file at its line, and the Comments view.
+ * for an agent), the Comments view, and its file at its line.
  */
 export function goToMention(host: string | null, worktree: string, file: string, line: number) {
   endRestore();
@@ -286,8 +286,9 @@ export function goToMention(host: string | null, worktree: string, file: string,
   const space = spaceOf(s, project?.id ?? null);
   enterSpace(space?.id);
   if (findWorktree(s.projects, worktree)) select(worktree);
-  setOpenFile({ worktree, path: file }, false, line);
   showPanelView("comments");
+  // Last: with no room for both, the file is what shows, the view put aside (38.15).
+  setOpenFile({ worktree, path: file }, false, line);
 }
 
 type BackgroundFinished = Extract<ServiceMessage, { type: "background_finished" }>;

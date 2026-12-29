@@ -5,6 +5,7 @@ import {
   type HiveState,
   type LineAsk,
   type Provenance,
+  panelOpen,
   panelWorktree,
   showFailure,
   useHive,
@@ -70,6 +71,7 @@ export function showEdit(s: HiveState, edit: LineEdit, path: string): Partial<Hi
   return {
     provenance: null,
     rightPanel: "files",
+    panelAside: false,
     panelView: "sessions",
     panelViewOpened: "sessions",
     sessionFocus: { edit, path, opened },
@@ -79,7 +81,7 @@ export function showEdit(s: HiveState, edit: LineEdit, path: string): Partial<Hi
 
 /** The worktree whose Sessions view is on screen (null: the view is not shown). */
 const sessionsShown = (s: HiveState) =>
-  s.rightPanel && s.panelView === "sessions" ? (panelWorktree(s)?.worktree.path ?? null) : null;
+  panelOpen(s) && s.panelView === "sessions" ? (panelWorktree(s)?.worktree.path ?? null) : null;
 
 /**
  * Keeps the found edit (27.5) on its session's row while the Sessions view shows it, and takes

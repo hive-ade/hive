@@ -772,6 +772,11 @@ export type HiveState = {
   };
   /** Whether the right panel's view is open (Ctrl+Shift+B closes it); kept between runs (28.27). */
   rightPanel: RightPanel;
+  /**
+   * Whether that view is put aside for want of room (38.15, `makeRoom`): not shown, though the
+   * user left it open. Never kept between runs; it comes back by itself once there is room.
+   */
+  panelAside: boolean;
   /** Whether the left sidebar shows (the View menu hides it, 17.13); kept between runs (28.27). */
   sidebarShown: boolean;
   /** What the right panel shows, for the shown worktree. */
@@ -1217,6 +1222,8 @@ export type HiveState = {
   runError: RunError | null;
   /** Each worktree's git action of the Changes panel sent and not answered, or why it failed (27.6). */
   git: Record<string, GitState>;
+  /** The commit message being written in each worktree (38.15), until its commit is made. */
+  commitMessages: Record<string, string>;
   /** The last `push_target` of each worktree. */
   pushTargets: Record<string, PushTarget>;
   /** The "Run workflow…" dialog's workflows, once they arrive. */
@@ -1245,6 +1252,7 @@ export const initialState: HiveState = {
   notificationPermission: "unknown",
   terminalPermissions: { screenRecording: "unknown", accessibility: "unknown" },
   rightPanel: "files",
+  panelAside: false,
   sidebarShown: true,
   panelView: "files",
   panelViewOpened: null,
@@ -1426,6 +1434,7 @@ export const initialState: HiveState = {
   runBusy: null,
   runError: null,
   git: {},
+  commitMessages: {},
   pushTargets: {},
   workflows: null,
   workflowBusy: false,
@@ -1495,6 +1504,7 @@ export const HOST_FIELDS = [
   "runBusy",
   "runError",
   "git",
+  "commitMessages",
   "pushTargets",
   "workflows",
   "workflowBusy",
@@ -1780,6 +1790,8 @@ useHive.subscribe(followPairs);
 useHive.subscribe(followPins);
 useHive.subscribe(followQuietTabs);
 useHive.subscribe(followRestore);
+useHive.subscribe((s) => bringBack(s));
+window.addEventListener("resize", () => bringBack());
 
 /** What `followPlaces` reads: any other change leaves the places as they are. */
 const PLACE_FIELDS = [
@@ -2211,19 +2223,30 @@ export const showFailure = <T>(action: Promise<T>, what = ""): Promise<T> => {
   return action;
 };
 export const clearAddProjectError = () => useHive.setState({ addProjectError: null });
-export const setRightPanel = (rightPanel: RightPanel) => useHive.setState({ rightPanel });
+/** Opens or closes the side panel's view, as the user asked: it is no longer put aside. */
+export const setRightPanel = (rightPanel: RightPanel) =>
+  useHive.setState({ rightPanel, panelAside: false });
+/** Whether the side panel's view is on screen: open, and not put aside. */
+export const panelOpen = (s: Pick<HiveState, "rightPanel" | "panelAside">) =>
+  s.rightPanel === "files" && !s.panelAside;
 /** The least width of the terminal area something can be read in (px), about 20 columns. */
 export const LEAST_ROOM = 200;
+/** Whether the terminal area has that beside the side panel's view, open or put aside. */
+const hasRoom = (s: HiveState) =>
+  window.innerWidth - (s.sidebarShown ? s.sidebarWidth : 0) - s.panelWidth >= LEAST_ROOM;
 /**
- * The side panel's view closed when, in a narrow window, it leaves the terminal area no room for
- * what the user asks to show there (38.15): a tab, a file or an agent would open unseen under it.
- * Its rail stays, and brings the view back as it was.
+ * The one place that puts the side panel's view aside (38.15): in a window with no room for the
+ * terminal area beside it, what the user asks to show there would open unseen. Every way the user
+ * shows a tab, a file or an agent adds this. Its icon in the rail opens the view again; more room
+ * brings it back (`bringBack`). Not while a person is followed: the moves are theirs, and the
+ * user's own click or key ends that first (`stopOnInput`).
  */
-export const makeRoom = (s: HiveState): Partial<HiveState> => {
-  const sidebar = s.sidebarShown ? s.sidebarWidth : 0;
-  const left = window.innerWidth - sidebar - s.panelWidth;
-  return s.rightPanel !== null && left < LEAST_ROOM ? { rightPanel: null } : {};
-};
+export const makeRoom = (s: HiveState): Partial<HiveState> =>
+  panelOpen(s) && !s.following && !hasRoom(s) ? { panelAside: true } : {};
+/** Shows the view put aside again once there is room: the window or a side changed. */
+export function bringBack(s: HiveState = useHive.getState()): void {
+  if (s.panelAside && hasRoom(s)) useHive.setState({ panelAside: false });
+}
 export const toggleSidebar = () => useHive.setState((s) => ({ sidebarShown: !s.sidebarShown }));
 /** Has the Scripts tab of `pointAsked` point at an element of its page (38.14); null: it does. */
 export const askToPoint = (pointAsked: string | null) => useHive.setState({ pointAsked });
@@ -2232,7 +2255,12 @@ export const setPanelView = (panelView: PanelView) =>
   useHive.setState({ panelView, panelViewOpened: panelView });
 /** A rail's icon (26.12): shows `panelView`, opening the panel's view when it is closed. */
 export const showPanelView = (panelView: PanelView) =>
-  useHive.setState({ panelView, panelViewOpened: panelView, rightPanel: "files" });
+  useHive.setState({
+    panelView,
+    panelViewOpened: panelView,
+    rightPanel: "files",
+    panelAside: false,
+  });
 /**
  * Opens a file in its own tab (8.21), the preview tab (11.1), and shows it, as editable text
  * when `editing`; a file already open shows its tab as it was left. The file shown before keeps
