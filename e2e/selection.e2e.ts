@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { mod } from "./host";
+import { fontsIn } from "./ready";
 import { pickTheme } from "./theme";
 
 /** The colour on screen at a 1×1 px point, as [r, g, b]. */
@@ -79,6 +80,7 @@ for (const theme of ["one-dark", "one-light"]) {
     page,
   }) => {
     await page.goto("/");
+    await fontsIn(page);
     await page
       .getByRole("navigation", { name: "Projects" })
       .getByRole("button", { name: "fix-login" })
@@ -153,6 +155,7 @@ test("the lines selected in the diff stand out from its added lines, in every bu
   page,
 }) => {
   await page.goto("/");
+  await fontsIn(page);
   await page
     .getByRole("navigation", { name: "Projects" })
     .getByRole("button", { name: "fix-login" })

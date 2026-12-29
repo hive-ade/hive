@@ -7,9 +7,10 @@ import { activateTab, askToPoint, mayChange, onRemote, openModal, useHive } from
 import { showOpenFailure } from "../terminals";
 import { transport } from "../transport";
 import { Select } from "../ui/Select";
-import { ElementLayer } from "./ElementLayer";
+import { ElementLayer, elementNoteKey } from "./ElementLayer";
 import { RefreshIcon } from "./icons";
 import { PanelHead } from "./panelParts";
+import { dropKept, useKept, viewKey } from "./panelPlace";
 
 const ICON = { size: 14, "aria-hidden": true } as const;
 
@@ -58,7 +59,11 @@ export function ScriptsView({ project, worktree }: { project: Project; worktree:
   // A remote's dev server is on its host, not this Mac's localhost (26.18): no preview.
   const remote = useHive(onRemote);
   // The previewed port's place in the block (24.4), and a count of reloads asked.
-  const [preview, setPreview] = useState<number | null>(null);
+  const host = useHive((s) => s.host);
+  const [preview, setPreview] = useKept<number | null>(
+    viewKey("scripts-preview", host, path),
+    null,
+  );
   const [loads, setLoads] = useState(0);
   // The worktree whose page's elements the user points at (38.14); the palette asks for it too.
   const [pointing, setPointing] = useState<string | null>(null);
@@ -71,7 +76,7 @@ export function ScriptsView({ project, worktree }: { project: Project; worktree:
     setPreview((at) => at ?? 0);
     setPointing(path);
     askToPoint(null);
-  }, [asked, path]);
+  }, [asked, path, setPreview]);
   return (
     <div className="scripts">
       {port !== null && (
@@ -101,7 +106,11 @@ export function ScriptsView({ project, worktree }: { project: Project; worktree:
         <DevServer
           worktree={path}
           pointing={pointing === path}
-          onPoint={(on) => setPointing(on ? path : null)}
+          onPoint={(on) => {
+            setPointing(on ? path : null);
+            // Sent or given up, not the view gone from under it.
+            if (!on) dropKept(elementNoteKey(host, path));
+          }}
           port={port}
           at={preview}
           onPick={setPreview}

@@ -1,7 +1,14 @@
 import { useEffect } from "react";
 import { inSlot } from "./layout";
 import type { PluginInfo, PluginViewInfo, ShownView, ViewContent } from "./protocol";
-import { type HiveState, type PanelView, panelWorktree, useHive } from "./store";
+import {
+  type HiveState,
+  makeRoom,
+  type PanelView,
+  panelOpen,
+  panelWorktree,
+  useHive,
+} from "./store";
 import { inPlace, shownViewTab, tabsPlace, type ViewTab } from "./tabs";
 import { transport } from "./transport";
 
@@ -48,7 +55,7 @@ export function findStatus(plugins: readonly PluginInfo[], id: string): PluginIn
  */
 export function panelShown(s: HiveState): ShownView | null {
   const id = s.panelView;
-  if (s.rightPanel !== "files" || !isPluginView(id)) return null;
+  if (!panelOpen(s) || !isPluginView(id)) return null;
   const found = findView(s.plugins.plugins, id, "panel");
   const picked = inSlot(s.layout, "panel.rail").includes(id) || s.panelViewOpened === id;
   const worktree = panelWorktree(s)?.worktree.path;
@@ -162,12 +169,13 @@ export function openPluginView(plugin: string, view: string): void {
     if (!found) return {};
     const id = viewId(plugin, view) as PanelView;
     if (found.view.place === "panel")
-      return { panelView: id, panelViewOpened: id, rightPanel: "files" };
+      return { panelView: id, panelViewOpened: id, rightPanel: "files", panelAside: false };
     const worktree = tabsPlace(s) || panelWorktree(s)?.worktree.path;
     if (!worktree) return {};
     const tab: ViewTab = { host: s.host, worktree, plugin, view };
     const open = s.viewTabs.find((t) => sameTab(t, tab));
-    return { viewTabs: open ? s.viewTabs : [...s.viewTabs, tab], openView: open ?? tab };
+    const viewTabs = open ? s.viewTabs : [...s.viewTabs, tab];
+    return { viewTabs, openView: open ?? tab, ...makeRoom(s) };
   });
 }
 
@@ -176,7 +184,8 @@ const sameTab = (a: ViewTab, b: ViewTab) =>
   a.host === b.host && a.worktree === b.worktree && a.plugin === b.plugin && a.view === b.view;
 
 /** Shows the plugin tab `t` over the bar's own. */
-export const showViewTab = (t: ViewTab) => useHive.setState({ openView: t });
+export const showViewTab = (t: ViewTab) =>
+  useHive.setState((s) => ({ openView: t, ...makeRoom(s) }));
 
 /** Closes the plugin tab `t`: the bar's own tab shows again when it was shown. */
 export const closeViewTab = (t: ViewTab) =>

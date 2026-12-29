@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { fontsIn } from "./ready";
 import { pickTheme } from "./theme";
 
 // 36.8: an emoji in a terminal or the editor is Twemoji's, flat and in colour, and everything
@@ -7,6 +8,7 @@ import { pickTheme } from "./theme";
 /** A terminal opened in fix-login, without its cursor. */
 async function openTerminal(page: Page) {
   await page.goto("/");
+  await fontsIn(page);
   await page
     .getByRole("navigation", { name: "Projects" })
     .getByRole("button", { name: "fix-login" })
@@ -97,6 +99,7 @@ test("in the editor a sequence of emoji is one picture, as with the system's fon
   browserName,
 }) => {
   await page.goto("/");
+  await fontsIn(page);
   await page
     .getByRole("navigation", { name: "Projects" })
     .getByRole("button", { name: "fix-login" })

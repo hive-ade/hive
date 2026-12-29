@@ -25,12 +25,14 @@ import {
   endRestore,
   type HiveState,
   type Jumps,
+  makeRoom,
   markdownShown,
   mayChange,
   mayOwn,
   openModal,
   openTimeline,
   owner,
+  panelOpen,
   pendingAgents,
   renderedShown,
   selectedPlace,
@@ -128,6 +130,7 @@ export function goToAgent(agent: Agent, apart?: Jumps | null): void {
     activeTab: tab?.id ?? s.activeTab,
     fileShown: tab ? false : s.fileShown,
     openView: tab ? null : s.openView,
+    ...(tab ? makeRoom(s) : {}),
     jumps: apart === undefined ? jumped(s, run, agent.id) : apart,
   });
 }
@@ -275,7 +278,7 @@ const RUNS: Record<string, () => void> = {
     else openModal("add-project");
   },
   "split-terminal": () => showOpenFailure(splitTerminal(shownPane(useHive.getState()))),
-  "toggle-panel": () => setRightPanel(useHive.getState().rightPanel ? null : "files"),
+  "toggle-panel": () => setRightPanel(panelOpen(useHive.getState()) ? null : "files"),
   "add-project": () => openModal("add-project"),
   "send-reference": () => sendReference(),
   comment: startComment,

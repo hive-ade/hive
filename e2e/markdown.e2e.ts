@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { keyLabel, mod } from "./host";
+import { fontsIn } from "./ready";
 import { ONE_LIGHT, pickTheme, THEMES } from "./theme";
 
 test("markdown: the eye and Ctrl+Shift+V show a Markdown file rendered; Ctrl+S shows the text (11.2)", async ({
@@ -218,6 +219,7 @@ for (const panelWidth of [280, 640]) {
       panelWidth,
     );
     await page.goto("/");
+    await fontsIn(page);
     const tree = page.getByRole("navigation", { name: "Projects" });
     await tree.getByRole("button", { name: "fix-login" }).click();
     await page

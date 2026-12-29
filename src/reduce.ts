@@ -42,6 +42,7 @@ import {
   inCurrentSpace,
   leaveSinceSeen,
   leaveSpace,
+  makeRoom,
   noteKey,
   type OpenFile,
   onHost,
@@ -477,13 +478,17 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         collapsed,
       };
     }
-    case "project_added":
-      // Only the add-project dialog asks for this, so it has done its job.
+    case "project_added": {
+      // Only the add-project dialog asks for this, so it has done its job, and what was added is
+      // shown (38.15): the window would have nothing of it but a row of the tree.
+      const projects = { ...s.projects, [m.project.id]: m.project };
+      const asked = s.modal === "add-project";
       return {
-        projects: { ...s.projects, [m.project.id]: m.project },
+        projects,
         addProjectError: null,
-        modal: s.modal === "add-project" ? null : s.modal,
+        ...(asked && { modal: null, ...selected({ ...s, projects }, m.project.id) }),
       };
+    }
     case "add_project_failed":
       return { addProjectError: m.message };
     case "project_created":
@@ -614,7 +619,11 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       // Staging shows in the list itself; a commit or a push says so.
       if (m.action === "stage" || m.action === "unstage") return { git };
       const pushed = m.action === "push" && s.modal === "push";
-      return { git, ...withNotice(s, "info", m.message), modal: pushed ? null : s.modal };
+      // The commit is made: its message is no longer one being written.
+      const { [m.worktree]: _, ...others } = s.commitMessages;
+      const commitMessages = m.action === "commit" ? others : s.commitMessages;
+      const modal = pushed ? null : s.modal;
+      return { git, commitMessages, ...withNotice(s, "info", m.message), modal };
     }
     case "file_hunks": {
       const { type: _, ...told } = m;
@@ -720,7 +729,11 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         ...next,
         ...(archived !== null && {
           archiving: { ...s.archiving, asked: null },
-          ...withNotice(s, "info", `Archived ${archived}`, "“Archived worktrees…” brings it back."),
+          ...withNotice(
+            s,
+            "info",
+            `Archived ${archived}. “Archived worktrees…” in the project's menu brings it back.`,
+          ),
         }),
         selection: renamed ? m.path : next.selection,
         // Only the dialog opened for that worktree has done its job.
@@ -917,6 +930,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       // The new file opens in its own tab as editable text.
       return {
         ...opened(s, { worktree: m.worktree, path: m.path }, true),
+        ...makeRoom(s),
         ...fileDialogDone(s, m.worktree),
       };
     case "file_renamed": {
@@ -1135,7 +1149,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const notice = s.notices.some((n) => n.text === shown) ? {} : withNotice(s, "error", text);
       // The answer to a space asked for (36.14): it is not awaited any more.
       const refused = m.request === "select_space";
-      return refused ? { ...notice, spaceAsked: s.spaceAsked.slice(1) } : notice;
+      const notAllowed = { host: m.host ?? null, request: m.request };
+      return { ...notice, notAllowed, ...(refused && { spaceAsked: s.spaceAsked.slice(1) }) };
     }
     // 29.15: who else is on the host's shared service, and where (the chips, Follow).
     case "presence":

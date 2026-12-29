@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { mac } from "./host";
+import { fitted, fontsIn } from "./ready";
 
 // 17.25 against the mock transport, whose shell marks its prompts and commands with OSC 133
 // (`false` fails) and whose typed stand-ins send what the service reads from OSC 9 / 777 / 9;4.
@@ -19,11 +20,13 @@ async function run(page: Page, line: string) {
 
 test("shell marks: each prompt's bar, a program's progress and notification", async ({ page }) => {
   await page.goto("/");
+  await fontsIn(page);
   const tree = page.getByRole("navigation", { name: "Projects" });
   const tab = page.getByRole("tablist").getByRole("tab", { name: "fix-login" });
   await tree.getByRole("button", { name: "fix-login" }).click();
   await page.getByTitle("New terminal or file").click();
   await page.getByRole("menuitem", { name: "Terminal" }).click();
+  await fitted(page);
   await expect(tab).toHaveAttribute("aria-selected", "true");
 
   // How each command ended shows on its prompt's line.
@@ -76,10 +79,12 @@ test("shell marks: each prompt's bar, a program's progress and notification", as
 test("shell marks: ⌘↑ and ⌘↓ jump between prompts (macOS)", async ({ page }) => {
   test.skip(!mac, "the prompt keys are macOS' (D17.2)");
   await page.goto("/");
+  await fontsIn(page);
   const tree = page.getByRole("navigation", { name: "Projects" });
   await tree.getByRole("button", { name: "fix-login" }).click();
   await page.getByTitle("New terminal or file").click();
   await page.getByRole("menuitem", { name: "Terminal" }).click();
+  await fitted(page);
   // Enough commands to scroll: a prompt on every other line (0, 2, 4…).
   for (let i = 0; i < 40; i++) await run(page, `echo ${i}`);
   await expect.poll(() => top(page, 1)).toBeGreaterThan(4);

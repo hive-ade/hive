@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, beforeEach, expect, type Mock, mock, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { notice } from "../test/notice";
+import { endQuote } from "../test/quote";
 import { detachAfterAll } from "../test/transport";
 import {
   copyOutput,
@@ -56,7 +57,7 @@ beforeEach(() => {
 
 afterEach(() => {
   copied.mockRestore();
-  quoted.mockRestore();
+  endQuote();
   cleanup();
   for (const tab of useHive.getState().tabs) closeTerminal(tab.id);
   localStorage.clear();
@@ -259,6 +260,8 @@ test("the menu says why it has nothing to give, or no agent to give it to", asyn
   expect(item("Copy output").disabled).toBe(false);
   expect(item("Paste into agent").disabled).toBe(true);
   expect(item("Paste into agent").title).toBe("No agent in this worktree");
+  // In words too: a menu's item that is off gets no keyboard, so no tooltip (38.15).
+  expect(screen.getByText("No agent in this worktree")).toBeDefined();
 });
 
 test("several agents and nothing to give: one item, off", async () => {

@@ -5,6 +5,7 @@ import {
   type Jumps,
   knownHosts,
   leaveSpace,
+  makeRoom,
   onHost,
   owner,
   placeProject,
@@ -162,7 +163,7 @@ export function goBack(): void {
       : "path" in item
         ? opened(place, item, false)
         : { activeTab: item.id, fileShown: false, openView: null };
-    return { ...back, ...shown };
+    return { ...back, ...shown, ...(item || view ? makeRoom(s) : {}) };
   });
   // Once what shows is rendered, and a terminal shown took the keyboard.
   setTimeout(() => {

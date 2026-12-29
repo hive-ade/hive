@@ -633,7 +633,7 @@ panel("diff: the base menu at the panel's narrowest", "/", async (page, shot) =>
   await show(page, "refactor-auth", "Diff");
   await widen(page, 280);
   await side(page).getByRole("combobox", { name: "Compare with" }).click();
-  await expect(page.getByRole("option")).toHaveCount(5);
+  await expect(page.getByRole("option")).toHaveCount(6);
   await shot("diff-base-menu-narrow", await around(page, side(page), page.getByRole("listbox")), 0);
 });
 

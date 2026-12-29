@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { connect } from "../connect";
 import { useHive } from "../store";
 import { transport } from "../transport";
@@ -30,6 +30,15 @@ function Dialog({
   reason?: string;
   children: ReactNode;
 }) {
+  // What had the focus gets it back (38.15): one goes on typing in the terminal. After React is
+  // done, when the workspace is no longer inert.
+  const [before] = useState(() => document.activeElement as HTMLElement | null);
+  useEffect(
+    () => () => {
+      if (document.activeElement === document.body) before?.focus();
+    },
+    [before],
+  );
   return (
     <div className="connection-block">
       <div role="alertdialog" aria-modal="true" aria-labelledby="connection-title">

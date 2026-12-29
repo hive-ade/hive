@@ -9,7 +9,7 @@ import type { Archiving, HiveState } from "./store";
 
 // What the service's answers about the archived worktrees (38.13) change; `archives.ts` asks.
 
-const LOST = "The connection was lost meanwhile:";
+export const LOST = "The connection was lost meanwhile:";
 const LOST_ARCHIVE = `${LOST} if it was archived, it is in Archived worktrees`;
 const LOST_RESTORE = `${LOST} if it came back, it is in the sidebar`;
 

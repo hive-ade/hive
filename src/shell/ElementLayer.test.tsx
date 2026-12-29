@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { endQuote } from "../../test/quote";
 import type { PickAnswer, PickAsk, Picked } from "../elementPicker";
 import { initialState, useHive } from "../store";
 import { transport } from "../transport";
 import { type Quote, quoteShown } from "../viewer/quote";
-import { ElementLayer } from "./ElementLayer";
+import { ElementLayer, elementNoteKey } from "./ElementLayer";
+import { dropKept, forgetViewPlaces } from "./panelPlace";
 
 /** Tells the layer that its frame has another size. */
 let resize: () => void = () => {};
@@ -24,11 +26,12 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  endQuote();
   globalThis.ResizeObserver = own;
+  forgetViewPlaces();
   useHive.setState(initialState, true);
   spyOn(transport, "pickElement").mockRestore();
   spyOn(document, "hasFocus").mockRestore();
-  spyOn(transport, "quoteForAgent").mockRestore();
   spyOn(transport, "showQuote").mockRestore();
 });
 
@@ -159,6 +162,26 @@ test("the note goes with the element to the worktree's agent", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Send to agent" }));
   const noted = { kind: "element" as const, worktree: "/w", picked: save, note: "wider" };
   expect(sent.map(([, ...ask]) => ask)).toEqual([[noted, 1]]);
+});
+
+test("a note is kept while its view goes and comes, by worktree", async () => {
+  const first = layer(() => element(save));
+  fireEvent.click(first.button, { detail: 0 });
+  await settled();
+  const note = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Note for the agent" });
+  fireEvent.change(note(), { target: { value: "wider" } });
+  first.unmount();
+  const second = layer(() => element(save));
+  fireEvent.click(second.button, { detail: 0 });
+  await settled();
+  expect(note().value).toBe("wider");
+  // What `ScriptsView` does once it is sent or left.
+  second.unmount();
+  dropKept(elementNoteKey(null, "/w"));
+  const third = layer(() => element(save));
+  fireEvent.click(third.button, { detail: 0 });
+  await settled();
+  expect(note().value).toBe("");
 });
 
 test("Enter in the note sends nothing: only the button does", async () => {

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { fontsIn } from "./ready";
 import { pickTheme } from "./theme";
 
 // 17.15: the macOS title bar as WKWebView's engine draws it, in both themes: room on the left
@@ -13,6 +14,7 @@ test.use({
 for (const theme of ["one-dark", "one-light"]) {
   test(`the macOS title bar (${theme})`, async ({ page }) => {
     await page.goto("/");
+    await fontsIn(page);
     // Once the settings are in (they set the theme), the theme under test.
     const tree = page.getByRole("navigation", { name: "Projects" });
     await expect(tree.getByRole("button", { name: "fix-login" })).toBeVisible();

@@ -1,10 +1,11 @@
 import { afterEach, beforeAll, expect, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { notice } from "../../test/notice";
 import { detachAfterAll } from "../../test/transport";
 import type { Project, ReviewComment } from "../protocol";
 import { apply } from "../reduce";
 import { type HiveState, initialState, useHive } from "../store";
-import { closeTerminal, mountTerminals, openTerminal, terminal } from "../terminals";
+import { closeTerminal, dismissClosed, mountTerminals, openTerminal, terminal } from "../terminals";
 import { transport } from "../transport";
 import {
   CommentButton,
@@ -33,6 +34,8 @@ beforeAll(async () => {
 
 afterEach(() => {
   for (const tab of useHive.getState().tabs) closeTerminal(tab.id);
+  // Nor kept for their Undo: a later test's tab of the same id has no xterm.
+  dismissClosed();
   cleanup();
   useHive.setState(initialState, true);
 });
@@ -55,6 +58,12 @@ const comment = (patch: Partial<ReviewComment>): ReviewComment => ({
   can_delete: true,
   ...patch,
 });
+/** The program in terminal `id` asks for bracketed paste, as Claude Code does. */
+const asksForPaste = (id: number) =>
+  new Promise<void>((resolve) => terminal(id)?.write("\x1b[?2004h", resolve));
+/** What the program then gets of `comments`: one paste, with no Enter after it. */
+const pasted = (comments: ReviewComment[]) =>
+  `\x1b[200~${reviewText(comments).replaceAll("\n", "\r")}\x1b[201~`;
 const a = comment({});
 const b = comment({ id: 2, file: "docs/my notes.md", from: 7, to: 7, body: "typo", code: [] });
 const resolved = comment({ id: 3, body: "done", resolved: true });
@@ -151,11 +160,33 @@ test("sending pastes the comments without Enter, shows the terminal and keeps th
   const plain = await act(() => openTerminal(wt));
   await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
   useHive.setState({ fileShown: true, agents: { a: agent("a", id) }, activeTab: plain });
+  // Its program asked for no bracketed paste: each line could be an Enter (38.15). Nothing is
+  // sent, one line or several, and it says why; no comment is lost.
+  const refused = () => {
+    const said = notice();
+    act(() => useHive.setState({ notices: [] }));
+    return said;
+  };
+  for (const comments of [[a, b], [a]]) {
+    sendComments(wt, comments);
+    expect(refused()).toBe(
+      "Cannot send to the agent: Hive has not seen the program in its terminal ask for pasted text, without which each line could run on its own",
+    );
+  }
+  await asksForPaste(id);
+  // Another person's comment may hold what ends the paste, then an Enter.
+  sendComments(wt, [a, comment({ id: 9, body: "x\x1b[201~\nrm -rf ." })]);
+  expect(refused()).toBe(
+    "Cannot send to the agent: it holds a control character, which the program would take for a key",
+  );
+  expect(write).not.toHaveBeenCalled();
+  expect(useHive.getState().comments).toEqual({ [wt]: [a, b, resolved, outdated] });
+
+  useHive.setState({ activeTab: plain, fileShown: true });
   sendComments(wt, [a, b]);
   expect(useHive.getState().activeTab).toBe(id);
-  // Not in bracketed paste mode, xterm turns newlines into carriage returns, as for Ctrl+Shift+V.
-  expect(write).toHaveBeenCalledWith(id, reviewText([a, b]).replace("\n", "\r"));
-  expect(write).not.toHaveBeenCalledWith(id, expect.stringContaining("typo\r"));
+  expect(write.mock.calls).toEqual([[id, pasted([a, b])]]);
+  expect(refused()).toBeNull();
   expect(useHive.getState()).toMatchObject({
     fileShown: false,
     comments: { [wt]: [a, b, resolved, outdated] },
@@ -232,7 +263,9 @@ test("the list groups the comments and sends, resolves, reopens and deletes them
   const one = within(first).getByRole("button", { name: "Send" }) as HTMLButtonElement;
   expect([all.disabled, all.title]).toEqual([true, "No agent in this worktree"]);
   expect([one.disabled, one.title]).toEqual([true, "No agent in this worktree"]);
-  act(() => useHive.setState({ agents: ready.agents }));
+  // An agent's whose xterm is not there (a closed one kept for Undo close would be).
+  expect(terminal(91)).toBeUndefined();
+  act(() => useHive.setState({ tabs: [{ id: 91, cwd: wt }], agents: { a: agent("a", 91) } }));
   expect([all.disabled, all.title]).toEqual([
     false,
     "Paste the open comments into the agent's terminal, without Enter",
@@ -252,6 +285,8 @@ test("the list groups the comments and sends, resolves, reopens and deletes them
   const alpha = await act(() => openTerminal(wt));
   const beta = await act(() => openTerminal(wt));
   await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+  await asksForPaste(alpha);
+  await asksForPaste(beta);
   act(() =>
     useHive.setState({
       agents: { a: agent("a", alpha), b: agent("b", beta) },
@@ -265,13 +300,13 @@ test("the list groups the comments and sends, resolves, reopens and deletes them
   expect(labels()).toEqual(["alpha", "beta"]);
   fireEvent.click(screen.getByRole("menuitem", { name: /beta/ }));
   expect(write).toHaveBeenCalledTimes(1);
-  expect(write).toHaveBeenLastCalledWith(beta, reviewText([a, b]).replace("\n", "\r"));
+  expect(write).toHaveBeenLastCalledWith(beta, pasted([a, b]));
   // The last pick is listed first; picking the other sends the one comment there.
   fireEvent.click(within(first).getByRole("button", { name: "Send" }));
   expect(labels()).toEqual(["beta", "alpha"]);
   fireEvent.click(screen.getByRole("menuitem", { name: /alpha/ }));
   expect(write).toHaveBeenCalledTimes(2);
-  expect(write).toHaveBeenLastCalledWith(alpha, reviewText([a]));
+  expect(write).toHaveBeenLastCalledWith(alpha, pasted([a]));
   expect(useHive.getState().activeTab).toBe(alpha);
   write.mockRestore();
   unmount();

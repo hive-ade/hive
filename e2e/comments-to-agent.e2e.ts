@@ -51,6 +51,12 @@ test("review comments go to the agent picked, never the active dev server's term
     await transport.addComment(worktree, "src/auth/session.ts", 39, 39, "rename this");
   });
   const writes = await recordWrites(page);
+  // Their programs ask for bracketed paste, as Claude Code does.
+  await page.evaluate(async () => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    for (const id of [1, 2]) terminal(id).write("\x1b[?2004h");
+  });
   const panel = page.getByRole("complementary", { name: "Side panel" });
   await panel
     .getByRole("tablist", { name: "Panel" })
@@ -74,7 +80,7 @@ test("review comments go to the agent picked, never the active dev server's term
   const agentTerminal = 2;
   await expect
     .poll(writes)
-    .toEqual([[agentTerminal, "@src/auth/session.ts (line 39) — rename this"]]);
+    .toEqual([[agentTerminal, "\x1b[200~@src/auth/session.ts (line 39) — rename this\x1b[201~"]]);
   await expect(tabs.getByRole("tab", { name: "write the tests" })).toHaveAttribute(
     "aria-selected",
     "true",

@@ -1,9 +1,18 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { StrictMode, useState } from "react";
-import { initialState, openModal, useHive } from "../store";
+import { apply } from "../reduce";
+import { initialState, openModal, showHost, useHive } from "../store";
 import { keyText } from "../window";
-import { CANCEL, Dialog, Fact, SUBMIT, showModal, useUnfolded } from "./Dialog";
+import { CANCEL, Dialog, Fact, SUBMIT, showModal, useUnfolded, useWaiting } from "./Dialog";
 
 // R32.4.2: one dialog shell. It opens as a native modal, focuses what it is told (Cancel for a
 // destructive one, again after a refusal), keeps Esc from closing while busy, and closes
@@ -344,4 +353,122 @@ test("a row is brought into view as it unfolds, and only then (38.24)", () => {
   rerender(<Row open />);
   expect(scrolled).toHaveBeenCalledTimes(2);
   scrolled.mockRestore();
+});
+
+test("a dialog closed gives the focus back, even to a button on again only right after (38.15)", async () => {
+  const opener = document.createElement("button");
+  const node = document.createElement("dialog");
+  node.innerHTML = "<button>Push</button>";
+  document.body.append(opener, node);
+  const opened = () => {
+    opener.disabled = false;
+    opener.focus();
+    return showModal("button")(node) as () => void;
+  };
+  // Off while the request runs, as Push… is: a browser gives it no focus then.
+  const focus = opener.focus.bind(opener);
+  opener.focus = () => {
+    if (!opener.disabled) focus();
+  };
+  let close = opened();
+  opener.disabled = true;
+  close();
+  (document.activeElement as HTMLElement).blur();
+  opener.disabled = false;
+  await Promise.resolve();
+  expect(document.activeElement).toBe(opener);
+  // What took the focus as the dialog closed keeps it.
+  const other = document.createElement("input");
+  document.body.append(other);
+  close = opened();
+  close();
+  other.focus();
+  await Promise.resolve();
+  expect(document.activeElement).toBe(other);
+  for (const el of [opener, node, other]) el.remove();
+});
+
+// 38.15: an archived or deleted worktree's row goes with its dialog.
+test("the focus goes to the place shown when what opened the dialog is gone", async () => {
+  const shown = (step: "before" | "open" | "gone" | "closed") => (
+    <>
+      <div className="tree-row">
+        <button type="button" className="row-main" aria-current={step !== "before"}>
+          main
+        </button>
+      </div>
+      {step !== "gone" && <button type="button">Opener</button>}
+      {step === "open" && (
+        <Dialog>
+          <Dialog.Header>Archive worktree</Dialog.Header>
+          <Dialog.Cancel />
+        </Dialog>
+      )}
+    </>
+  );
+  const { rerender } = render(shown("before"));
+  button("Opener").focus();
+  rerender(shown("open"));
+  rerender(shown("gone"));
+  await waitFor(() => expect(document.activeElement).toBe(button("main")));
+  // What opened it is still there: it has the focus, not the place.
+  rerender(shown("closed"));
+  button("Opener").focus();
+  rerender(shown("open"));
+  rerender(shown("closed"));
+  await Promise.resolve();
+  expect(document.activeElement).toBe(button("Opener"));
+  // Nothing had it: nothing gets it.
+  button("Opener").blur();
+  rerender(shown("open"));
+  rerender(shown("gone"));
+  await Promise.resolve();
+  expect(document.activeElement).toBe(document.body);
+});
+
+// 38.15: the ways a request ends without its answer, on a remote host.
+test("a dialog stops waiting when the role is refused its request or the host's link ends", () => {
+  const link = (state: "connected" | "reconnecting") =>
+    apply(
+      state === "connected"
+        ? { type: "host_link", host: "box", state }
+        : { type: "host_link", host: "box", state, reason: "gone", retry_secs: 1 },
+    );
+  apply({ type: "welcome", version: "0.1.0", distro: null });
+  link("connected");
+  showHost("box");
+  const send = mock(() => Promise.resolve());
+  const { result, unmount } = renderHook(() => useWaiting((s) => s.addProjectError));
+  const state = () => [result.current.waiting, result.current.lost];
+  const wait = () => act(() => result.current.wait("add_project", send));
+  wait();
+  wait();
+  expect(send).toHaveBeenCalledTimes(1);
+  // Another request refused, or this one by another service, is no answer to it.
+  act(() => apply({ type: "not_allowed", request: "list_dirs", host: "box" }));
+  act(() => apply({ type: "not_allowed", request: "add_project" }));
+  act(() => apply({ type: "host_link", host: "other", state: "connecting" }));
+  expect(state()).toEqual([true, false]);
+  act(() => apply({ type: "not_allowed", request: "add_project", host: "box" }));
+  expect(state()).toEqual([false, false]);
+  // Asked again, an old refusal is not this one's; the link's end leaves the answer unknown.
+  wait();
+  expect(state()).toEqual([true, false]);
+  act(() => {
+    link("reconnecting");
+    link("connected");
+  });
+  expect(state()).toEqual([false, true]);
+  wait();
+  expect(state()).toEqual([true, false]);
+  unmount();
+  link("reconnecting");
+});
+
+test("a dialog whose request cannot be sent waits for nothing", async () => {
+  const { result } = renderHook(() => useWaiting((s) => s.addProjectError));
+  act(() => result.current.wait("add_project", () => Promise.reject("no link")));
+  expect(result.current.waiting).toBe(true);
+  await waitFor(() => expect(result.current.waiting).toBe(false));
+  expect(result.current.lost).toBe(false);
 });

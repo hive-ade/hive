@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from "react";
-import { askCommit, openPush, stageFiles } from "../git";
+import { askCommit, openPush, setCommitMessage, stageFiles } from "../git";
 import type { Worktree } from "../protocol";
 import { mayChange, mayOwn, owner, useHive } from "../store";
 
@@ -20,14 +19,10 @@ export function CommitBox({ worktree }: { worktree: Worktree }) {
   const jj = useHive((s) => worktree.main && owner(s.projects, worktree.id)?.jj === true);
   const change = useHive(mayChange);
   const own = useHive(mayOwn);
-  const [message, setMessage] = useState("");
+  // Kept by worktree, since this box goes with the panel's view, until its commit is made
+  // (`git_done`), which may come with the box gone.
+  const message = useHive((s) => s.commitMessages[path] ?? "");
   const busy = git?.busy ?? null;
-  // A commit that went through empties the message.
-  const was = useRef(busy);
-  useEffect(() => {
-    if (was.current === "commit" && busy === null && !git?.error) setMessage("");
-    was.current = busy;
-  }, [busy, git?.error]);
   if (!changes || !change) return null;
   const open = changes.files.filter((f) => f.staged !== null);
   const staged = open.filter((f) => f.staged !== "no");
@@ -65,7 +60,7 @@ export function CommitBox({ worktree }: { worktree: Worktree }) {
         placeholder="Commit message"
         value={message}
         rows={3}
-        onChange={(e) => setMessage(e.target.value)}
+        onChange={(e) => setCommitMessage(path, e.target.value)}
       />
       <div className="commit-box-actions">
         <button

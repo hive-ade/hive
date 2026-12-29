@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { COPY, PASTE } from "./host";
+import { fitted, fontsIn } from "./ready";
 
 /** The text of a terminal's buffer, read from the page's own terminal manager. */
 function screen(page: Page, id: number): Promise<string> {
@@ -133,6 +134,7 @@ test("a hidden terminal draws nothing, keeps up, and shows again as it was left 
   page,
 }) => {
   await page.goto("/");
+  await fontsIn(page);
   const tree = page.getByRole("navigation", { name: "Projects" });
   const plus = page.getByTitle("New terminal or file");
   const open = async (worktree: string) => {
@@ -165,6 +167,7 @@ test("a hidden terminal draws nothing, keeps up, and shows again as it was left 
       [from, to],
     );
   await open("fix-login");
+  await fitted(page);
   await expect.poll(() => screen(page, 1)).toBe("mock$");
   await write(0, 100);
   // Scrolled up, with a line selected, as the user leaves it.

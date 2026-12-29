@@ -73,6 +73,7 @@ import {
   onRemote,
   openFileMenu,
   type PanelView,
+  panelOpen,
   panelWorktree,
   previewOf,
   renderedShown,
@@ -87,11 +88,13 @@ import {
   showPanelView,
   sinceSeenShown,
   tableShown,
+  terminalShown,
   useHive,
   withCollapsed,
   within,
 } from "../store";
 import { dropFile, fileTabState, paneState } from "../tabs";
+import { terminal } from "../terminals";
 import { transport } from "../transport";
 import { Select, type SelectOption } from "../ui/Select";
 import { useBlockEdit } from "../viewer/blockEdit";
@@ -643,6 +646,11 @@ function PanelRail(props: { views: PanelViewEntry[]; view: PanelView; open: bool
   );
 }
 
+/** Gives the keyboard to the rail's icon of the view shown: from there Tab goes into the view. */
+export function focusPanel(): void {
+  document.querySelector<HTMLElement>('.panel-rail [role="tab"][tabindex="0"]')?.focus();
+}
+
 /**
  * The open view: its bar, whose X closes it, and its content. Mounted only while it is open, so a
  * closed view asks the service for nothing.
@@ -713,7 +721,7 @@ function PanelPluginView({ view, worktree }: { view: string; worktree: string })
 export function RightPanel() {
   const project = useHive((s) => panelWorktree(s)?.project);
   const selected = useHive((s) => s.panelView);
-  const open = useHive((s) => s.rightPanel === "files");
+  const open = useHive(panelOpen);
   const plugins = useHive((s) => s.plugins.plugins);
   const views = [...panelViews(project), ...pluginPanelViews(plugins)];
   const order = useHive((s) => inSlot(s.layout, "panel.rail"));
@@ -727,6 +735,17 @@ export function RightPanel() {
     rail[0] ??
     views[0]) as PanelViewEntry;
   const width = useHive((s) => s.panelWidth);
+  // Closed with the keyboard in it (its X, its key, or for want of room), the view leaves it to
+  // what shows beside it, not to the page (38.15).
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    const closed = wasOpen.current && !open;
+    wasOpen.current = open;
+    if (!closed || document.activeElement !== document.body) return;
+    const s = useHive.getState();
+    if (terminalShown(s)) terminal(s.activeTab as number)?.focus();
+    else focusShownFile();
+  }, [open]);
   return (
     <aside
       className={open ? "right-panel" : "right-panel view-closed"}
@@ -1788,15 +1807,23 @@ const PREVIEW_TITLE = { markdown: "Show rendered", svg: "Show as an image" };
 /** A file's body until the service answers (motion.md: loading is a line of text, at once). */
 const LOADING = <div className="hint file-why">Loading…</div>;
 
+/** The file views given the focus before their text came: their editor takes it. */
+const awaiting = new WeakSet<HTMLElement>();
+
 /**
- * Puts the focus in the file view `el`: its editor; without one the view itself, or its first
- * action when it is alone (only a pane of a pair takes the focus). By CodeMirror's own `focus`:
- * on the element's, WebKit scrolls the text to the caret, `preventScroll` or not.
+ * Puts the focus in the file view `el`: its editor; without one the view itself, whose editor
+ * takes it once it is there (`FileView`), never one of its buttons, which an Enter would press.
+ * By CodeMirror's own `focus`: on the element's, WebKit scrolls the text to the caret,
+ * `preventScroll` or not.
  */
 function focusFile(el: HTMLElement) {
   const editor = EditorView.findFromDOM(el);
-  const view = el.dataset.pane ? el : el.querySelector<HTMLElement>("button:not([disabled])");
-  (editor ?? view)?.focus();
+  // Alone, a click leaves the focus where it is: only this gives it to the view.
+  if (!editor) {
+    el.tabIndex = -1;
+    awaiting.add(el);
+  }
+  (editor ?? el).focus();
 }
 
 /** Puts the focus in the file shown, when one is and it is alone (a pair's pane takes its own). */
@@ -1866,6 +1893,15 @@ export function FileView(props: {
     if (!focused || !el || el.contains(document.activeElement)) return;
     focusFile(el);
   }, [focused]);
+  // The focus given to the view while its text was on its way goes to the text (38.15), unless the
+  // user took it elsewhere. Once every effect ran: React's strict mode makes the editor twice.
+  useEffect(() => {
+    const el = section.current;
+    if (!el || !(text || edit) || !awaiting.delete(el)) return;
+    queueMicrotask(() => {
+      if (document.activeElement === el) focusFile(el);
+    });
+  }, [text, edit]);
   if (openFile?.worktree !== worktree) return null;
   const why = text && notice(text);
   const external = !!text?.external;

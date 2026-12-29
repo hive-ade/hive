@@ -490,3 +490,57 @@ test("New folder's button toggles its row; a blur closes an empty name and keeps
   expect(input()).toBeNull();
   await waitFor(() => expect(button().disabled).toBe(true));
 });
+
+// 38.15: the window showed nothing of an added project, and an answer to wait for had no sign.
+test("an added project is shown; until the answer the button says so and a second submit is none", async () => {
+  const add = spyOn(transport, "addProject").mockResolvedValue();
+  const dialog = open();
+  type(shop.path);
+  await waitFor(() => expect(submit().disabled).toBe(false));
+  fireEvent.click(submit());
+  const adding = () => screen.getByRole("button", { name: "Adding…" }) as HTMLButtonElement;
+  expect(adding().getAttribute("aria-disabled")).toBe("true");
+  fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+  expect(add).toHaveBeenCalledTimes(1);
+  // The same refusal twice is an answer each time, and editing after it waits for nothing.
+  for (const times of [1, 2]) {
+    if (times === 2) fireEvent.click(submit());
+    expect(add).toHaveBeenCalledTimes(times);
+    expect(adding().getAttribute("aria-disabled")).toBe("true");
+    act(() =>
+      apply({ type: "add_project_failed", path: shop.path, error: "not_found", message: "no" }),
+    );
+    expect(submit().getAttribute("aria-disabled")).toBeNull();
+  }
+  type(`${shop.path}/`);
+  type(shop.path);
+  expect(submit().textContent).toBe("Add project");
+  add.mockRestore();
+  act(() => apply({ type: "project_added", project: shop }));
+  expect([useHive.getState().modal, useHive.getState().selection]).toEqual([null, shop.id]);
+});
+
+test("New project's name takes the focus, its parent being filled in already", async () => {
+  open();
+  fireEvent.click(screen.getByRole("button", { name: "New project" }));
+  expect(document.activeElement).toBe(screen.getByLabelText("Name"));
+  const make = spyOn(transport, "createProject").mockResolvedValue();
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "blog" } });
+  const button = () => screen.getByRole("button", { name: /^Creat/ }) as HTMLButtonElement;
+  await waitFor(() => expect(button().disabled).toBe(false));
+  fireEvent.click(button());
+  expect([button().textContent, button().getAttribute("aria-disabled")]).toEqual([
+    "Creating…",
+    "true",
+  ]);
+  // The shown host's link ends: the answer never comes.
+  act(() => useHive.setState({ host: "box" }));
+  expect(button().textContent).toBe("Create project");
+  expect(document.querySelector(".field-error")?.textContent).toBe(
+    "The connection was lost meanwhile: if it was added, it is in the sidebar",
+  );
+  // It goes once what was asked is edited, as a refusal does.
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "blog2" } });
+  expect(document.querySelector(".field-error")).toBeNull();
+  make.mockRestore();
+});
