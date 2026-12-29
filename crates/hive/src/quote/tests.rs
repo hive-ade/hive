@@ -126,11 +126,12 @@ fn an_at_that_would_name_a_file_does_not() {
         ("see @\"my file\"", "see @ \"my file\""),
         ("(@a", "(@ a"),
         ("me@example.com", "me@example.com"),
-        (
-            "x/@types ./@a _@a -@a +@a é@a",
-            "x/@types ./@a _@a -@a +@a é@a",
-        ),
+        ("x/@types ./@a _@a -@a +@a", "x/@types ./@a _@a -@a +@a"),
+        ("josé@example.com", "josé@example.com"),
         ("\u{3000}@a", "\u{3000}@ a"),
+        // Whatever is dropped from around it: a character apart from the word, or one of it.
+        ("x—@a \u{378}@a é@a", "x—@ a \u{378}@ a é@ a"),
+        ("@\u{378}a @\u{3000}a", "@ \u{378}a @ \u{3000}a"),
         ("\u{FF20}a \u{FE6B}b", "\u{FF20} a \u{FE6B} b"),
         ("@@ -1 +1 @@", "@ @ -1 +1 @ @"),
         ("a @ b @", "a @ b @"),
@@ -153,6 +154,11 @@ fn no_blank_is_left_right_before_an_absolute_path() {
         // The space after an `@` is one as well.
         ("@/etc/a.png", "> @\u{a0}/etc/a.png"),
         ("a  /b", "> a \u{a0}/b"),
+        // Whatever is dropped between them, and in full-width letters.
+        ("a \u{378}/b", "> a\u{a0}\u{378}/b"),
+        ("a \u{378}\"\u{378}/b", "> a\u{a0}\u{378}\"\u{378}/b"),
+        ("a C\u{378}:\u{378}\\b", "> a\u{a0}C\u{378}:\u{378}\\b"),
+        ("a \u{ff0f}b", "> a\u{a0}\u{ff0f}b"),
         // Not a path's start.
         (
             "a \"'/b C:/d 1:\\e é:\\f C:",
@@ -189,11 +195,39 @@ fn a_word_that_sets_how_the_turn_runs_is_broken() {
             "ultra-think ultrasound ultracod",
         ),
         ("ultra ultrathink", "ultra ultra think"),
+        // Whatever is dropped from inside it, the Kelvin sign (a letter that folds) too.
+        (
+            "ul\u{378}tra\u{378}co\u{378}de",
+            "ul\u{378}tra\u{378} co\u{378}de",
+        ),
+        ("ultrat\u{212a}hink", "ultra t\u{212a}hink"),
+        // Words with accents stay as they are.
+        ("últra pão ultra é código", "últra pão ultra é código"),
     ] {
         assert_eq!(marked(line), format!("> {expected}\n"));
     }
     // Not made whole again by what is dropped from it.
     assert!(log("ultra\u{200b}think").contains("> ultra think\n"));
+}
+
+#[test]
+fn what_claude_code_drops_from_a_paste_is_not_in_it() {
+    let text = "ultra\u{e000}code see \u{e000}/usr/share/httpd/icons/bomb.png \u{e000}@a";
+    let expected = "ultra code see\u{a0}/usr/share/httpd/icons/bomb.png @ a";
+    assert!(log(text).contains(&format!("> {expected}\n")));
+    // In the facts and the authors' names too.
+    let mut thread = thread();
+    thread.path = text.into();
+    thread.comments[0].author = text.into();
+    let out = for_agent(&Quote::ReviewThread { pull: 7, thread });
+    assert!(out.contains(&format!("> File: {expected}\n")), "{out}");
+    assert!(out.contains(&format!("> {expected} wrote:\n")), "{out}");
+    // Its neighbours are kept.
+    for c in
+        "\u{606}\u{6de}\u{710}\u{892}\u{fdcf}\u{fdf0}\u{fffd}\u{1342f}\u{13440}\u{1fffd}".chars()
+    {
+        assert!(!hidden(c), "{c:?}");
+    }
 }
 
 #[test]
@@ -272,7 +306,12 @@ const HIDDEN: &[(u32, u32)] = &[
     (0x7F, 0x9F),
     (0xAD, 0xAD),
     (0x34F, 0x34F),
+    (0x600, 0x605),
     (0x61C, 0x61C),
+    (0x6DD, 0x6DD),
+    (0x70F, 0x70F),
+    (0x890, 0x891),
+    (0x8E2, 0x8E2),
     (0x115F, 0x1160),
     (0x17B4, 0x17B5),
     (0x180B, 0x180F),
@@ -281,13 +320,24 @@ const HIDDEN: &[(u32, u32)] = &[
     (0x2060, 0x206F),
     (0x2800, 0x2800),
     (0x3164, 0x3164),
+    (0xE000, 0xF8FF),
+    (0xFDD0, 0xFDEF),
     (0xFE00, 0xFE0F),
     (0xFEFF, 0xFEFF),
     (0xFFA0, 0xFFA0),
     (0xFFF0, 0xFFFB),
+    (0xFFFE, 0xFFFF),
+    (0x1107F, 0x1107F),
+    (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
+    (0x13430, 0x1343F),
+    (0x16FE4, 0x16FE4),
     (0x1BCA0, 0x1BCA3),
     (0x1D173, 0x1D17A),
+    (0x1FFFE, 0x1FFFF),
+    (0x2FFFE, 0x2FFFF),
     (0xE0000, 0xE0FFF),
+    (0xEFFFE, 0x10FFFF),
 ];
 
 /// Text as an outsider would write it: anything, and the pieces that could do harm.
@@ -323,6 +373,15 @@ fn hostile() -> impl Strategy<Value = String> {
             "\u{fff0}",
             "\u{1bca0}",
             "\u{1d173}",
+            "\u{e000}",
+            "\u{600}",
+            "\u{13430}",
+            "\u{378}",
+            "\u{fdd0}",
+            "\u{1107f}",
+            "\u{16fe4}",
+            "\u{212a}",
+            "é",
             " /etc/a.png",
             " \"/etc/a b.png",
             " '/a",
@@ -385,6 +444,20 @@ fn harmless(out: &str) -> Result<(), TestCaseError> {
         .map(str::len)
         .sum();
     prop_assert!(size <= TEXT_LIMIT, "{size}");
+    unread(out)?;
+    // Nor once Claude Code cleaned it: whatever it drops, and full-width letters read as ASCII.
+    let narrow = |c: char| match c as u32 {
+        wide @ 0xFF01..=0xFF5E => char::from_u32(wide - 0xFEE0).unwrap(),
+        _ => c,
+    };
+    let left: String = (out.chars().map(narrow))
+        .filter(|&c| c.is_ascii() || c == '\u{a0}')
+        .collect();
+    unread(&left)
+}
+
+/// Claude Code finds nothing in `out` to act on.
+fn unread(out: &str) -> Result<(), TestCaseError> {
     // Claude Code's split of a paste: ` (?=["']?(?:\/|[A-Za-z]:\\))` matches nowhere.
     for (at, _) in out.match_indices(' ') {
         let mut next = out[at + 1..].chars();
