@@ -194,8 +194,8 @@ impl Fetcher {
             if received > download.size {
                 return Err(archive::mismatch());
             }
-            file.write_all(&chunk)
-                .map_err(|e| archive::unwritten(download, &e))?;
+            let wrote = file.write_all(&chunk);
+            wrote.map_err(|e| archive::unwritten(download, &e))?;
             let done = chunk.is_empty();
             if done || progress.last.elapsed() >= self.every {
                 progress.last = Instant::now();

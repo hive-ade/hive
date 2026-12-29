@@ -422,9 +422,10 @@ impl Servers {
             match serde_json::from_str(&line).map_err(|_| lost())? {
                 Said::Received(bytes) => {
                     let received = bytes.min(download.size);
-                    if let Some(job) = self.jobs().running.get_mut(&pin.plugin) {
-                        job.received = received;
-                    }
+                    let mut jobs = self.jobs();
+                    let job = jobs.running.entry(pin.plugin.clone());
+                    job.and_modify(|job| job.received = received);
+                    drop(jobs);
                     tokio::task::block_in_place(|| self.tell((&pin.plugin, &pin.name)));
                 }
                 Said::Unpacked(bytes) => return Ok(bytes),

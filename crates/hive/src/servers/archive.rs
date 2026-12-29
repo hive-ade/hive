@@ -36,8 +36,6 @@ const CHUNK: usize = 64 << 10;
 /// error `into` may hold a part of it, which the caller deletes.
 pub fn unpack(archive: &mut File, download: &Download, into: &Path) -> Result<u64, ServerFailure> {
     verify(archive, download)?;
-    let read = |e: io::Error| damaged(&e);
-    archive.seek(SeekFrom::Start(0)).map_err(read)?;
     let mut tree = Tree::new(into, download)?;
     match download.format {
         Format::Gz => tree.file(download.program.as_bytes(), &mut GzDecoder::new(archive))?,
@@ -54,7 +52,7 @@ pub fn unpack(archive: &mut File, download: &Download, into: &Path) -> Result<u6
     Ok(download.unpacked - tree.left)
 }
 
-/// Whether `archive` is the file `download` names.
+/// Whether `archive` is the file `download` names; it is left at its start.
 fn verify(archive: &mut File, download: &Download) -> Result<(), ServerFailure> {
     let read = |e: io::Error| failure(Kind::Disk, format!("The download cannot be read: {e}"));
     let size = archive.seek(SeekFrom::End(0)).map_err(read)?;
@@ -64,11 +62,12 @@ fn verify(archive: &mut File, download: &Download) -> Result<(), ServerFailure> 
     }
     let mut hash = Sha256::new();
     // No more than was counted, should the file grow meanwhile.
-    let mut archive = archive.take(size);
+    let mut whole = archive.by_ref().take(size);
     let mut chunk = vec![0; CHUNK];
-    while let n @ 1.. = archive.read(&mut chunk).map_err(read)? {
+    while let n @ 1.. = whole.read(&mut chunk).map_err(read)? {
         hash.update(&chunk[..n]);
     }
+    archive.seek(SeekFrom::Start(0)).map_err(read)?;
     let mut hex = String::new();
     for byte in hash.finalize() {
         hex.push_str(&format!("{byte:02x}"));
