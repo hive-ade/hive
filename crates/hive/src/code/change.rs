@@ -8,6 +8,7 @@
 //! Here is what the answers are; [`crate::settings::Store::change_code`] writes them, and
 //! `plugins.json` records that it was done ([`crate::plugins::store::changed`]).
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -15,7 +16,7 @@ use std::path::{Path, PathBuf};
 use hive_protocol::{ProjectSettings, Settings};
 use serde_json::Value;
 
-use super::discover;
+use super::discover::{self, Check};
 use super::languages::Languages;
 
 /// The answers to write: for each project, by language, as `code_languages` has them.
@@ -37,15 +38,32 @@ pub fn stands(project: &ProjectSettings, language: &str) -> bool {
     project.before(language) && kept.is_none_or(|kept| *kept == ProjectSettings::BEFORE)
 }
 
+/// Whether a language's server is there.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum There {
+    Yes,
+    /// It could not be told now: it may be on the `PATH` of a shell that did not answer, did not
+    /// say its version in time, or is in a folder that is not mounted.
+    Maybe,
+    No,
+}
+
 /// The answers for the projects of `settings` (as code intelligence uses them, the plugins'
-/// `servers` in them). A server is there when it is found on the login `PATH` `path`, or in one of
-/// the project's `folders`; a program is run to be checked only if it `may`. Blocks.
+/// `servers` in them). A server is there when it is found on `path`, the login `PATH` or, when the
+/// user's shell has not `said` it, the service's, or in one of the project's `folders`; `check`
+/// runs the program that is to be checked. Blocks.
+///
+/// `true` where it is there. [`ProjectSettings::BEFORE`], which allows the user's own server alone
+/// and is no yes for Hive's copy, where that copy only reads (it stays in its sandbox once the
+/// user's own is gone), and where it cannot be told whether one is there: nothing asks that did not,
+/// and there is nothing to try again. That says nothing for a plugin's `servers` entry, which gets
+/// `true` in both cases: it was in use under the old answer.
 pub fn answers(
     settings: &Settings,
     languages: &Languages,
-    path: &OsStr,
+    (path, said): (&OsStr, bool),
     folders: &dyn Fn(&str) -> Vec<PathBuf>,
-    may: &dyn Fn(&Path) -> bool,
+    check: &dyn Fn(&Path) -> Check,
 ) -> Answers {
     let code = &settings.code;
     // Those that could run: the settings' own, the plugins' `servers` and Hive's.
@@ -55,33 +73,57 @@ pub fn answers(
         .chain(hives.map(|l| &*l.language.id))
         .filter(|id| !code.off.iter().any(|off| off == id))
         .collect();
-    let on_path = |id: &str| languages.look(code, (id, None), path, may).is_some();
-    let everywhere: BTreeSet<&str> = (ids.iter().copied()).filter(|id| on_path(id)).collect();
+    let on_path = |id: &str| {
+        let unsaid = Cell::new(false);
+        let right = |program: &Path| {
+            let said = check(program);
+            unsaid.set(unsaid.get() || said == Check::Unsaid);
+            matches!(said, Check::Right(_))
+        };
+        if (languages.look_for(code, (id, None), path, &right)).is_some() {
+            return There::Yes;
+        }
+        let own = discover::own(code, id).map(|own| Path::new(&own.program));
+        let maybe = match own.filter(|program| program.is_absolute()) {
+            Some(program) => program.parent().is_some_and(|folder| !folder.is_dir()),
+            None => unsaid.get() || !said,
+        };
+        if maybe { There::Maybe } else { There::No }
+    };
+    let everywhere: BTreeMap<&str, There> = ids.iter().map(|id| (*id, on_path(id))).collect();
     // Nothing of a project runs.
     let in_folder = |id: &str, folder: &Path| {
-        let found = languages.look(code, (id, Some(folder)), OsStr::new(""), &|_| false);
+        let found = languages.look_for(code, (id, Some(folder)), OsStr::new(""), &|_| true);
         found.is_some()
     };
     let of = |(project, kept): (&String, &ProjectSettings)| {
-        let before: Vec<&str> = (ids.iter().copied())
-            .filter(|id| stands(kept, id))
+        let before: Vec<(&str, There)> = (everywhere.iter())
+            .map(|(id, there)| (*id, *there))
+            .filter(|(id, _)| stands(kept, id))
             .collect();
         if before.is_empty() {
             return None;
         }
         let folders = folders(project);
         let all_there = folders.iter().all(|folder| folder.is_dir());
-        let answer = |id: &str| {
+        let answer = |(id, there): (&str, There)| -> Option<Value> {
+            let own = discover::own(code, id);
             let here = || folders.iter().any(|folder| in_folder(id, folder));
-            if everywhere.contains(id) || here() {
-                return Some(true.into());
+            let found = there == There::Yes || here();
+            // In a folder not mounted now it may be.
+            let away = own.is_none() && languages.in_projects(id) && !all_there;
+            if !found && !away && there == There::No {
+                return None;
             }
-            // In a folder not mounted now it may be: what was said of it stays.
-            let in_projects = discover::own(code, id).is_none() && languages.in_projects(id);
-            (in_projects && !all_there).then(|| ProjectSettings::BEFORE.into())
+            let reads = languages.get(code, id).is_some_and(|l| l.reads());
+            let theirs = own.is_some_and(|own| own.plugin);
+            match theirs || (found && !reads) {
+                true => Some(true.into()),
+                false => Some(ProjectSettings::BEFORE.into()),
+            }
         };
         let answers = (before.into_iter())
-            .filter_map(|id| Some((id.to_owned(), answer(id)?)))
+            .filter_map(|(id, there)| Some((id.to_owned(), answer((id, there))?)))
             .collect();
         Some((project.clone(), answers))
     };

@@ -739,7 +739,7 @@ struct State {
     /// The user's `PATH` ([`wrapper::user_path`]), asked for when first needed (diagnostics,
     /// `gh`), never at start (9.20), and again, in the background, while no `claude` is on it.
     /// Once known, git and the scripts get it too ([`crate::login_path`], 17.5).
-    user_path: tokio::sync::watch::Sender<Option<OsString>>,
+    user_path: tokio::sync::watch::Sender<Option<wrapper::UserPath>>,
     /// Whether the user's `PATH` is being asked for.
     asking_path: std::sync::atomic::AtomicBool,
     /// The pull requests lists fetched (9.31).
@@ -1071,20 +1071,26 @@ impl State {
             // Done before the answer wakes anyone waiting for it.
             state.asking_path.store(false, Ordering::SeqCst);
             // Every program the service starts from now on gets it (17.5).
-            crate::login_path::set(path.clone());
+            crate::login_path::set(path.path.clone());
             state.user_path.send_replace(Some(path));
         });
     }
 
     /// The user's `PATH`: asked for the first time it is needed, then the last answer.
     async fn users_path(self: &Arc<Self>) -> OsString {
+        let path = self.users_path_known().await;
+        path.map(|path| path.path).unwrap_or_default()
+    }
+
+    /// [`State::users_path`], with whether the user's shell said it.
+    async fn users_path_known(self: &Arc<Self>) -> Option<wrapper::UserPath> {
         let mut known = self.user_path.subscribe();
         let unknown = known.borrow().is_none();
         if unknown {
             self.ask_user_path();
         }
         let path = known.wait_for(Option::is_some).await.ok();
-        path.and_then(|path| path.clone()).unwrap_or_default()
+        path.and_then(|path| path.clone())
     }
 
     /// The user's `PATH`, asked for again: it may have changed since.
@@ -1094,7 +1100,8 @@ impl State {
         self.ask_user_path();
         // The sender is this state's: it is never gone.
         let _ = known.changed().await;
-        known.borrow().clone().unwrap_or_default()
+        let path = known.borrow().clone();
+        path.map(|path| path.path).unwrap_or_default()
     }
 
     /// The real `claude` the user's terminals would run (waits only for the user's first

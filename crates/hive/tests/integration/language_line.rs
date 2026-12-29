@@ -306,6 +306,9 @@ async fn what_ran_under_the_old_answer_goes_on_and_what_comes_later_asks() {
     let bin = env.path("bin");
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::rename(fake_server(env), bin.join("fake-lsp")).unwrap();
+    // The user's shell, which says the `PATH` it has.
+    let shell = "#!/bin/sh\nprintf '%s\\n' \"$PATH\"\n";
+    crate::program::write_program(&bin.join("fish"), shell);
     let plugin = env.path("data/hive/plugins/fakes");
     std::fs::create_dir_all(&plugin).unwrap();
     let manifest = json!({

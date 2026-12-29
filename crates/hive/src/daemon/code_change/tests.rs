@@ -27,8 +27,14 @@ fn service(dir: &Path, settings: Option<&str>, plugins: Option<&str>) -> (Arc<St
     let shop = shop.to_string_lossy().into_owned();
     state.projects.add(&shop).unwrap();
     let path = OsString::from(dir.join("bin"));
-    state.user_path.send_replace(Some(path));
+    login(&state, path, true);
     (state, shop)
+}
+
+/// The user's `PATH` is `path`, `said` by their shell or not.
+fn login(state: &State, path: OsString, said: bool) {
+    let path = crate::wrapper::UserPath { path, said };
+    state.user_path.send_replace(Some(path));
 }
 
 /// The settings that allow the project `<dir>/shop` as before, with `code`.
@@ -148,7 +154,7 @@ async fn nothing_of_a_project_runs_for_the_change() {
     let host = super::super::code::host(&state, dir.join("cache"), false);
     state.code.set_host(host);
     let bin = Path::new(&shop).join("bin");
-    state.user_path.send_replace(Some(bin.into_os_string()));
+    login(&state, bin.into_os_string(), true);
     assert_eq!(read(&state).await, Change::Made);
     let kept = &state.settings.get().0.projects[&shop];
     assert_eq!(kept.answer("rust"), Some(true));
@@ -246,7 +252,7 @@ async fn after_an_older_hive_wrote_the_files_what_was_refused_stays_so() {
     // The old "allowed" went, said of nothing else.
     let kept = &json_of(dir, "settings.json")["projects"][&shop];
     assert_eq!(kept["code"], Value::Null);
-    let answers = json!({"python": true, "rust": false});
+    let answers = json!({"python": "before", "rust": false});
     assert_eq!(kept["code_languages"], answers);
     let older = json!({"code": {"off": ["go"]}, "projects": {(shop.clone()): {"code": null}}});
     let (state, _) = service(dir, Some(&older.to_string()), Some(r#"{"plugins": {}}"#));
@@ -283,6 +289,10 @@ async fn a_change_that_never_ends_holds_no_file_for_long() {
     let again = state.code_change_within(Duration::MAX);
     let again = tokio::time::timeout(Duration::from_secs(10), again).await;
     assert_eq!(again, Ok(()));
+    // One that ended just then stays as it ended.
+    state.code_change.send_replace(Change::Made);
+    state.give_up_code_change();
+    assert_eq!(*state.code_change.borrow(), Change::Made);
 }
 
 /// A project of the settings that is no longer followed is changed too, by what its folder has.
@@ -296,6 +306,26 @@ async fn a_project_no_longer_followed_is_changed_by_its_own_folder() {
     let (state, _) = service(dir, Some(&text), None);
     assert_eq!(read(&state).await, Change::Made);
     let kept = &state.settings.get().0.projects[&left];
-    assert_eq!(json!(kept.code_languages), json!({"python": true}));
+    assert_eq!(json!(kept.code_languages), json!({"python": "before"}));
     assert!(!dir.join("ran").exists());
+}
+
+/// The user's shell does not say its `PATH`, at this start or ever: what is not found keeps the
+/// answer from before, and the change is made all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_that_does_not_answer_takes_no_answer_away() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    program(dir, "bin", "rust-analyzer");
+    let (state, shop) = service(dir, Some(&allowed(dir, json!({}))), None);
+    login(&state, "/nowhere".into(), false);
+    assert_eq!(read(&state).await, Change::Made);
+    let recorded = json!({"languages_changed": true});
+    assert_eq!(json_of(dir, "plugins.json"), recorded);
+    let project = &state.code_view().projects[&shop];
+    assert!(project.before("rust") && project.before("python"));
+    // It answers at the next start: the server there is still allowed.
+    let (again, _) = service(dir, None, None);
+    assert_eq!(read(&again).await, Change::Made);
+    assert!(again.code_view().projects[&shop].before("rust"));
 }

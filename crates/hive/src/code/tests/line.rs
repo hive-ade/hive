@@ -505,7 +505,7 @@ async fn a_server_only_a_command_installs_shows_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_server_that_reads_alone_is_asked_about_as_nothing_limits_it() {
+async fn hives_copy_that_only_reads_is_asked_about_as_nothing_limits_it() {
     // Linux, WSL and Windows are no Mac.
     for (remote, os, place) in [
         (None, "macos", "this Mac"),
@@ -514,7 +514,7 @@ async fn a_server_that_reads_alone_is_asked_about_as_nothing_limits_it() {
         (Some("devbox"), "linux", "devbox"),
     ] {
         let mut line = Line::of(json!({"access": "read"}), remote, os);
-        line.on_path("plug-ls");
+        *lock(&line.copy) = Some(fake_server());
         let question = format!(
             "Nothing limits Plug's server on {place}: it can read your files and run programs there, as you. Allow it in w?"
         );
@@ -525,6 +525,15 @@ async fn a_server_that_reads_alone_is_asked_about_as_nothing_limits_it() {
         let why = remote.map(|_| "Not allowed for this project".to_owned());
         assert_eq!(line.told(), [Status::new(CodeState::NotTrusted, why)]);
     }
+}
+
+/// The user's own server, or the project's, is no copy of Hive's: what it does is not known, whatever
+/// Hive's would do.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_of_the_users_own_is_asked_about_as_one_that_runs_the_projects_code() {
+    let line = Line::new(json!({"access": "read"}));
+    line.on_path("plug-ls");
+    assert_eq!(line.open(), ask(QUESTION));
 }
 
 #[tokio::test(flavor = "multi_thread")]

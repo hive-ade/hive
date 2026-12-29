@@ -135,7 +135,9 @@ fn versions_are_a_first_line_clipped_or_none_when_it_fails_or_hangs() {
     let slow = dir.path().join("slow");
     crate::program::write_program(&slow, "#!/bin/sh\nexec sleep 30\n");
     let start = Instant::now();
-    assert_eq!(version(&slow), None);
+    assert_eq!(check(&slow), Check::Unsaid);
+    assert_eq!(check(&dir.path().join("nothing")), Check::Unsaid);
+    assert_eq!(check(&failing), Check::Wrong);
     let took = start.elapsed();
     // Cut off, well before it would end on its own.
     assert!(

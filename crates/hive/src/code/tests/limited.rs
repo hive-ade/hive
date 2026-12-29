@@ -23,7 +23,6 @@ fn plugged(access: Access, args: Vec<String>) -> Plugged {
     language.markers.clear();
     let server = &mut language.server;
     server.name = "fake-ls".into();
-    server.name = "fake-ls".into();
     server.access = access;
     server.args = args;
     server.existing.clear();
@@ -477,7 +476,7 @@ async fn never_asked_only_hives_own_copy_starts() {
         let status = fixture.restart();
         assert_eq!(
             (state_of(&status), message(&status)),
-            (CodeState::Ask, READS)
+            (CodeState::Ask, RUNS)
         );
         assert_eq!(log_of(&fixture), log);
     }
@@ -1180,6 +1179,47 @@ async fn the_servers_of_a_removed_copy_stop_and_are_not_started_again() {
     });
     assert_eq!(state_of(&fixture.open("a.fk", "x")), CodeState::Offer);
     fixture.nothing_started().await;
+}
+
+/// In a project that had the answer from before, the user's own server runs as it did. Once it is
+/// gone, Hive's copy does not take that answer: it starts in its limits, or asks where it has none.
+#[tokio::test(flavor = "multi_thread")]
+async fn hives_copy_stays_in_its_limits_once_the_users_own_server_is_gone() {
+    for sandbox in [true, false] {
+        let mut fixture = Fixture::plugged(Access::Read, &[]);
+        if !sandbox {
+            fixture.host(|host| host.sandbox = None);
+        }
+        let mut language = plugged(Access::Read, fixture.args(&[]));
+        language.language.server.existing = vec![Existing {
+            program: "fake-lsp".into(),
+            project: None,
+            folder: None,
+            args: fixture.args(&[]),
+            check: false,
+        }];
+        fixture.told(language);
+        let before = ("fake".to_owned(), ProjectSettings::BEFORE.into());
+        fixture.kept(ProjectSettings {
+            code_languages: [before].into(),
+            ..Default::default()
+        });
+        let bin = fake_server().parent().unwrap().as_os_str().to_owned();
+        (fixture.manager).settings_changed(&fixture.read(), bin);
+        assert_eq!(state_of(&fixture.open("a.fk", "x")), CodeState::Starting);
+        fixture.status(CodeState::Ready).await;
+        assert_eq!(fixture.limited(), 0);
+        let w = fixture.worktree("w");
+        let after = fixture.manager.restart(&w, "fake", "/none".into()).unwrap();
+        if sandbox {
+            assert_eq!(state_of(&after), CodeState::Starting);
+            fixture.status(CodeState::Ready).await;
+            assert_eq!(fixture.limited(), 1);
+        } else {
+            assert_eq!((state_of(&after), message(&after)), (CodeState::Ask, READS));
+            assert_eq!(fixture.manager.pids(), Vec::<u32>::new());
+        }
+    }
 }
 
 /// Settings hears where a server could not be limited: the user is asked there.

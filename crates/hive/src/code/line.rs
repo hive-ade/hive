@@ -138,7 +138,7 @@ impl State {
         }
         match looked.copy && self.limits(&key.1) && !looked.unconfined {
             true => Ok(May::Read),
-            false => Err(self.question(key, project, (&name, looked.unconfined))),
+            false => Err(self.question(key, project, (&name, looked))),
         }
     }
 
@@ -247,8 +247,10 @@ impl State {
         }
     }
 
-    /// The question about `key`'s server in `project`; `unconfined`: it could not be limited.
-    fn question(&self, key: &Key, project: &str, (name, unconfined): (&str, bool)) -> Status {
+    /// The question about `key`'s server in `project`, as `looked` found it. Only Hive's own copy
+    /// is known to do no more than its manifest says: any other may run the project's code.
+    fn question(&self, key: &Key, project: &str, (name, looked): (&str, &Looked)) -> Status {
+        let unconfined = looked.unconfined;
         let folder = Path::new(project).file_name().unwrap_or_default();
         let shop = crate::adapter::clip(&folder.to_string_lossy(), PROJECT_NAME);
         let access = self.language(&key.1).map(|l| l.language.server.access);
@@ -256,7 +258,7 @@ impl State {
             true => format!("macOS could not limit {name}'s server. "),
             false => String::new(),
         };
-        let does = match access {
+        let does = match access.filter(|_| looked.copy) {
             Some(Access::Read) => {
                 let here = match self.os {
                     "macos" => "this Mac",

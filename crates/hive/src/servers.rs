@@ -23,7 +23,6 @@ pub mod publisher;
 pub mod store;
 
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
 
 use hive_protocol::servers::{ServerFailure, ServerFailureKind};
 use serde::{Deserialize, Serialize};
@@ -270,13 +269,6 @@ pub struct Pin {
 pub fn pins() -> Vec<Pin> {
     // Checked by a test: it always parses.
     serde_json::from_str(include_str!("servers/pins.json")).unwrap_or_default()
-}
-
-/// The plugins whose servers they are, which no other author's plugin may be named as.
-pub fn pinned() -> &'static [String] {
-    static PINNED: LazyLock<Vec<String>> =
-        LazyLock::new(|| pins().into_iter().map(|pin| pin.plugin).collect());
-    &PINNED
 }
 
 /// A failure of `kind`.

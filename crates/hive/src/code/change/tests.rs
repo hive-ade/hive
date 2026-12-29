@@ -16,13 +16,19 @@ fn settings(code: Value, projects: Value) -> Settings {
 
 /// [`answers`] as JSON, on `path`, each project's folder its id.
 fn said(settings: &Settings, path: &Path) -> Value {
+    told(settings, (path, true), &discover::check)
+}
+
+/// [`said`], the user's shell having said its `PATH` or not, and `check` what programs say.
+fn told(settings: &Settings, (path, said): (&Path, bool), check: &dyn Fn(&Path) -> Check) -> Value {
     let folders = |id: &str| vec![PathBuf::from(id)];
+    let path = (path.as_os_str(), said);
     json!(answers(
         settings,
         &Languages::default(),
-        path.as_os_str(),
+        path,
         &folders,
-        &|_| true
+        check
     ))
 }
 
@@ -41,7 +47,7 @@ fn a_project_allowed_before_allows_each_language_whose_server_is_there() {
     program(&Path::new(&py).join(".venv/bin/pyright-langserver"), 0);
     let code = json!({"servers": [
         {"language": "zig", "files": ["*.zig"], "program": "zls", "plugin": true},
-        {"language": "mine", "files": ["*.m"], "program": "/nowhere/ls"},
+        {"language": "mine", "files": ["*.m"], "program": "gone-ls"},
     ]});
     let projects = json!({
         (yes.clone()): {"code": true, "code_languages": {"zig": "later"}},
@@ -58,7 +64,7 @@ fn a_project_allowed_before_allows_each_language_whose_server_is_there() {
     let on_mac = json!({"rust": true});
     assert_eq!(
         said(&settings, &bin),
-        json!({(yes.clone()): on_mac, (py.clone()): {"python": true}})
+        json!({(yes.clone()): on_mac, (py.clone()): {"python": "before"}})
     );
     settings
         .projects
@@ -67,7 +73,7 @@ fn a_project_allowed_before_allows_each_language_whose_server_is_there() {
         .code_languages
         .clear();
     program(&bin.join("typescript-language-server"), 0);
-    let zig = json!({"rust": true, "typescript": true, "zig": true});
+    let zig = json!({"rust": true, "typescript": "before", "zig": true});
     assert_eq!(said(&settings, &bin)[&yes], zig);
     // Off, a language is given no answer: turned on later, it asks.
     settings.code.off = vec!["rust".into(), "typescript".into()];
@@ -106,7 +112,18 @@ fn a_folder_that_is_not_there_keeps_what_was_said_of_what_it_may_hold() {
     let nowhere = Path::new("/nowhere");
     let kept = json!({"python": "before", "typescript": "before"});
     assert_eq!(said(&settings, nowhere), json!({(away.clone()): kept}));
-    // The user's own server is not looked for in a project.
+    // Nor is one of the user's own, by its path, on a disk that is not mounted.
+    let program = |program: &Path| {
+        let mut own = settings.clone();
+        own.code.servers = serde_json::from_value(json!([
+            {"language": "python", "files": ["*.py"], "program": program},
+        ]))
+        .unwrap();
+        said(&own, nowhere)[&away]["python"].clone()
+    };
+    assert_eq!(program(Path::new("/nowhere/bin/pyls")), json!("before"));
+    assert_eq!(program(&dir.path().join("pyls")), Value::Null);
+    // One known by its name is not looked for in a project.
     let mut own = settings.clone();
     own.code.servers = serde_json::from_value(json!([
         {"language": "python", "files": ["*.py"], "program": "pyls"},
@@ -133,7 +150,13 @@ fn a_plugins_language_is_given_no_answer() {
     let settings = settings(json!({}), json!({(root.clone()): {"code": true}}));
     let path = dir.path().join("bin");
     let folders = |_: &str| vec![dir.path().to_owned()];
-    let said = answers(&settings, &languages, path.as_os_str(), &folders, &|_| true);
+    let said = answers(
+        &settings,
+        &languages,
+        (path.as_os_str(), true),
+        &folders,
+        &discover::check,
+    );
     assert_eq!(json!(said), json!({root: {"rust": true}}));
 }
 
@@ -153,4 +176,51 @@ fn it_is_due_while_an_answer_from_before_stands_and_then_says_nothing_more() {
     let after = changed(settings(json!({}), projects));
     assert_eq!(after.projects["/yes"].code, None);
     assert_eq!(after.projects["/no"].code, Some(false));
+}
+
+/// What cannot be told now is not recorded as "no server": the answer from before goes on for that
+/// language, so what the user has asks nothing, and there is nothing to try again.
+#[test]
+fn what_could_not_be_told_keeps_the_answer_from_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_string_lossy().into_owned();
+    let bin = dir.path().join("bin");
+    program(&bin.join("rust-analyzer"), 0);
+    program(&bin.join("gopls"), 0);
+    let code = json!({"servers": [
+        {"language": "mine", "files": ["*.m"], "program": "mine-ls"},
+        {"language": "zig", "files": ["*.zig"], "program": "zls"},
+    ]});
+    let mut settings = settings(code, json!({(root.clone()): {"code": true}}));
+    settings.code.servers[1].plugin = true;
+    // Its `--version` did not end in time.
+    let late = told(&settings, (&bin, true), &|_| Check::Unsaid);
+    assert_eq!(
+        late,
+        json!({(root.clone()): {"go": true, "rust": "before"}})
+    );
+    // The shell did not say its `PATH`: any other may be there. A plugin's entry, which the answer
+    // from before does not cover since 38.21d, is allowed as it was.
+    let unsaid = told(&settings, (&bin, false), &discover::check);
+    let kept = json!({
+        "deno": "before", "go": true, "mine": "before", "python": "before", "rust": true,
+        "typescript": "before", "zig": true,
+    });
+    assert_eq!(unsaid, json!({root: kept}));
+}
+
+/// A plugin's `servers` entry for a language whose copy of Hive's only reads is asked about unless
+/// it is allowed by name.
+#[test]
+fn a_plugins_entry_for_a_language_that_reads_is_allowed_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_string_lossy().into_owned();
+    program(&dir.path().join("bin/pyls"), 0);
+    let code = json!({"servers": [{"language": "python", "files": ["*.py"], "program": "pyls"}]});
+    let mut settings = settings(code, json!({(root.clone()): {"code": true}}));
+    let bin = dir.path().join("bin");
+    let own = json!({(root.clone()): {"python": "before"}});
+    assert_eq!(said(&settings, &bin), own);
+    settings.code.servers[0].plugin = true;
+    assert_eq!(said(&settings, &bin), json!({root: {"python": true}}));
 }

@@ -2959,11 +2959,17 @@ impl Fixture {
     /// Asserts that for a while no diagnostics are said to be hidden.
     async fn no_diagnostics_hidden(&mut self) {
         tokio::time::sleep(Duration::from_millis(300)).await;
-        while let Ok((_, said)) = self.out.try_recv() {
-            let hides =
-                matches!(&said, Control::CodeDiagnostics { hidden, .. } if hidden.is_some());
-            assert!(!hides, "{said:?}");
-        }
+        let said: Vec<Out> = std::iter::from_fn(|| self.out.try_recv().ok()).collect();
+        let hides = |(_, said): &Out| {
+            matches!(
+                said,
+                Control::CodeDiagnostics {
+                    hidden: Some(_),
+                    ..
+                }
+            )
+        };
+        assert!(!said.iter().any(hides), "{said:?}");
     }
 }
 

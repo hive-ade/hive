@@ -295,7 +295,7 @@ async fn a_server_installed_after_the_wait_starts_by_itself() {
     let Control::CodeStatus { state: said, .. } = opened else {
         panic!("not a status");
     };
-    assert_ne!(said, hive_protocol::CodeState::Starting);
+    assert_eq!(said, hive_protocol::CodeState::Installing);
     assert_eq!(state.code.pids(), Vec::<u32>::new());
     std::fs::write(dir.path().join("go"), "").unwrap();
     assert!(ended(&mut told).await.installed.is_some());

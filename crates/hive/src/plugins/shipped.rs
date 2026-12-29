@@ -5,6 +5,8 @@
 //! `servers/pins.json`. TypeScript's and Python's only read (38.21c, e), so on this Mac that copy
 //! starts in the sandbox without a question.
 
+use std::sync::LazyLock;
+
 use super::manifest::{self, Manifest, Origin};
 
 /// The manifests, in the order their languages are looked at and listed.
@@ -22,6 +24,16 @@ pub fn manifests() -> impl Iterator<Item = Manifest> {
         let (manifest, problems) = manifest::parse_from(json.as_bytes(), Origin::Shipped);
         manifest.filter(|_| problems.is_empty())
     })
+}
+
+/// Their ids, which no other author's plugin with languages may have.
+pub fn ids() -> &'static [String] {
+    static IDS: LazyLock<Vec<String>> = LazyLock::new(|| {
+        let mut ids: Vec<String> = manifests().map(|manifest| manifest.id).collect();
+        ids.sort();
+        ids
+    });
+    &IDS
 }
 
 #[cfg(test)]

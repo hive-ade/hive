@@ -10,7 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::State;
-use crate::code::{change, discover};
+use crate::code::change;
+use crate::code::discover::{self, Check};
 use crate::plugins::{is_id, store};
 
 /// How long what asks for a server waits for the change: no longer for a project's folder that
@@ -60,31 +61,47 @@ impl State {
         let mut now = self.code_change.subscribe();
         let tried = now.wait_for(|now| *now != Change::Trying);
         if tokio::time::timeout(most, tried).await.is_err() {
-            self.code_change.send_replace(Change::Failed);
+            self.give_up_code_change();
         }
     }
 
-    /// Makes the change: every app gets the settings when they changed, and the servers follow
-    /// before anything that waited goes on.
+    /// Nothing waits for the change any more; one that ended meanwhile stays as it ended.
+    fn give_up_code_change(&self) {
+        self.code_change.send_if_modified(|now| {
+            let trying = *now == Change::Trying;
+            if trying {
+                *now = Change::Failed;
+            }
+            trying
+        });
+    }
+
+    /// Makes the change: every app gets the settings when they changed, and the servers follow.
     pub(super) async fn change_code(self: Arc<Self>) {
         let settings = self.code_view();
         // The login shell is asked only for what needs it.
         let path = match change::is_due(&settings) {
-            true => discover::search_path(Some(self.users_path().await)),
-            false => Default::default(),
+            true => self.users_path_known().await,
+            false => None,
         };
+        let said = path.as_ref().is_some_and(|path| path.said);
+        // With nothing to change, nothing is looked for: no program runs.
+        let path = path.map(|path| discover::search_path(Some(path.path)));
+        let path = path.unwrap_or_default();
         let state = self.clone();
-        let done = tokio::task::spawn_blocking(move || state.changed_code(&settings, &path)).await;
+        let done =
+            tokio::task::spawn_blocking(move || state.changed_code(&settings, (&path, said))).await;
         match done.unwrap_or(Err("it did not end".to_owned())) {
             Ok(changes) => {
                 if changes {
                     let settings = self.settings.message(self.settings.get().0);
                     self.to_app(0, &settings).await;
                 }
-                let view = self.code.read(|| change::changed(self.code_view()));
+                // First: settings read from now on, by a save meanwhile too, mean the new.
+                self.code_change.send_replace(Change::Made);
+                let view = self.code.read(|| self.code_view());
                 let login = crate::login_path::known().unwrap_or_default();
                 tokio::task::block_in_place(|| self.code.settings_changed(&view, login));
-                self.code_change.send_replace(Change::Made);
             }
             Err(why) => {
                 eprintln!(
@@ -95,12 +112,12 @@ impl State {
         }
     }
 
-    /// Writes the change of `settings` and records it, the servers looked for on `path`; whether
-    /// the settings changed.
+    /// Writes the change of `settings` and records it, the servers looked for on `path`, which
+    /// the user's shell `said` or not; whether the settings changed.
     fn changed_code(
         &self,
         settings: &hive_protocol::Settings,
-        path: &OsStr,
+        (path, said): (&OsStr, bool),
     ) -> Result<bool, String> {
         let Some((_, file, _)) = self.plugin_places() else {
             return Err(std::io::ErrorKind::Unsupported.to_string());
@@ -115,8 +132,12 @@ impl State {
             // No longer followed.
             None => vec![PathBuf::from(id)],
         };
-        let may = |program: &Path| !self.code.in_projects(program);
-        let answers = change::answers(settings, &languages, path, &folders, &may);
+        // Nothing of a project runs for it: as found.
+        let check = |program: &Path| match self.code.in_projects(program) {
+            true => Check::Right(String::new()),
+            false => discover::check(program),
+        };
+        let answers = change::answers(settings, &languages, (path, said), &folders, &check);
         // A language turned off that no plugin serves is not offered later.
         let off = settings.code.off.iter();
         let answered: Vec<String> = off
