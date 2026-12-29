@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { mod } from "./host";
+import { fitted, fontsIn } from "./ready";
 
 // 38.15: following agents and reviewing their work from one end to the other, where the walk
 // stopped: a keyboard left on the page, a tab or a field out of sight, a view over what was asked.
@@ -17,6 +18,15 @@ async function terminal(page: Page) {
   await page.getByRole("menuitem", { name: "Terminal" }).click();
   await expect(tabs(page).getByRole("tab")).toHaveCount(count + 1);
   await expect(typed(page)).toBeFocused();
+  await settled(page);
+}
+
+/** The terminals shown have their panes' size, in their own font: what is measured stays. */
+async function settled(page: Page) {
+  await fontsIn(page);
+  const panes = page.locator(".terminal-pane:visible");
+  for (const pane of await panes.all())
+    await fitted(page, Number(await pane.getAttribute("data-terminal")));
 }
 
 /** Opens the changed session.ts of fix-login from the Diff. */
@@ -211,6 +221,7 @@ for (const width of [900, 1440]) {
     if (width === 1440) expect(alone).toEqual({ field: 180, height: 32, fits: true });
     await page.keyboard.press(`${mod}+Shift+D`);
     await expect(page.locator(".terminal-pane:visible")).toHaveCount(2);
+    await settled(page);
     const half = await measure();
     expect(half.fits).toBe(true);
     expect(half.field).toBeGreaterThanOrEqual(60);
@@ -267,6 +278,7 @@ test("in a 640 px window what the user opens shows, and nothing typed in the sid
   await page.getByRole("dialog").getByRole("option", { name: "fix-login" }).click();
   await expect(typed(page)).toBeFocused();
   await expect(icon(page, "Diff")).toHaveAttribute("aria-selected", "false");
+  await settled(page);
   expect(await area(page)).toBeGreaterThan(200);
   // A tab closed over the view and brought back.
   await icon(page, "Files").click();
