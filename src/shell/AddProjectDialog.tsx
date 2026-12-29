@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { LOST } from "../archiveAnswers";
 import { safeStorage } from "../persist";
 import { clearAddProjectError, openModal, select, useHive } from "../store";
 import { openClaude, showOpenFailure } from "../terminals";
 import { transport } from "../transport";
-import { Dialog } from "../ui/Dialog";
+import { Dialog, useWaiting } from "../ui/Dialog";
 import { homeText } from "../window";
 import { FolderField, useFolderListing } from "./FolderField";
 
@@ -79,10 +80,7 @@ export function AddProjectDialog() {
   const typed = folder || listing?.path || "";
   const target = listing?.path === typed ? listing.linux_path : null;
   // From the submit to the answer: a project closes the dialog, a refusal is `error`.
-  const [waiting, setWaiting] = useState(false);
-  useEffect(() => {
-    if (error !== null) setWaiting(false);
-  }, [error]);
+  const { waiting, lost, wait } = useWaiting((s) => s.addProjectError);
   // "New project" shows a name to fill in: it takes the focus.
   const nameField = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -109,9 +107,10 @@ export function AddProjectDialog() {
     },
     placeholder: backslash ? "C:\\Users\\you\\projects\\shop" : homeText("/home/you/projects/shop"),
   };
-  const refusal = error && (
+  const wrong = error ?? (lost && `${LOST} if it was added, it is in the sidebar`);
+  const refusal = wrong && (
     <span className="field-error" role="alert">
-      {error}
+      {wrong}
     </span>
   );
   const aboutFolder = (
@@ -134,14 +133,11 @@ export function AddProjectDialog() {
       // The browser would focus the first control; the field is what the user needs.
       focus="input#add-project-path"
       onSubmit={() => {
-        if (!canSubmit || waiting) return;
+        if (!canSubmit) return;
         // The same refusal again is still seen as an answer.
         clearAddProjectError();
-        setWaiting(true);
-        const asked = creating
-          ? transport.createProject(target, name, git)
-          : transport.addProject(target);
-        asked.catch(() => setWaiting(false));
+        if (creating) wait("create_project", () => transport.createProject(target, name, git));
+        else wait("add_project", () => transport.addProject(target));
       }}
     >
       <Dialog.Header>Add project</Dialog.Header>
@@ -240,7 +236,7 @@ export function AddProjectDialog() {
       </Dialog.Body>
       <Dialog.Footer>
         <Dialog.Cancel />
-        <Dialog.Submit disabled={!canSubmit || waiting}>
+        <Dialog.Submit disabled={!canSubmit} waiting={waiting}>
           {creating
             ? waiting
               ? "Creating…"

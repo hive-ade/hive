@@ -271,7 +271,7 @@ test("delete asks first; a refusal shows why and offers to force it", () => {
   fireEvent.click(submit);
   expect(remove).toHaveBeenLastCalledWith(login.path, false);
   // Until the answer it says so, and a second press sends nothing (38.15).
-  expect([submit.textContent, (submit as HTMLButtonElement).disabled]).toEqual(["Deleting…", true]);
+  expect([submit.textContent, submit.getAttribute("aria-disabled")]).toEqual(["Deleting…", "true"]);
   fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
   expect(remove).toHaveBeenCalledTimes(1);
 
@@ -294,6 +294,10 @@ test("delete asks first; a refusal shows why and offers to force it", () => {
   expect(document.activeElement).toBe(cancel);
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete anyway" }));
   expect(remove).toHaveBeenLastCalledWith(login.path, true);
+  // Refused again in the same words: Cancel has the focus again (38.15).
+  within(dialog).getByRole("button", { name: "Deleting…" }).focus();
+  act(() => apply({ type: "remove_worktree_failed", path: login.path, message }));
+  expect(document.activeElement).toBe(cancel);
 
   select(login.id);
   const updated = { ...project, worktrees: [main, outside, detached] };

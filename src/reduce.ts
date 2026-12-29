@@ -1143,7 +1143,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const notice = s.notices.some((n) => n.text === shown) ? {} : withNotice(s, "error", text);
       // The answer to a space asked for (36.14): it is not awaited any more.
       const refused = m.request === "select_space";
-      return refused ? { ...notice, spaceAsked: s.spaceAsked.slice(1) } : notice;
+      const notAllowed = { host: m.host ?? null, request: m.request };
+      return { ...notice, notAllowed, ...(refused && { spaceAsked: s.spaceAsked.slice(1) }) };
     }
     // 29.15: who else is on the host's shared service, and where (the chips, Follow).
     case "presence":

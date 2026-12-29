@@ -3453,7 +3453,7 @@ div.media-view {
   font-weight: 600;
 }
 
-.primary:hover:not(:disabled) {
+.primary:hover:not(:disabled, [aria-disabled="true"]) {
   background: var(--selected);
   border-color: var(--text);
 }
@@ -3463,11 +3463,11 @@ div.media-view {
   color: var(--text);
 }
 
-:is(.primary, .secondary):active:not(:disabled) {
+:is(.primary, .secondary):active:not(:disabled, [aria-disabled="true"]) {
   background: var(--selected-hover);
 }
 
-:is(.primary, .secondary):disabled {
+:is(.primary, .secondary):is(:disabled, [aria-disabled="true"]) {
   opacity: 1;
   border-color: var(--border);
   color: color-mix(in srgb, var(--text-3) 75%, transparent);
@@ -3508,7 +3508,7 @@ kbd {
   line-height: 14px;
 }
 
-:disabled > .key-cap::after {
+:is(:disabled, [aria-disabled="true"]) > .key-cap::after {
   color: inherit;
 }
 
@@ -6019,6 +6019,12 @@ input[type="checkbox"]:focus-visible {
   height: var(--field-h);
 }
 
+.folder-path kbd {
+  flex: none;
+  align-self: center;
+  margin-right: var(--space-5);
+}
+
 .branch-picker kbd {
   margin-right: var(--space-5);
 }
@@ -7593,12 +7599,6 @@ fieldset.new-account {
   min-width: 0;
   border: none;
   box-shadow: none;
-}
-
-.folder-path kbd {
-  flex: none;
-  align-self: center;
-  margin-right: var(--space-5);
 }
 
 .folder-list {

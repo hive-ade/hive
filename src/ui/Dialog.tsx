@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { openModal } from "../store";
+import { type HiveState, linkDown, openModal, useHive } from "../store";
 import { keyText } from "../window";
 
 // One dialog shell (R32.4.2): a native modal dialog (the page behind is inert, Esc closes it)
@@ -99,19 +99,42 @@ export function useUnfolded<T extends HTMLElement>(open: boolean): RefObject<T |
 }
 
 /**
- * A dialog's request, from its submit to the service's answer: `waiting` until `answer` (what the
- * service refuses with) is another one, or the request could not be sent. A second Enter meanwhile
- * sends nothing. Cancel stays: an answer that never comes does not hold the user.
+ * A dialog's request, from its submit to the service's answer: `waiting` until `refusal` finds a
+ * new one, the role is refused `request` (a toast says it), the request could not be sent (the
+ * transport's toast says it), or its host's link ends, which leaves the answer unknown: `lost`
+ * (the local service's end takes the dialog away).
+ * A success closes the dialog. A second Enter meanwhile sends nothing. Cancel stays: an answer
+ * that never comes does not hold the user.
  */
-export function useWaiting(answer: unknown) {
-  const [sent, setSent] = useState<{ answer: unknown } | null>(null);
-  const waiting = sent !== null && sent.answer === answer;
-  const wait = (request: () => Promise<unknown>) => {
-    if (waiting) return;
-    setSent({ answer });
-    request().catch(() => setSent(null));
+export function useWaiting(refusal: (s: HiveState) => unknown) {
+  const [state, setState] = useState({ waiting: false, lost: false });
+  const stop = useRef<(() => void) | null>(null);
+  useEffect(() => () => stop.current?.(), []);
+  const wait = (request: string, send: () => Promise<unknown>) => {
+    if (stop.current) return;
+    const before = useHive.getState();
+    const { host, notAllowed } = before;
+    const refused = refusal(before);
+    const unsubscribe = useHive.subscribe((s) => {
+      const now = refusal(s);
+      const barred = s.notAllowed !== notAllowed && s.notAllowed;
+      if (now && now !== refused) end(false);
+      else if (barred && barred.request === request && barred.host === host) end(false);
+      else if (s.host !== host || linkDown(s, host)) end(true);
+    });
+    const mine = () => {
+      unsubscribe();
+      stop.current = null;
+    };
+    const end = (lost: boolean) => {
+      mine();
+      setState({ waiting: false, lost });
+    };
+    stop.current = mine;
+    setState({ waiting: true, lost: false });
+    send().catch(() => stop.current === mine && end(false));
   };
-  return { waiting, wait };
+  return { ...state, wait };
 }
 
 type Common = {
@@ -249,9 +272,11 @@ function Cancel({ children = "Cancel" }: { children?: ReactNode }) {
  * The foot's button that submits, with the key that does; a dialog opened on Cancel names none,
  * since Enter there cancels. One opened on this button while it waits for the service's answer
  * (Push) takes the focus from Cancel the first time it can be pressed, and never after: a request that
- * failed, or the person, has put it where it is.
+ * failed, or the person, has put it where it is. `waiting` for the answer (`useWaiting`) it is not
+ * `disabled`, which would lose the keyboard's focus.
  */
-function Submit({ children, disabled }: { children: ReactNode; disabled?: boolean }) {
+function Submit(props: { children: ReactNode; disabled?: boolean; waiting?: boolean }) {
+  const { children, disabled, waiting } = props;
   const { careful, onSubmit } = use(DialogContext);
   const button = useRef<HTMLButtonElement>(null);
   const offered = useRef(false);
@@ -261,7 +286,13 @@ function Submit({ children, disabled }: { children: ReactNode; disabled?: boolea
     if (document.activeElement?.matches(CANCEL)) button.current?.focus();
   }, [onSubmit, disabled]);
   return (
-    <button ref={button} type="submit" className="primary" disabled={disabled}>
+    <button
+      ref={button}
+      type="submit"
+      className="primary"
+      disabled={disabled}
+      aria-disabled={waiting || undefined}
+    >
       {children}
       {!careful && <KeyCap keys="Enter" />}
     </button>

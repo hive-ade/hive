@@ -499,18 +499,18 @@ test("an added project is shown; until the answer the button says so and a secon
   await waitFor(() => expect(submit().disabled).toBe(false));
   fireEvent.click(submit());
   const adding = () => screen.getByRole("button", { name: "Adding…" }) as HTMLButtonElement;
-  expect(adding().disabled).toBe(true);
+  expect(adding().getAttribute("aria-disabled")).toBe("true");
   fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
   expect(add).toHaveBeenCalledTimes(1);
   // The same refusal twice is an answer each time, and editing after it waits for nothing.
   for (const times of [1, 2]) {
     if (times === 2) fireEvent.click(submit());
     expect(add).toHaveBeenCalledTimes(times);
-    expect(adding().disabled).toBe(true);
+    expect(adding().getAttribute("aria-disabled")).toBe("true");
     act(() =>
       apply({ type: "add_project_failed", path: shop.path, error: "not_found", message: "no" }),
     );
-    expect(submit().disabled).toBe(false);
+    expect(submit().getAttribute("aria-disabled")).toBeNull();
   }
   type(`${shop.path}/`);
   type(shop.path);
@@ -529,6 +529,15 @@ test("New project's name takes the focus, its parent being filled in already", a
   const button = () => screen.getByRole("button", { name: /^Creat/ }) as HTMLButtonElement;
   await waitFor(() => expect(button().disabled).toBe(false));
   fireEvent.click(button());
-  expect([button().textContent, button().disabled]).toEqual(["Creating…", true]);
+  expect([button().textContent, button().getAttribute("aria-disabled")]).toEqual([
+    "Creating…",
+    "true",
+  ]);
+  // The shown host's link ends: the answer never comes.
+  act(() => useHive.setState({ host: "box" }));
+  expect(button().textContent).toBe("Create project");
+  expect(document.querySelector(".field-error")?.textContent).toBe(
+    "The connection was lost meanwhile: if it was added, it is in the sidebar",
+  );
   make.mockRestore();
 });

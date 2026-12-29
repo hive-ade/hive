@@ -1012,6 +1012,8 @@ export type HiveState = {
    * while such a request is the last one no answer moves it (36.14).
    */
   spaceAsked: readonly { id: string; moved: boolean }[];
+  /** The request a role was refused last, and whose (38.15): a dialog waiting for it stops. */
+  notAllowed: { host: string | null; request: string } | null;
   /** The silenced spaces (36.15), by id: the service's word. */
   silences: Record<string, Silence>;
   /** Why the last space request was refused. */
@@ -1322,6 +1324,7 @@ export const initialState: HiveState = {
   spaces: null,
   currentSpace: null,
   spaceAsked: [],
+  notAllowed: null,
   silences: {},
   spaceError: null,
   silencing: null,

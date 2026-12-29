@@ -1,9 +1,18 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { StrictMode, useState } from "react";
-import { initialState, openModal, useHive } from "../store";
+import { apply } from "../reduce";
+import { initialState, openModal, showHost, useHive } from "../store";
 import { keyText } from "../window";
-import { CANCEL, Dialog, Fact, SUBMIT, showModal, useUnfolded } from "./Dialog";
+import { CANCEL, Dialog, Fact, SUBMIT, showModal, useUnfolded, useWaiting } from "./Dialog";
 
 // R32.4.2: one dialog shell. It opens as a native modal, focuses what it is told (Cancel for a
 // destructive one, again after a refusal), keeps Esc from closing while busy, and closes
@@ -382,4 +391,51 @@ test("the focus goes to the place shown when what opened the dialog is gone", as
   rerender(shown("gone"));
   await Promise.resolve();
   expect(document.activeElement).toBe(document.body);
+});
+
+// 38.15: the ways a request ends without its answer, on a remote host.
+test("a dialog stops waiting when the role is refused its request or the host's link ends", () => {
+  const link = (state: "connected" | "reconnecting") =>
+    apply(
+      state === "connected"
+        ? { type: "host_link", host: "box", state }
+        : { type: "host_link", host: "box", state, reason: "gone", retry_secs: 1 },
+    );
+  apply({ type: "welcome", version: "0.1.0", distro: null });
+  link("connected");
+  showHost("box");
+  const send = mock(() => Promise.resolve());
+  const { result, unmount } = renderHook(() => useWaiting((s) => s.addProjectError));
+  const state = () => [result.current.waiting, result.current.lost];
+  const wait = () => act(() => result.current.wait("add_project", send));
+  wait();
+  wait();
+  expect(send).toHaveBeenCalledTimes(1);
+  // Another request refused, or this one by another service, is no answer to it.
+  act(() => apply({ type: "not_allowed", request: "list_dirs", host: "box" }));
+  act(() => apply({ type: "not_allowed", request: "add_project" }));
+  act(() => apply({ type: "host_link", host: "other", state: "connecting" }));
+  expect(state()).toEqual([true, false]);
+  act(() => apply({ type: "not_allowed", request: "add_project", host: "box" }));
+  expect(state()).toEqual([false, false]);
+  // Asked again, an old refusal is not this one's; the link's end leaves the answer unknown.
+  wait();
+  expect(state()).toEqual([true, false]);
+  act(() => {
+    link("reconnecting");
+    link("connected");
+  });
+  expect(state()).toEqual([false, true]);
+  wait();
+  expect(state()).toEqual([true, false]);
+  unmount();
+  link("reconnecting");
+});
+
+test("a dialog whose request cannot be sent waits for nothing", async () => {
+  const { result } = renderHook(() => useWaiting((s) => s.addProjectError));
+  act(() => result.current.wait("add_project", () => Promise.reject("no link")));
+  expect(result.current.waiting).toBe(true);
+  await waitFor(() => expect(result.current.waiting).toBe(false));
+  expect(result.current.lost).toBe(false);
 });

@@ -1,5 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useId, useRef, useState } from "react";
+import { LOST } from "../archiveAnswers";
 import { openModal, scriptsOf, select, useHive } from "../store";
 import {
   openClaude,
@@ -42,7 +43,7 @@ export function NewWorktreeDialog() {
   const [openTerminal, setOpenTerminal] = useState(true);
   const [startClaude, setStartClaude] = useState(true);
 
-  const { waiting, wait } = useWaiting(createFailure);
+  const { waiting, lost, wait } = useWaiting((s) => s.worktreeDialog.createFailure);
   // The field "Start from" shows takes the focus: it is what is filled in next.
   const field = useRef<HTMLInputElement>(null);
   const shownFor = useRef(fromIssue);
@@ -61,7 +62,14 @@ export function NewWorktreeDialog() {
   const asked = fromIssue ? `#${number}` : name;
   const failed = createFailure?.project === project && createFailure.name === asked;
   const typed = fromIssue ? issue && !number && "Type the issue's number" : name && check?.error;
-  const error = failed ? createFailure.message : typed;
+  const error = failed
+    ? createFailure.message
+    : typed || (lost && `${LOST} if it was created, it is in the sidebar`);
+
+  // Refused, the button is off until the name changes: the focus goes from it to the name.
+  useEffect(() => {
+    if (failed && document.activeElement?.matches("body, [type=submit]")) field.current?.focus();
+  }, [failed]);
 
   const q = query.toLowerCase();
   const match = (b: string) => b.toLowerCase().includes(q);
@@ -140,8 +148,11 @@ export function NewWorktreeDialog() {
       onSubmit={() => {
         if (created) close();
         else if (canCreate && fromIssue)
-          wait(() => transport.createIssueWorktree(project, number as number, base));
-        else if (canCreate) wait(() => transport.createWorktree(project, name, base));
+          wait("create_issue_worktree", () =>
+            transport.createIssueWorktree(project, number as number, base),
+          );
+        else if (canCreate)
+          wait("create_worktree", () => transport.createWorktree(project, name, base));
       }}
     >
       <Dialog.Header subject={projects.find((p) => p.id === project)?.name}>
@@ -332,7 +343,7 @@ export function NewWorktreeDialog() {
         ) : (
           <>
             <Dialog.Cancel />
-            <Dialog.Submit disabled={!canCreate || waiting}>
+            <Dialog.Submit disabled={!canCreate} waiting={waiting}>
               {waiting ? "Creating…" : "Create worktree"}
             </Dialog.Submit>
           </>

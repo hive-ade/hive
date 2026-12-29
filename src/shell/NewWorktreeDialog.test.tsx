@@ -414,7 +414,9 @@ test("until the answer the button says Creating…, and a second Enter creates n
   await waitFor(() => expect(create().disabled).toBe(false));
   fireEvent.click(create());
   const creating = screen.getByRole("button", { name: "Creating…" }) as HTMLButtonElement;
-  expect(creating.disabled).toBe(true);
+  // Not `disabled`: the focus would leave it for the page.
+  expect([creating.getAttribute("aria-disabled"), creating.disabled]).toEqual(["true", false]);
+  creating.focus();
   fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
   expect(createWorktree).toHaveBeenCalledTimes(1);
   // Cancel stays: no answer holds the user.
@@ -424,7 +426,12 @@ test("until the answer the button says Creating…, and a second Enter creates n
   act(() =>
     apply({ type: "create_worktree_failed", project: shop.id, name: "slow", message: "no" }),
   );
-  expect(create().textContent).toBe("Create worktree");
+  expect([create().textContent, create().getAttribute("aria-disabled")]).toEqual([
+    "Create worktree",
+    null,
+  ]);
+  // Refused, the button is off until the name changes: the name has the focus.
+  expect(document.activeElement).toBe(nameField());
   createWorktree.mockRestore();
 });
 
