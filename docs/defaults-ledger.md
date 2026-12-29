@@ -1154,3 +1154,8 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 38.15 | The strip scrolls by itself to the tab shown when another is shown or its width or the strip's changes, never against the user's own scroll. | pending |
 | 38.15 | In a pane too narrow for it, the terminal's search bar goes to two, three or four lines instead of squeezing its field to nothing; with room it is as before (180 px field, 32 px high). | pending |
 | 38.15 | The command output's menu says "No agent in this worktree" in words, not only in the tooltip of an item that is off. | pending |
+| 38.15 | A project just added is selected, and a worktree or project row takes the focus when what opened a closed dialog is gone (not after a right click in WebKit, which leaves the focus nowhere; 38.16); before, the window stayed empty and the focus was lost. | pending |
+| 38.15 | While a dialog that adds, creates or deletes waits for the service, its button says so ("Creating…") and does nothing, and Cancel stays on: it closes the dialog, it does not stop what was asked. If the connection ends first, the dialog says the answer was lost and where to look. | pending |
+| 38.15 | A whole path pasted after the folder in the field takes that folder's place; typed there, it does from its second character (a `/` alone erases nothing); ↑ and ↓ go through the listed folders. | pending |
+| 38.15 | "Don't allow" (on this machine) and "Not now" of a language say in a toast where it is changed later; a remote host's refusal says nothing more, its line staying. | pending |
+| 38.15 | "Delete worktree" always says that files git ignores are lost and, once git refuses for changes not committed, that "Archive…" keeps them; it does not archive by itself. | pending |

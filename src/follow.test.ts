@@ -1009,3 +1009,35 @@ test("asks for the hunks of a diff with HEAD, again with each new text and list 
   list();
   expect(listHunks).toHaveBeenCalledTimes(7);
 });
+
+// 38.15: a remote host's new link is a new connection to its service, which watches nothing.
+test("the files of a remote host are watched again once its link is back, and by host", () => {
+  const { calls, transport } = recorder();
+  const shop = MOCK_REPOS[0] as (typeof MOCK_REPOS)[number];
+  const link = (state: "connected" | "reconnecting") =>
+    apply(
+      state === "connected"
+        ? { type: "host_link", host: "box", state }
+        : { type: "host_link", host: "box", state, reason: "gone", retry_secs: 1 },
+    );
+  apply({ type: "welcome", version: "0.1.0", distro: null });
+  apply({ type: "projects", projects: MOCK_REPOS });
+  setRightPanel("files");
+  select(shop.id);
+  link("connected");
+  apply({ type: "projects", projects: MOCK_REPOS, host: "box" });
+  const stop = followPanel(transport);
+  expect(calls).toEqual([shop.id]);
+  // The same folder on another host is another worktree.
+  showHost("box");
+  select(shop.id);
+  const shown = calls.length;
+  expect(calls.at(-1)).toBe(shop.id);
+  expect(shown).toBeGreaterThan(1);
+  link("reconnecting");
+  // Nothing is asked of a host that is down.
+  expect(calls).toHaveLength(shown);
+  link("connected");
+  expect(calls.slice(shown)).toEqual([shop.id]);
+  stop();
+});

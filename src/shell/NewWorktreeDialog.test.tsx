@@ -405,3 +405,62 @@ test("a refused issue is explained under its number until it changes; back to a 
   expect(screen.getByLabelText("Start claude in the terminal")).toBeDefined();
   expect(create().disabled).toBe(true);
 });
+
+// 38.15: git takes seconds in a large repository.
+test("until the answer the button says Creating…, and a second Enter creates nothing more", async () => {
+  const createWorktree = spyOn(transport, "createWorktree").mockResolvedValue();
+  const dialog = open();
+  type("slow");
+  await waitFor(() => expect(create().disabled).toBe(false));
+  fireEvent.click(create());
+  const creating = screen.getByRole("button", { name: "Creating…" }) as HTMLButtonElement;
+  // Not `disabled`: the focus would leave it for the page.
+  expect([creating.getAttribute("aria-disabled"), creating.disabled]).toEqual(["true", false]);
+  creating.focus();
+  fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+  expect(createWorktree).toHaveBeenCalledTimes(1);
+  // Cancel stays: no answer holds the user.
+  expect((screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(
+    false,
+  );
+  act(() =>
+    apply({ type: "create_worktree_failed", project: shop.id, name: "slow", message: "no" }),
+  );
+  expect([create().textContent, create().getAttribute("aria-disabled")]).toEqual([
+    "Create worktree",
+    null,
+  ]);
+  // Refused, the button is off until the name changes: the name has the focus.
+  expect(document.activeElement).toBe(nameField());
+  createWorktree.mockRestore();
+});
+
+test("the field Start from shows takes the focus", () => {
+  open();
+  fireEvent.click(screen.getByRole("button", { name: "From issue" }));
+  expect(document.activeElement).toBe(screen.getByLabelText("Issue number"));
+  fireEvent.click(screen.getByRole("button", { name: "New branch" }));
+  expect(document.activeElement).toBe(nameField());
+});
+
+test("a lost answer is said until what was asked is edited (38.15)", async () => {
+  const createWorktree = spyOn(transport, "createWorktree").mockResolvedValue();
+  open();
+  const lost = () => screen.queryByText(/^The connection was lost meanwhile: if it was created/);
+  const edits = [
+    () => type("other"),
+    () => fireEvent.click(screen.getByRole("button", { name: "From issue" })),
+  ];
+  for (const edit of edits) {
+    type("slow");
+    await waitFor(() => expect(create().disabled).toBe(false));
+    fireEvent.click(create());
+    // The shown host's link ends.
+    act(() => useHive.setState({ host: "box" }));
+    expect(lost()).not.toBeNull();
+    edit();
+    expect(lost()).toBeNull();
+    act(() => useHive.setState({ host: null }));
+  }
+  createWorktree.mockRestore();
+});

@@ -2598,7 +2598,9 @@ export function createMockTransport(
     async pastedFiles() {
       return copied;
     },
-    async addProject(path) {
+    async addProject(asked) {
+      // As the service, which reads the folder, a path that ends in its separator too.
+      const path = asked.replace(/(.)\/$/, "$1");
       if (path === MOCK_HOME) {
         const message = `${path} is the home folder: Hive does not follow it; choose a folder in it`;
         return void later({ type: "add_project_failed", path, error: "protected_folder", message });
@@ -2709,7 +2711,8 @@ export function createMockTransport(
       later({ type: "project_created", project: structuredClone(created), path });
     },
     async listBranches(project) {
-      const branches = MOCK_BRANCHES[project];
+      // A project added since, or another host's, has its main branch only.
+      const branches = MOCK_BRANCHES[project] ?? { local: ["main"], remote: [] };
       const answer = find(project)
         ? { ...branches, current: "main", error: null }
         : { local: [], remote: [], current: null, error: `${project} is not a followed project` };

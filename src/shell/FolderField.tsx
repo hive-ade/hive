@@ -1,5 +1,5 @@
 import { ArrowUpIcon, GitBranchIcon } from "@phosphor-icons/react";
-import { useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { useHive } from "../store";
 import { transport } from "../transport";
 import { Select } from "../ui/Select";
@@ -7,6 +7,20 @@ import { FolderIcon, ICON, NewFolderIcon } from "./icons";
 
 /** How long typing must pause before the folder is listed. */
 export const LIST_DELAY_MS = 150;
+
+/**
+ * ↓ and ↑ from the field to its rows, one by one, and back: WebKit's Tab skips buttons. With a
+ * modifier they are the text's (⇧↑ selects), and an input method's while it composes.
+ */
+function moveInRows(event: KeyboardEvent<HTMLElement>) {
+  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  const held = event.shiftKey || event.metaKey || event.ctrlKey || event.altKey;
+  if (!step || held || event.nativeEvent.isComposing) return;
+  event.preventDefault();
+  const picker = event.currentTarget.closest(".folder-picker") as HTMLElement;
+  const stops = [...picker.querySelectorAll<HTMLElement>(".folder-path input, button.folder-row")];
+  stops[stops.indexOf(event.currentTarget) + step]?.focus();
+}
 
 /** Stable, so it focuses the name once when shown, not again on every render. */
 const focusOnMount = (el: HTMLInputElement | null) => el?.focus();
@@ -24,6 +38,23 @@ export const useFolderListing = (path: string, windows = false) =>
   useHive((s) =>
     s.dirs?.windows === windows && (s.dirs.path === path || path === "") ? s.dirs : null,
   );
+
+/**
+ * What the field holds once `now` was typed or pasted over `was`: a whole path entered at the end
+ * of a folder (the home folder the field begins with) takes its place (38.15), pasted at once or
+ * typed. A separator alone is not one yet (`/home/you//`): the character after it, which makes it
+ * whole, is what replaces.
+ */
+export function wholePath(was: string, now: string, backslash: boolean): string {
+  if (!now.startsWith(was)) return now;
+  const whole = backslash ? /^([A-Za-z]:[/\\]|\\\\[^/\\])/ : /^\/[^/]/;
+  // What came before in the same path, typed: `/`, `D:` or `\\`.
+  for (const end of [was.length, was.length - 1, was.length - 2]) {
+    const path = now.slice(Math.max(end, 0));
+    if (/[/\\]$/.test(was.slice(0, Math.max(end, 0))) && whole.test(path)) return path;
+  }
+  return now;
+}
 
 export type FolderFieldProps = {
   id: string;
@@ -48,7 +79,8 @@ export type FolderFieldProps = {
 /**
  * A folder typed or browsed: under the field, the subfolders of the typed folder (listed by
  * the service once typing pauses) filtered by the text after its last separator; a click enters
- * one, ↑ goes up. With the service on Windows itself, every path is a Windows one (`\` or `/`).
+ * one, its first row goes up; ↓ and ↑ go through them from the field (38.15), Enter enters the one
+ * they are on. With the service on Windows itself, every path is a Windows one (`\` or `/`).
  */
 export function FolderField(props: FolderFieldProps) {
   const { id, value, onChange, windows = false, onWindows, hidden = false } = props;
@@ -122,15 +154,17 @@ export function FolderField(props: FolderFieldProps) {
           ref={input}
           value={value}
           onChange={(e) => {
-            onChange(e.target.value);
+            onChange(wholePath(value, e.target.value, backslash));
             setFill(false);
           }}
+          onKeyDown={moveInRows}
           onBlur={props.onBlur}
           placeholder={props.placeholder}
           spellCheck={false}
           autoComplete="off"
           aria-invalid={props.invalid}
         />
+        <kbd>↑↓</kbd>
         {props.newFolder && (
           <button
             type="button"
@@ -196,6 +230,7 @@ export function FolderField(props: FolderFieldProps) {
               tabIndex={-1}
               className="folder-row"
               title="Up a level"
+              onKeyDown={moveInRows}
               onClick={() => go(listing.parent as string)}
             >
               <ArrowUpIcon {...ICON} />
@@ -209,6 +244,7 @@ export function FolderField(props: FolderFieldProps) {
               type="button"
               tabIndex={-1}
               className="folder-row"
+              onKeyDown={moveInRows}
               onClick={() => go(`${typed.slice(0, cut)}${d.name}${backslash ? "\\" : "/"}`)}
             >
               {d.git ? <GitBranchIcon size={14} aria-label="Repository" /> : <FolderIcon />}
