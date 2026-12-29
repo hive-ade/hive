@@ -252,7 +252,7 @@ test("details: merging and closing ask first; a refusal shows gh's message", () 
     method: "squash",
     head: HEAD,
   });
-  const buttons = () => within(body).getAllByRole("button", { name: /^(Merge|Close)$/ });
+  const buttons = () => within(body).getAllByRole("button", { name: /^(Merge|Close)…$/ });
   expect(buttons().every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
   // Busy says so, as the commit box does (35.2).
   expect(within(body).getByRole("status")).toBe(status);

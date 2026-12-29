@@ -1163,3 +1163,7 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 38.15 | A reference is pasted, no longer written as typed keys, since a file's name may hold a line break; and nothing goes to an agent with a control character in it (an escape would end the paste): a notice says so. | pending |
 | 38.15 | A commit message being written is kept, for each worktree and host, until its commit is made or Hive closes, whatever closes the view; so are a pull request's merge method, the Scripts' preview and the note on an element picked (until sent or left). An element picked is not: its page loads again. | pending |
 | 38.15 | A mention opened in a window with no room for both shows the file, its Comments put aside. | pending |
+| 38.16 | A request a teammate's role refuses is named in words made from its name in the protocol ("Your role (Viewer) does not allow “save file”"), not by a table of names: a new request needs no text of its own. | pending |
+| 38.16 | A button that asks before it acts ends in "…", as Delete… and Push… did: Merge…, Close… and Cancel run… in the PRs and Actions views, Commit…, End…, Reset all…. The button in the question itself has none. | pending |
+| 38.16 | A toast of one sentence has no full stop; one of more has them. | pending |
+| 38.16 | The service says "Cannot", "color", "folder" and "email" everywhere, as the app does; docs written in British English keep their spelling outside the messages they quote. | pending |
