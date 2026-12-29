@@ -421,6 +421,10 @@ state(AREA, "the language server's line under the header", "/", async (page, sho
   await say(page, { ...server, state: "off", message: "TypeScript: off in Settings" });
   await expect(status).toHaveAttribute("data-state", "off");
   await shot("code-status-off", await line(), 0);
+  // As a remote host's service says it; this Mac's shows no line.
+  await say(page, { ...server, state: "not_trusted", message: "Not allowed for this project" });
+  await expect(status).toHaveAttribute("data-state", "not_trusted");
+  await shot("code-status-not-allowed", await line(), 0);
   await say(page, { ...server, state: "stopped", message: "TypeScript: stopped" });
   await expect(status).toHaveAttribute("data-state", "stopped");
   await shot("code-status-stopped", await line(), 0);

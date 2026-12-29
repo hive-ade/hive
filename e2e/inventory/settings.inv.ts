@@ -865,30 +865,6 @@ settingsState("Code intelligence, whole", "/", async (page, snap) => {
   await snap("code-servers-looking", servers);
 });
 
-settingsState("Code intelligence: the projects asked", "/", async (page, snap, shot) => {
-  const dialog = await settings(page, "Code intelligence");
-  const projects = dialog.getByRole("region", { name: "Projects" });
-  await expect(projects.getByText("No project asked yet.")).toBeVisible();
-  await snap("code-projects-none", projects);
-  // The answers the editor's question saves (30.2a), through the dialog's own save: one project
-  // allowed, one not.
-  await page.evaluate(async () => {
-    const [store, dialog] = ["/src/store.ts", "/src/shell/SettingsDialog.tsx"];
-    const { useHive, scriptsOf } = await import(/* @vite-ignore */ store);
-    const { saveSettings } = await import(/* @vite-ignore */ dialog);
-    const ids = Object.keys(useHive.getState().projects ?? {});
-    saveSettings((s: { projects: Record<string, object> }) => {
-      ids.forEach((id, i) => {
-        s.projects[id] = { ...s.projects[id], scripts: scriptsOf(s, id), code: i === 0 };
-      });
-    });
-  });
-  await expect(projects.getByText("Not allowed")).toBeVisible();
-  await snap("code-projects-asked", projects);
-  await projects.getByRole("button", { name: /^Revoke / }).hover();
-  await shot("code-projects-revoke-hover", projects);
-});
-
 // ── Plugins ──────────────────────────────────────────────────────────────────────────────────
 
 settingsState("Plugins, whole, and a plugin's parts", "/", async (page, snap, shot) => {
@@ -915,6 +891,31 @@ settingsState("Plugins, whole, and a plugin's parts", "/", async (page, snap, sh
   await snap("plugins-plugin-off", docker);
   // A data-only plugin: no permissions, no log.
   await snap("plugins-plugin-data", dialog.getByRole("listitem", { name: "Dusk" }));
+});
+
+settingsState("Plugins: the language servers of your projects", "/", async (page, snap, shot) => {
+  const dialog = await settings(page, "Plugins");
+  const projects = dialog.getByRole("region", { name: "Language servers in your projects" });
+  await expect(projects.getByText("Not asked yet").first()).toBeVisible();
+  await snap("code-projects-none", projects);
+  // The answers the editor's question saves, and one from before each language had its own.
+  await page.evaluate(async () => {
+    const [store, dialog] = ["/src/store.ts", "/src/shell/SettingsDialog.tsx"];
+    const { useHive, scriptsOf } = await import(/* @vite-ignore */ store);
+    const { saveSettings } = await import(/* @vite-ignore */ dialog);
+    const [id] = Object.keys(useHive.getState().projects ?? {});
+    saveSettings((s: { projects: Record<string, object> }) => {
+      const code_languages = { rust: true, python: false };
+      s.projects[id ?? ""] = { scripts: scriptsOf(s, id), code: true, code_languages };
+    });
+  });
+  const shop = projects.getByRole("group").filter({ hasText: "shop" });
+  await expect(shop.getByText(/^Allowed: Rust · /)).toBeVisible();
+  await shop.locator("summary").click();
+  await snap("code-projects-asked", projects);
+  const refuse = shop.getByRole("button", { name: "Don't allow any in shop" });
+  await refuse.hover();
+  await shot("code-projects-refuse-hover", refuse, 40);
 });
 
 settingsState("Plugins: installing from a folder or from Git", "/", async (page, snap) => {
