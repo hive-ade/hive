@@ -413,15 +413,23 @@ test("Ctrl+Shift+D splits the active terminal and pressed again un-splits", asyn
   expect(useHive.getState().splits).toEqual([]);
 });
 
-test("Ctrl+Shift+V (Cmd+Shift+V on macOS) toggles a Markdown file's tab, elsewhere the terminal pastes", async () => {
+test("Ctrl+Shift+V (Cmd+Shift+V on macOS) toggles a Markdown or SVG file's tab, elsewhere the terminal pastes", async () => {
   app();
   let id = 0;
   await act(async () => {
     id = await openTerminal(api.path);
   });
-  const toggle = "Show a Markdown file rendered or as text";
+  const toggle = "Show a Markdown or SVG file rendered or as text";
   const offered = () => paletteCommands(useHive.getState()).some((c) => c.label === toggle);
   act(() => setOpenFile({ worktree: api.path, path: "README.md" }));
+  expect(offered()).toBe(true);
+  expect(press(ctrlShift("V"))).toBe(true);
+  expect(renderedShown(useHive.getState())).toBe(true);
+  expect(press(ctrlShift("V"))).toBe(true);
+  expect(renderedShown(useHive.getState())).toBe(false);
+
+  // An SVG (38.22) by the same key.
+  act(() => setOpenFile({ worktree: api.path, path: "icon.svg" }));
   expect(offered()).toBe(true);
   expect(press(ctrlShift("V"))).toBe(true);
   expect(renderedShown(useHive.getState())).toBe(true);

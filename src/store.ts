@@ -151,7 +151,7 @@ import {
   withPin,
   withShown,
 } from "./tabs";
-import { type EditBuffer, isDirty, isFor } from "./viewer/buffer";
+import { type EditBuffer, hasText, isDirty, isFor } from "./viewer/buffer";
 
 // The one store (#30, #38). UI state is set by components; service data changes only through
 // `apply` (reduce.ts).
@@ -206,7 +206,7 @@ export type OpenFile = { worktree: string; path: string };
 /**
  * An open file's tab (8.21). While another file is the open one, it keeps that file's own
  * editor state: editable text or diff, its edit buffer, and its view (selection and scroll).
- * `rendered`: a Markdown file shows rendered, not as text (11.2).
+ * `rendered`: a Markdown file shows rendered (11.2), an SVG as its image (38.22), not as text.
  */
 export type FileTab = OpenFile & {
   editing: boolean;
@@ -2212,9 +2212,30 @@ export function takePlace(f: OpenFile): number | undefined {
 /** A Markdown file (11.2): by its name, as the eye button and Ctrl+Shift+V offer it. */
 export const isMarkdown = (path: string) => path.toLowerCase().endsWith(".md");
 
-/** The open file shows rendered (11.2). */
+/** An SVG (38.22): by its name too, so its preview stays while its text is not a valid one. */
+export const isSvg = (path: string) => path.toLowerCase().endsWith(".svg");
+
+/** The open file is an SVG with no text to draw: it shows its image from the disk, or why not. */
+const svgWithoutText = (s: HiveState) =>
+  !!s.openFile &&
+  isSvg(s.openFile.path) &&
+  !s.edit &&
+  !!s.file &&
+  isFor(s.file, s.openFile) &&
+  !hasText(s.file);
+
+/** What the preview button (the eye, `toggle-markdown`) shows the open file as; null: no button. */
+export const previewOf = (s: HiveState): "markdown" | "svg" | null => {
+  if (!s.openFile) return null;
+  if (isMarkdown(s.openFile.path)) return "markdown";
+  return isSvg(s.openFile.path) && !svgWithoutText(s) ? "svg" : null;
+};
+
+/** The open file shows rendered (11.2), or as its image (38.22). */
 export const renderedShown = (s: HiveState) =>
-  !!s.openFile && !!s.openFiles.find((t) => s.openFile && isFor(t, s.openFile))?.rendered;
+  !!s.openFile &&
+  !!s.openFiles.find((t) => s.openFile && isFor(t, s.openFile))?.rendered &&
+  !svgWithoutText(s);
 
 /** Shows the open file rendered or as text again (11.2), in its tab. */
 export const setRendered = (rendered: boolean) =>
@@ -2323,9 +2344,8 @@ export const editOpenTable = (edit: TableEdit) =>
     return { editing: true, edit: buffer, tableAsks: [...s.tableAsks, ask] };
   });
 
-/** Ctrl+Shift+V (11.2): only while the shown tab is a Markdown file's. */
-export const markdownShown = (s: HiveState) =>
-  s.fileShown && !!s.openFile && isMarkdown(s.openFile.path);
+/** Ctrl+Shift+V (11.2): only while the shown tab has the preview button (Markdown, an SVG). */
+export const markdownShown = (s: HiveState) => s.fileShown && previewOf(s) !== null;
 
 /** The line asked for was shown. */
 export const clearGotoLine = () => useHive.setState({ gotoLine: null });
