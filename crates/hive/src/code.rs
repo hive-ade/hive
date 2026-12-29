@@ -28,6 +28,7 @@ mod hover;
 pub mod languages;
 pub mod lsp;
 pub mod occurrences;
+mod older;
 pub mod outline;
 mod queries;
 pub mod references;
@@ -311,6 +312,8 @@ struct Doc {
     /// apart, so one never takes the other's place.
     pushed: Vec<hive_protocol::CodeDiagnostic>,
     pulled: Vec<hive_protocol::CodeDiagnostic>,
+    /// Why they are hidden when Hive's own copy serves it ([`older`]).
+    hidden: Option<String>,
 }
 
 struct Server {
@@ -646,6 +649,9 @@ impl Manager {
         // The markers are looked for on the disk: never under the lock.
         let languages = self.languages();
         let language = languages.pick(&settings.code, Path::new(worktree), path);
+        // So is the version of the TypeScript it has.
+        let hidden = language.as_deref();
+        let hidden = hidden.and_then(|l| older::hidden(l, Path::new(worktree), path));
         let mut state = self.state();
         self.take(&mut state, settings, OsString::new());
         let id = (worktree.to_owned(), path.to_owned());
@@ -673,6 +679,7 @@ impl Manager {
             pull: 0,
             pushed: Vec::new(),
             pulled: Vec::new(),
+            hidden,
         };
         // No server is started for a file it may not see.
         let start = doc.text.is_some();
@@ -783,17 +790,23 @@ impl Manager {
         self.publish(state, key, project);
     }
 
-    /// Hive had no copy of `key`'s server to limit to its project, for `why`: the project is asked
-    /// about, until one is there when it is looked for again.
-    fn uncopied(&self, state: &mut State, key: &Key, why: NoCopy) {
+    /// Hive had no copy of `key`'s server to start, for `why`, until one is there when it is looked
+    /// for again: a project never asked (`may` [`May::Read`]) is asked about; one allowed is told.
+    fn uncopied(&self, state: &mut State, key: &Key, may: May, why: NoCopy) {
         let name = state.languages.name(&key.1);
         let (copy, said) = match why {
             NoCopy::NotInstalled => (format!("{name}'s server is not installed"), None),
             NoCopy::Damaged => (format!("{name}'s server is damaged"), None),
             NoCopy::Refused(why) => (format!("Hive's {name} server cannot be used"), Some(why)),
         };
-        let text =
-            format!("{copy}. Allowed, one of yours or the project's runs without limits, as you");
+        let text = match may {
+            May::Read => {
+                format!(
+                    "{copy}. Allowed, one of yours or the project's runs without limits, as you"
+                )
+            }
+            May::Run => copy,
+        };
         let log = new_log();
         said.iter().for_each(|said| note(&log, said));
         state.uncopied.insert(key.clone(), Question { text, log });
@@ -818,17 +831,20 @@ impl Manager {
             Ok(May::Read) => own.map_or(Ok(None), |own| self.confined(key, project, own).map(Some)),
             Ok(May::Run) => {
                 let found = languages.find(&code, &key.1, Path::new(&key.0), &path);
-                let found = found.map(|found| (found, None));
-                let copy = || {
-                    let stored = self.stored(own?).ok();
-                    stored.map(|(found, stored)| (found, Some(stored)))
-                };
-                let ready = |(found, stored)| Ready {
+                let ready = |found, stored| Ready {
                     found,
                     stored,
                     confined: None,
                 };
-                Ok(found.or_else(copy).map(ready))
+                match found {
+                    Some(found) => Ok(Some(ready(found, None))),
+                    None => match own.map(|own| self.stored(own)) {
+                        Some(Ok((found, stored))) => Ok(Some(ready(found, Some(stored)))),
+                        // What was looked for is told, as for a language with no copy.
+                        None | Some(Err(NoCopy::NotInstalled)) => Ok(None),
+                        Some(Err(why)) => Err(Unready::Copy(why)),
+                    },
+                }
             }
         };
         let now = self.now();
@@ -846,7 +862,9 @@ impl Manager {
                 return self.unconfined(&mut state, (key, project), WHY, &why.to_string());
             }
             Err(Unready::Copy(why)) if same => {
-                self.uncopied(&mut state, key, why);
+                if let Ok(may) = may {
+                    self.uncopied(&mut state, key, may, why);
+                }
                 None
             }
             ready => ready.ok().flatten(),
@@ -1683,6 +1701,9 @@ impl Manager {
             // No copy of Hive's to limit.
             if may == May::Read {
                 return ask(state.uncopied.get(key));
+            }
+            if let Some(why) = state.uncopied.get(key) {
+                return (CodeState::Missing, Some(why.text.clone()), None);
             }
             let program = state.languages.program(&state.settings.code, &key.1);
             // No server known for it at all (its entry gone): as a file of no language.

@@ -12,7 +12,7 @@ use super::State;
 use super::session::Session;
 use crate::code::references::{self, Kind, Located};
 use crate::code::sandbox::Sandbox;
-use crate::code::{Host, discover, outline};
+use crate::code::{Host, NoCopy, discover, outline};
 use crate::file;
 use crate::projects::Projects;
 
@@ -38,17 +38,21 @@ pub(super) async fn drive(state: Arc<State>) {
 }
 
 /// What this service gives the language servers (38.21b2): the sandbox, in `cache`
-/// (`~/.hive/cache`), where it can limit them, and where each worktree's files are. No copy of
-/// Hive's own of any server yet (38.21c, e give them, from 38.21a's store).
+/// (`~/.hive/cache`), where it can limit them, where each worktree's files are, and Hive's own
+/// copies, from its store (38.21c).
 pub(super) fn host(state: &Arc<State>, cache: PathBuf, remote: bool) -> Host {
     let state = Arc::downgrade(state);
+    let store = state.clone();
     Host {
+        stored: Box::new(move |plugin| {
+            let state = store.upgrade().ok_or(NoCopy::NotInstalled)?;
+            state.server_copy(plugin)
+        }),
         sandbox: Sandbox::here(cache, remote),
         tree: Box::new(move |worktree| {
             let state = state.upgrade().ok_or(io::ErrorKind::NotConnected)?;
             state.projects.tree(worktree)
         }),
-        ..Host::default()
     }
 }
 
@@ -459,8 +463,7 @@ mod tests {
         assert_eq!(seen(String::new()), Some(String::new()));
     }
 
-    /// What the servers' worktrees are watched and limited by: only those followed have files, and
-    /// no server has a copy of Hive's yet.
+    /// What the servers' worktrees are watched and limited by: only those followed have files.
     #[test]
     fn the_servers_host_knows_the_followed_worktrees_alone() {
         let dir = tempfile::tempdir().unwrap();
@@ -469,7 +472,7 @@ mod tests {
         assert!(host.sandbox.is_none());
         assert_eq!(
             (host.stored)("typescript").err(),
-            Some(crate::code::NoCopy::NotInstalled)
+            Some(NoCopy::NotInstalled)
         );
         let shop = crate::paths::canonical(dir.path()).unwrap().join("shop");
         std::fs::create_dir(&shop).unwrap();
@@ -481,6 +484,8 @@ mod tests {
         drop(state);
         let gone = (host.tree)(&name).unwrap_err();
         assert_eq!(gone.kind(), io::ErrorKind::NotConnected);
+        let gone = (host.stored)("typescript").err();
+        assert_eq!(gone, Some(NoCopy::NotInstalled));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -498,6 +503,7 @@ mod tests {
             path: "a.rs".into(),
             seq: 2,
             items: Vec::new(),
+            hidden: None,
         };
         state.code_out((Some(one.id), diagnostics.clone())).await;
         assert_eq!(got(&mut one_rx), Some(diagnostics.clone()));

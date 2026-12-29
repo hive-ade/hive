@@ -411,3 +411,38 @@ fn the_limits_are_the_spikes() {
     assert_eq!((TIME.as_secs(), STALL.as_secs()), (600, 30));
     assert_eq!((fetcher.every, EVERY.as_millis()), (EVERY, 250));
 }
+
+#[test]
+fn what_the_app_carries_is_checked_and_unpacked_with_nothing_asked_of_the_network() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (body, carried) = (gz(b"#!program"), tmp.path().join("carried.tgz"));
+    std::fs::write(&carried, &body).unwrap();
+    let named = download(REGISTRY, &body);
+    let said_of = |into: &str, archive: &Path, download: &Download| {
+        let into = tmp.path().join(into);
+        std::fs::create_dir(&into).unwrap();
+        let mut out = Vec::new();
+        let code = unpack(&into, archive, download, &mut out);
+        let line: Said = serde_json::from_slice(&out).unwrap();
+        (line, code, into.join(FILES))
+    };
+    let (said, code, files) = said_of("one", &carried, &named);
+    assert_eq!((said, code), (Said::Unpacked(9), 0));
+    assert_eq!(std::fs::read(files.join("server")).unwrap(), b"#!program");
+    // Left as it was, in the app.
+    assert_eq!(std::fs::read(&carried).unwrap(), body);
+
+    let other = gz(b"#!another");
+    let (said, code, files) = said_of("two", &carried, &download(REGISTRY, &other));
+    let Said::Failed(why) = said else {
+        panic!("{said:?}");
+    };
+    assert_eq!((why.kind, code, files.exists()), (Kind::Mismatch, 1, false));
+    let (said, code, _) = said_of("three", &tmp.path().join("none"), &named);
+    let Said::Failed(why) = said else {
+        panic!("{said:?}");
+    };
+    assert_eq!((why.kind, code), (Kind::Other, 1));
+    let start = "Hive's own copy of it cannot be read: ";
+    assert!(why.message.starts_with(start), "{}", why.message);
+}

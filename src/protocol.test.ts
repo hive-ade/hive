@@ -337,7 +337,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
     progress: true,
   },
   code_log: { worktree: true, language: true, text: true },
-  code_diagnostics: { worktree: true, path: true, seq: true, items: true },
+  code_diagnostics: { worktree: true, path: true, seq: true, items: true, hidden: true },
   code_servers: { servers: true },
   occurrences: { id: true, ranges: true, source: true },
   hover_info: { id: true, markdown: true, range: true },

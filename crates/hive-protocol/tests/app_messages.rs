@@ -1407,6 +1407,7 @@ fn samples() -> Vec<Control> {
                 message: s("mismatched types"),
                 code: Some(s("E0308")),
             }],
+            hidden: Some(s("Read with TypeScript 7")),
         },
         CodeServers {
             servers: vec![CodeServerInfo {

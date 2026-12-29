@@ -1464,6 +1464,7 @@ fn diagnostics_follow_each_change_in_turn() {
         pull: 0,
         pushed: vec![fake_at(0, 2, 6), fake_at(0, 10, 10)],
         pulled: vec![fake_at(0, 4, 5), fake_at(0, 0, 1)],
+        hidden: None,
     };
     let change = |from, to, text: &str| CodeChange {
         from,
@@ -2873,4 +2874,72 @@ async fn a_plugins_server_stops_once_its_language_is_gone_and_stays_when_nothing
     let restarted = restarted.as_ref().map(state_of);
     assert_eq!(restarted, Some(CodeState::Unsupported));
     assert_eq!(fixture.logged("initialize", 1).await.len(), 1);
+}
+
+impl Fixture {
+    /// TypeScript served by the fake server with `modes`: as Hive's own `copy`, or as a program the
+    /// settings name.
+    fn typescript(modes: &[&str], copy: bool) -> Self {
+        let mut fixture = Self::new(modes);
+        let mut own = fixture.settings.code.servers.remove(0);
+        if !copy {
+            own.language = "typescript".into();
+            own.files = vec!["*.ts".into()];
+            fixture.settings.code.servers.push(own);
+            return fixture;
+        }
+        let folder = fixture.dir.path().join("srv");
+        std::fs::create_dir(&folder).unwrap();
+        let program = folder.join("tsc");
+        // Its own arguments are the manifest's.
+        let run = format!("exec '{}' '{}'", own.program, own.args.join("' '"));
+        crate::program::write_program(&program, format!("#!/bin/sh\n{run}\n"));
+        fixture.manager.set_host(Host {
+            stored: Box::new(move |plugin| {
+                assert_eq!(plugin, "typescript");
+                Ok(Stored {
+                    program: program.clone(),
+                    folder: folder.clone(),
+                    held: Box::new(()),
+                })
+            }),
+            ..Host::default()
+        });
+        fixture
+    }
+}
+
+/// The next diagnostics sent, with why they are hidden.
+async fn hidden(fixture: &mut Fixture) -> (usize, Option<String>) {
+    loop {
+        let next = tokio::time::timeout(Duration::from_secs(10), fixture.out.recv()).await;
+        if let (_, Control::CodeDiagnostics { items, hidden, .. }) = next.unwrap().unwrap() {
+            return (items.len(), hidden);
+        }
+    }
+}
+
+/// 38.21c: a project's TypeScript below 7 hides what Hive's own copy reports of its files, pushed
+/// or pulled, and says why; another server's is shown.
+#[tokio::test(flavor = "multi_thread")]
+async fn hives_own_copy_hides_the_errors_of_a_project_on_an_older_typescript() {
+    let why = "Read with TypeScript 7; this project uses 5.9, so its errors are hidden.";
+    for (mode, version, copy, expected) in [
+        ("push=2", "5.9.3", true, (0, Some(why.to_owned()))),
+        ("pull=2", "5.9.3", true, (0, Some(why.to_owned()))),
+        ("pull=2", "7.1.2", true, (2, None)),
+        ("pull=2", "5.9.3", false, (2, None)),
+    ] {
+        let mut fixture = Fixture::typescript(&[mode], copy);
+        let package = fixture.dir.path().join("w/node_modules/typescript");
+        std::fs::create_dir_all(&package).unwrap();
+        let json = json!({ "version": version }).to_string();
+        std::fs::write(package.join("package.json"), json).unwrap();
+        fixture.open("a.ts", "abc\ndef\n");
+        assert_eq!(hidden(&mut fixture).await, expected, "{mode} {version}");
+        // Its server gone, so is the sentence.
+        fixture.settings.code.diagnostics_off = vec!["typescript".into()];
+        fixture.settings_changed();
+        assert_eq!(hidden(&mut fixture).await, (0, None));
+    }
 }

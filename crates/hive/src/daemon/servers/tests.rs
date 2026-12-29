@@ -98,9 +98,42 @@ async fn a_remote_service_downloads_nothing() {
         message: "Hive downloads no language server on a remote host".into(),
     };
     assert_eq!(state.stored_servers(), refused);
+    assert_eq!(state.server_copy("rust").err(), Some(NoCopy::NotInstalled));
     state.install_server(&asking, "rust");
     assert_eq!(next(&mut asked).await, refused);
     state.remove_server(&asking, "rust");
     assert_eq!(next(&mut asked).await, refused);
     assert!(!dir.path().join("servers").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_is_the_stores_held_while_it_is_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path(), UNPACK);
+    let copy = |state: &State| tokio::task::block_in_place(|| state.server_copy("rust"));
+    assert_eq!(copy(&state).err(), Some(NoCopy::NotInstalled));
+    let (asking, mut asked, _) = test_app(&state, None);
+    let driving = tokio::spawn(drive(state.clone()));
+    state.install_server(&asking, "rust");
+    ended(&mut asked).await;
+    let stored = copy(&state).unwrap();
+    assert_eq!(std::fs::read(&stored.program).unwrap(), b"one");
+    assert!(stored.program.starts_with(&stored.folder));
+    // Removed while it runs: its files stay until it ended.
+    state.remove_server(&asking, "rust");
+    ended(&mut asked).await;
+    assert!(stored.program.exists());
+    let folder = stored.folder.clone();
+    drop(stored);
+    assert!(!folder.exists());
+
+    state.install_server(&asking, "rust");
+    ended(&mut asked).await;
+    std::fs::remove_file(folder.join("rust-analyzer")).unwrap();
+    assert_eq!(copy(&state).err(), Some(NoCopy::Damaged));
+    driving.abort();
+    // The store behind a link is not Hive's own.
+    std::fs::rename(dir.path().join("servers"), dir.path().join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink(dir.path().join("elsewhere"), dir.path().join("servers")).unwrap();
+    assert!(matches!(copy(&state), Err(NoCopy::Refused(_))));
 }

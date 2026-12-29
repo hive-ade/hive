@@ -1958,12 +1958,15 @@ pub enum Control {
     /// Service → app (30.4b): the diagnostics of the open file `path`, at the session's edit
     /// `seq` (offsets in that text's UTF-16 units), each time its server's change; sent to the
     /// sessions that have it open only, empty once they are gone (the server stopped, the
-    /// language's diagnostics turned off). At most [`CODE_DIAGNOSTICS`] items.
+    /// language's diagnostics turned off). At most [`CODE_DIAGNOSTICS`] items. `hidden`
+    /// (38.21c): why the service shows none of what the server says, for people; `items` is empty.
     CodeDiagnostics {
         worktree: String,
         path: String,
         seq: u64,
         items: Vec<CodeDiagnostic>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hidden: Option<String>,
     },
     /// The state of a worktree's language server (30.2a, spike §6.6): sent to every app when it
     /// changes, and as the answer to `code_open` (with that `path`; `language` `None` when no

@@ -7,7 +7,9 @@
 //! a time, the others wait. A cancelled one ends its child, then deletes what arrived. Each
 //! change is told as the whole [`StoredServer`] of its plugin.
 //!
-//! Nothing here starts by itself: only [`Servers::install`] does, called for a user's click.
+//! Nothing here is downloaded by itself: only by [`Servers::install`], called for a user's click.
+//! What the app carries (38.21c, [`Config::carried`]) is installed from there, by the same steps
+//! but the download: by that click, or by [`Servers::need`] when the server is first needed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -24,12 +26,14 @@ use tokio::sync::{Semaphore, mpsc, watch};
 
 use super::publisher::{Codesign, Publisher, Unsigned};
 use super::store::{Installed, Lease, Missing, Store};
-use super::{Download, FILES, Pin, Platform, Said, archive, failure};
+use super::{Download, FILES, Pin, Platform, Said, archive, failure, older};
 
 /// The most downloads at a time.
 pub const AT_ONCE: usize = 2;
 /// The longest a child may take: its own ten minutes to download, then to unpack.
 const TIME: Duration = Duration::from_secs(12 * 60);
+/// The longest a server waits to be started for the app's own archive to be installed.
+const NEED: Duration = Duration::from_secs(60);
 /// The most bytes a child may say.
 const OUTPUT: u64 = 1 << 20;
 /// The longest an uninstall waits for the installs to end.
@@ -45,8 +49,13 @@ pub struct Config {
     /// This computer's platform, when Hive knows it.
     pub platform: Option<Platform>,
     pub publisher: Arc<dyn Publisher>,
+    /// The folder of the archives the app carries, each `<plugin>-<platform>.tgz`: beside
+    /// `program`, where there is one.
+    pub carried: PathBuf,
     /// The longest a child may take.
     pub time: Duration,
+    /// The longest [`Servers::need`] waits for an install.
+    pub need: Duration,
     /// The longest an uninstall waits for the installs to end.
     pub leave: Duration,
 }
@@ -55,11 +64,13 @@ impl Config {
     /// `program` on this computer, with the spike's limits.
     pub fn new(program: PathBuf) -> Self {
         Self {
+            carried: program.with_file_name("servers"),
             program,
             args: Vec::new(),
             platform: Platform::here(),
             publisher: Arc::new(Codesign::default()),
             time: TIME,
+            need: NEED,
             leave: LEAVE,
         }
     }
@@ -227,9 +238,50 @@ impl Servers {
         self.inner.store.lease(plugin)
     }
 
+    /// `plugin`'s server, to start it now: [`Servers::lease`], the one the app carries installed
+    /// first when it is due ([`Servers::due`]). Blocks on that, at most [`Config::need`].
+    pub fn need(&self, plugin: &str) -> Result<Lease, Missing> {
+        if self.due(plugin) && self.begin(plugin, false).is_ok() {
+            let deadline = Instant::now() + self.inner.config.need;
+            while self.jobs().running.contains_key(plugin) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        self.lease(plugin)
+    }
+
+    /// Whether the app carries a server of `plugin`'s to install without a click: none is
+    /// installed, or an older version. Never one the user removed, nor again after a failure
+    /// (until a click, or the next start). Blocks on the disk.
+    fn due(&self, plugin: &str) -> bool {
+        let pin = self.pin(plugin);
+        let build = pin.and_then(|pin| Some((pin, self.build(pin)?)));
+        let Some((pin, (platform, download))) = build else {
+            return false;
+        };
+        let store = &self.inner.store;
+        self.carried((pin, platform, download)).is_some()
+            && !self.jobs().failed.contains_key(plugin)
+            && !store.removed(plugin)
+            && (store.installed(plugin)).is_none_or(|is| older(&is.version, &pin.version))
+    }
+
+    /// The archive of `download` the app carries; one of another size is another file.
+    fn carried(&self, (pin, platform, download): (&Pin, Platform, &Download)) -> Option<PathBuf> {
+        let name = carried_name(&pin.plugin, platform);
+        let path = self.inner.config.carried.join(name);
+        let meta = std::fs::metadata(&path).ok()?;
+        (meta.is_file() && meta.len() == download.size).then_some(path)
+    }
+
     /// Installs or updates `plugin`'s server in the background, for a user's click; one on its
     /// way already is joined. Why not, when there is nothing to install.
     pub fn install(&self, plugin: &str) -> Result<(), String> {
+        self.begin(plugin, true)
+    }
+
+    /// [`Servers::install`], `clicked` or not: only a click downloads.
+    fn begin(&self, plugin: &str, clicked: bool) -> Result<(), String> {
         let Some(pin) = self.pin(plugin).cloned() else {
             let shown = crate::plugins::clip(plugin);
             return Err(format!("No plugin {shown:?} has a server to download"));
@@ -262,7 +314,9 @@ impl Servers {
         self.tell((&pin.plugin, &pin.name));
         let servers = self.clone();
         tokio::spawn(async move {
-            let ended = servers.run((&pin, platform, &download), cancelled).await;
+            let ended = servers
+                .run((&pin, platform, &download), clicked, cancelled)
+                .await;
             // Its version and how it ended; never its address, nor what the child said.
             let how = match &ended {
                 Ok(()) => "installed".to_owned(),
@@ -360,6 +414,7 @@ impl Servers {
     async fn run(
         &self,
         what: (&Pin, Platform, &Download),
+        clicked: bool,
         mut cancelled: watch::Receiver<bool>,
     ) -> Result<(), Ended> {
         let _turn = tokio::select! {
@@ -367,9 +422,22 @@ impl Servers {
             () = asked(&mut cancelled) => return Err(Ended::Cancelled),
         };
         let store = &self.inner.store;
+        let (carried, removed) =
+            tokio::task::block_in_place(|| (self.carried(what), store.removed(&what.0.plugin)));
+        // Removed since it was found due, or no longer carried: nothing without a click.
+        if !clicked && (removed || carried.is_none()) {
+            return Err(Ended::Cancelled);
+        }
         let staging = tokio::task::block_in_place(|| store.staging());
         let staging = staging.map_err(|e| archive::unwritten(what.2, &e))?;
-        let done = self.fetched(what, &staging, &mut cancelled).await;
+        let mut done = self
+            .fetched(what, (carried.as_deref(), &staging), &mut cancelled)
+            .await;
+        // Not the file the pin names, so nothing was unpacked: a click downloads that one.
+        let damaged = matches!(&done, Err(Ended::Failed(why)) if why.kind == Kind::Mismatch);
+        if clicked && carried.is_some() && damaged {
+            done = self.fetched(what, (None, &staging), &mut cancelled).await;
+        }
         let done = match done {
             Ok(bytes) => tokio::task::block_in_place(|| {
                 self.put(what, &staging.join(FILES), bytes, &cancelled)
@@ -382,16 +450,17 @@ impl Servers {
         done
     }
 
-    /// Runs the child that downloads into `staging` and unpacks there: the bytes of its files.
+    /// Runs the child that downloads into `staging`, or takes the archive `carried`, and unpacks
+    /// there: the bytes of its files.
     /// It has ended when this returns.
     async fn fetched(
         &self,
         (pin, _, download): (&Pin, Platform, &Download),
-        staging: &Path,
+        (carried, staging): (Option<&Path>, &Path),
         cancelled: &mut watch::Receiver<bool>,
     ) -> Result<u64, Ended> {
         let config = &self.inner.config;
-        let mut child = spawn(config, staging, download).map_err(|e| {
+        let mut child = spawn(config, (carried, staging), download).map_err(|e| {
             let program = config.program.display();
             let message = format!("{} cannot be installed: {program}: {e}", pin.name);
             failure(Kind::Other, message)
@@ -473,19 +542,30 @@ impl Servers {
     }
 }
 
+/// The name of the archive of `plugin`'s server for `platform` that the app carries.
+pub(super) fn carried_name(plugin: &str, platform: Platform) -> String {
+    format!("{plugin}-{}.tgz", platform.name())
+}
+
 /// Returns once `cancelled` was asked. Its sender lives until the install ends.
 async fn asked(cancelled: &mut watch::Receiver<bool>) {
     let _ = cancelled.wait_for(|asked| *asked).await;
 }
 
-/// `hive-plugins fetch` of `download` into `staging`: separate arguments, nothing of the
-/// service's environment or folder, a process group of its own.
-fn spawn(config: &Config, staging: &Path, download: &Download) -> std::io::Result<Child> {
+/// `hive-plugins fetch` of `download` into `staging`, or `unpack` of the archive `carried` that is
+/// it: separate arguments, nothing of the service's environment or folder, a process group of its
+/// own.
+fn spawn(
+    config: &Config,
+    (carried, staging): (Option<&Path>, &Path),
+    download: &Download,
+) -> std::io::Result<Child> {
     let mut command = Command::new(&config.program);
     command
         .args(&config.args)
-        .arg("fetch")
+        .arg(if carried.is_some() { "unpack" } else { "fetch" })
         .arg(staging)
+        .args(carried)
         .args(download.args())
         .env_clear()
         .current_dir(std::env::temp_dir())

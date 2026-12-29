@@ -442,6 +442,8 @@ export type ServiceMessage =
       path: string;
       seq: number;
       items: CodeDiagnostic[];
+      // Why the service shows none of them (38.21c: a project on a TypeScript below 7).
+      hidden?: string;
     }
   // The answer to `hover` `id` (30.4a): Markdown, empty when there is nothing to show. Handled by
   // `hoverAnswered` (src/viewer/hover.tsx), not stored.

@@ -1014,6 +1014,37 @@ fn the_bridge_script_installs_hive_plugins_beside_hive_when_the_bundle_has_it() 
     assert!(!home.0.join(".hive/bin/hive-plugins.new").exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn the_bridge_script_links_the_apps_server_archives_beside_hive() {
+    let home = ScriptHome::new("servers");
+    let link = home.0.join(".hive/bin/servers");
+    let bundled = |folder: &str| home.0.join(folder).join("hive").display().to_string();
+    // None in the bundle (Windows, WSL, a development build): no link.
+    home.run("", &bundled("bundle"));
+    assert!(link.symlink_metadata().is_err());
+    // The app's, then the app moved; the same again changes nothing.
+    for folder in ["bundle", "moved app", "moved app"] {
+        let hive = std::fs::read_to_string(home.0.join("bundle/hive")).unwrap();
+        home.write(&format!("{folder}/hive"), &hive);
+        home.write(
+            &format!("{folder}/servers/typescript-darwin-arm64.tgz"),
+            "a",
+        );
+        home.run("", &bundled(folder));
+        let servers = home.0.join(folder).join("servers");
+        assert_eq!(std::fs::read_link(&link).unwrap(), servers);
+    }
+    // An app without them.
+    std::fs::remove_dir_all(home.0.join("bundle/servers")).unwrap();
+    home.run("", &bundled("bundle"));
+    assert!(link.symlink_metadata().is_err());
+    // What is not a link is not Hive's to change.
+    std::fs::create_dir(&link).unwrap();
+    home.run("", &bundled("moved app"));
+    assert_eq!(std::fs::read_dir(&link).unwrap().count(), 0);
+}
+
 // The inode check (`MetadataExt::ino`) exists only on Unix, where the bridge script runs.
 #[cfg(unix)]
 #[test]

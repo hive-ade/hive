@@ -1,7 +1,8 @@
 //! The language plugins that come with Hive (38.21b, `docs/spike/plugins-languages.md` §3.3,
 //! §9): their manifests, inside the program, read by the same parser as any plugin's
-//! ([`Origin::Shipped`]). Today each names only servers the user already has, or the project's
-//! own: nothing here is downloaded.
+//! ([`Origin::Shipped`]). Each names servers the user may already have, or the project's own;
+//! Hive's own copy of one is what [`crate::servers`] keeps, by the plugin's id. TypeScript's only
+//! reads (38.21c), so on this Mac that copy starts in the sandbox without a question.
 
 use super::manifest::{self, Manifest, Origin};
 
@@ -24,9 +25,10 @@ pub fn manifests() -> impl Iterator<Item = Manifest> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::manifest::language::Access;
 
     #[test]
-    fn every_manifest_hive_ships_is_right_and_starts_only_what_the_project_allows() {
+    fn every_manifest_hive_ships_is_right_and_only_typescripts_server_may_start_unasked() {
         for json in MANIFESTS {
             let (manifest, problems) = manifest::parse_from(json.as_bytes(), Origin::Shipped);
             assert_eq!(problems, Vec::<String>::new());
@@ -34,9 +36,13 @@ mod tests {
             assert_eq!(manifest.languages.len(), 1);
             let language = &manifest.languages[0];
             assert_eq!(manifest.id, language.id);
-            // As before 38.21b: nothing to download, nothing without the project's permission.
             assert!(language.server.get.is_empty());
-            assert_eq!(language.server.access, manifest::language::Access::Project);
+            // Nothing else without the project's permission.
+            let access = match &*manifest.id {
+                "typescript" => Access::Read,
+                _ => Access::Project,
+            };
+            assert_eq!(language.server.access, access);
             assert_eq!(language.markers, Vec::<String>::new());
         }
         let ids: Vec<String> = manifests().map(|manifest| manifest.id).collect();

@@ -620,3 +620,137 @@ async fn a_start_sweeps_the_store() {
     let meta = std::fs::metadata(at.path("hive-plugins")).unwrap();
     assert_eq!(meta.permissions().mode() & 0o111, 0o111);
 }
+
+/// A child that unpacks what the app carries, and downloads something else; each run is noted.
+const EITHER: &str = "echo \"$1\" >> \"$0.log\"; mkdir -p \"$2/files/bin\"; \
+    p=\"$2/files/bin/server\"; if [ \"$1\" = unpack ]; then cp \"$3\" \"$p\"; else printf net > \"$p\"; fi; \
+    chmod 500 \"$p\"; echo '{\"unpacked\":3}'";
+
+impl Fixture {
+    /// The app carries `text` as `rust`'s archive for this Mac.
+    fn carry(&self, text: &str) {
+        std::fs::create_dir_all(self.path("app")).unwrap();
+        std::fs::write(self.path("app/rust-darwin-arm64.tgz"), text).unwrap();
+    }
+
+    /// `rust` of version `digit`, its child running `script`, what the app carries looked for.
+    fn carrying(&self, digit: &str, script: &str) -> Running {
+        let config = Config {
+            carried: self.path("app"),
+            ..self.config(script)
+        };
+        self.servers(vec![pin("rust", digit, None)], config)
+    }
+
+    /// What the children were run for.
+    fn ran(&self) -> String {
+        std::fs::read_to_string(self.path("hive-plugins.log")).unwrap_or_default()
+    }
+}
+
+/// What the program of `servers`' `rust` says, installed first when it is due.
+fn needed(servers: &Servers) -> Result<String, Missing> {
+    let lease = tokio::task::block_in_place(|| servers.need("rust"))?;
+    Ok(std::fs::read_to_string(lease.program()).unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_app_carries_is_installed_when_it_is_first_needed() {
+    let at = Fixture::new();
+    // None carried (a development build, Linux), or a file of another size: as not installed.
+    let on = at.carrying("1", EITHER);
+    assert_eq!(needed(&on.servers), Err(Missing::NotInstalled));
+    at.carry("another size");
+    assert_eq!(needed(&on.servers), Err(Missing::NotInstalled));
+    std::fs::remove_file(at.path("app/rust-darwin-arm64.tgz")).unwrap();
+    std::fs::create_dir(at.path("app/rust-darwin-arm64.tgz")).unwrap();
+    assert_eq!(needed(&on.servers), Err(Missing::NotInstalled));
+    std::fs::remove_dir(at.path("app/rust-darwin-arm64.tgz")).unwrap();
+    assert_eq!(at.ran(), "");
+
+    at.carry("app's own.");
+    assert_eq!(needed(&on.servers).as_deref(), Ok("app's own."));
+    // Once: it is there now, and another plugin's is not carried.
+    assert_eq!(needed(&on.servers).as_deref(), Ok("app's own."));
+    assert_eq!(at.ran(), "unpack\n");
+    assert_eq!(on.servers.need("deno").err(), Some(Missing::NotInstalled));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_server_comes_back_only_by_a_click_and_without_the_network() {
+    let at = Fixture::new();
+    at.carry("app's own.");
+    let mut on = at.carrying("1", EITHER);
+    needed(&on.servers).unwrap();
+    on.ended().await;
+    on.servers.remove("rust").await.unwrap();
+    assert_eq!(needed(&on.servers), Err(Missing::NotInstalled));
+    // The next Hive carries a newer one.
+    let mut on = at.carrying("2", EITHER);
+    on.servers.sweep();
+    assert_eq!(needed(&on.servers), Err(Missing::NotInstalled));
+    // Nor one found due just before it was removed.
+    on.servers.begin("rust", false).unwrap();
+    assert_eq!(on.ended().await.installed, None);
+    assert_eq!(at.ran(), "unpack\n");
+    on.servers.install("rust").unwrap();
+    assert_eq!(on.ended().await.installed, version("2", 3));
+    assert_eq!(at.ran(), "unpack\nunpack\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_updates_with_the_app_never_back() {
+    let at = Fixture::new();
+    at.carry("version 2.");
+    needed(&at.carrying("2", EITHER).servers).unwrap();
+    // An older app opened afterwards leaves the newer one.
+    at.carry("version 1.");
+    let older = at.carrying("1", EITHER);
+    assert_eq!(needed(&older.servers).as_deref(), Ok("version 2."));
+    at.carry("version 3.");
+    let newer = at.carrying("3", EITHER);
+    assert_eq!(needed(&newer.servers).as_deref(), Ok("version 3."));
+    assert_eq!(at.ran(), "unpack\nunpack\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_carried_archive_that_is_not_the_pins_is_downloaded_only_by_a_click() {
+    let at = Fixture::new();
+    at.carry("damaged...");
+    let refuse = "if [ \"$1\" = unpack ]; then echo unpack >> \"$0.log\"; \
+        echo '{\"failed\":{\"kind\":\"mismatch\",\"message\":\"Not it.\"}}'; exit 1; fi; ";
+    let mut on = at.carrying("1", &format!("{refuse}{EITHER}"));
+    assert_eq!(needed(&on.servers), Err(Missing::NotInstalled));
+    let why = on.ended().await.failed.unwrap();
+    assert_eq!((why.kind, &*why.message), (Kind::Mismatch, "Not it."));
+    // Not tried again by itself.
+    assert_eq!(needed(&on.servers), Err(Missing::NotInstalled));
+    assert_eq!(at.ran(), "unpack\n");
+    on.servers.install("rust").unwrap();
+    on.ended().await;
+    assert_eq!(needed(&on.servers).as_deref(), Ok("net"));
+    assert_eq!(at.ran(), "unpack\nunpack\nfetch\n");
+    // Any other failure of it is only told: a click tries again.
+    let at = Fixture::new();
+    at.carry("app's own.");
+    let refuse = refuse.replace("mismatch", "disk");
+    let mut on = at.carrying("1", &format!("{refuse}{EITHER}"));
+    on.servers.install("rust").unwrap();
+    assert_eq!(on.ended().await.failed.unwrap().kind, Kind::Disk);
+    assert_eq!(at.ran(), "unpack\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_waits_for_the_apps_archive_only_so_long() {
+    let at = Fixture::new();
+    at.carry("app's own.");
+    let config = Config {
+        carried: at.path("app"),
+        need: Duration::from_millis(50),
+        ..at.config("exec sleep 60")
+    };
+    let mut on = at.servers(vec![pin("rust", "1", None)], config);
+    assert_eq!(needed(&on.servers), Err(Missing::NotInstalled));
+    on.servers.cancel("rust");
+    assert_eq!(on.ended().await.failed, None);
+}

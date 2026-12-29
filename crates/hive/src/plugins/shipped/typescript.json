@@ -14,7 +14,7 @@
       "server": {
         "name": "TypeScript",
         "args": ["--lsp", "--stdio"],
-        "access": "project",
+        "access": "read",
         "project": "node_modules/@typescript/typescript-{platform}/lib/tsc",
         "existing": [
           { "program": "typescript-language-server", "args": ["--stdio"] },

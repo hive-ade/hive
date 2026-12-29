@@ -394,6 +394,23 @@ async fn allowed_a_server_starts_without_the_sandbox() {
     fixture.host(|host| host.stored = Box::new(|_| Err(NoCopy::NotInstalled)));
     fixture.answer(Some(true));
     assert_eq!(state_of(&fixture.open("a.fk", "x")), CodeState::Missing);
+    // A copy that is there but cannot start says so, not that no program was found.
+    for (why, text, log) in [
+        (NoCopy::Damaged, "Fake's server is damaged", ""),
+        (
+            NoCopy::Refused("srv is a link".into()),
+            "Hive's Fake server cannot be used",
+            "\nhive: srv is a link\n",
+        ),
+    ] {
+        fixture.host(|host| host.stored = Box::new(move |_| Err(why.clone())));
+        let status = fixture.open("a.fk", "x");
+        assert_eq!(
+            (state_of(&status), message(&status)),
+            (CodeState::Missing, text)
+        );
+        assert_eq!(log_of(&fixture), log);
+    }
     let mut theirs = plugged(Access::Read, fixture.args(&[]));
     theirs.language.server.existing = vec![Existing {
         program: "fake-lsp".into(),

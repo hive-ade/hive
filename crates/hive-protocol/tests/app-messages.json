@@ -1459,7 +1459,8 @@
         "message": "mismatched types",
         "code": "E0308"
       }
-    ]
+    ],
+    "hidden": "Read with TypeScript 7"
   },
   {
     "type": "code_servers",

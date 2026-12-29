@@ -509,3 +509,27 @@ fn nothing_is_written_once_closed() {
     }
     assert_eq!(at.there().0, [ONE]);
 }
+
+#[test]
+fn a_removed_server_is_remembered_until_one_is_installed() {
+    let at = Fixture::new();
+    // Nothing to remove: nothing was.
+    assert!(!at.store.remove("rust").unwrap());
+    assert!(!at.store.removed("rust"));
+    at.place(&pin("1", "1"), "one").unwrap();
+    assert!(!at.store.removed("rust"));
+    at.store.remove("rust").unwrap();
+    assert!(at.store.removed("rust"));
+    assert!(!at.store.removed("deno"));
+    // Across starts too.
+    let next = Store::new(at.dir());
+    next.sweep();
+    assert!(next.removed("rust"));
+    at.place(&pin("2", "2"), "two").unwrap();
+    assert!(!at.store.removed("rust"));
+    // A name that is no plugin's is not kept.
+    let record = r#"{"servers": {}, "removed": ["../x", "rust"]}"#;
+    fs::write(at.dir().join(RECORD), record).unwrap();
+    let next = Store::new(at.dir());
+    assert!(next.removed("rust") && !next.removed("../x"));
+}

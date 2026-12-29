@@ -62,6 +62,9 @@ pub struct Installed {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Record {
     servers: BTreeMap<String, Installed>,
+    /// The plugins whose server the user removed: never installed again but by a click (38.21c).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    removed: BTreeSet<String>,
 }
 
 /// Why there is no server to start.
@@ -188,6 +191,7 @@ impl Store {
                 && folder.is_ok_and(|folder| !folder.contains('/'))
                 && archive::path(installed.program.as_bytes()).is_ok()
         });
+        record.removed.retain(|plugin| is_id(plugin));
         record
     }
 
@@ -201,6 +205,12 @@ impl Store {
     pub fn installed(&self, plugin: &str) -> Option<Installed> {
         let _held = self.held();
         self.record().servers.remove(plugin)
+    }
+
+    /// Whether the user removed `plugin`'s server, and installed none since.
+    pub fn removed(&self, plugin: &str) -> bool {
+        let _held = self.held();
+        self.record().removed.contains(plugin)
     }
 
     /// The bytes of `plugin`'s server a removal could not delete.
@@ -296,6 +306,7 @@ impl Store {
             bytes,
         };
         let before = record.servers.insert(pin.plugin.clone(), installed);
+        record.removed.remove(&pin.plugin);
         let placed = fs::rename(files, &target).and_then(|()| self.inner.record.write(&record));
         if let Err(e) = placed {
             let undone = self.aside(&target).ok();
@@ -348,6 +359,7 @@ impl Store {
         if record.servers.remove(plugin).is_none() {
             return Ok(false);
         }
+        record.removed.insert(plugin.to_owned());
         // A recorded one is an id: a folder of the store.
         self.own(Path::new(plugin))?;
         self.inner.record.write(&record)?;

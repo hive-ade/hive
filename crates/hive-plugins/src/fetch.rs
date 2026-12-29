@@ -23,6 +23,31 @@ use reqwest::header::LOCATION;
 
 use crate::net::{self, Net, Refusal, spawn};
 
+/// Unpacks the archive at `carried`, which the app carries (38.21c), as [`Fetcher::run`] does the
+/// one it downloaded: checked against `download` and unpacked from the same open file, into the
+/// folder `into`. Nothing is asked of the network.
+pub fn unpack(into: &Path, carried: &Path, download: &Download, said: &mut dyn Write) -> u8 {
+    let opened = File::open(carried).map_err(|e| {
+        let message = format!("Hive's own copy of it cannot be read: {e}");
+        failed(Kind::Other, message)
+    });
+    end(
+        opened.and_then(|mut file| archive::unpack(&mut file, download, &into.join(FILES))),
+        said,
+    )
+}
+
+/// Says how it ended; the process's exit code.
+fn end(done: Result<u64, ServerFailure>, said: &mut dyn Write) -> u8 {
+    let (last, code) = match done {
+        Ok(bytes) => (Said::Unpacked(bytes), 0),
+        Err(why) => (Said::Failed(why), 1),
+    };
+    // Nobody left to tell.
+    let _ = say(said, &last);
+    code
+}
+
 /// The most redirects followed.
 pub const REDIRECTS: usize = 5;
 /// The longest a download may take.
@@ -70,13 +95,8 @@ impl Fetcher {
     /// (`files`), saying on `said` how it goes and how it ended; the process's exit code. What a
     /// failure leaves in `into` is the caller's to delete.
     pub fn run(&self, into: &Path, download: &Download, said: &mut dyn Write) -> u8 {
-        let (last, code) = match self.fetch(into, download, said) {
-            Ok(bytes) => (Said::Unpacked(bytes), 0),
-            Err(why) => (Said::Failed(why), 1),
-        };
-        // Nobody left to tell.
-        let _ = say(said, &last);
-        code
+        let done = self.fetch(into, download, said);
+        end(done, said)
     }
 
     fn fetch(
