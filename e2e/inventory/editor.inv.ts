@@ -1221,7 +1221,7 @@ state(AREA, "what a diff compares with: the base menu", "/", async (page, shot) 
   await shot("diff-base-closed-hover", side(page).locator(".files-summary"), 8);
   await base.click();
   const list = page.getByRole("listbox");
-  await expect(list.getByRole("option")).toHaveCount(5);
+  await expect(list.getByRole("option")).toHaveCount(6);
   await list.getByRole("option", { name: /write the tests/ }).hover();
   await shot("diff-base-menu", list, 44);
   await list.getByRole("option", { name: "HEAD" }).click();
