@@ -2,6 +2,7 @@
  * framing on stdin and stdout and does what its arguments say, any of:
  *
  *   full          answers `initialize` with whole-text sync (1) instead of incremental (2)
+ *   send=PATH     on `initialized`, sends the message in the file PATH
  *   progress      on `initialized`, asks for a progress token and reports "Indexing 1/2"
  *   progress-end  as `progress`, then ends it at once
  *   asks          on `initialized`, asks the client three things (configuration, a
@@ -88,6 +89,16 @@ static int has(int argc, char **argv, const char *mode) {
 static void send_body(const char *body) {
   printf("Content-Length: %zu\r\n\r\n%s", strlen(body), body);
   fflush(stdout);
+}
+
+/* Sends the message in the file `path`. */
+static void send_file(const char *path) {
+  static char body[1 << 20];
+  FILE *file = fopen(path, "r");
+  if (!file) exit(5);
+  body[fread(body, 1, sizeof body - 1, file)] = 0;
+  fclose(file);
+  send_body(body);
 }
 
 /* The string value after `"key":"` in `body`, into `out` (at most `size` - 1 bytes). */
@@ -486,6 +497,8 @@ int main(int argc, char **argv) {
       }
     } else if (strcmp(method, "initialized") == 0) {
       if (has(argc, argv, "crash")) return 3;
+      for (int i = 1; i < argc; i++)
+        if (strncmp(argv[i], "send=", 5) == 0) send_file(argv[i] + 5);
       if (has(argc, argv, "progress") || has(argc, argv, "progress-end") || !indexed) {
         send_body("{\"jsonrpc\":\"2.0\",\"id\":1000,\"method\":\"window/workDoneProgress/create\",\"params\":{\"token\":\"t\"}}");
         send_body("{\"jsonrpc\":\"2.0\",\"method\":\"$/progress\",\"params\":{\"token\":\"t\",\"value\":{\"kind\":\"begin\",\"title\":\"Indexing\"}}}");

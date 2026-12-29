@@ -17,7 +17,10 @@ use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::codec::{FramedRead, FramedWrite};
 
+use super::Stored;
 use super::lsp::Codec;
+use super::sandbox::Confined;
+use super::watched::Watches;
 use crate::ring::Ring;
 
 /// Where the program that lowers a server's priority is (nice 10, spike §6.3).
@@ -45,6 +48,10 @@ pub struct Spec {
     pub root: PathBuf,
     /// The login `PATH` it is given.
     pub path: OsString,
+    /// The limits it starts in, which name the program again and leave out `path` (38.21b2).
+    pub confined: Option<Arc<Confined>>,
+    /// Hive's own copy it is, whose folder stays until its process ended.
+    pub stored: Option<Arc<Stored>>,
 }
 
 /// What a server's tasks tell the manager, with the generation of the server they belong to.
@@ -69,6 +76,13 @@ pub enum Event {
         method: String,
         params: Value,
     },
+    /// It registered the files it wants to be told of, or no longer wants some: every one it has
+    /// (38.21b2).
+    Watches {
+        key: super::Key,
+        generation: u64,
+        watches: Arc<Watches>,
+    },
     /// The process ended (or was ended): why, when it broke the protocol or did not start.
     Exited {
         key: super::Key,
@@ -92,6 +106,8 @@ pub struct Running {
     capabilities: Mutex<Value>,
     /// What it is told in `initialize` alone ([`options`], [`Running::tell`]).
     options: Mutex<Option<Value>>,
+    /// Whether it runs in the sandbox.
+    confined: bool,
 }
 
 /// What is written to a server: each message's text, `None` to close its input; at most
@@ -133,20 +149,31 @@ pub fn clipped(text: &str, most: usize) -> String {
 
 /// The command starting `spec`: through `nice` (at `nice`, when it is there), in a process
 /// group of its own, with the login `PATH`, its error output piped (never inherited by the
-/// service's log).
-fn command(spec: &Spec, nice: Option<&std::path::Path>) -> Command {
+/// service's log). One that is confined starts through the program that limits it, with the
+/// environment of its limits alone ([`Confined::env`]).
+pub(super) fn command(spec: &Spec, nice: Option<&std::path::Path>) -> Command {
+    let confined = spec.confined.as_deref();
+    let program = confined.map_or(&*spec.program, Confined::exec);
     let mut command = match nice.filter(|nice| nice.is_file()) {
         Some(nice) => {
             let mut nice = Command::new(nice);
-            nice.args(["-n", "10", "--"]).arg(&spec.program);
+            nice.args(["-n", "10", "--"]).arg(program);
             nice
         }
-        None => Command::new(&spec.program),
+        None => Command::new(program),
     };
+    match confined {
+        Some(confined) => {
+            command.args(confined.args());
+            command.env_clear().envs(confined.env());
+        }
+        None => {
+            command.env("PATH", &spec.path);
+        }
+    }
     command
         .args(&spec.args)
         .current_dir(&spec.root)
-        .env("PATH", &spec.path)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -222,6 +249,7 @@ pub fn spawn(
         exited,
         capabilities: Mutex::new(Value::Null),
         options: Mutex::new(options(&spec.program)),
+        confined: spec.confined.is_some(),
     });
     tokio::spawn(write(stdin, to_write, out.queued.clone()));
     tokio::spawn(keep_log(stderr, log));
@@ -234,12 +262,15 @@ pub fn spawn(
         root: spec.root.to_string_lossy().into_owned(),
         progress: HashMap::new(),
         reports: 0,
+        watches: Watches::default(),
     };
     let reader = tokio::spawn(reading.run(stdout, pid));
     let why = out.why.clone();
     let pending = running.pending.clone();
+    let held = (spec.stored.clone(), spec.confined.clone());
     tokio::spawn(async move {
         let status = wait(&mut child).await;
+        drop(held);
         // What its children left: ended with it (they hold its output open).
         kill(pid);
         let _ = tokio::time::timeout(Duration::from_secs(2), reader).await;
@@ -321,6 +352,8 @@ struct Reading {
     progress: HashMap<String, (String, String, u64)>,
     /// The progress reports so far.
     reports: u64,
+    /// The files it registered.
+    watches: Watches,
 }
 
 impl Reading {
@@ -372,9 +405,35 @@ impl Reading {
         let _ = waiting.send(answer);
     }
 
+    /// The files the server registered, told once they changed.
+    fn watches(&self) {
+        let _ = self.events.send(Event::Watches {
+            key: self.key.clone(),
+            generation: self.generation,
+            watches: Arc::new(self.watches.clone()),
+        });
+    }
+
     /// A request of the server's: answered as a client that offers nothing more.
-    fn asked(&self, method: &str, id: Value, params: &Value) {
+    fn asked(&mut self, method: &str, id: Value, params: &Value) {
         let result = match method {
+            "client/registerCapability" => match self.watches.register(params) {
+                Ok(files) => {
+                    files.then(|| self.watches());
+                    Some(Value::Null)
+                }
+                Err(why) => {
+                    let error = json!({"code": -32602, "message": why});
+                    self.out
+                        .post(&json!({"jsonrpc": "2.0", "id": id, "error": error}));
+                    return;
+                }
+            },
+            "client/unregisterCapability" => {
+                let files = self.watches.unregister(params);
+                files.then(|| self.watches());
+                Some(Value::Null)
+            }
             "workspace/configuration" => {
                 let items = params["items"].as_array().into_iter().flatten();
                 Some(items.take(CONFIG_ITEMS).map(setting).collect())
@@ -383,9 +442,7 @@ impl Reading {
                 let uri = super::lsp::uri(&self.root);
                 Some(json!([{"uri": uri, "name": "root"}]))
             }
-            "window/workDoneProgress/create"
-            | "client/registerCapability"
-            | "client/unregisterCapability" => Some(Value::Null),
+            "window/workDoneProgress/create" => Some(Value::Null),
             _ => None,
         };
         let reply = match result {
@@ -504,7 +561,12 @@ impl Running {
     /// `initialize`, then `initialized`; on no answer (or an error) within `time`, the server is
     /// ended with why. Whether it takes incremental changes; `None` when it did not start.
     pub async fn start(&self, root: &str, time: Duration) -> Option<bool> {
-        let params = initialize(root, lock(&self.options).as_ref());
+        let mut params = initialize(root, lock(&self.options).as_ref());
+        if self.confined {
+            // The sandbox lets it look at no other process: one that looks for its client's would
+            // take it for gone, and end.
+            params["processId"] = Value::Null;
+        }
         let answer = self.request("initialize", params, time).await;
         match answer {
             Ok(result) => {
@@ -600,7 +662,15 @@ fn initialize(root: &str, options: Option<&Value>) -> Value {
         "capabilities": {
             "general": {"positionEncodings": ["utf-16"]},
             "window": {"workDoneProgress": true},
-            "workspace": {"configuration": true, "workspaceFolders": true},
+            "workspace": {
+                "configuration": true,
+                "workspaceFolders": true,
+                // 38.21b2: told by Hive's own watcher, for a server that registers files.
+                "didChangeWatchedFiles": {
+                    "dynamicRegistration": true,
+                    "relativePatternSupport": true
+                }
+            },
             "textDocument": {
                 "synchronization": {"dynamicRegistration": false, "didSave": false},
                 "documentHighlight": {},

@@ -47,6 +47,8 @@ fn started_as(program: PathBuf, dir: &Path, modes: &[&str]) -> Started {
         args,
         root: dir.to_owned(),
         path: std::env::var_os("PATH").unwrap_or_default(),
+        confined: None,
+        stored: None,
     };
     let (events, rx) = mpsc::unbounded_channel();
     let log = Arc::new(Mutex::new(Ring::new(hive_protocol::CODE_LOG_LIMIT)));
@@ -79,6 +81,8 @@ fn the_command_runs_the_server_through_nice_when_there_in_its_own_group() {
         args: vec!["--stdio".into()],
         root: PathBuf::from("/w"),
         path: OsString::from("/login/bin"),
+        confined: None,
+        stored: None,
     };
     let nice = fake_server();
     let through = command(&spec, Some(&nice));
@@ -396,6 +400,7 @@ fn reading() -> (
         root: "/w x".to_owned(),
         progress: HashMap::new(),
         reports: 0,
+        watches: Watches::default(),
     };
     (reading, events_rx, written)
 }

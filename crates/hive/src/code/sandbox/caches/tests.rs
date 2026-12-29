@@ -1,0 +1,142 @@
+use std::os::unix::fs::symlink;
+
+use super::*;
+
+fn caches(limit: u64) -> (tempfile::TempDir, Caches) {
+    let dir = tempfile::tempdir().unwrap();
+    let caches = Caches::with(dir.path().join("servers"), limit);
+    (dir, caches)
+}
+
+/// Waits (at most 10 s) until nothing in `dir` is being deleted.
+fn settled(dir: &Path) {
+    let leaving = || folders(dir).any(|folder| name(&folder).starts_with(LEAVING));
+    for _ in (0..1000).take_while(|_| leaving()) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!leaving(), "never deleted");
+}
+
+fn set(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(|&name| name.to_owned()).collect()
+}
+
+#[test]
+fn each_project_and_server_has_a_cache_of_its_own_which_only_the_user_opens() {
+    let (dir, caches) = caches(LIMIT);
+    let shop = caches
+        .open("/dev/shop", "typescript", "typescript")
+        .unwrap();
+    let real = canonical(dir.path()).unwrap().join("servers");
+    assert_eq!(
+        shop,
+        real.join(folder("/dev/shop"))
+            .join("typescript/typescript")
+    );
+    for made in [&shop, shop.parent().unwrap(), &real] {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(made.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    }
+    fs::write(shop.join("kept"), "x").unwrap();
+    let others = [
+        caches.open("/dev/site", "typescript", "typescript"),
+        caches.open("/dev/shop", "python", "typescript"),
+        caches.open("/dev/shop", "typescript", "json"),
+    ];
+    assert!(others.iter().all(|other| *other.as_ref().unwrap() != shop));
+    // The same one again, with what it kept.
+    let again = caches.open("/dev/shop", "typescript", "typescript");
+    assert_eq!(again.unwrap(), shop);
+    assert!(shop.join("kept").is_file());
+}
+
+#[test]
+fn a_project_folder_that_is_another_projects_is_refused() {
+    let (dir, caches) = caches(LIMIT);
+    caches.open("/dev/shop", "python", "python").unwrap();
+    let own = dir.path().join("servers").join(folder("/dev/shop"));
+    fs::write(own.join(PROJECT), "/dev/other").unwrap();
+    let refused = caches.open("/dev/shop", "python", "python").unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        format!("{} is another project's", own.display())
+    );
+}
+
+/// The server may write to its cache, so it may put a link to the user's files in its place: the
+/// next server's limits are never drawn round what that names.
+#[test]
+fn what_a_server_puts_in_place_of_its_cache_is_no_cache() {
+    let (dir, caches) = caches(LIMIT);
+    let secret = dir.path().join("secret");
+    fs::create_dir(&secret).unwrap();
+    fs::write(secret.join("key"), "k").unwrap();
+    let cache = caches.open("/dev/shop", "python", "python").unwrap();
+    fs::remove_dir(&cache).unwrap();
+    symlink(&secret, &cache).unwrap();
+    assert_eq!(caches.open("/dev/shop", "python", "python").unwrap(), cache);
+    assert!(cache.symlink_metadata().unwrap().is_dir());
+    assert_eq!(entries(&cache).count(), 0);
+    // A file too.
+    fs::remove_dir(&cache).unwrap();
+    fs::write(&cache, "x").unwrap();
+    caches.open("/dev/shop", "python", "python").unwrap();
+    assert!(cache.symlink_metadata().unwrap().is_dir());
+    assert_eq!(fs::read(secret.join("key")).unwrap(), b"k");
+}
+
+#[test]
+fn a_cache_past_its_limit_is_made_anew_and_a_link_in_it_counts_as_itself() {
+    // Room for a folder and what it holds, at any size a disk gives a folder of a few names.
+    let (dir, caches) = caches(3 * LEAST);
+    assert_eq!(LIMIT, 268_435_456);
+    let big = dir.path().join("big");
+    fs::write(&big, vec![0; 64 << 10]).unwrap();
+    let cache = caches.open("/dev/shop", "python", "python").unwrap();
+    assert!(!caches.over(&cache));
+    // A file, a folder and what it holds: each a block at least.
+    fs::write(cache.join("a"), "x").unwrap();
+    fs::create_dir(cache.join("sub")).unwrap();
+    symlink(&big, cache.join("sub/link")).unwrap();
+    assert!(!caches.over(&cache));
+    caches.open("/dev/shop", "python", "python").unwrap();
+    assert!(cache.join("a").is_file());
+    fs::write(cache.join("sub/b"), "").unwrap();
+    assert!(caches.over(&cache));
+    caches.open("/dev/shop", "python", "python").unwrap();
+    assert_eq!(entries(&cache).count(), 0);
+    // One file larger than a block.
+    fs::write(cache.join("a"), vec![0; 3 * 4096]).unwrap();
+    assert!(!caches.over(&cache));
+    fs::write(cache.join("a"), vec![0; 3 * 4096 + 1]).unwrap();
+    assert!(caches.over(&cache));
+    caches.clear(&cache);
+    assert!(!cache.exists());
+    settled(&dir.path().join("servers"));
+    assert!(big.is_file());
+}
+
+#[test]
+fn caches_go_with_their_project_and_their_plugin() {
+    let (dir, caches) = caches(LIMIT);
+    let keep = |projects: &[&str], plugins: &[&str]| caches.keep(&set(projects), &set(plugins));
+    // Nothing made yet.
+    keep(&[], &[]);
+    let open = |project: &str, plugin: &str| caches.open(project, plugin, "x").unwrap();
+    let shop = [open("/dev/shop", "python"), open("/dev/shop", "deno")];
+    let site = open("/dev/site", "python");
+    // What a service that ended was deleting.
+    let left = dir.path().join("servers/.old-1-1");
+    fs::create_dir(&left).unwrap();
+    keep(&["/dev/shop", "/dev/site"], &["python", "deno"]);
+    assert!(shop[0].is_dir() && shop[1].is_dir() && site.is_dir());
+    settled(&dir.path().join("servers"));
+    assert!(!left.exists());
+    keep(&["/dev/shop", "/dev/site"], &["python"]);
+    assert!(shop[0].is_dir() && !shop[1].exists() && site.is_dir());
+    keep(&["/dev/shop"], &["python"]);
+    assert!(shop[0].is_dir() && !site.exists());
+    keep(&[], &["python"]);
+    settled(&dir.path().join("servers"));
+    assert_eq!(entries(&dir.path().join("servers")).count(), 0);
+}

@@ -10,6 +10,8 @@ use super::references::{Kind, Located, Location};
 
 use super::*;
 
+mod limited;
+
 /// The fake language server (`tests/fixtures/fake_lsp.c`), built once with `cc`.
 pub(super) fn fake_server() -> PathBuf {
     static BUILT: OnceLock<(tempfile::TempDir, PathBuf)> = OnceLock::new();
@@ -26,6 +28,12 @@ pub(super) fn fake_server() -> PathBuf {
         (dir, path)
     });
     path.clone()
+}
+
+/// A temporary folder by its real path (macOS's own is behind a link), as Hive names worktrees.
+pub(super) fn real_dir() -> tempfile::TempDir {
+    let temp = crate::paths::canonical(&std::env::temp_dir()).unwrap();
+    tempfile::tempdir_in(temp).unwrap()
 }
 
 /// Every message the fake server logged, in order.
@@ -109,7 +117,7 @@ impl Fixture {
     }
 
     fn with(modes: &[&str], config: Config) -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = real_dir();
         for worktree in ["w", "v"] {
             std::fs::create_dir(dir.path().join(worktree)).unwrap();
         }

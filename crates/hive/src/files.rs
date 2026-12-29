@@ -43,6 +43,9 @@ pub const MAX_DELAY: Duration = Duration::from_secs(1);
 
 /// Events waiting to be seen; more are dropped, as a burst is already pending.
 const EVENT_QUEUE: usize = 4096;
+/// The most paths kept of the events since [`Watcher::touched`] was last asked; past them, every
+/// file may have changed.
+const MAX_TOUCHED: usize = 4096;
 /// How long FSEvents gathers a burst's events into one delivery (18.28): its default, zero,
 /// wakes the watcher per written file, while a re-list waits for [`QUIET`] anyway. The first
 /// event after a quiet spell still comes at once (notify sets `NoDefer`).
@@ -320,16 +323,42 @@ struct Filter {
     /// case-insensitive, and an NFD name is the NFC one git lists): `dirs` and `trees` are kept
     /// in ASCII lowercase ([`Filter::key`]), and a name that is not ASCII always counts.
     folded: bool,
+    /// An event that counts did not fit in the queue since [`Watcher::touched`] was last asked.
+    dropped: bool,
+}
+
+/// `name` as names are compared: in ASCII lowercase when `folded` ([`Filter`]).
+fn key(name: &str, folded: bool) -> String {
+    if folded {
+        name.to_ascii_lowercase()
+    } else {
+        name.to_owned()
+    }
+}
+
+/// How `name` (relative, `/`-separated) is compared with another file's on this system.
+pub fn compared(name: &str) -> String {
+    key(name, FOLDED)
+}
+
+/// Whether this system's file names may differ from git's ([`Filter`]'s `folded`).
+const FOLDED: bool = cfg!(target_os = "macos");
+
+/// What the events of a worktree named since [`Watcher::touched`] was last asked (38.21b2).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Touched {
+    /// Files and folders (relative, `/`-separated) that may have changed, come or gone.
+    pub paths: BTreeSet<String>,
+    /// `HEAD` or `index` changed: what is listed may have.
+    pub git: bool,
+    /// Events were lost, or too many: any file may have changed.
+    pub any: bool,
 }
 
 impl Filter {
     /// How `name` (relative, `/`-separated) is compared: ASCII lowercase when `folded`.
     fn key(&self, name: &str) -> String {
-        if self.folded {
-            name.to_ascii_lowercase()
-        } else {
-            name.to_owned()
-        }
+        key(name, self.folded)
     }
 
     /// Whether `event` may change what git lists. A watcher error, an event without a path (an
@@ -349,9 +378,7 @@ impl Filter {
         if let Some(git_dir) = git_dir.filter(|git_dir| path.starts_with(git_dir)) {
             return path.parent() == Some(git_dir) && git_state(path.file_name());
         }
-        // Kept with git's `/` (Windows: `\`).
-        let rel = path.strip_prefix(&self.root).ok().and_then(Path::to_str);
-        let Some(rel) = rel.map(|rel| rel.replace(MAIN_SEPARATOR, "/")) else {
+        let Some(rel) = self.relative(path) else {
             return false;
         };
         // Its normalization may not be git's: a re-list is safe.
@@ -373,6 +400,35 @@ impl Filter {
         }
         false
     }
+
+    /// `path` in the worktree, with git's `/` (Windows: `\`); `None` outside it.
+    fn relative(&self, path: &Path) -> Option<String> {
+        let rel = path.strip_prefix(&self.root).ok().and_then(Path::to_str);
+        rel.map(|rel| rel.replace(MAIN_SEPARATOR, "/"))
+    }
+
+    /// Adds what `event`, one that [`Filter::wants`], names to `touched`.
+    fn touch(&self, event: &notify::Result<Event>, touched: &mut Touched) {
+        let paths: &[PathBuf] = match event {
+            Ok(event) if !event.need_rescan() => &event.paths,
+            _ => &[],
+        };
+        touched.any |= paths.is_empty();
+        for path in paths.iter().filter(|path| self.counts(path)) {
+            let in_git = |dir: &PathBuf| path.starts_with(dir);
+            let rel = self.relative(path);
+            match rel.filter(|_| !self.git_dir.as_ref().is_some_and(in_git)) {
+                None => touched.git = true,
+                // Its normalization may not be git's.
+                Some(rel) if self.folded && !rel.is_ascii() => touched.any = true,
+                Some(rel) => drop(touched.paths.insert(rel)),
+            }
+        }
+        touched.any |= touched.paths.len() > MAX_TOUCHED;
+        if touched.any {
+            touched.paths.clear();
+        }
+    }
 }
 
 /// Queues `event` for [`Watcher::changed`] when it may count; runs on the watcher's thread.
@@ -385,7 +441,9 @@ fn forward(
     let read = matches!(&event, Ok(event) if event.kind.is_access());
     if !read && !folders_own(&event) && lock(filter).wants(&event) {
         // Full: a burst is already waiting to be seen.
-        let _ = tx.try_send(event);
+        if tx.try_send(event).is_err() {
+            lock(filter).dropped = true;
+        }
     }
 }
 
@@ -429,6 +487,8 @@ pub struct Watcher {
     own: BTreeSet<String>,
     /// The ignored folders the app opened, relative to `root`.
     open: BTreeSet<String>,
+    /// What the events seen named, once [`Watcher::touched`] was asked.
+    touched: Option<Touched>,
     /// Called with each open ignored folder right before it is read and right before it is
     /// watched: tests swap the folder there.
     hook: fn(Step, &Path, &str),
@@ -469,7 +529,8 @@ impl Watcher {
             git_dir: None,
             dirs: BTreeSet::new(),
             trees: BTreeSet::new(),
-            folded: cfg!(target_os = "macos"),
+            folded: FOLDED,
+            dropped: false,
         }));
         let (tx, events) = mpsc::channel(EVENT_QUEUE);
         let shared = filter.clone();
@@ -498,6 +559,7 @@ impl Watcher {
             dirs: BTreeSet::new(),
             own: BTreeSet::new(),
             open: BTreeSet::new(),
+            touched: None,
             hook: |_, _, _| {},
             max_files: MAX_FILES,
         })
@@ -508,6 +570,21 @@ impl Watcher {
     /// folder that listing holds, so a folder inside one counts only while that one is open.
     pub fn open(&mut self, folders: impl IntoIterator<Item = String>) {
         self.open = folders.into_iter().take(MAX_WATCHES).collect();
+    }
+
+    /// The worktree, resolved.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// What the events named since this was last asked; kept from the first time on (the files
+    /// panel, which lists everything again, never asks).
+    pub fn touched(&mut self) -> Touched {
+        let mut touched = self.touched.replace(Touched::default()).unwrap_or_default();
+        if std::mem::take(&mut lock(&self.filter).dropped) {
+            touched.any = true;
+        }
+        touched
     }
 
     /// Lists the worktree and moves the watches to the directories it lists. Blocks on git.
@@ -710,7 +787,12 @@ impl Watcher {
             }
         }
         // A folder's own change was dropped before it was queued ([`folders_own`]).
-        lock(&self.filter).wants(&event)
+        let filter = lock(&self.filter);
+        let wants = filter.wants(&event);
+        if let Some(touched) = self.touched.as_mut().filter(|_| wants) {
+            filter.touch(&event, touched);
+        }
+        wants
     }
 }
 
@@ -1572,6 +1654,7 @@ pub(crate) mod tests {
             dirs: BTreeSet::from(["".to_owned(), "src".to_owned(), "a/b".to_owned()]),
             trees: BTreeSet::from(["new".to_owned()]),
             folded: false,
+            dropped: false,
         };
         let counts = |path: &str| filter.counts(&root.join(path));
         // Names as git lists them: another case or a name that is not ASCII is another folder.

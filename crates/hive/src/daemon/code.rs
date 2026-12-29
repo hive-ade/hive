@@ -3,7 +3,7 @@
 //! lists. The owner's alone ([`super::roles`]); every app hears of each server's status.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hive_protocol::{CODE_TEXT_LIMIT, CodeSource, Control};
@@ -11,7 +11,8 @@ use hive_protocol::{CODE_TEXT_LIMIT, CodeSource, Control};
 use super::State;
 use super::session::Session;
 use crate::code::references::{self, Kind, Located};
-use crate::code::{discover, outline};
+use crate::code::sandbox::Sandbox;
+use crate::code::{Host, discover, outline};
 use crate::file;
 use crate::projects::Projects;
 
@@ -36,6 +37,21 @@ pub(super) async fn drive(state: Arc<State>) {
     }
 }
 
+/// What this service gives the language servers (38.21b2): the sandbox, in `cache`
+/// (`~/.hive/cache`), where it can limit them, and where each worktree's files are. No copy of
+/// Hive's own of any server yet (38.21c, e give them, from 38.21a's store).
+pub(super) fn host(state: &Arc<State>, cache: PathBuf, remote: bool) -> Host {
+    let state = Arc::downgrade(state);
+    Host {
+        sandbox: Sandbox::here(cache, remote),
+        tree: Box::new(move |worktree| {
+            let state = state.upgrade().ok_or(io::ErrorKind::NotConnected)?;
+            state.projects.tree(worktree)
+        }),
+        ..Host::default()
+    }
+}
+
 /// The project of the followed worktree `worktree` whose file `path` (the path rules of
 /// `open_file`) the app shows.
 fn place(projects: &Projects, worktree: &str, path: &str) -> io::Result<String> {
@@ -53,6 +69,15 @@ fn seen(text: String) -> Option<String> {
 }
 
 impl State {
+    /// The servers' caches of the projects still followed and the plugins in use stay
+    /// (38.21b2).
+    pub(super) async fn keep_code_caches(&self) {
+        tokio::task::block_in_place(|| {
+            let projects = || self.projects.list().into_iter().map(|p| p.id).collect();
+            self.code.keep_caches(projects);
+        });
+    }
+
     /// A message of the servers': to every app, or to the session it is for while it is there.
     async fn code_out(&self, (to, message): crate::code::Out) {
         let Some(id) = to else {
