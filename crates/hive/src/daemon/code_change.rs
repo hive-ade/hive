@@ -75,7 +75,7 @@ impl State {
         };
         let state = self.clone();
         let done = tokio::task::spawn_blocking(move || state.changed_code(&settings, &path)).await;
-        match done.unwrap_or_else(|err| Err(err.to_string())) {
+        match done.unwrap_or(Err("it did not end".to_owned())) {
             Ok(changes) => {
                 if changes {
                     let settings = self.settings.message(self.settings.get().0);

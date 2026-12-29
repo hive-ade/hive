@@ -425,14 +425,14 @@ impl Store {
             check(&settings)?;
             self.save_in(&mut current, settings)?;
         }
-        record().map_err(|why| {
-            let back = changes.then(|| self.save_in(&mut current, before));
-            match back.and_then(Result::err) {
-                Some(left) => format!("{why}; and the settings stay changed: {left}"),
-                None => why,
-            }
-        })?;
-        Ok(changes)
+        let Err(why) = record() else {
+            return Ok(changes);
+        };
+        let back = changes.then(|| self.save_in(&mut current, before));
+        match back.and_then(Result::err) {
+            Some(left) => Err(format!("{why}; and the settings stay changed: {left}")),
+            None => Err(why),
+        }
     }
 
     /// Removes the Claude account whose folder is `dir` (22.3), as [`Store::set_with`] would
@@ -3479,19 +3479,20 @@ mod tests {
             std::fs::rename(tmp.path().join("hive"), &away).unwrap();
             std::fs::write(tmp.path().join("hive"), "").unwrap();
         };
+        let recorded = std::cell::Cell::new(false);
+        let record = || {
+            recorded.set(true);
+            hide();
+            Err("full".to_owned())
+        };
         hide();
-        let why = store
-            .change_code(yes(), &|| panic!("recorded"))
-            .unwrap_err();
+        let why = store.change_code(yes(), &record).unwrap_err();
+        assert!(!recorded.get());
         assert!(why.starts_with("Cannot save "), "{why}");
         assert_eq!(store.get().0, start);
         // Nor what they were given back, when that is what fails: it is said.
         std::fs::remove_file(tmp.path().join("hive")).unwrap();
         std::fs::rename(&away, tmp.path().join("hive")).unwrap();
-        let record = || {
-            hide();
-            Err("full".to_owned())
-        };
         let why = store.change_code(yes(), &record).unwrap_err();
         let said = "full; and the settings stay changed: Cannot save ";
         assert!(why.starts_with(said), "{why}");

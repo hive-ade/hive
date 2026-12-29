@@ -284,3 +284,18 @@ async fn a_change_that_never_ends_holds_no_file_for_long() {
     let again = tokio::time::timeout(Duration::from_secs(10), again).await;
     assert_eq!(again, Ok(()));
 }
+
+/// A project of the settings that is no longer followed is changed too, by what its folder has.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_no_longer_followed_is_changed_by_its_own_folder() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    program(dir, "left/.venv/bin", "pyright-langserver");
+    let left = dir.join("left").to_string_lossy().into_owned();
+    let text = json!({"projects": {(left.clone()): {"code": true}}}).to_string();
+    let (state, _) = service(dir, Some(&text), None);
+    assert_eq!(read(&state).await, Change::Made);
+    let kept = &state.settings.get().0.projects[&left];
+    assert_eq!(json!(kept.code_languages), json!({"python": true}));
+    assert!(!dir.join("ran").exists());
+}
