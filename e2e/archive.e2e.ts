@@ -131,6 +131,17 @@ for (const theme of ["one-dark", "one-light"]) {
 test("a remote host archives its own worktrees", async ({ page }) => {
   await page.goto("/?mock=remote");
   await expect(page.locator(".hosts-item")).toHaveText("1 host");
+  // This Mac's own archives, before and after.
+  const list = page.getByRole("dialog", { name: "Archived worktrees" });
+  const archived = async () => {
+    await menuItem(page, "shop", "Archived worktrees…");
+    await expect(list.getByRole("listitem").first()).toBeVisible();
+    const names = await list.getByRole("listitem").allInnerTexts();
+    await page.keyboard.press("Escape");
+    await expect(list).toHaveCount(0);
+    return names;
+  };
+  const local = await archived();
   await page.getByRole("combobox", { name: "Space" }).click();
   await page.getByRole("option", { name: "Default · gpu-box", exact: true }).click();
   const linked = tree(page).locator(".tree-row.worktree:not(:has-text('main'))").first();
@@ -142,4 +153,14 @@ test("a remote host archives its own worktrees", async ({ page }) => {
   await archive.getByRole("button", { name: "Archive", exact: true }).click();
   await expect(archive).toHaveCount(0);
   await expect(tree(page).getByRole("button", { name: name.trim(), exact: true })).toHaveCount(0);
+  // The host's list has it, and this Mac's is as it was.
+  const project = tree(page).locator(".tree-row.project").first();
+  await project.locator(".row-main").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Archived worktrees…" }).click();
+  await expect(list.getByRole("listitem").first()).toContainText(name.trim());
+  await page.keyboard.press("Escape");
+  await page.getByRole("combobox", { name: "Space" }).click();
+  await page.getByRole("option", { name: "Default", exact: true }).click();
+  expect(await archived()).toEqual(local);
+  expect(local.join()).not.toContain(name.trim());
 });

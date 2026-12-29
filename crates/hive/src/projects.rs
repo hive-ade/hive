@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 
-use hive_protocol::{Control, Project, ProjectError, SpaceEnv, Worktree};
+use hive_protocol::{ArchiveRisk, Control, Project, ProjectError, SpaceEnv, Worktree};
 use serde::de::DeserializeOwned;
 
 use crate::paths::canonical;
@@ -727,20 +727,21 @@ impl Projects {
     }
 
     /// Removes the worktree `path` of a followed project once `archive` saved it (38.13): given
-    /// the project's id and what removes the folder, it calls that last. Without `force`, never
-    /// while a process (as `proc` lists them) works in it, looked at again right before.
+    /// the project's id and what removes the folder, it calls that last. Unless the user accepted
+    /// it (`busy`), never while a process (as `proc` lists them) works in it, looked at again right
+    /// before: a [`risky`] refusal.
     pub fn archive_worktree(
         &self,
         path: &str,
-        force: bool,
+        busy: bool,
         proc: procs::Source,
         archive: impl FnOnce(&str, &dyn Fn() -> io::Result<()>) -> io::Result<()>,
     ) -> io::Result<Project> {
         let root = self.archivable(path)?;
         let at = Path::new(path);
-        let free = || match force {
+        let free = || match busy {
             true => Ok(()),
-            false => unused(proc, at),
+            false => unused(proc, at).map_err(|err| risky(ArchiveRisk::Running, err)),
         };
         free()?;
         // Its changes are saved: git need not keep it for them.
@@ -988,6 +989,31 @@ pub fn held(projects: &[Project], folder: &Path, proc: procs::Source) -> io::Res
         )));
     }
     unused(proc, folder)
+}
+
+/// Why an archive was refused, when the user may go past that ([`risky`]).
+#[derive(Debug)]
+struct Risky {
+    risk: ArchiveRisk,
+    why: io::Error,
+}
+
+impl std::fmt::Display for Risky {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.why.fmt(f)
+    }
+}
+
+impl std::error::Error for Risky {}
+
+/// `why`, for `risk`: the user may go past it once told (38.13).
+pub fn risky(risk: ArchiveRisk, why: io::Error) -> io::Error {
+    io::Error::new(why.kind(), Risky { risk, why })
+}
+
+/// The risk `err` is for, if it is [`risky`].
+pub fn risk(err: &io::Error) -> Option<ArchiveRisk> {
+    Some(err.get_ref()?.downcast_ref::<Risky>()?.risk)
 }
 
 /// Refuses a worktree that some process (e.g. a terminal or an agent) works in.

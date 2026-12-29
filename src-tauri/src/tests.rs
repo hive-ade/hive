@@ -1549,12 +1549,12 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
     hive.plan_archive("/r".into()).unwrap();
     let plan = Control::PlanArchive { path: "/r".into() };
     assert_eq!(service.control().await, (0, plan));
-    hive.archive_worktree("/r".into(), "t".into(), true)
+    hive.archive_worktree("/r".into(), "t".into(), vec![ArchiveRisk::Script])
         .unwrap();
     let archive = Control::ArchiveWorktree {
         path: "/r".into(),
         token: "t".into(),
-        force: true,
+        accepted: vec![ArchiveRisk::Script],
     };
     assert_eq!(service.control().await, (0, archive));
     hive.list_archives().unwrap();
@@ -2892,7 +2892,7 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     assert_eq!(restored, not_connected);
     assert_eq!(hive.undo_restore("/r".into(), 7), not_connected);
     assert_eq!(hive.plan_archive("/r".into()), not_connected);
-    let archived = hive.archive_worktree("/r".into(), "t".into(), true);
+    let archived = hive.archive_worktree("/r".into(), "t".into(), vec![ArchiveRisk::Script]);
     assert_eq!(archived, not_connected);
     assert_eq!(hive.list_archives(), not_connected);
     assert_eq!(hive.plan_archive_restore(7), not_connected);

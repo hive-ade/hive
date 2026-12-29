@@ -44,6 +44,7 @@ import type {
   AppMode,
   ArchivePlan,
   ArchiveRestorePlan,
+  ArchiveRisk,
   Archives,
   Branches,
   BringBackPlan,
@@ -574,8 +575,8 @@ type Planned<P> = { plan: P | null; busy: boolean; refused: string | null };
 /** The archived worktrees (38.13), as far as the service answered. */
 export type Archiving = {
   list: Archives | null;
-  /** The worktree being archived. */
-  asked: (Planned<ArchivePlan> & { path: string; name: string }) | null;
+  /** The worktree being archived, and what the service said the user may go past (`risks`). */
+  asked: (Planned<ArchivePlan> & { path: string; name: string; risks: ArchiveRisk[] }) | null;
   /** The archive being restored. */
   back: (Planned<ArchiveRestorePlan> & { id: number; name: string }) | null;
   /** Why the last delete did nothing. */

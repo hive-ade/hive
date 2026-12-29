@@ -719,13 +719,10 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       };
     }
     case "remove_worktree_failed":
-      return {
-        ...patchDialog(s, {
-          failure: { path: m.path, name: null, message: m.message },
-          removeFailures: { ...s.worktreeDialog.removeFailures, [m.path]: m.message },
-        }),
-        ...notArchived(s, m.path, m.message),
-      };
+      return patchDialog(s, {
+        failure: { path: m.path, name: null, message: m.message },
+        removeFailures: { ...s.worktreeDialog.removeFailures, [m.path]: m.message },
+      });
     case "worktree_status": {
       // Only the project that owns the path changes: every other row keeps its objects (9.23).
       const p = Object.values(s.projects ?? {}).find((p) =>
@@ -835,6 +832,8 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const { type: _, ...plan } = m;
       return backPlanned(s, plan);
     }
+    case "archive_worktree_failed":
+      return notArchived(s, m.path, m.message, m.risk);
     case "archive_failed":
       return archiveFailed(s, m.id, m.message);
     case "worktree_use": {

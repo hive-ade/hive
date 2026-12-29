@@ -82,7 +82,7 @@ test("all that is not kept is named before a worktree is archived", () => {
   ]);
   expect(text()).toContain("Its sparse checkout is not kept");
   fireEvent.click(button(/^Archive/));
-  expect(sent.mock.calls).toEqual([[W, "t", false]]);
+  expect(sent.mock.calls).toEqual([[W, "t", []]]);
   expect([button(/^Archiving…/).disabled, button("Cancel").disabled]).toEqual([true, true]);
 });
 
@@ -95,14 +95,21 @@ test("a refused archive says why, looks again and offers to go on anyway", () =>
   expect(text()).toContain("Files git ignores are not kept: it has none now.");
   expect(screen.queryByRole("region", { name: "Not kept" })).toBeNull();
   fireEvent.click(button(/^Archive/));
-  act(() => apply({ type: "remove_worktree_failed", path: W, message: "in use by fish (1)" }));
+  const refuse = (message: string, risk: "running" | null) =>
+    act(() => apply({ type: "archive_worktree_failed", path: W, message, risk }));
+  refuse("What is not kept changed", null);
+  planned();
+  // Nothing to go past: only asked again.
+  expect(screen.queryByRole("button", { name: "Archive anyway" })).toBeNull();
+  fireEvent.click(button(/^Archive/));
+  refuse("in use by fish (1)", "running");
   expect(alerts()).toEqual(["in use by fish (1)"]);
-  expect(plan).toHaveBeenCalledTimes(2);
+  expect(plan).toHaveBeenCalledTimes(3);
   expect(document.activeElement?.textContent).toBe("Cancel");
   planned();
   fireEvent.click(button("Archive anyway"));
-  expect(sent.mock.calls[1]).toEqual([W, "t", true]);
-  act(() => apply({ type: "remove_worktree_failed", path: W, message: "A merge is in progress" }));
+  expect(sent.mock.calls[2]).toEqual([W, "t", ["running"]]);
+  refuse("A merge is in progress", null);
   // The new plan is refused for the same: it is said once.
   planned({ error: "A merge is in progress" });
   expect(alerts()).toEqual(["A merge is in progress"]);
@@ -200,7 +207,7 @@ test("a restore says where and on what it comes back, then shows it with its ses
   expect(button("Restoring…").disabled).toBe(true);
   act(() => apply({ type: "archive_failed", id: 7, message: "look again" }));
   expect(alerts()).toEqual(["look again"]);
-  expect(plan).toHaveBeenCalledTimes(2);
+  expect(plan).toHaveBeenCalledTimes(3);
   back({ resume: "s-1" });
   expect(text()).toContain("A terminal opens there with claude --resume typed: press Enter");
   fireEvent.click(button("Restore"));

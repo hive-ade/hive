@@ -35,8 +35,9 @@ function kept(plan: ArchivePlan | null): string {
 
 /**
  * Asks before archiving a worktree, with all that is not kept. It removes a folder, so it opens on
- * Cancel. The service archives only what is listed here: once that changed, or something runs
- * there, it refuses, and the button becomes "Archive anyway".
+ * Cancel. The service archives only what is listed here, and refuses once that changed. When it
+ * says the user may go past what it refused for (something runs there, the archive script failed),
+ * the button becomes "Archive anyway".
  */
 export function ArchiveDialog() {
   const asked = useHive((s) => s.archiving.asked);
@@ -46,7 +47,7 @@ export function ArchiveDialog() {
     if (looking && path) void transport.planArchive(path);
   }, [looking, path]);
   if (!asked) return null;
-  const { plan, busy, refused } = asked;
+  const { plan, busy, refused, risks } = asked;
   const lost = plan?.not_kept ?? [];
   return (
     <Dialog destructive refusal={refused} busy={busy} className="restore" onSubmit={confirmArchive}>
@@ -73,7 +74,7 @@ export function ArchiveDialog() {
           <section className="restore-files hive-scroll" tabIndex={0} aria-label="Not kept">
             <ul>
               {lost.map((file) => (
-                <li key={file.path}>
+                <li key={`${file.path}\n${file.why}`}>
                   <code title={file.path}>{file.path}</code>
                   <span className="restore-why">{file.why}</span>
                 </li>
@@ -88,14 +89,15 @@ export function ArchiveDialog() {
           </p>
         ))}
         <p className="field-help">
-          Empty folders are not kept either. Its note, review comments and turn history go, as when
-          it is deleted.
+          Nor are empty folders, the permissions of folders, dates and tags of files, settings of
+          this worktree alone, or commits only its reflog has. Its note, review comments and turn
+          history go, as when it is deleted.
         </p>
       </Dialog.Body>
       <Dialog.Footer>
         <Dialog.Cancel />
         <Dialog.Submit disabled={busy || !plan || plan.error !== null}>
-          {busy ? "Archiving…" : refused ? "Archive anyway" : "Archive"}
+          {busy ? "Archiving…" : risks.length > 0 ? "Archive anyway" : "Archive"}
         </Dialog.Submit>
       </Dialog.Footer>
     </Dialog>

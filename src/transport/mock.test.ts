@@ -1215,7 +1215,7 @@ test("a worktree is archived and comes back in its project, its session no longe
   expect(plan).toMatchObject({ branch: login.branch, error: null });
   const gone = await answer(
     "worktree_removed",
-    transport.archiveWorktree(login.path, plan.token, false),
+    transport.archiveWorktree(login.path, plan.token, []),
   );
   expect(names(gone.project)).not.toContain(login.name);
   const kept = messages.flatMap((m) => (m.type === "archives" ? m.archives : []))[0];

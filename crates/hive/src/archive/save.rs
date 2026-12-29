@@ -5,12 +5,11 @@
 //!
 //! - **staged:** the index as a tree;
 //! - **files:** the worktree's files, tracked or not, but those git ignores. The blob of a file
-//!   that is not as git would check it out is its exact bytes, whatever git makes of them (line
-//!   endings, `$Id$`), also when git was told not to look at it;
-//! - **modes:** the permissions of the files that differ from the index, when git keeps no such.
+//!   whose bytes git would change on their way in or out is those bytes, whatever changes them
+//!   (line endings, `$Id$`, a filter: Git LFS, nbstripout), also when git was told not to look;
+//! - **modes:** the permissions of the files, when git keeps no such.
 //!
-//! No filter, hook or program of the repository runs here, but for [`Scratch::fill`]'s checkout of
-//! what was staged, which is the user's own as `git worktree add`'s is.
+//! No filter, hook or program of the repository runs here, neither to save nor to bring back.
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
@@ -19,11 +18,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use hive_protocol::KeptFile;
-
+use super::left_out::{self, Lost, Tree};
 use super::{Look, TIME};
 use crate::git::{self, Stdout};
-use crate::snapshot::{Repo, Store, object_id, seed, set_aside};
+use crate::snapshot::{Repo, Store, object_id, seed};
 use crate::worktree;
 
 /// Most bytes of a listing of the worktree's files.
@@ -39,13 +37,11 @@ const STAGED: &str = "refs/hive/staged";
 /// The one worktree of a scratch, as its indexes are named.
 const ID: &str = "worktree";
 
-const IGNORED: &str = "git ignores it";
-const NESTED: &str = "a repository of its own: only which commit it is on is kept";
-const UNREAD: &str = "Hive cannot read it";
-const ASIDE: &str = "a restore left it beside another file";
-const SPARSE: &str = "Its sparse checkout is not kept: it comes back with every file.";
-const ELSEWHERE: &str = "Hive could not look into every folder of this worktree";
+const SPARSE: &str =
+    "Its sparse checkout is not kept: it comes back with every file, as git stores it.";
+const SETTINGS: &str = "Its own settings (git config --worktree) are not kept.";
 const GONE: &str = "The project no longer has the commits this archive builds on";
+const UNREADABLE: &str = "Hive could not read the archive whole";
 
 /// What a worktree holds now. Equal only while its files, their permissions, what is staged, its
 /// commit and its branch are.
@@ -93,7 +89,7 @@ pub(super) fn id(out: &[u8]) -> io::Result<String> {
 }
 
 /// The names of a `-z` listing.
-fn names(out: &[u8]) -> impl Iterator<Item = &[u8]> {
+pub(super) fn names(out: &[u8]) -> impl Iterator<Item = &[u8]> {
     out.split(|&b| b == 0).filter(|name| !name.is_empty())
 }
 
@@ -142,7 +138,9 @@ impl Scratch {
             .arg("--git-dir")
             .arg(self.store.bare())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1");
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            // [`Scratch::bundled`] reads what it says.
+            .env("LC_ALL", "C");
         // The same whoever and whenever: the ids tell whether anything changed.
         for who in ["AUTHOR", "COMMITTER"] {
             command
@@ -190,6 +188,9 @@ impl Scratch {
         let on = git::output(at, &["symbolic-ref", "--quiet", "HEAD"], &[0, 1])?;
         let on = String::from_utf8_lossy(on.trim_ascii()).into_owned();
         let branch = on.strip_prefix("refs/heads/").map(str::to_owned);
+        // It goes on git's command line when the worktree comes back.
+        let named = branch.as_deref().map(|on| worktree::check_branch(at, on));
+        named.transpose().map_err(io::Error::other)?;
 
         // A copy, as old as the user's: git goes by its age.
         let index = self.dir.join("staged.index");
@@ -207,7 +208,7 @@ impl Scratch {
             .flat_map(|out| set(out))
             .collect();
         let tree = self.exact(at, &index, &whole)?;
-        let modes = self.modes(at, &staged, &tree)?;
+        let modes = self.modes(at, &self.tree(&tree)?)?;
 
         let commit = |tree: &str, parents: &[&str]| {
             let mut args = vec!["commit-tree", "-m", "Hive: an archived worktree"];
@@ -227,6 +228,12 @@ impl Scratch {
         })
     }
 
+    /// The names of the tree `id`.
+    pub fn tree(&self, id: &str) -> io::Result<Tree> {
+        let listing = self.own(None, &["ls-tree", "-r", "-z", id], &[])?;
+        Ok(Tree::parse(&listing))
+    }
+
     /// What differs between two trees, told as `how` says.
     fn differ(&self, from: &str, to: &str, how: &str) -> io::Result<Vec<u8>> {
         self.own(
@@ -236,13 +243,13 @@ impl Scratch {
         )
     }
 
-    /// `whole` with the exact bytes of the files that git would not check out as they are.
+    /// `whole` with the exact bytes of the files whose blob is not that.
     fn exact(&self, at: &Path, index: &Path, whole: &str) -> io::Result<String> {
         let (mut files, mut lines) = (Vec::new(), Vec::new());
         let line = |mode: &str, blob: &str, name: &[u8]| {
             [format!("{mode} {blob}\t").as_bytes(), name, b"\0"].concat()
         };
-        for name in self.inexact(at, index, whole)? {
+        for name in self.store.inexact(at, ID, whole)? {
             let path = at.join(git::os_string(&name));
             match path.symlink_metadata() {
                 // Hidden from git, and not there: it comes back as git has it.
@@ -278,45 +285,18 @@ impl Scratch {
         id(&self.own(Some(&index), &["write-tree"], &[])?)
     }
 
-    /// The files of `whole` whose bytes on the disk git would not check out: all that are not
-    /// their blob, but those a filter driver of the user's makes (Git LFS) and git, looking at
-    /// their dates through `index`, has as they were checked out.
-    fn inexact(&self, at: &Path, index: &Path, whole: &str) -> io::Result<Vec<Vec<u8>>> {
-        let mut inexact = self.store.inexact(at, ID, whole)?;
-        let list = |args: &[&str], input: &[u8]| said(self.there(at, index)?, &words(args), input);
-        let asked = inexact.join(&0);
-        let attributes = list(&["check-attr", "-z", "--stdin", "filter"], &asked)?;
-        let attributes: Vec<&[u8]> = attributes.split(|&b| b == 0).collect();
-        let driven = (attributes.as_chunks::<3>().0.iter())
-            .filter(|[_, _, driver]| !matches!(*driver, b"unspecified" | b"unset" | b"set"))
-            .map(|[name, ..]| name.to_vec());
-        let mut driven: HashSet<Vec<u8>> = driven.collect();
-        let raw = ["diff-files", "--name-only", "-z", "--ignore-submodules=all"];
-        for name in names(&list(&raw, &[])?) {
-            driven.remove(name);
-        }
-        // `H path`: an `S`, or a small letter, is one git was told not to look at.
-        for told in names(&list(&["ls-files", "-v", "-z"], &[])?) {
-            if told[0] != b'H' {
-                driven.remove(told.get(2..).unwrap_or_default());
-            }
-        }
-        inexact.retain(|name| !driven.contains(name));
-        Ok(inexact)
-    }
-
-    /// A tree with one blob, `modes`: the permissions of the files of `tree` that `staged` has
-    /// not, or has otherwise, when they are none git gives: `600 <path>`, each ended by a NUL.
-    fn modes(&self, at: &Path, staged: &str, tree: &str) -> io::Result<String> {
+    /// A tree with one blob, `modes`: the permissions of the files of `tree` when they are none
+    /// git gives: `600 <path>`, each ended by a NUL.
+    fn modes(&self, at: &Path, tree: &Tree) -> io::Result<String> {
         let mut told = Vec::new();
-        for name in names(&self.differ(staged, tree, "--name-only")?) {
-            // One deleted has none.
+        for name in &tree.files {
+            // One hidden from git, and not there, has none.
             let Ok(meta) = at.join(git::os_string(name)).symlink_metadata() else {
                 continue;
             };
             let mode = crate::mode::of(&meta) & 0o777;
             if meta.is_file() && !matches!(mode, 0o644 | 0o755) {
-                told.extend([format!("{mode:o} ").as_bytes(), name, b"\0"].concat());
+                told.extend([format!("{mode:o} ").as_bytes(), name.as_slice(), b"\0"].concat());
             }
         }
         let blob = id(&self.own(None, &["hash-object", "-w", "--stdin"], &told)?)?;
@@ -324,9 +304,9 @@ impl Scratch {
         id(&self.own(None, &["mktree"], entry.as_bytes())?)
     }
 
-    /// What archiving the worktree at `at`, of the project at `root`, keeps and does not, and what
-    /// it is saved as.
-    pub fn look(&self, root: &Path, at: &Path) -> io::Result<(Look, Saved)> {
+    /// What archiving the worktree at `at`, of the project at `root`, keeps and does not, what it
+    /// is saved as, and all that is lost.
+    pub fn look(&self, root: &Path, at: &Path) -> io::Result<(Look, Saved, Vec<Lost>)> {
         if let Some(inside) =
             (worktree::list(root)?.into_iter()).find(|wt| wt.path != at && wt.path.starts_with(at))
         {
@@ -336,62 +316,66 @@ impl Scratch {
             )));
         }
         let saved = self.save(at)?;
-        let mut lost = Vec::new();
-        for entry in names(&self.own(None, &["ls-tree", "-r", "-z", &saved.whole], &[])?) {
-            let Some(name) = entry.strip_prefix(b"160000 commit ") else {
-                continue;
-            };
-            let name = name.splitn(2, |&b| b == b'\t').nth(1).unwrap_or_default();
-            // A submodule not checked out has nothing of its own.
-            if at.join(git::os_string(name)).join(".git").exists() {
-                lost.push(kept(name, NESTED));
-            }
-        }
-        for name in self.store.unseen(at, &self.store.index(ID), &saved.whole)? {
-            if name.is_empty() {
-                return Err(io::Error::other(ELSEWHERE));
-            }
-            let folder = at.join(git::os_string(&name));
-            let why = if set_aside(&name) {
-                ASIDE
-            } else if folder.is_dir() && std::fs::read_dir(&folder).is_err() {
-                UNREAD
-            } else {
-                IGNORED
-            };
-            lost.push(kept(&name, why));
-        }
-        let sparse = ["config", "--type=bool", "--get", "core.sparseCheckout"];
-        let sparse = git::output(at, &sparse, &[0, 1])? == b"true\n";
-        let notes = Vec::from_iter(sparse.then(|| SPARSE.to_owned()));
+        let lost = self.lost(at, &saved)?;
+        let notes = self.notes(at)?;
         let mut token = DefaultHasher::new();
-        (&notes, lost.len()).hash(&mut token);
-        for KeptFile { path, why } in &lost {
-            (path, why).hash(&mut token);
-        }
-        let more = lost.len().saturating_sub(SHOWN) as u64;
-        lost.truncate(SHOWN);
+        (&notes, &lost).hash(&mut token);
         let look = Look {
             changed: saved.changed,
             branch: saved.branch.clone(),
-            not_kept: lost,
-            more,
+            not_kept: lost.iter().take(SHOWN).map(Lost::shown).collect(),
+            more: lost.len().saturating_sub(SHOWN) as u64,
             notes,
             token: format!("{:016x}", token.finish()),
         };
-        Ok((look, saved))
+        Ok((look, saved, lost))
     }
 
-    /// Whether `saved` holds all of what the worktree is `now`: it is the same, or only has fewer
-    /// files (the archive script cleaned up).
-    pub fn holds(&self, saved: &Saved, now: &Saved) -> io::Result<bool> {
+    /// All the worktree at `at` has that `saved` has not, by name.
+    pub fn lost(&self, at: &Path, saved: &Saved) -> io::Result<Vec<Lost>> {
+        let mut lost = self.tree(&saved.files)?.left_out(at)?;
+        // What git keeps for it alone, beside its index, goes with it.
+        let modules = self.repo.index.with_file_name("modules");
+        lost.extend(left_out::modules(at, &modules, &lost)?);
+        let refs = ["refs/worktree/", "refs/bisect/", "refs/rewritten/"];
+        let refs = [&["for-each-ref", "--format=%(refname)"][..], &refs].concat();
+        lost.extend(left_out::refs(&git::output(at, &refs, &[0])?));
+        Ok(lost)
+    }
+
+    /// What else is not kept of the worktree at `at`, and is no file.
+    fn notes(&self, at: &Path) -> io::Result<Vec<String>> {
+        let sparse = ["config", "--type=bool", "--get", "core.sparseCheckout"];
+        let sparse = git::output(at, &sparse, &[0, 1])? == b"true\n";
+        let mut notes = Vec::from_iter(sparse.then(|| SPARSE.to_owned()));
+        let own = self.repo.index.with_file_name("config.worktree");
+        if own.exists() {
+            let own = own.into_os_string();
+            let list = ["config", "--name-only", "--list", "-z", "--file"];
+            let list = [&words(&list)[..], &[&own]].concat();
+            let named = said(git::command(at)?, &list, &[])?;
+            // A sparse checkout's are told of above.
+            let of_sparse =
+                |name: &[u8]| name.starts_with(b"core.sparsecheckout") || name == b"index.sparse";
+            let others = names(&named).any(|name| !of_sparse(name));
+            notes.extend(others.then(|| SETTINGS.to_owned()));
+        }
+        Ok(notes)
+    }
+
+    /// Whether `saved` holds all the files of the worktree at `at`, which is `now`: it is the
+    /// same, or only has fewer (the archive script cleaned up).
+    pub fn holds(&self, at: &Path, saved: &Saved, now: &Saved) -> io::Result<bool> {
         let same = |of: &Saved| (of.head.clone(), of.branch.clone(), of.staged.clone());
         if same(saved) != same(now) {
             return Ok(false);
         }
         let told = self.differ(&saved.files, &now.files, "--name-status")?;
-        // A status, then its file.
-        Ok(names(&told).step_by(2).all(|status| status == b"D"))
+        let told: Vec<&[u8]> = names(&told).collect();
+        // Not one git was told to ignore meanwhile.
+        let gone = |name: &[u8]| at.join(git::os_string(name)).symlink_metadata().is_err();
+        let mut told = told.as_chunks::<2>().0.iter();
+        Ok(told.all(|[status, name]| *status == b"D" && gone(name)))
     }
 
     /// The commits the project at `root` keeps whatever becomes of `branch`: its main branch's
@@ -417,8 +401,9 @@ impl Scratch {
             .collect())
     }
 
-    /// Writes `saved` to the new file `to`, with every commit the project at `root` may lose.
-    pub fn bundle(&self, root: &Path, saved: &Saved, to: &Path) -> io::Result<()> {
+    /// Writes `saved` to the new file `to`, with every commit the project at `root` may lose. The
+    /// others it builds on, the project must keep: they are answered.
+    pub fn bundle(&self, root: &Path, saved: &Saved, to: &Path) -> io::Result<Vec<String>> {
         for (name, commit) in [(FILES, &saved.files), (STAGED, &saved.staged)] {
             self.own(None, &["update-ref", name, commit], &[])?;
         }
@@ -426,7 +411,20 @@ impl Scratch {
         let to = super::text(to)?;
         let mut args = vec!["bundle", "create", "--quiet", to, FILES, STAGED];
         args.extend(bases.iter().map(String::as_str));
-        self.own(None, &args, &[]).map(drop)
+        self.own(None, &args, &[])?;
+        Ok(bases)
+    }
+
+    /// Makes refs of Hive's own ([`held`]) in the repository at `root` on `bases`, which the
+    /// archive `id` builds on: whatever becomes of its branches, git keeps those commits.
+    pub fn hold(&self, root: &Path, id: u64, bases: &[String]) -> io::Result<()> {
+        let line = |(n, base): (usize, &String)| {
+            let base = base.trim_start_matches('^');
+            format!("update {}{n} {base}\n", held(id))
+        };
+        let refs: String = bases.iter().enumerate().map(line).collect();
+        let update = words(&["update-ref", "--stdin"]);
+        said(self.store.command(root)?, &update, refs.as_bytes()).map(drop)
     }
 
     /// Fails unless the project has the commits `bundle` builds on.
@@ -439,8 +437,8 @@ impl Scratch {
         let args = [args, &[&*bundle]].concat();
         self.own(None, &args, &[])
             .map_err(|err| match err.to_string().contains("prerequisite") {
-                true => io::Error::other(format!("{GONE}: {err}")),
-                false => err,
+                true => io::Error::other(GONE),
+                false => unreadable(err),
             })
     }
 
@@ -459,7 +457,7 @@ impl Scratch {
         let bases = self.bases(root, None)?;
         let mut args = vec!["rev-list", "--verify-objects", "--quiet", FILES, STAGED];
         args.extend(bases.iter().map(String::as_str));
-        self.own(None, &args, &[]).map(drop)
+        self.own(None, &args, &[]).map(drop).map_err(unreadable)
     }
 
     /// Gives the repository at `root` the commit a loaded archive was on and what was staged,
@@ -482,73 +480,49 @@ impl Scratch {
         said(git::command(root)?, &args, &[]).map(drop)
     }
 
-    /// Makes the new worktree at `at`, checked out at `head`, what a loaded archive has: what was
-    /// staged, then the exact bytes of every file that is not as its index says.
-    pub fn fill(&self, at: &Path, (head, files, staged): (&str, &str, &str)) -> io::Result<()> {
-        if !self.differ(head, staged, "--name-only")?.is_empty() {
-            // The user's git, with the repository's filters, as `git worktree add`'s checkout.
-            let read = words(&["read-tree", "--reset", "-u", staged]);
-            said(git::command(at)?, &read, &[])?;
-        }
-        let told = self.differ(staged, files, "--name-status")?;
-        let told: Vec<&[u8]> = names(&told).collect();
-        let mut write = Vec::new();
-        // The deleted ones first: a file may be where one of their folders was.
-        for [status, name] in told.as_chunks::<2>().0 {
-            match *status {
-                b"D" => drop_file(at, Path::new(&git::os_string(name)))?,
-                _ => write.extend([*name, b"\0"].concat()),
-            }
-        }
-        if !write.is_empty() {
-            let raw = |args: &[&str], input: &[u8]| {
-                said(self.store.as_hives(at, ID, files)?, &words(args), input)
-            };
-            raw(&["read-tree", files], &[])?;
-            raw(&["checkout-index", "--force", "-z", "--stdin"], &write)?;
-        }
+    /// Fills the new worktree at `at`, where nothing is checked out, with what a loaded archive
+    /// has: its index is what was staged, and its files are their exact bytes.
+    pub fn fill(&self, at: &Path, (files, staged): (&str, &str)) -> io::Result<()> {
+        said(self.store.command(at)?, &words(&["read-tree", staged]), &[])?;
+        let raw = |args: &[&str]| said(self.store.as_hives(at, ID, files)?, &words(args), &[]);
+        raw(&["read-tree", files])?;
+        raw(&["checkout-index", "--force", "--all"])?;
         let modes = format!("{files}^3:modes");
+        // Through no link.
+        let mut opened = crate::file::PlainFiles::new(&crate::paths::canonical(at)?)?;
         for told in names(&self.own(None, &["cat-file", "blob", &modes], &[])?) {
             let (mode, name) = told.split_at(told.iter().position(|&b| b == b' ').unwrap_or(0));
             let mode = u32::from_str_radix(&String::from_utf8_lossy(mode), 8);
             let mode = mode.map_err(io::Error::other)? & 0o777;
             let name = git::os_string(name.get(1..).unwrap_or_default());
-            // Through no link, whatever the checkout's hooks made.
-            let file = crate::file::PlainFiles::new(&crate::paths::canonical(at)?)?
-                .open(Path::new(&name))?;
-            crate::mode::set(&file, mode)?;
+            crate::mode::set(&opened.open(Path::new(&name))?, mode)?;
         }
-        Ok(())
+        // Git learns which files are as its index says, for its next status not to read them all.
+        // One a filter changes it takes for changed, until the user's git looks.
+        let mut command = self.store.command(at)?;
+        command.args(git::filters(at)?);
+        let refresh = words(&["update-index", "-q", "--refresh"]);
+        command.args(&refresh);
+        let keep = Stdout::Max(LISTING);
+        git::limited(command, "git", &refresh, &[], &[0, 1], keep, TIME).map(drop)
     }
 }
 
-/// Deletes the file `name` of the new worktree at `at`, and the folders this leaves empty, never
-/// through a link; one that is not there already is as wanted.
-pub(super) fn drop_file(at: &Path, name: &Path) -> io::Result<()> {
-    let linked = |folder: &Path| at.join(folder).is_symlink();
-    if name.ancestors().skip(1).any(linked) {
-        return Ok(());
-    }
-    match std::fs::remove_file(at.join(name)) {
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-        removed => removed?,
-    }
-    let over = name
-        .ancestors()
-        .skip(1)
-        .filter(|over| *over != Path::new(""));
-    for folder in over {
-        // One that still holds something stays, and so do those over it.
-        if std::fs::remove_dir(at.join(folder)).is_err() {
-            break;
-        }
-    }
-    Ok(())
+/// Where the refs of [`Scratch::hold`] for the archive `id` are.
+fn held(id: u64) -> String {
+    format!("refs/hive/archives/{id}/")
 }
 
-fn kept(name: &[u8], why: &str) -> KeptFile {
-    KeptFile {
-        path: crate::adapter::clip(&String::from_utf8_lossy(name), 1000),
-        why: why.to_owned(),
-    }
+/// Removes the refs [`Scratch::hold`] made in the repository at `root`, if it is still there.
+pub(super) fn release(root: &Path, id: u64) -> io::Result<()> {
+    let list = ["for-each-ref", "--format=delete %(refname)", &held(id)];
+    let refs = git::output(root, &list, &[0])?;
+    let mut command = git::command(root)?;
+    // No program of the repository runs for that.
+    command.args(["-c", "core.hooksPath=/dev/null"]);
+    said(command, &words(&["update-ref", "--stdin"]), &refs).map(drop)
+}
+
+fn unreadable(err: io::Error) -> io::Error {
+    io::Error::new(err.kind(), format!("{UNREADABLE}: {err}"))
 }

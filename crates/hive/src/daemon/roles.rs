@@ -483,6 +483,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::Archives { .. }
         | Control::ArchiveRestorePlan { .. }
         | Control::ArchiveFailed { .. }
+        | Control::ArchiveWorktreeFailed { .. }
         | Control::WorktreeUse { .. }
         | Control::Error { .. } => Rule::Unexpected,
     }
@@ -604,7 +605,8 @@ tables! {
             // The owner's archived worktrees, and what the others take on disk (38.13).
             | PlanArchive | ArchivePlan | ArchiveWorktree | ListArchives | Archives
             | PlanArchiveRestore | ArchiveRestorePlan | RestoreArchive | DeleteArchive
-            | ArchiveFailed | MeasureWorktrees | StopMeasuring | WorktreeUse
+            | ArchiveFailed | ArchiveWorktreeFailed | MeasureWorktrees | StopMeasuring
+            | WorktreeUse
             // Asked by the owner alone (37.16).
             | GetMoved | Moved
             // What the owner used (37.10).

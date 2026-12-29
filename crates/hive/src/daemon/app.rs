@@ -1133,9 +1133,11 @@ pub(super) async fn app_frame(
             })
         }
         Ok(Control::PlanArchive { path }) => state.plan_archive(session, path),
-        Ok(Control::ArchiveWorktree { path, token, force }) => {
-            state.archive_worktree(session, path, token, force);
-        }
+        Ok(Control::ArchiveWorktree {
+            path,
+            token,
+            accepted,
+        }) => state.archive_worktree(session, path, token, accepted),
         Ok(Control::ListArchives) => state.list_archives(session),
         Ok(Control::PlanArchiveRestore { id }) => state.plan_archive_restore(session, id),
         Ok(Control::RestoreArchive { id, path, branch }) => {

@@ -12,7 +12,7 @@ import {
   openArchive,
   openArchives,
 } from "./archives";
-import type { Archive } from "./protocol";
+import type { Archive, ArchiveRisk } from "./protocol";
 import { apply } from "./reduce";
 import { initialState, useHive } from "./store";
 import * as terminals from "./terminals";
@@ -43,7 +43,7 @@ const ARCHIVE: Archive = {
 };
 const PLAN = { changed: 0, branch: null, session: null, not_kept: [], more: 0, notes: [] };
 
-test("an archive goes on only as its plan says; again after a refusal, it is forced", async () => {
+test("an archive goes on only as its plan says; past what it was refused for only when told so", async () => {
   const sent = spyOn(transport, "archiveWorktree").mockResolvedValue();
   confirmArchive();
   apply({ type: "projects", projects: [shop] });
@@ -62,13 +62,29 @@ test("an archive goes on only as its plan says; again after a refusal, it is for
   plan(null);
   confirmArchive();
   confirmArchive();
-  expect(sent.mock.calls).toEqual([[login.path, "t", false]]);
-  apply({ type: "remove_worktree_failed", path: login.path, message: "in use" });
-  plan(null);
-  confirmArchive();
-  expect(sent.mock.calls[1]).toEqual([login.path, "t", true]);
+  expect(sent.mock.calls).toEqual([[login.path, "t", []]]);
+  const refuse = (message: string, risk: ArchiveRisk | null) => {
+    apply({ type: "archive_worktree_failed", path: login.path, message, risk });
+    plan(null);
+    confirmArchive();
+  };
+  // Nothing the user may go past: asked again as it is.
+  refuse("What is not kept changed", null);
+  refuse("in use", "running");
+  // The script's failure is another thing to agree to; said again, it is one still.
+  refuse("the archive script failed", "script");
+  refuse("the archive script failed again", "script");
+  refuse("a merge is in progress", null);
+  expect(sent.mock.calls.map(([, , accepted]) => accepted)).toEqual([
+    [],
+    [],
+    ["running"],
+    ["running", "script"],
+    ["running", "script"],
+    ["running", "script"],
+  ]);
   // Not sent at all: it can be tried again.
-  apply({ type: "remove_worktree_failed", path: login.path, message: "in use" });
+  apply({ type: "archive_worktree_failed", path: login.path, message: "in use", risk: null });
   plan(null);
   sent.mockRejectedValue("no service");
   confirmArchive();

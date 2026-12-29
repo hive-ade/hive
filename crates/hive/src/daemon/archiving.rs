@@ -1,16 +1,16 @@
 //! Archived worktrees and what tells which to remove (38.13), answered to the owner's apps only: a
 //! teammate's requests are refused, and none of these messages is ever theirs (`roles`).
 
-use std::collections::HashMap;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use hive_protocol::Control;
+use hive_protocol::{ArchiveRisk, Control, Project};
 
 use super::{Session, State};
 use crate::archive::{Ask, Back, Look, Session as Last};
 use crate::disk_use::{self, Bounds, IDLE_MS, Used};
+use crate::projects::{risk, risky};
 use crate::{git, hook, procs};
 
 /// What the last Claude session of a worktree is called when it has no title.
@@ -29,13 +29,10 @@ impl State {
         self.projects(session, move |_| state.archived());
     }
 
-    /// The last Claude session of the worktree `path`, and when it was last used. Reads the
-    /// sessions' logs.
+    /// The last Claude session of the worktree `path`. Reads the sessions' logs.
     fn last_session(&self, path: &str) -> Option<Last> {
         let projects = self.projects.list();
-        let (listed, ..) = (self.accounts_sessions(None)).list(&projects, &Default::default());
-        // The most recent first.
-        let last = listed.into_iter().find(|found| found.worktree == path)?;
+        let last = self.accounts_sessions(None).last(&projects, path)?;
         Some(Last {
             id: last.id,
             title: last.title.unwrap_or_else(|| UNTITLED.to_owned()),
@@ -80,7 +77,7 @@ impl State {
         session: &Arc<Session>,
         path: String,
         token: String,
-        force: bool,
+        accepted: Vec<ArchiveRisk>,
     ) {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
@@ -94,7 +91,7 @@ impl State {
             let archive = move |projects: &crate::projects::Projects| {
                 let gone = projects.archive_worktree(
                     &path,
-                    force,
+                    accepted.contains(&ArchiveRisk::Running),
                     procs::Source::System,
                     |root, remove| {
                         let ask = Ask {
@@ -105,7 +102,9 @@ impl State {
                             now_ms: hook::now_ms(),
                         };
                         let script = || match archiving.archive(root, &path) {
-                            Err(err) if !force => Err(err),
+                            Err(err) if !accepted.contains(&ArchiveRisk::Script) => {
+                                Err(risky(ArchiveRisk::Script, err))
+                            }
                             _ => Ok(()),
                         };
                         archiving.archives.archive(ask, &script, remove)
@@ -116,9 +115,10 @@ impl State {
                         archiving.worktree_gone(&project.id, &path);
                         Control::WorktreeRemoved { project, path }
                     }
-                    Err(err) => Control::RemoveWorktreeFailed {
+                    Err(err) => Control::ArchiveWorktreeFailed {
                         path,
                         message: err.to_string(),
+                        risk: risk(&err),
                     },
                 }
             };
@@ -220,35 +220,32 @@ impl State {
         work.spawn(async move {
             let _one = state.measuring.lock().await;
             let asked = || session.measures.latest(turn);
-            let (paths, sessions) = tokio::task::block_in_place(|| {
-                let followed = asked().then(|| state.projects.followed(&project).ok());
-                let Some(project) = followed.flatten() else {
-                    return Default::default();
-                };
-                let mut sessions: HashMap<String, u64> = HashMap::new();
-                let all = state.accounts_sessions(None);
-                let projects = [project];
-                for found in all.list(&projects, &Default::default()).0 {
-                    let last = sessions.entry(found.worktree).or_default();
-                    *last = found.updated_ms.max(*last);
-                }
-                let [project] = projects;
-                let linked = project.worktrees.into_iter().filter(|wt| !wt.main);
-                (linked.map(|wt| wt.path).collect::<Vec<_>>(), sessions)
+            let followed = tokio::task::block_in_place(|| {
+                asked().then(|| state.projects.followed(&project).ok())
             });
-            for path in paths {
-                let talked = sessions.get(&path).copied().unwrap_or_default();
+            let projects = Vec::from_iter(followed.flatten());
+            let all = projects.iter().flat_map(|project| &project.worktrees);
+            for worktree in all.filter(|worktree| !worktree.main) {
                 let measured = tokio::task::block_in_place(|| {
-                    let used =
-                        disk_use::measure(Path::new(&path), Bounds::default(), &|| !asked())?;
-                    Some(state.used(path, &used, talked, hook::now_ms()))
+                    state.measured(&projects, &worktree.path, &asked)
                 });
-                // Asked no more: nothing is said, and the others stop as they start.
-                if let Some(reply) = measured.filter(|_| asked()) {
-                    state.reply(&session, 0, &reply);
-                }
+                (measured.iter()).for_each(|reply| state.reply(&session, 0, reply));
             }
         });
+    }
+
+    /// The `worktree_use` of the worktree `path` of `projects`; nothing once it is not `asked` for.
+    fn measured(
+        &self,
+        projects: &[Project],
+        path: &str,
+        asked: &dyn Fn() -> bool,
+    ) -> Option<Control> {
+        let used = disk_use::measure(Path::new(path), Bounds::default(), &|| !asked())?;
+        let last = self.accounts_sessions(None).last(projects, path);
+        let talked = last.map_or(0, |last| last.updated_ms);
+        let told = self.used(path.to_owned(), &used, talked, hook::now_ms());
+        asked().then_some(told)
     }
 
     /// The `worktree_use` of `path`, whose files are `used` and whose last Claude session was
@@ -365,9 +362,9 @@ mod tests {
             (token, plan["session"].take(), plan["error"].take())
         }
 
-        fn archive(&self, token: &str, force: bool) {
+        fn archive(&self, token: &str, accepted: &[ArchiveRisk]) {
             let path = self.path.clone();
-            (self.state).archive_worktree(&self.session, path, token.into(), force);
+            (self.state).archive_worktree(&self.session, path, token.into(), accepted.to_vec());
         }
     }
 
@@ -378,7 +375,7 @@ mod tests {
         s.talked("s-1", json!("hi"));
         let (token, session, error) = s.plan().await;
         assert_eq!((&session, error), (&json!("hi"), Value::Null));
-        s.archive(&token, false);
+        s.archive(&token, &[]);
         let gone = s.answer("worktree_removed").await;
         assert_eq!(gone["path"], s.path);
         assert_eq!(gone["project"]["worktrees"].as_array().unwrap().len(), 1);
@@ -437,8 +434,12 @@ mod tests {
         // What is lost is not what the user saw.
         std::fs::write(Path::new(&s.path).join(".gitignore"), "new").unwrap();
         std::fs::write(Path::new(&s.path).join("new"), "n").unwrap();
-        s.archive(&token, false);
-        assert_eq!(s.answer("remove_worktree_failed").await["path"], s.path);
+        s.archive(&token, &[]);
+        let failed = s.answer("archive_worktree_failed").await;
+        assert_eq!(
+            (&failed["path"], &failed["risk"]),
+            (&json!(s.path), &Value::Null)
+        );
         assert_eq!(s.listed().await, json!([]));
         assert!(Path::new(&s.path).join("new").exists());
         // A review, which is brought back or discarded.
@@ -454,8 +455,8 @@ mod tests {
         let (token, session, error) = s.plan().await;
         assert_eq!((token.as_str(), session), ("", Value::Null));
         assert!(error.is_string());
-        s.archive("", true);
-        s.answer("remove_worktree_failed").await;
+        s.archive("", &[ArchiveRisk::Running, ArchiveRisk::Script]);
+        s.answer("archive_worktree_failed").await;
         assert!(Path::new(&s.root).join("a").exists());
     }
 
@@ -474,16 +475,21 @@ mod tests {
         settings.projects.insert(s.root.clone(), project);
         s.state.settings.set(settings).unwrap();
         let (token, ..) = s.plan().await;
-        s.archive(&token, false);
-        let failed = s.answer("remove_worktree_failed").await;
+        s.archive(&token, &[]);
+        let failed = s.answer("archive_worktree_failed").await;
         assert!(
             failed["message"].as_str().unwrap().contains("refused"),
             "{failed}"
         );
+        assert_eq!(failed["risk"], "script");
         assert!(Path::new(&s.path).exists());
         s.listed().await;
-        let (token, ..) = s.plan().await;
-        s.archive(&token, true);
+        // Agreeing to something else is no agreeing to that.
+        s.archive(&token, &[ArchiveRisk::Running]);
+        let failed = s.answer("archive_worktree_failed").await;
+        assert_eq!(failed["risk"], "script");
+        s.listed().await;
+        s.archive(&token, &[ArchiveRisk::Script]);
         s.answer("worktree_removed").await;
         assert!(!Path::new(&s.path).exists());
     }
@@ -515,6 +521,22 @@ mod tests {
         assert_eq!(s.listed().await, json!([]));
         let _done = state.measuring.lock().await;
         assert!(s.rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_measure_nobody_asks_for_any_more_says_nothing() {
+        let s = Setup::new();
+        let projects = [s.state.projects.followed(&s.root).unwrap()];
+        let measured = |asked: &dyn Fn() -> bool| s.state.measured(&projects, &s.path, asked);
+        assert!(measured(&|| true).is_some());
+        // From the start, then once all of it is read.
+        assert!(measured(&|| false).is_none());
+        let folders = std::cell::Cell::new(0);
+        let whole = || folders.replace(folders.get() + 1) >= 0;
+        assert!(measured(&whole).is_some());
+        let (asks, asked) = (folders.get(), std::cell::Cell::new(1));
+        assert!(measured(&|| asked.replace(asked.get() + 1) < asks).is_none());
+        assert_eq!(asked.get(), asks + 1);
     }
 
     /// Whether the worktree is idle `days` after now, and when it was last used, counted from now.

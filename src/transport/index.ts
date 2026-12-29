@@ -5,6 +5,7 @@ import type {
   AccountDir,
   AgentMark,
   AppMode,
+  ArchiveRisk,
   CodeChange,
   DiffBase,
   GhAccount,
@@ -367,10 +368,10 @@ export interface Transport {
   planArchive(path: string): Promise<void>;
   /**
    * Archives the worktree at `path` as the plan with `token` said: saved, then its folder removed;
-   * `force` although a process works in it or its archive script fails. Answered by
-   * `worktree_removed` or `remove_worktree_failed`, then `archives`.
+   * `accepted`: the `risk`s of earlier refusals the user goes past. Answered by
+   * `worktree_removed` or `archive_worktree_failed`, then `archives`.
    */
-  archiveWorktree(path: string, token: string, force: boolean): Promise<void>;
+  archiveWorktree(path: string, token: string, accepted: ArchiveRisk[]): Promise<void>;
   /** The archived worktrees (38.13); answered by `archives`. */
   listArchives(): Promise<void>;
   /** How the archive `id` comes back now (38.13); answered by `archive_restore_plan`. */

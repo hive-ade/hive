@@ -20,7 +20,7 @@ const setBack = (back: Back) => patch(() => ({ back }));
 /** Asks before archiving the worktree at `path`, with what is not kept. */
 export function openArchive(path: string): void {
   const name = findWorktree(useHive.getState().projects, path)?.name ?? path;
-  setAsked({ path, name, plan: null, busy: false, refused: null });
+  setAsked({ path, name, plan: null, busy: false, refused: null, risks: [] });
   openModal("archive-worktree", null, path);
 }
 
@@ -31,15 +31,15 @@ export function openArchives(): void {
 }
 
 /**
- * The user agreed to the plan shown: the service archives as it says, or not at all. Asked again
- * after a refusal, it goes on although something runs there or the archive script fails.
+ * The user agreed to the plan shown: the service archives as it says, or not at all. It goes past
+ * only what it said the user may go past, in an earlier refusal of this dialog.
  */
 export function confirmArchive(): void {
   const { asked } = useHive.getState().archiving;
   if (!asked?.plan || asked.plan.error || asked.busy) return;
   setAsked({ ...asked, busy: true });
   transport
-    .archiveWorktree(asked.path, asked.plan.token, asked.refused !== null)
+    .archiveWorktree(asked.path, asked.plan.token, asked.risks)
     .catch((error: unknown) => setAsked({ ...asked, refused: String(error) }));
 }
 

@@ -21,10 +21,10 @@ use hive_protocol::multiplayer::ViewAt;
 use hive_protocol::plugin::view::ShownView;
 use hive_protocol::plugin::{PluginFrom, PluginPermission};
 use hive_protocol::{
-    AccountDir, AgentMark, AgentState, CodeChange, Control, DiffBase, Frame, FrameCodec,
-    FrameError, FrameType, GhAccount, HunkAsk, LineSide, NoteTarget, PullAction, PullForm, PushAt,
-    RestoreFrom, Resume, Role, RunAction, SessionTarget, Settings, Silence, SpaceEnv, TableEdit,
-    WorkflowValue, MAX_PAYLOAD, PROTOCOL_VERSION, READ_LIMIT,
+    AccountDir, AgentMark, AgentState, ArchiveRisk, CodeChange, Control, DiffBase, Frame,
+    FrameCodec, FrameError, FrameType, GhAccount, HunkAsk, LineSide, NoteTarget, PullAction,
+    PullForm, PushAt, RestoreFrom, Resume, Role, RunAction, SessionTarget, Settings, Silence,
+    SpaceEnv, TableEdit, WorkflowValue, MAX_PAYLOAD, PROTOCOL_VERSION, READ_LIMIT,
 };
 use serde_json::{json, Value};
 use tauri::http::Response;
@@ -2549,10 +2549,19 @@ impl Host {
     }
 
     /// Archives a worktree as the plan with `token` said (38.13). The answer arrives as
-    /// `worktree_removed` or `remove_worktree_failed`, then `archives`.
-    pub fn archive_worktree(&self, path: String, token: String, force: bool) -> Result<(), String> {
-        self.link()
-            .send(0, &Control::ArchiveWorktree { path, token, force })
+    /// `worktree_removed` or `archive_worktree_failed`, then `archives`.
+    pub fn archive_worktree(
+        &self,
+        path: String,
+        token: String,
+        accepted: Vec<ArchiveRisk>,
+    ) -> Result<(), String> {
+        let archive = Control::ArchiveWorktree {
+            path,
+            token,
+            accepted,
+        };
+        self.link().send(0, &archive)
     }
 
     /// The archived worktrees (38.13). The answer arrives as `archives`.
@@ -3900,6 +3909,7 @@ const REMOTE_TO_UI: &[&str] = &[
     "archives",
     "archive_restore_plan",
     "archive_failed",
+    "archive_worktree_failed",
     "worktree_use",
     // What the host's owner used there (37.10), the same.
     "usage_history",
@@ -4918,10 +4928,10 @@ pub mod commands {
         host: Option<String>,
         path: String,
         token: String,
-        force: bool,
+        accepted: Vec<ArchiveRisk>,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?
-            .archive_worktree(path, token, force)
+            .archive_worktree(path, token, accepted)
     }
 
     #[tauri::command]

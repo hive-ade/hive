@@ -9,16 +9,17 @@
 //! - **Kept, or named.** Every file of the worktree is saved byte for byte, or git's own copy of it
 //!   comes back, or [`Look::not_kept`] names it before the user confirms: the archive is of what
 //!   that list said, or not made.
-//! - **On its own.** An archive is one git bundle in Hive's folder (`archives/<id>/work.bundle`,
-//!   nothing is written in the repository's `.git`): the commits of the worktree that the
-//!   repository's main branch does not have, what was staged and the files. So neither `git gc`
-//!   nor the branch being deleted or moved touches it, and `git fetch <bundle>` reads it without
-//!   Hive.
+//! - **On its own.** An archive is one git bundle in Hive's folder (`archives/<id>/work.bundle`):
+//!   the commits of the worktree that the repository's main branch does not have, what was staged
+//!   and the files. So neither `git gc` nor the branch being deleted or moved touches it, and
+//!   `git fetch <bundle>` reads it without Hive. The commits of the main branch it builds on stay
+//!   in the repository, held by refs of Hive's own (`refs/hive/archives/<id>/`), which go with it.
 //! - **Never over anything.** [`Archives::restore`] makes a new folder, on the archived branch only
 //!   while that is where it was and in no other worktree, else on a new one. The archive stays.
 
+use std::collections::HashSet;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError, RwLock, RwLockReadGuard};
 use std::time::Duration;
@@ -27,9 +28,11 @@ use hive_protocol::{Archive, KeptFile};
 use serde::{Deserialize, Serialize};
 
 use crate::git::read_limited;
+use crate::projects::{risk, risky};
 use crate::snapshot::object_id;
 use crate::worktree::{self, Head};
 
+mod left_out;
 mod save;
 use save::{Saved, Scratch};
 
@@ -154,7 +157,7 @@ impl Archives {
         for entry in entries.filter_map(Result::ok) {
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.starts_with(NEW) || name.starts_with(GONE) {
-                let _ = std::fs::remove_dir_all(entry.path());
+                let _ = Self::drop_dir(&entry.path(), name.strip_prefix(GONE));
             }
         }
     }
@@ -176,7 +179,12 @@ impl Archives {
     }
 
     fn read(&self, id: u64) -> io::Result<Record> {
-        let file = std::fs::File::open(self.dir(id).join(RECORD));
+        Self::record(&self.dir(id))
+    }
+
+    /// What `archive.json` in `dir` says.
+    fn record(dir: &Path) -> io::Result<Record> {
+        let file = std::fs::File::open(dir.join(RECORD));
         if (file.as_ref()).is_err_and(|err| err.kind() == io::ErrorKind::NotFound) {
             return Err(io::Error::other("This archive is no longer there"));
         }
@@ -267,7 +275,7 @@ impl Archives {
         }
         let id = self.free(ask.now_ms);
         let scratch = self.scratch(ask.path)?;
-        let (look, saved) = scratch.look(ask.root, ask.path)?;
+        let (look, saved, lost) = scratch.look(ask.root, ask.path)?;
         if look.token != ask.token {
             return Err(io::Error::other(CHANGED));
         }
@@ -275,10 +283,23 @@ impl Archives {
             let _ = self.discard(id);
         })?;
         let still = || scratch.save(ask.path);
-        let unchanged = || match still().and_then(|now| scratch.holds(&saved, &now)) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(io::Error::other(MEANWHILE)),
-            Err(err) => Err(io::Error::other(format!("{MEANWHILE}: {err}"))),
+        let told: HashSet<_> = lost.into_iter().collect();
+        // Whether all that is there now is in the archive, or was named as lost.
+        let whole = || {
+            if !scratch.holds(ask.path, &saved, &still()?)? {
+                return Ok(Some(MEANWHILE.to_owned()));
+            }
+            let lost = scratch.lost(ask.path, &saved)?;
+            let new = lost.iter().find(|lost| !told.contains(lost));
+            Ok(new.map(|new| {
+                let path = new.shown().path;
+                format!("{MEANWHILE}: {path} is new, and would be lost")
+            }))
+        };
+        let unchanged = || {
+            let changed =
+                whole().unwrap_or_else(|err: io::Error| Some(format!("{MEANWHILE}: {err}")));
+            changed.map_or(Ok(()), |why| Err(io::Error::other(why)))
         };
         let done = script().and_then(|()| unchanged()).and_then(|()| remove());
         done.map_err(|err| {
@@ -287,10 +308,13 @@ impl Archives {
                 let _ = self.discard(id);
                 return err;
             }
-            io::Error::new(
-                err.kind(),
-                format!("{err}\nIts files as they were are kept in Archived worktrees"),
-            )
+            let why = format!("{err}\nIts files as they were are kept in Archived worktrees");
+            let risk = risk(&err);
+            let err = io::Error::new(err.kind(), why);
+            match risk {
+                Some(risk) => risky(risk, err),
+                None => err,
+            }
         })
     }
 
@@ -299,8 +323,10 @@ impl Archives {
         let made = scratch.dir.join("archive");
         crate::mode::folder(&mut std::fs::DirBuilder::new(), 0o700).create(&made)?;
         let bundle = made.join(BUNDLE);
-        scratch.bundle(ask.root, saved, &bundle)?;
-        std::fs::File::open(&bundle)?.sync_all()?;
+        let bases = scratch.bundle(ask.root, saved, &bundle)?;
+        let written = std::fs::File::open(&bundle)?;
+        crate::mode::set(&written, 0o600)?;
+        written.sync_all()?;
         let check = Scratch::new(scratch.dir.join("check"), ask.root)?;
         check.load(ask.root, &bundle, (&saved.files, &saved.staged))?;
         let record = Record {
@@ -318,7 +344,8 @@ impl Archives {
         Self::write(&made, &record)?;
         std::fs::File::open(&made)?.sync_all()?;
         std::fs::rename(&made, self.dir(id))?;
-        std::fs::File::open(&self.root)?.sync_all()
+        std::fs::File::open(&self.root)?.sync_all()?;
+        scratch.hold(ask.root, id, &bases)
     }
 
     /// Deletes the archive `id` for good.
@@ -334,7 +361,37 @@ impl Archives {
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
             renamed => renamed?,
         }
-        std::fs::remove_dir_all(gone)
+        Self::drop_dir(&gone, Some(&id.to_string()))
+    }
+
+    /// Deletes the folder `dir`, of the archive `id` if it is one's, and the refs it had made.
+    fn drop_dir(dir: &Path, id: Option<&str>) -> io::Result<()> {
+        if let (Some(id), Ok(record)) = (id, Self::record(dir)) {
+            Self::release(id, &record);
+        }
+        std::fs::remove_dir_all(dir)
+    }
+
+    /// The commits the archive `id` of `record` builds on are no longer kept for it.
+    fn release(id: &str, record: &Record) {
+        let root = Path::new(&record.project);
+        // Its repository may be gone. A ref left holds commits its main branch had: it is said,
+        // and the archive goes.
+        if let Ok(id) = id.parse()
+            && root.exists()
+            && let Err(err) = save::release(root, id)
+        {
+            eprintln!("hive: warning: cannot remove an archive's refs: {err}");
+        }
+    }
+
+    /// Hive is being uninstalled, its archives with it: no repository keeps a ref for them.
+    pub fn release_all(&self) {
+        for id in self.ids().unwrap_or_default() {
+            if let Ok(record) = self.read(id) {
+                Self::release(&id.to_string(), &record);
+            }
+        }
     }
 
     /// The project of the archive `id`: its main worktree's path.
@@ -381,8 +438,10 @@ impl Archives {
                 start: Some(&record.head),
             },
         };
-        let fill = |at: &Path| scratch.fill(at, (&record.head, ids.0, ids.1));
-        let notes = worktree::add_at(root, Path::new(path), head, TIME, &fill)?;
+        let fill = |at: &Path| scratch.fill(at, ids);
+        // Again: reading the archive took a while.
+        straight(Path::new(path))?;
+        let notes = worktree::add_at(root, Path::new(path), head, TIME, Some(&fill))?;
         let restored = Record {
             restored_ms: Some(now_ms),
             ..record
@@ -400,12 +459,38 @@ fn text(path: &Path) -> io::Result<&str> {
     (path.to_str()).ok_or_else(|| io::Error::other("The folder's name is not text"))
 }
 
+/// Refuses the place `path` for a worktree unless it names one folder after the other, none of
+/// those there a link: a branch checked out meanwhile may have put one in its way.
+fn straight(path: &Path) -> io::Result<()> {
+    let plain = |part| matches!(part, Component::RootDir | Component::Normal(_));
+    let whole: PathBuf = path.components().collect();
+    if !path.is_absolute() || !path.components().all(plain) || whole.as_os_str() != path.as_os_str()
+    {
+        return Err(io::Error::other(format!(
+            "{} is not where a worktree was",
+            path.display()
+        )));
+    }
+    let folder = |over: &&Path| match over.symlink_metadata() {
+        Ok(meta) => meta.is_dir(),
+        Err(err) => err.kind() == io::ErrorKind::NotFound,
+    };
+    match path.ancestors().skip(1).find(|over| !folder(over)) {
+        None => Ok(()),
+        Some(over) => Err(io::Error::other(format!(
+            "{} is a link, or no folder: the worktree does not come back through it",
+            over.display()
+        ))),
+    }
+}
+
 /// Where and on what branch `record` comes back now in the project at `root`: as it was, or
 /// beside what took its place.
 fn back(record: &Record, root: &Path) -> io::Result<Back> {
     let mut notes = Vec::new();
     let listed = worktree::list(root)?;
     let path = Path::new(&record.path);
+    straight(path)?;
     if path.starts_with(worktree::worktrees_dir(root)) {
         worktree::check_worktrees_dir(root)?;
     }

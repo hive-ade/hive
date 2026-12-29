@@ -290,6 +290,7 @@ sort! {
         | Archives
         | ArchiveRestorePlan
         | ArchiveFailed
+        | ArchiveWorktreeFailed
         | WorktreeUse
         | Timeline
         | Resources
@@ -1258,6 +1259,11 @@ fn samples() -> Vec<Control> {
         ArchiveFailed {
             id: 7,
             message: s("m"),
+        },
+        ArchiveWorktreeFailed {
+            path: s("/r/w"),
+            message: s("m"),
+            risk: Some(hive_protocol::ArchiveRisk::Script),
         },
         WorktreeUse {
             path: s("/r/w"),

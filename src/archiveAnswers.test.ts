@@ -33,7 +33,7 @@ const BACK: ArchiveRestorePlan = {
   notes: [],
   error: null,
 };
-const asked = { path: W, name: "fix-login", plan: null, busy: false, refused: null };
+const asked = { path: W, name: "fix-login", plan: null, busy: false, refused: null, risks: [] };
 const back = { id: 7, name: "fix-login", plan: null, busy: false, refused: null };
 
 test("a plan is of the dialog that asked, until it is agreed to", () => {
@@ -70,15 +70,15 @@ test("an archived worktree closes its dialog and says where it is; another remov
 
 test("a refusal says why and asks for the plan again", () => {
   set({ asked: { ...asked, plan: PLAN } });
-  apply({ type: "remove_worktree_failed", path: W, message: "another removal's" });
+  const risk = "running";
+  apply({ type: "archive_worktree_failed", path: W, message: "an earlier one's", risk });
   expect(archiving().asked).toEqual({ ...asked, plan: PLAN });
   set({ asked: { ...asked, plan: PLAN, busy: true } });
-  apply({ type: "remove_worktree_failed", path: "/other", message: "another's" });
+  apply({ type: "archive_worktree_failed", path: "/other", message: "another's", risk });
+  apply({ type: "remove_worktree_failed", path: W, message: "a removal's" });
   expect(archiving().asked?.busy).toBe(true);
-  apply({ type: "remove_worktree_failed", path: W, message: "in use by fish (1)" });
-  expect(archiving().asked).toEqual({ ...asked, refused: "in use by fish (1)" });
-  // As a removal's dialog hears it too.
-  expect(useHive.getState().worktreeDialog.failure?.message).toBe("in use by fish (1)");
+  apply({ type: "archive_worktree_failed", path: W, message: "in use by fish (1)", risk });
+  expect(archiving().asked).toEqual({ ...asked, refused: "in use by fish (1)", risks: [risk] });
 });
 
 test("a restore's failure goes to its dialog, a delete's to the list", () => {

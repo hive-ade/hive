@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ServiceMessage, Worktree } from "../protocol";
+import type { ArchiveRisk, ServiceMessage, Worktree } from "../protocol";
 import { MOCK_NOT_KEPT, mockArchives } from "./mockArchives";
 
 const SHOP = "/home/user/projects/shop";
@@ -60,8 +60,8 @@ function service() {
     await archives.planArchive(`${SHOP}/${name}`);
     return last("archive_plan");
   };
-  const archive = async (name: string, force = false) => {
-    await archives.archiveWorktree(`${SHOP}/${name}`, (await plan(name)).token, force);
+  const archive = async (name: string, accepted: ArchiveRisk[] = []) => {
+    await archives.archiveWorktree(`${SHOP}/${name}`, (await plan(name)).token, accepted);
   };
   const back = async (id: number) => {
     await archives.planArchiveRestore(id);
@@ -75,8 +75,10 @@ test("a worktree is archived as its plan says, and comes back as it was", async 
   const plan = await s.plan("w");
   expect(plan).toMatchObject({ changed: 3, branch: "worktree-w", session: "Fix it", error: null });
   expect(plan.not_kept).toEqual(MOCK_NOT_KEPT);
-  await s.archiveWorktree(`${SHOP}/w`, "another", false);
-  expect(s.last("remove_worktree_failed").message).toContain("changed since the list was made");
+  await s.archiveWorktree(`${SHOP}/w`, "another", []);
+  const refused = s.last("archive_worktree_failed");
+  expect(refused.message).toContain("changed since the list was made");
+  expect(refused.risk).toBeNull();
   await s.archive("w");
   const [first] = s.last("archives").archives;
   expect(first).toMatchObject({ name: "w", project: SHOP, session: "Fix it", restored_ms: null });
@@ -107,8 +109,11 @@ test("the main worktree is refused, one in use unless forced; one with nothing t
   expect(refused).toMatchObject({ error: "it is the main one", changed: 0, branch: null });
   expect(refused.not_kept).toEqual([]);
   await s.archive("busy");
-  expect(s.last("remove_worktree_failed").message).toBe("in use by fish (1)");
-  await s.archive("busy", true);
+  expect(s.last("archive_worktree_failed")).toMatchObject({
+    message: "in use by fish (1)",
+    risk: "running",
+  });
+  await s.archive("busy", ["running"]);
   expect(s.last("archives").archives[0]).toMatchObject({ name: "busy", session: null });
   s.add(wt("bare", { branch: null }));
   expect(await s.plan("bare")).toMatchObject({ changed: 0, branch: null, session: null });

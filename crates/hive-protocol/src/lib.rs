@@ -1626,12 +1626,20 @@ pub enum Control {
     /// App → service (38.13), the owner's only: archive the worktree `path` as the `ArchivePlan`
     /// with `token` said: its uncommitted work, branch and session are saved and read back, then
     /// the project's archive script runs and its folder is removed. Refused while a process works
-    /// in it, or when the script fails, unless `force`. Answered by `WorktreeRemoved`, then
-    /// `Archives`, or by `RemoveWorktreeFailed`.
+    /// in it, or when the script fails, unless the user `accepted` that, which an earlier refusal
+    /// told of (its `risk`). Answered by `WorktreeRemoved` or `ArchiveWorktreeFailed`, then
+    /// `Archives`.
     ArchiveWorktree {
         path: String,
         token: String,
-        force: bool,
+        accepted: Vec<ArchiveRisk>,
+    },
+    /// The worktree `path` was not archived, and is as it was unless `message`, shown as is, says
+    /// otherwise. `risk`: what the user may go past (`ArchiveWorktree`'s `accepted`).
+    ArchiveWorktreeFailed {
+        path: String,
+        message: String,
+        risk: Option<ArchiveRisk>,
     },
     /// App → service (38.13), the owner's only: the archived worktrees. Answered by `Archives`.
     ListArchives,
@@ -4063,6 +4071,16 @@ pub struct RestoreFile {
 pub struct KeptFile {
     pub path: String,
     pub why: String,
+}
+
+/// Why an archive is refused, when the user may go past it once told (38.13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArchiveRisk {
+    /// A process works in the worktree.
+    Running,
+    /// The project's archive script failed.
+    Script,
 }
 
 /// An archived worktree (38.13).
@@ -7100,9 +7118,17 @@ mod tests {
                 Control::ArchiveWorktree {
                     path: "/w".into(),
                     token: "t".into(),
-                    force: true,
+                    accepted: vec![ArchiveRisk::Running, ArchiveRisk::Script],
                 },
-                r#"{"type":"archive_worktree","path":"/w","token":"t","force":true}"#,
+                r#"{"type":"archive_worktree","path":"/w","token":"t","accepted":["running","script"]}"#,
+            ),
+            (
+                Control::ArchiveWorktreeFailed {
+                    path: "/w".into(),
+                    message: "m".into(),
+                    risk: None,
+                },
+                r#"{"type":"archive_worktree_failed","path":"/w","message":"m","risk":null}"#,
             ),
             (Control::ListArchives, r#"{"type":"list_archives"}"#),
             (

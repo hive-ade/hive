@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use hive_protocol::{Archive, Control, Role};
+use hive_protocol::{Archive, ArchiveRisk, Control, Role};
 
 use crate::common::Conn;
 use crate::worktree::Repo;
@@ -74,20 +74,25 @@ async fn an_archived_worktree_outlives_its_branch_and_the_service_and_comes_back
     app.send(0, Control::StopMeasuring).await;
     let (token, changed) = plan(&mut app, &path).await;
     assert_eq!(changed, 2);
-    let archive = |token: &str, force: bool| Control::ArchiveWorktree {
+    let archive = |token: &str, accepted: Vec<ArchiveRisk>| Control::ArchiveWorktree {
         path: path.clone(),
         token: token.into(),
-        force,
+        accepted,
     };
-    let busy = request(&mut app, archive(&token, false)).await;
-    let Control::RemoveWorktreeFailed { message, .. } = &busy else {
+    let busy = request(&mut app, archive(&token, Vec::new())).await;
+    let Control::ArchiveWorktreeFailed {
+        message,
+        risk: Some(ArchiveRisk::Running),
+        ..
+    } = &busy
+    else {
         panic!("{busy:?}");
     };
     assert!(message.starts_with("in use by "), "{message}");
     assert_eq!(std::fs::read_to_string(at.join("new")).unwrap(), "new");
     assert_eq!(archives(&mut app).await, []);
     // The user goes on anyway, as with a removal.
-    let gone = request(&mut app, archive(&token, true)).await;
+    let gone = request(&mut app, archive(&token, vec![ArchiveRisk::Running])).await;
     assert!(matches!(gone, Control::WorktreeRemoved { .. }), "{gone:?}");
     assert!(!at.exists());
     assert_eq!(archives(&mut app).await.len(), 1);

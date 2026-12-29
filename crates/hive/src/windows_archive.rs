@@ -61,6 +61,8 @@ impl Archives {
 
     pub fn sweep(&self) {}
 
+    pub fn release_all(&self) {}
+
     pub fn list(&self) -> (Vec<Archive>, Option<String>) {
         (Vec::new(), None)
     }
@@ -109,6 +111,7 @@ mod tests {
     fn everything_is_refused_and_nothing_is_listed() {
         let archives = Archives::new(PathBuf::new());
         archives.sweep();
+        archives.release_all();
         archives.leave();
         assert_eq!(archives.list(), (Vec::new(), None));
         let at = Path::new("w");

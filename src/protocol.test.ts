@@ -328,6 +328,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
     error: true,
   },
   archive_failed: { id: true, message: true },
+  archive_worktree_failed: { path: true, message: true, risk: true },
   worktree_use: { path: true, bytes: true, partial: true, last_use_ms: true, idle: true },
   restore_plan: {
     path: true,

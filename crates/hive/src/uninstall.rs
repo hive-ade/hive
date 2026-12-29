@@ -306,6 +306,10 @@ pub fn remove(plan: &Plan, paths: &Paths, how: &dyn Remove) -> Vec<UninstallFail
         if std::fs::symlink_metadata(path).is_err() {
             continue;
         }
+        // The refs that kept the project's commits for each of them go too (38.13).
+        if path == paths.archives() {
+            crate::archive::Archives::new(path.to_owned()).release_all();
+        }
         if let Err(err) = how.remove(path) {
             let (path, error) = (item.path.clone(), err.to_string());
             failed.push(UninstallFailure { path, error });
@@ -673,6 +677,42 @@ mod tests {
             assert!(listed.contains(&item), "{name}: {listed:?}");
             assert!(kept.iter().all(|(path, _)| *path != item.0), "{name}");
         }
+    }
+
+    #[test]
+    fn the_refs_of_the_archives_go_with_them_and_stay_when_they_do() {
+        use crate::health::tests::{commit, run};
+        let s = Setup::new(true);
+        let root = crate::paths::canonical(s.tmp.path()).unwrap().join("repo");
+        std::fs::create_dir(&root).unwrap();
+        run(&root, &["init", "-q", "-b", "main"]);
+        commit(&root, "a");
+        let path = root.join("w");
+        let at = path.to_str().unwrap();
+        run(&root, &["worktree", "add", "-q", "-b", "w", at]);
+        let archives = crate::archive::Archives::new(s.places.paths.archives());
+        let token = archives.look(&root, &path).unwrap().token;
+        let ask = crate::archive::Ask {
+            root: &root,
+            path: &path,
+            token: &token,
+            session: None,
+            now_ms: 7,
+        };
+        let remove_it = || crate::worktree::remove_path(&root, &path, true);
+        archives.archive(ask, &|| Ok(()), &remove_it).unwrap();
+        let held = || crate::git::output(&root, &["for-each-ref", "refs/hive"], &[0]).unwrap();
+        let removed = |choice: &Choice| {
+            let plan = plan(&s.places, choice);
+            assert!(remove(&plan, &s.places.paths, &Recorder::default()).is_empty());
+        };
+        removed(&Choice {
+            keep_data: true,
+            ..Choice::default()
+        });
+        assert!(!held().is_empty());
+        removed(&Choice::default());
+        assert_eq!(held(), b"");
     }
 
     #[test]

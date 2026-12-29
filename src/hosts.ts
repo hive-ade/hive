@@ -80,6 +80,7 @@ export const REMOTE_TYPES = [
   "archives",
   "archive_restore_plan",
   "archive_failed",
+  "archive_worktree_failed",
   "worktree_use",
   "timeline",
   // What its terminals take of it (37.7), the owner's alone too.

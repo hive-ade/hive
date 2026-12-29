@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
+use hive_protocol::ArchiveRisk;
+
 use super::*;
 use crate::git::{self, fake};
 use crate::health::tests::{commit, run};
@@ -116,6 +118,47 @@ impl Setup {
         self.archives.look(&self.root, &self.path).unwrap().token
     }
 
+    /// What the plan names as not kept, with why.
+    fn lost(&self) -> Vec<(String, String)> {
+        let look = self.archives.look(&self.root, &self.path).unwrap();
+        look.not_kept.into_iter().map(|f| (f.path, f.why)).collect()
+    }
+
+    /// The refs Hive has in the project, with their commits.
+    fn held(&self) -> Vec<String> {
+        let list = [
+            "for-each-ref",
+            "--format=%(objectname) %(refname)",
+            "refs/hive",
+        ];
+        let out = git::output(&self.root, &list, &[0]).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        out.lines().map(str::to_owned).collect()
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        std::fs::write(self.path.join(name), text).unwrap();
+    }
+
+    /// Where git keeps what is this worktree's alone.
+    fn git_dir(&self) -> PathBuf {
+        let out = git::output(&self.path, &["rev-parse", "--absolute-git-dir"], &[0]).unwrap();
+        PathBuf::from(git::os_string(out.trim_ascii_end()))
+    }
+
+    /// A submodule `sub` checked out in the worktree, committed.
+    fn submodule(&self) {
+        let sub = self.root.parent().unwrap().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        run(&sub, &["init", "-q"]);
+        commit(&sub, "s");
+        let from = sub.to_str().unwrap();
+        let allow = "protocol.file.allow=always";
+        let add = ["-c", allow, "submodule", "add", "-q", from, "sub"];
+        run(&self.path, &add);
+        run(&self.path, &["commit", "-q", "-m", "sub"]);
+    }
+
     fn remove(&self) -> io::Result<()> {
         worktree::remove_path(&self.root, &self.path, true)
     }
@@ -221,6 +264,7 @@ fn a_worktree_comes_back_as_it_was() {
     let mode = |path: &Path| crate::mode::of(&path.metadata().unwrap()) & 0o777;
     assert_eq!(mode(&dir), 0o700);
     assert_eq!(mode(&dir.join(RECORD)), 0o600);
+    assert_eq!(mode(&dir.join(BUNDLE)), 0o600);
 
     let back = s.restore(1000).unwrap();
     let expected = Back {
@@ -231,13 +275,15 @@ fn a_worktree_comes_back_as_it_was() {
     };
     assert_eq!(back, expected);
     assert_eq!(state(&s.path), before);
-    // No ref of the user's was made, and the archive stays.
-    assert_eq!(git::output(&s.root, &["for-each-ref"], &[0]).unwrap(), refs);
+    // No ref of the user's was made, and the archive stays, with Hive's own on what it builds on.
+    let main = s.branch("main").unwrap();
+    assert_eq!(s.held(), [format!("{main} refs/hive/archives/1000/0")]);
     let restored = s.archives.list().0.remove(0);
     assert_eq!(restored.restored_ms, Some(2000));
 
     s.archives.delete(1000).unwrap();
     assert_eq!(s.left(), [""; 0]);
+    assert_eq!(git::output(&s.root, &["for-each-ref"], &[0]).unwrap(), refs);
     // Deleted already: as wanted.
     s.archives.delete(1000).unwrap();
     let gone = s.archives.plan(1000, &s.root).unwrap_err();
@@ -390,7 +436,6 @@ fn what_is_not_kept_is_named_and_confirmed() {
     let ignored = "git ignores it";
     let mut named = look.not_kept.clone();
     named.sort_by(|a, b| a.path.cmp(&b.path));
-    let nested_why = "a repository of its own: only which commit it is on is kept";
     assert_eq!(
         named,
         [
@@ -400,7 +445,7 @@ fn what_is_not_kept_is_named_and_confirmed() {
             ),
             kept("a.log", ignored),
             kept("ignored/", ignored),
-            kept("nested", nested_why),
+            kept("nested/", NESTED),
         ]
     );
     // The same again, and another once something else would be lost.
@@ -416,9 +461,8 @@ fn what_is_not_kept_is_named_and_confirmed() {
     mode(0o000);
     let look = s.archives.look(&s.root, &s.path);
     mode(0o755);
-    let told = look.map(|look| look.not_kept.iter().any(|kept| kept.why == UNREAD));
-    let elsewhere = |err: io::Error| err.to_string() == ELSEWHERE;
-    assert!(told.unwrap_or_else(elsewhere));
+    let unread = kept("ignored/", "Hive cannot read it");
+    assert!(look.unwrap().not_kept.contains(&unread));
     // Only the first ones are named.
     for n in 0..200 {
         std::fs::write(s.path.join(format!("{n}.log")), "x").unwrap();
@@ -427,32 +471,210 @@ fn what_is_not_kept_is_named_and_confirmed() {
     assert_eq!((look.not_kept.len(), look.more), (200, 5));
 }
 
-const UNREAD: &str = "Hive cannot read it";
-const ELSEWHERE: &str = "Hive could not look into every folder of this worktree";
+/// Why something is not kept, as the user reads it.
+const NESTED: &str = "a repository of its own: only which commit it is on is kept";
+const MODULE: &str = "a submodule's repository: commits and branches only it has are not kept";
+const UNMADE: &str = "files where a submodule goes, which is not checked out";
+const REPOSITORY: &str = "a repository among files of this one: git keeps nothing of it";
+const SPECIAL: &str = "not a file: a socket, a pipe or a device";
+const OWN_REF: &str = "a ref of this worktree alone";
+
+fn named(path: &str, why: &str) -> (String, String) {
+    (path.into(), why.into())
+}
 
 #[test]
-fn a_submodule_not_checked_out_has_nothing_to_lose() {
+fn a_submodule_is_named_and_so_is_what_one_not_checked_out_left() {
     let s = setup();
-    let sub = s.root.parent().unwrap().join("sub");
-    std::fs::create_dir(&sub).unwrap();
-    run(&sub, &["init", "-q"]);
-    commit(&sub, "s");
-    let from = sub.to_str().unwrap();
-    let allow = "protocol.file.allow=always";
-    run(
-        &s.path,
-        &["-c", allow, "submodule", "add", "-q", from, "sub"],
-    );
-    run(&s.path, &["commit", "-q", "-m", "sub"]);
-    let look = s.archives.look(&s.root, &s.path).unwrap();
-    assert_eq!(look.not_kept.len(), 1);
-    assert_eq!(look.not_kept[0].path, "sub");
+    s.submodule();
+    assert_eq!(s.lost(), [named("sub/", NESTED)]);
+    // Its commits stay in the worktree's own folder of `.git`, which goes with it.
     run(&s.path, &["submodule", "deinit", "-q", "-f", "sub"]);
-    let look = s.archives.look(&s.root, &s.path).unwrap();
-    assert_eq!(look.not_kept, []);
+    assert_eq!(s.lost(), [named("sub/", MODULE)]);
+    // Git looks at nothing under it.
+    s.write("sub/notes.txt", "precious");
+    assert_eq!(s.lost(), [named("sub/", UNMADE), named("sub/", MODULE)]);
+    std::fs::remove_dir_all(s.git_dir().join("modules")).unwrap();
+    std::fs::remove_file(s.path.join("sub/notes.txt")).unwrap();
+    std::fs::create_dir_all(s.path.join("sub/empty/too")).unwrap();
+    assert_eq!(s.lost(), []);
     let id = s.archive().unwrap();
     s.restore(id).unwrap();
     assert!(s.path.join("sub").is_dir());
+}
+
+#[test]
+fn a_repository_over_tracked_files_and_what_is_no_file_are_named() {
+    let s = setup();
+    // One git can read, one it cannot, and a file of that name.
+    run(&s.path.join("d"), &["init", "-q"]);
+    commit(&s.path.join("d"), "nested");
+    std::fs::create_dir_all(s.path.join("fix/.git")).unwrap();
+    s.write("fix/.git/data", "x");
+    s.write("fix/file", "y");
+    std::fs::create_dir(s.path.join("other")).unwrap();
+    s.write("other/.git", "z");
+    s.write("other/file", "y");
+    let pipe = s.path.join("pipe");
+    nix::unistd::mkfifo(&pipe, nix::sys::stat::Mode::S_IRWXU).unwrap();
+    let lost = s.lost();
+    for name in ["d/.git/", "fix/.git/", "other/.git"] {
+        assert!(lost.contains(&named(name, REPOSITORY)), "{lost:?}");
+    }
+    assert!(lost.contains(&named("pipe", SPECIAL)), "{lost:?}");
+}
+
+#[test]
+fn a_file_its_filter_changes_or_cannot_make_again_is_kept_whole() {
+    let s = setup();
+    s.write(".gitattributes", "*.nb filter=strip\n*.big filter=lfs\n");
+    // As nbstripout: git has less than the disk.
+    run(&s.path, &["config", "filter.strip.clean", "grep -v OUTPUT"]);
+    run(&s.path, &["config", "filter.strip.smudge", "cat"]);
+    // As Git LFS once its content was pruned: git has a pointer, and cannot make the file.
+    run(&s.path, &["config", "filter.lfs.clean", "wc -c"]);
+    run(&s.path, &["config", "filter.lfs.smudge", "false"]);
+    run(&s.path, &["config", "filter.lfs.required", "true"]);
+    let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+    for (name, text) in [("a.nb", "cell\nOUTPUT precious\n"), ("a.big", "content\n")] {
+        s.write(name, text);
+        let file = std::fs::File::options().write(true).open(s.path.join(name));
+        file.unwrap().set_modified(old).unwrap();
+    }
+    run(&s.path, &["add", "."]);
+    run(&s.path, &["commit", "-q", "-m", "filtered"]);
+    let before = state(&s.path);
+    assert_eq!(before.1[3], b"");
+    assert_eq!(s.lost(), []);
+    let id = s.archive().unwrap();
+    s.restore(id).unwrap();
+    assert_eq!(state(&s.path), before);
+}
+
+#[test]
+fn what_would_be_lost_and_is_new_stops_the_archive() {
+    let s = setup();
+    for n in 0..210 {
+        s.write(&format!("{n:03}.log"), "x");
+    }
+    let token = s.token();
+    // Past the names the dialog showed too.
+    let script = || std::fs::write(s.path.join("zzz.log"), "new");
+    let failed = s.archives.archive(s.ask(&token), &script, &|| s.remove());
+    let failed = failed.unwrap_err().to_string();
+    assert_eq!(
+        failed,
+        format!("{MEANWHILE}: zzz.log is new, and would be lost")
+    );
+    assert!(s.path.join("zzz.log").exists());
+    assert_eq!(s.left(), [""; 0]);
+    // Git was told meanwhile to ignore a file, which changed.
+    s.write("mine", "1");
+    let token = s.token();
+    let script = || {
+        std::fs::write(s.root.join(".git/info/exclude"), "mine\n")?;
+        std::fs::write(s.path.join("mine"), "2")
+    };
+    let failed = s.archives.archive(s.ask(&token), &script, &|| s.remove());
+    assert!(failed.unwrap_err().to_string().starts_with(MEANWHILE));
+    assert_eq!(std::fs::read(s.path.join("mine")).unwrap(), b"2");
+}
+
+#[test]
+fn a_series_half_done_is_refused() {
+    let s = setup();
+    for n in ["1", "2", "3"] {
+        s.write("own", n);
+        run(&s.path, &["commit", "-q", "-am", n]);
+    }
+    run(&s.path, &["checkout", "-q", "-b", "onto", "HEAD~3"]);
+    s.write("own", "x");
+    run(&s.path, &["commit", "-q", "-am", "x"]);
+    let pick = ["cherry-pick", "worktree-w~3..worktree-w"];
+    git::output(&s.path, &pick, &[1]).unwrap();
+    s.write("own", "resolved");
+    run(&s.path, &["commit", "-q", "-am", "resolved"]);
+    assert!(!s.git_dir().join("CHERRY_PICK_HEAD").exists());
+    s.refused("A cherry-pick or a revert of several commits is in progress");
+}
+
+#[test]
+fn permissions_are_kept_and_what_is_this_worktrees_alone_is_named() {
+    let s = setup();
+    let mode = |name: &str, mode| {
+        let mode = PermissionsExt::from_mode(mode);
+        std::fs::set_permissions(s.path.join(name), mode).unwrap();
+    };
+    // Of a file git has as it is.
+    mode("kept", 0o600);
+    mode("run", 0o444);
+    run(&s.path, &["update-ref", "refs/worktree/mine", "HEAD"]);
+    assert_eq!(s.lost(), [named("refs/worktree/mine", OWN_REF)]);
+    run(&s.path, &["update-ref", "-d", "refs/worktree/mine"]);
+    let note = |s: &Setup| s.archives.look(&s.root, &s.path).unwrap().notes;
+    assert_eq!(note(&s), [""; 0]);
+    run(&s.root, &["config", "extensions.worktreeConfig", "true"]);
+    run(&s.path, &["config", "--worktree", "user.name", "Other"]);
+    let own = "Its own settings (git config --worktree) are not kept.";
+    assert_eq!(note(&s), [own]);
+    let before = state(&s.path);
+    let id = s.archive().unwrap();
+    s.restore(id).unwrap();
+    assert_eq!(state(&s.path), before);
+}
+
+#[test]
+fn a_restore_goes_through_no_link() {
+    let mut s = setup();
+    let (folder, elsewhere) = (
+        s.root.with_file_name("out"),
+        s.root.with_file_name("elsewhere"),
+    );
+    s.path = folder.join("w");
+    let at = s.path.to_str().unwrap();
+    run(&s.root, &["worktree", "add", "-q", "-b", "out", at]);
+    let id = s.archive().unwrap();
+    let to = (s.path.to_str().unwrap(), Some("out"));
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::create_dir(&elsewhere).unwrap();
+    symlink(&elsewhere, &folder).unwrap();
+    let why = " is a link, or no folder: the worktree does not come back through it";
+    let refused = |err: io::Error| assert!(err.to_string().ends_with(why), "{err}");
+    refused(s.archives.plan(id, &s.root).unwrap_err());
+    refused(s.archives.restore(id, &s.root, to, 2000).unwrap_err());
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+    let path = s.path.display().to_string();
+    for odd in [
+        "w".to_owned(),
+        format!("{path}/../w"),
+        format!("{path}/./w"),
+    ] {
+        let err = straight(Path::new(&odd)).unwrap_err().to_string();
+        assert!(err.ends_with(" is not where a worktree was"), "{err}");
+    }
+}
+
+#[test]
+fn a_branch_git_would_take_for_an_option_is_refused() {
+    let s = setup();
+    run(&s.path, &["update-ref", "refs/heads/-x", "HEAD"]);
+    run(&s.path, &["symbolic-ref", "HEAD", "refs/heads/-x"]);
+    s.refused("\"-x\" is not a branch name git accepts");
+}
+
+#[test]
+fn a_restore_runs_no_hook_that_could_stop_it() {
+    let s = setup();
+    change(&s.path);
+    let before = state(&s.path);
+    let hooks = s.root.join(".git/hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("post-checkout");
+    crate::program::write_program(&hook, "#!/bin/sh\nexit 1\n");
+    let id = s.archive().unwrap();
+    let back = s.restore(id).unwrap();
+    assert_eq!(back.path, s.path.to_str().unwrap());
+    assert_eq!(state(&s.path), before);
 }
 
 #[test]
@@ -490,7 +712,7 @@ fn what_git_converts_or_was_told_not_to_see_is_kept_as_it_is() {
     std::fs::remove_file(s.path.join("kept")).unwrap();
     let mut before = state(&s.path).0;
     let id = s.archive().unwrap();
-    // The untouched one is as git has it, for the user's filter to make again; the other is not.
+    // As the disk has them, not git.
     let bundle = s.archives.dir(id).join(BUNDLE);
     let scratch = s.archives.scratch(&s.root).unwrap();
     let record = s.archives.read(id).unwrap();
@@ -501,7 +723,7 @@ fn what_git_converts_or_was_told_not_to_see_is_kept_as_it_is() {
         let object = format!("{}:{name}", record.files);
         git::output(&bare, &["cat-file", "blob", &object], &[0]).unwrap()
     };
-    assert_eq!(blob("c.up"), b"LOUD\n");
+    assert_eq!(blob("c.up"), b"loud\n");
     assert_eq!(blob("d.up"), b"Louder\n");
     drop(scratch);
     s.restore(id).unwrap();
@@ -620,25 +842,6 @@ fn a_worktree_without_an_index_and_outside_the_project_comes_back() {
 }
 
 #[test]
-fn a_file_is_deleted_with_the_folders_it_leaves_empty_and_never_through_a_link() {
-    let tmp = tempfile::tempdir().unwrap();
-    let at = tmp.path().join("w");
-    std::fs::create_dir_all(at.join("a/b/c")).unwrap();
-    for name in ["a/b/c/x", "a/y", "z"] {
-        std::fs::write(at.join(name), "").unwrap();
-    }
-    symlink("a", at.join("link")).unwrap();
-    let drop = |name: &str| save::drop_file(&at, Path::new(name)).unwrap();
-    drop("a/b/c/x");
-    assert!(!at.join("a/b").exists() && at.join("a/y").exists());
-    drop("link/y");
-    assert!(at.join("a/y").exists());
-    drop("a/none");
-    drop("z");
-    assert!(!at.join("z").exists());
-}
-
-#[test]
 fn a_name_that_is_not_text_and_no_object_are_refused() {
     use std::os::unix::ffi::OsStrExt;
     let name = std::ffi::OsStr::from_bytes(b"w\xff");
@@ -724,13 +927,24 @@ fn a_failed_script_or_removal_leaves_everything_as_it_was() {
         no()
     };
     let failed = s.archives.archive(s.ask(&token), &|| Ok(()), &half);
-    let failed = failed.unwrap_err().to_string();
+    let failed = failed.unwrap_err();
+    assert_eq!(risk(&failed), None);
+    let failed = failed.to_string();
     assert_eq!(
         failed,
         "no\nIts files as they were are kept in Archived worktrees"
     );
     let back = s.restore(1000).unwrap();
     assert_eq!(state(Path::new(&back.path)).0, before.0);
+    // A script that failed after it changed a file: what the user may go past is still said.
+    let token = s.token();
+    let script = || {
+        s.write("edited", "by the script");
+        no().map_err(|err| risky(ArchiveRisk::Script, err))
+    };
+    let failed = (s.archives.archive(s.ask(&token), &script, &never)).unwrap_err();
+    assert_eq!(risk(&failed), Some(ArchiveRisk::Script));
+    assert!(failed.to_string().starts_with("no\nIts files"), "{failed}");
 }
 
 /// A git whose call number `n` fails, and how many it was asked.
@@ -750,47 +964,77 @@ fn failing(dir: &Path, n: u32) -> (fake::Fake, impl Fn() -> u32) {
     (fake::before("-C", &what), asked)
 }
 
-/// Every how many git calls one fails below: with each it takes minutes.
-const STRIDE: usize = 4;
+/// A git whose call number `n` of those naming `word` fails, and how many there were.
+fn failing_on(dir: &Path, word: &str, n: u32) -> (fake::Fake, impl Fn() -> u32) {
+    let (fake, asked) = failing(dir, n);
+    drop(fake);
+    let at = dir.join("count").display().to_string();
+    let what = format!(
+        "read -r n < '{at}'; n=$((n + 1)); echo $n > '{at}'; \
+         if [ $n = {n} ]; then echo 'no git' >&2; exit 9; fi; break"
+    );
+    (fake::before(word, &what), asked)
+}
 
 #[test]
 fn whichever_step_of_an_archive_fails_nothing_is_lost() {
     let s = setup();
     change(&s.path);
-    std::fs::write(s.path.join("a.log"), "x").unwrap();
+    s.write("a.log", "x");
     let before = state(&s.path);
     let token = s.token();
     let tmp = tempfile::tempdir().unwrap();
-    let mut failures = 0;
-    for n in (1..200).step_by(STRIDE) {
-        let (fake, asked) = failing(tmp.path(), n);
-        let archived = s
-            .archives
-            .archive(s.ask(&token), &|| Ok(()), &|| s.remove());
-        let asked = asked();
-        drop(fake);
-        if archived.is_ok() {
-            // Past its last call, or one it does without.
-            assert!(!s.path.exists());
-            let id = s.archives.list().0[0].id;
-            s.restore(id).unwrap();
-            s.archives.delete(id).unwrap();
-            std::fs::write(s.path.join("a.log"), "x").unwrap();
+    // Every call of each kind an archive makes, by a word only those have.
+    let steps = [
+        ("--unmerged", 2),
+        ("symbolic-ref", 2),
+        ("-A", 2),
+        ("write-tree", 4),
+        ("diff-tree", 5),
+        ("hash-object", 2),
+        ("commit-tree", 6),
+        ("ls-tree", 4),
+        ("refs/worktree/", 2),
+        ("create", 1),
+        ("unbundle", 1),
+        ("--verify-objects", 1),
+        ("--stdin", 5),
+        ("remove", 1),
+    ];
+    for (word, at_least) in steps {
+        let mut reached = false;
+        // Bounded: an archive makes fewer calls of a kind.
+        for n in 1..40 {
+            let (fake, asked) = failing_on(tmp.path(), word, n);
+            let archived = (s.archives).archive(s.ask(&token), &|| Ok(()), &|| s.remove());
+            let asked = asked();
+            drop(fake);
+            if archived.is_ok() {
+                assert!(!s.path.exists());
+                let id = s.archives.list().0[0].id;
+                s.restore(id).unwrap();
+                s.archives.delete(id).unwrap();
+                s.write("a.log", "x");
+            }
+            assert_eq!(state(&s.path), before, "{word} {n}");
+            // The worktree is whole: nothing is kept, or an archive the message tells of.
+            let told = archived.as_ref().err().map(io::Error::to_string);
+            let kept = told.is_some_and(|told| told.contains("kept in Archived worktrees"));
+            assert_eq!(s.left().len(), usize::from(kept), "{word} {n}");
+            for archive in s.archives.list().0 {
+                s.archives.delete(archive.id).unwrap();
+            }
+            assert_eq!(s.held(), [""; 0], "{word} {n}");
             if asked < n {
+                // Past the last one, none failed.
+                archived.unwrap();
+                assert!(asked >= at_least, "{word}: {asked}");
+                reached = true;
                 break;
             }
         }
-        failures += u32::from(archived.is_err());
-        assert_eq!(state(&s.path), before, "call {n}");
-        // The worktree is whole: nothing is kept, or an archive the message tells of.
-        let told = archived.err().map(|err| err.to_string());
-        let kept = told.is_some_and(|told| told.contains("kept in Archived worktrees"));
-        assert_eq!(s.left().len(), usize::from(kept), "call {n}");
-        for archive in s.archives.list().0 {
-            s.archives.delete(archive.id).unwrap();
-        }
+        assert!(reached, "{word}");
     }
-    assert!(failures > 10, "{failures}");
 }
 
 #[test]
@@ -803,8 +1047,9 @@ fn whichever_step_of_a_restore_fails_leaves_nothing_behind() {
     let refs = || git::output(&s.root, &["for-each-ref"], &[0]).unwrap();
     let (none, tmp) = (refs(), tempfile::tempdir().unwrap());
     let to = (s.path.to_str().unwrap(), Some("worktree-w"));
-    let mut failures = 0;
-    for n in (1..200).step_by(STRIDE) {
+    let (mut failures, mut reached) = (0, false);
+    // Every call; bounded: a restore makes fewer.
+    for n in 1..200 {
         let (fake, asked) = failing(tmp.path(), n);
         let restored = s.archives.restore(id, &s.root, to, 2000);
         let asked = asked();
@@ -813,6 +1058,7 @@ fn whichever_step_of_a_restore_fails_leaves_nothing_behind() {
         if restored.is_ok() {
             assert_eq!(state(&s.path), before, "call {n}");
             if asked < n {
+                reached = true;
                 break;
             }
             s.remove().unwrap();
@@ -823,7 +1069,7 @@ fn whichever_step_of_a_restore_fails_leaves_nothing_behind() {
         assert!(!s.path.exists(), "call {n}");
         assert_eq!(refs(), none, "call {n}");
     }
-    assert!(failures > 3, "{failures}");
+    assert!(reached && failures > 10, "{failures}");
 }
 
 #[test]
@@ -854,6 +1100,101 @@ fn a_damaged_archive_is_neither_made_nor_restored() {
 }
 
 #[test]
+fn a_bundle_git_takes_that_lacks_a_file_is_not_an_archive() {
+    let s = setup();
+    s.write("new", "only here");
+    let before = state(&s.path);
+    let token = s.token();
+    // What the archive will hold, and the same bundle but for the blob of `new`.
+    let scratch = s.archives.scratch(&s.path).unwrap();
+    let saved = scratch.save(&s.path).unwrap();
+    let bare = scratch.dir.join("git/store.git");
+    let tmp = tempfile::tempdir().unwrap();
+    let main = s.branch("main").unwrap();
+    let list = ["rev-list", "--objects", &saved.files, &format!("^{main}")];
+    let objects = String::from_utf8(git::output(&bare, &list, &[0]).unwrap()).unwrap();
+    let kept = objects.lines().filter(|line| !line.ends_with(" new"));
+    let ids: String = kept.map(|line| format!("{}\n", &line[..40])).collect();
+    assert_eq!(ids.lines().count() + 1, objects.lines().count());
+    let args = ["pack-objects", "--stdout", "-q"].map(std::ffi::OsStr::new);
+    let pack = git::run(&bare, &args, ids.as_bytes(), &[0], 1 << 20).unwrap();
+    let (files, staged) = (&saved.files, &saved.staged);
+    let head = format!(
+        "# v2 git bundle\n-{main} first\n{files} refs/hive/files\n{staged} refs/hive/staged\n\n"
+    );
+    let bundle = tmp.path().join("bundle");
+    std::fs::write(&bundle, [head.as_bytes(), &pack].concat()).unwrap();
+    drop(scratch);
+    let failed = {
+        let what = format!("for f; do :; done; cp '{}' \"$f\"", bundle.display());
+        let _fake = fake::before("unbundle", &what);
+        s.archives
+            .archive(s.ask(&token), &|| Ok(()), &|| s.remove())
+    };
+    let failed = failed.unwrap_err().to_string();
+    // Taken, and read back.
+    assert!(
+        failed.starts_with("Hive could not read the archive whole: ")
+            && failed.contains("rev-list"),
+        "{failed}"
+    );
+    assert_eq!(state(&s.path), before);
+    assert_eq!(s.left(), [""; 0]);
+}
+
+#[test]
+fn it_survives_its_projects_history_rewritten_until_its_ref_goes_too() {
+    let s = setup();
+    change(&s.path);
+    let before = state(&s.path);
+    let id = s.archive().unwrap();
+    let old = s.branch("main").unwrap();
+    let forget = || {
+        run(&s.root, &["reflog", "expire", "--expire=now", "--all"]);
+        run(&s.root, &["gc", "-q", "--prune=now"]);
+    };
+    run(&s.root, &["checkout", "-q", "--orphan", "rewritten"]);
+    run(&s.root, &["commit", "-q", "-m", "all again"]);
+    run(&s.root, &["branch", "-M", "main"]);
+    run(&s.root, &["branch", "-D", "worktree-w"]);
+    forget();
+    s.restore(id).unwrap();
+    assert_eq!(state(&s.path), before);
+    // Without it the archive cannot come back, and says so.
+    s.remove().unwrap();
+    run(&s.root, &["branch", "-D", "worktree-w"]);
+    let held = format!("refs/hive/archives/{id}/0");
+    run(&s.root, &["update-ref", "-d", &held]);
+    forget();
+    assert_eq!(worktree::commit_of(&s.root, &old), None);
+    let lost = "The project no longer has the commits this archive builds on";
+    assert_eq!(s.restore(id).unwrap_err().to_string(), lost);
+    // Deleted all the same, also once the project is gone.
+    s.archives.delete(id).unwrap();
+}
+
+#[test]
+fn the_refs_of_an_archive_go_with_it_whatever_deletes_it() {
+    let s = setup();
+    let first = s.archive().unwrap();
+    s.restore(first).unwrap();
+    s.archive().unwrap();
+    assert_eq!(s.held().len(), 2);
+    // Half deleted when the service stopped.
+    let gone = s.archives.root.join(format!("{GONE}{first}"));
+    std::fs::rename(s.archives.dir(first), gone).unwrap();
+    s.archives.sweep();
+    assert_eq!(s.held().len(), 1);
+    // A repository git cannot write in keeps it, and the archive goes.
+    let lock = s.root.join(".git/packed-refs.lock");
+    std::fs::write(&lock, "").unwrap();
+    s.archives.release_all();
+    std::fs::remove_file(&lock).unwrap();
+    s.archives.release_all();
+    assert_eq!(s.held(), [""; 0]);
+}
+
+#[test]
 fn a_project_without_the_commits_it_builds_on_says_so() {
     let s = setup();
     let id = s.archive().unwrap();
@@ -863,7 +1204,7 @@ fn a_project_without_the_commits_it_builds_on_says_so() {
     commit(&other, "o");
     let refused = s.archives.plan(id, &other).unwrap_err().to_string();
     let why = "The project no longer has the commits this archive builds on";
-    assert!(refused.starts_with(why), "{refused}");
+    assert_eq!(refused, why);
 }
 
 #[test]

@@ -462,7 +462,7 @@ test("Actions run actions call their commands", async () => {
 test("the archived worktrees' requests call their commands (38.13)", async () => {
   const calls = record();
   await tauriTransport.planArchive("/w");
-  await tauriTransport.archiveWorktree("/w", "t", true);
+  await tauriTransport.archiveWorktree("/w", "t", ["script"]);
   await tauriTransport.listArchives();
   await tauriTransport.planArchiveRestore(7);
   await tauriTransport.restoreArchive(7, "/w", null);
@@ -471,7 +471,7 @@ test("the archived worktrees' requests call their commands (38.13)", async () =>
   await tauriTransport.stopMeasuring();
   expect(calls).toEqual([
     ["plan_archive", { path: "/w" }],
-    ["archive_worktree", { path: "/w", token: "t", force: true }],
+    ["archive_worktree", { path: "/w", token: "t", accepted: ["script"] }],
     ["list_archives", {}],
     ["plan_archive_restore", { id: 7 }],
     ["restore_archive", { id: 7, path: "/w", branch: null }],

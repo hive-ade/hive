@@ -498,7 +498,7 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             Control::ArchiveWorktree {
                 path: w(),
                 token: "t".into(),
-                force: false,
+                accepted: Vec::new(),
             },
             Owner,
         ),
@@ -995,6 +995,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "Archives",
     "ArchiveRestorePlan",
     "ArchiveFailed",
+    "ArchiveWorktreeFailed",
     "WorktreeUse",
     "Moved",
     "UsageHistory",

@@ -1293,6 +1293,12 @@
     "message": "m"
   },
   {
+    "type": "archive_worktree_failed",
+    "path": "/r/w",
+    "message": "m",
+    "risk": "script"
+  },
+  {
     "type": "worktree_use",
     "path": "/r/w",
     "bytes": 9,

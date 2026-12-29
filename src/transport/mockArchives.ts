@@ -120,12 +120,13 @@ export function mockArchives(later: (message: ServiceMessage) => void, host: Hos
         error,
       });
     },
-    async archiveWorktree(path, asked, force) {
-      const why = host.refused(path) ?? (force ? null : host.inUse(path));
+    async archiveWorktree(path, asked, accepted) {
+      const busy = accepted.includes("running") ? null : host.inUse(path);
       const changed = "What is not kept changed since the list was made: look at the new one";
-      const refused = why ?? (asked === token(path) ? null : changed);
+      const refused = host.refused(path) ?? busy ?? (asked === token(path) ? null : changed);
       if (refused) {
-        later({ type: "remove_worktree_failed", path, message: refused });
+        const risk = refused === busy ? "running" : null;
+        later({ type: "archive_worktree_failed", path, message: refused, risk });
         return list();
       }
       const worktree = host.worktree(path) as Worktree;

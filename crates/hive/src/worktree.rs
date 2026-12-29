@@ -300,25 +300,35 @@ fn create_within(dir: &Path, name: &str, head: Head, time: Duration) -> io::Resu
             )
         })
         .collect();
-    notes.extend(add_at(&root, &path, head, time, &|_| Ok(()))?);
+    notes.extend(add_at(&root, &path, head, time, None)?);
     Ok(Created { path, notes })
 }
 
+/// Makes the files of a new worktree.
+pub type Fill<'a> = &'a dyn Fn(&Path) -> io::Result<()>;
+
 /// Makes the worktree `path` (where nothing is) of the repository whose main worktree is `root`
-/// on `head`, with the files `.worktreeinclude` names when it is inside `root`, then lets `fill`
-/// finish it (38.13: an archived worktree's files), each step within `time`. What fails leaves
-/// nothing behind ([`undo`]). Answers what to tell.
+/// on `head`, with the files `.worktreeinclude` names when it is inside `root`, each step within
+/// `time`. With `fill` (38.13: an archived worktree's files), git checks nothing out, so none of
+/// the repository's filters nor its `post-checkout` hook runs, and `fill` makes its files. What
+/// fails leaves nothing behind ([`undo`]). Answers what to tell.
 pub fn add_at(
     root: &Path,
     path: &Path,
     head: Head,
     time: Duration,
-    fill: &dyn Fn(&Path) -> io::Result<()>,
+    fill: Option<Fill>,
 ) -> io::Result<Vec<String>> {
+    if let Head::New { branch, .. } | Head::Existing(branch) = head
+        && branch.starts_with('-')
+    {
+        return Err(io::Error::other(format!("invalid branch {branch:?}")));
+    }
     // They are never copied out of the project (32.12).
     let inside = path.starts_with(root);
     let included = inside.then(|| included_files(root, time)).transpose()?;
     let mut args = vec![OsStr::new("worktree"), OsStr::new("add")];
+    args.extend(fill.map(|_| OsStr::new("--no-checkout")));
     match head {
         // `-b` refuses an existing branch.
         Head::New { branch, start } => {
@@ -373,7 +383,7 @@ pub fn add_at(
             return Err(err);
         }
     }
-    if let Err(err) = fill(path) {
+    if let Some(Err(err)) = fill.map(|fill| fill(path)) {
         let undone = undone();
         return Err(io::Error::new(err.kind(), format!("{err}; {undone}")));
     }
@@ -1295,6 +1305,24 @@ worktree /repo/.claude/worktrees/c\0HEAD 3333\0branch refs/heads/worktree-c\0pru
         run(&root, &["init", "-q", "-b", "main"]);
         commit(&root, "a");
         root
+    }
+
+    /// Git would take it for an option, whoever asks (38.13: an archive's record).
+    #[cfg(unix)]
+    #[test]
+    fn a_branch_like_an_option_never_reaches_git() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = repo(tmp.path());
+        let path = root.join("w");
+        let new = Head::New {
+            branch: "--force",
+            start: None,
+        };
+        for (head, named) in [(new, "--force"), (Head::Existing("-f"), "-f")] {
+            let refused = add_at(&root, &path, head, CHECKOUT_TIME, None).unwrap_err();
+            assert_eq!(refused.to_string(), format!("invalid branch {named:?}"));
+            assert!(!path.exists());
+        }
     }
 
     /// `git worktree add` past its time (R32.2.2), stopped in its checkout by a hung smudge

@@ -259,6 +259,8 @@ impl Repo {
             ("rebase-apply", "A rebase"),
             ("CHERRY_PICK_HEAD", "A cherry-pick"),
             ("REVERT_HEAD", "A revert"),
+            // Between two of its commits, neither of those is there.
+            ("sequencer", "A cherry-pick or a revert of several commits"),
         ];
         for (name, what) in going {
             // Beside the worktree's own index.

@@ -1,4 +1,10 @@
-import type { ArchivePlan, ArchiveRestorePlan, Archives, WorktreeUse } from "./protocol";
+import type {
+  ArchivePlan,
+  ArchiveRestorePlan,
+  ArchiveRisk,
+  Archives,
+  WorktreeUse,
+} from "./protocol";
 import type { Archiving, HiveState } from "./store";
 
 // What the service's answers about the archived worktrees (38.13) change; `archives.ts` asks.
@@ -39,11 +45,21 @@ export const archivedNow = (s: HiveState, path: string): string | null => {
   return asked?.busy && asked.path === path ? asked.name : null;
 };
 
-/** The worktree at `path` was not removed: if it was being archived, why, and its plan again. */
-export function notArchived(s: HiveState, path: string, message: string): Partial<HiveState> {
-  const { asked } = s.archiving;
+/**
+ * The worktree at `path` was not archived: why, and its plan again; with a `risk`, the user may go
+ * past that one from now on.
+ */
+export function notArchived(
+  s: HiveState,
+  path: string,
+  message: string,
+  risk: ArchiveRisk | null,
+): Partial<HiveState> {
   if (archivedNow(s, path) === null) return {};
-  return of(s, { asked: { ...(asked as Asked), plan: null, busy: false, refused: message } });
+  const asked = s.archiving.asked as Asked;
+  const told = asked.risks.filter((known) => known !== risk);
+  const risks = risk ? [...told, risk] : told;
+  return of(s, { asked: { ...asked, plan: null, busy: false, refused: message, risks } });
 }
 
 export const measured = (s: HiveState, use: WorktreeUse) =>

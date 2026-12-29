@@ -1,0 +1,238 @@
+//! What a worktree's folder holds that its archive does not ([`super`]), found by reading the
+//! folder itself: git's own listings say nothing of a `.git` among files it tracks, of what is
+//! under a submodule that is not checked out, or of what is no file. So everything there is
+//! either in the archive's tree or here.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ffi::OsString;
+use std::fs::Metadata;
+use std::io;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use hive_protocol::KeptFile;
+
+use super::save::names;
+use crate::git;
+use crate::snapshot::set_aside;
+
+const IGNORED: &str = "git ignores it";
+const NESTED: &str = "a repository of its own: only which commit it is on is kept";
+const MODULE: &str = "a submodule's repository: commits and branches only it has are not kept";
+const UNMADE: &str = "files where a submodule goes, which is not checked out";
+const REPOSITORY: &str = "a repository among files of this one: git keeps nothing of it";
+const SPECIAL: &str = "not a file: a socket, a pipe or a device";
+const UNREAD: &str = "Hive cannot read it";
+const ASIDE: &str = "a restore left it beside another file";
+const OWN_REF: &str = "a ref of this worktree alone";
+const ELSEWHERE: &str = "Hive could not look into every folder of this worktree";
+
+/// What is not kept, as its folder spells it (a folder ends with `/`), and why.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) struct Lost {
+    pub name: Vec<u8>,
+    pub why: &'static str,
+}
+
+impl Lost {
+    pub fn shown(&self) -> KeptFile {
+        KeptFile {
+            path: crate::adapter::clip(&String::from_utf8_lossy(&self.name), 1000),
+            why: self.why.to_owned(),
+        }
+    }
+}
+
+/// The names of a tree of git's.
+#[derive(Debug, Default)]
+pub(super) struct Tree {
+    pub files: BTreeSet<Vec<u8>>,
+    /// The repositories inside it, of which it has a commit's id.
+    modules: HashSet<Vec<u8>>,
+    /// Every folder with some of these.
+    folders: HashSet<Vec<u8>>,
+}
+
+/// The folder of `name`, empty at the top, and what `name` is in it.
+fn split(name: &[u8]) -> (&[u8], &[u8]) {
+    let at = name.iter().rposition(|&b| b == b'/');
+    at.map_or((b"", name), |at| (&name[..at], &name[at + 1..]))
+}
+
+fn join(folder: &[u8], name: &[u8]) -> Vec<u8> {
+    match folder {
+        b"" => name.to_vec(),
+        _ => [folder, b"/", name].concat(),
+    }
+}
+
+impl Tree {
+    /// From `git ls-tree -r -z`: `<mode> <type> <id>`, a tab, the name.
+    pub fn parse(listing: &[u8]) -> Self {
+        let mut tree = Self::default();
+        for entry in names(listing) {
+            let tab = entry.iter().position(|&b| b == b'\t').unwrap_or_default();
+            let (what, name) = (&entry[..tab], &entry[tab + 1..]);
+            let mut folder = split(name).0;
+            // Those over one that is there are there too.
+            while !folder.is_empty() && tree.folders.insert(folder.to_vec()) {
+                folder = split(folder).0;
+            }
+            match what.starts_with(b"160000") {
+                true => tree.modules.insert(name.to_vec()),
+                false => tree.files.insert(name.to_vec()),
+            };
+        }
+        tree
+    }
+
+    fn has(&self, name: &[u8]) -> bool {
+        self.files.contains(name) || self.modules.contains(name) || self.folders.contains(name)
+    }
+
+    /// Which names of the tree each file or folder in `at` has: the system may take another
+    /// spelling (upper case, an accent in two characters) for the same.
+    fn found(&self, at: &Path) -> HashMap<(u64, u64), Vec<&[u8]>> {
+        let mut found: HashMap<_, Vec<&[u8]>> = HashMap::new();
+        for name in (self.files.iter())
+            .chain(&self.modules)
+            .chain(&self.folders)
+        {
+            let meta = at.join(git::os_string(name)).symlink_metadata();
+            let is = meta.map_or((0, 0), |meta| (meta.dev(), meta.ino()));
+            found.entry(is).or_default().push(name);
+        }
+        found
+    }
+
+    /// Everything in the folder `at` that is not in the tree. A folder with nothing of the tree
+    /// is named as one, and folders with nothing but folders in them are not.
+    pub fn left_out(&self, at: &Path) -> io::Result<Vec<Lost>> {
+        let mut lost = Vec::new();
+        let mut found = None;
+        // As the folder spells each, and as the tree does.
+        let mut folders = vec![(Vec::new(), Vec::new())];
+        while let Some((folder, in_tree)) = folders.pop() {
+            let entries = std::fs::read_dir(at.join(git::os_string(&folder)));
+            let entries = entries.map_err(|_| io::Error::other(ELSEWHERE))?;
+            let here = entries
+                .map(|entry| Ok(entry?.file_name().into_encoded_bytes()))
+                .collect::<io::Result<HashSet<Vec<u8>>>>()?;
+            for name in &here {
+                let path = join(&folder, name);
+                if path == b".git" {
+                    continue;
+                }
+                let on_disk = at.join(git::os_string(&path));
+                let meta = on_disk.symlink_metadata()?;
+                let mut own = join(&in_tree, name);
+                if !self.has(&own) {
+                    let found = found.get_or_insert_with(|| self.found(at));
+                    let same = found.get(&(meta.dev(), meta.ino())).into_iter().flatten();
+                    let other = |of: &&&[u8]| split(of).0 == in_tree && !here.contains(split(of).1);
+                    own = same
+                        .copied()
+                        .find(|of| other(&of))
+                        .map_or(own, <[u8]>::to_vec);
+                }
+                if meta.is_dir() && self.folders.contains(&own) {
+                    folders.push((path, own));
+                } else if let Some(why) = self.why(&own, &on_disk, &meta) {
+                    let end: &[u8] = if meta.is_dir() { b"/" } else { b"" };
+                    let name = [&path, end].concat();
+                    lost.push(Lost { name, why });
+                }
+            }
+        }
+        lost.sort();
+        Ok(lost)
+    }
+
+    /// Why `own`, which is `at` and no folder of the tree, is not kept; `None` when it is, or is
+    /// nothing.
+    fn why(&self, own: &[u8], at: &Path, meta: &Metadata) -> Option<&'static str> {
+        let plain = meta.is_file() || meta.is_symlink();
+        if plain && self.files.contains(own) {
+            return None;
+        }
+        let repository = split(own).1.eq_ignore_ascii_case(b".git");
+        let why = match meta.is_dir() {
+            true if self.modules.contains(own) && at.join(".git").symlink_metadata().is_ok() => {
+                return Some(NESTED);
+            }
+            true => match holds_files(at) {
+                Ok(false) => return None,
+                Err(_) => return Some(UNREAD),
+                Ok(true) if self.modules.contains(own) => UNMADE,
+                Ok(true) => IGNORED,
+            },
+            false if !plain => SPECIAL,
+            false if set_aside(own) => ASIDE,
+            false => IGNORED,
+        };
+        Some(if repository { REPOSITORY } else { why })
+    }
+}
+
+/// Whether the folder `at` has anything in it but folders.
+fn holds_files(at: &Path) -> io::Result<bool> {
+    let mut folders = vec![at.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                return Ok(true);
+            }
+            folders.push(entry.path());
+        }
+    }
+    Ok(false)
+}
+
+/// The submodules' repositories in `modules`, a worktree's own folder of `.git`, that no
+/// submodule checked out in the worktree at `at` uses: `lost` names those already.
+pub(super) fn modules(at: &Path, modules: &Path, lost: &[Lost]) -> io::Result<Vec<Lost>> {
+    // `.git` is a file there: `gitdir: <path>`.
+    let of = |lost: &Lost| {
+        let folder = at.join(git::os_string(&lost.name));
+        let link = std::fs::read_to_string(folder.join(".git")).ok()?;
+        crate::paths::canonical(&folder.join(link.strip_prefix("gitdir: ")?.trim_end())).ok()
+    };
+    let used: HashSet<PathBuf> = lost
+        .iter()
+        .filter(|l| l.why == NESTED)
+        .filter_map(of)
+        .collect();
+    let mut found = Vec::new();
+    let mut folders = vec![modules.to_owned()];
+    while let Some(folder) = folders.pop() {
+        if folder.join("HEAD").exists() {
+            let is = crate::paths::canonical(&folder)?;
+            let name = folder.strip_prefix(modules).unwrap_or(&folder);
+            let name = OsString::from(name.join("")).into_encoded_bytes();
+            found.extend((!used.contains(&is)).then_some(Lost { name, why: MODULE }));
+            continue;
+        }
+        let entries = match std::fs::read_dir(&folder) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            entries => entries?,
+        };
+        for entry in entries {
+            let entry = entry?;
+            folders.extend(entry.file_type()?.is_dir().then(|| entry.path()));
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// The refs of git's `listing` of those a worktree has for itself.
+pub(super) fn refs(listing: &[u8]) -> impl Iterator<Item = Lost> {
+    let refs = listing
+        .split(|&b| b == b'\n')
+        .filter(|name| !name.is_empty());
+    refs.map(|name| Lost {
+        name: name.to_vec(),
+        why: OWN_REF,
+    })
+}

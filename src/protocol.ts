@@ -413,6 +413,7 @@ export type ServiceMessage =
   | ({ type: "archives" } & Archives)
   | ({ type: "archive_restore_plan" } & ArchiveRestorePlan)
   | { type: "archive_failed"; id: number; message: string }
+  | { type: "archive_worktree_failed"; path: string; message: string; risk: ArchiveRisk | null }
   | ({ type: "worktree_use" } & WorktreeUse)
   // What an agent did in its turns (37.8), while the dialog that asked for it is open.
   | { type: "timeline"; id: string; timeline: Timeline }
@@ -1304,6 +1305,12 @@ export type ArchivePlan = {
   token: string;
   error: string | null;
 };
+
+/**
+ * What an archive is refused for that the user may go past once told of it (38.13): something runs
+ * in the worktree, or its archive script failed.
+ */
+export type ArchiveRisk = "running" | "script";
 
 /** An archived worktree (38.13): it stays until the user deletes it, also once restored. */
 export type Archive = {
