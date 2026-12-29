@@ -10,6 +10,7 @@ use super::references::{Kind, Located, Location};
 
 use super::*;
 
+mod limited;
 mod line;
 
 /// The fake language server (`tests/fixtures/fake_lsp.c`), built once with `cc`.
@@ -28,6 +29,12 @@ pub(super) fn fake_server() -> PathBuf {
         (dir, path)
     });
     path.clone()
+}
+
+/// A temporary folder by its real path (macOS's own is behind a link), as Hive names worktrees.
+pub(super) fn real_dir() -> tempfile::TempDir {
+    let temp = crate::paths::canonical(&std::env::temp_dir()).unwrap();
+    tempfile::tempdir_in(temp).unwrap()
 }
 
 /// Every message the fake server logged, in order.
@@ -58,7 +65,7 @@ impl Manager {
 
 /// A clock the test moves.
 #[derive(Clone)]
-struct FakeClock(Arc<Mutex<Instant>>);
+pub(super) struct FakeClock(Arc<Mutex<Instant>>);
 
 impl Clock for FakeClock {
     fn now(&self) -> Instant {
@@ -67,20 +74,20 @@ impl Clock for FakeClock {
 }
 
 impl FakeClock {
-    fn advance(&self, by: Duration) {
+    pub(super) fn advance(&self, by: Duration) {
         *lock(&self.0) += by;
     }
 }
 
 /// A manager driven in the background, on a fake clock and memory, with the fake server for
 /// `*.fk` files (`modes` its arguments) in the allowed project `<dir>/w`.
-struct Fixture {
-    dir: tempfile::TempDir,
-    manager: Manager,
+pub(super) struct Fixture {
+    pub(super) dir: tempfile::TempDir,
+    pub(super) manager: Manager,
     out: mpsc::UnboundedReceiver<Out>,
-    clock: FakeClock,
+    pub(super) clock: FakeClock,
     memory: Arc<AtomicU64>,
-    settings: Settings,
+    pub(super) settings: Settings,
     driver: tokio::task::JoinHandle<()>,
 }
 
@@ -101,17 +108,18 @@ fn config() -> Config {
         query_time: Duration::from_secs(10),
         tick: Duration::from_millis(10),
         pull_after: Duration::from_millis(20),
+        watch_again: Duration::from_millis(50),
         ..Config::default()
     }
 }
 
 impl Fixture {
-    fn new(modes: &[&str]) -> Self {
+    pub(super) fn new(modes: &[&str]) -> Self {
         Self::with(modes, config())
     }
 
     fn with(modes: &[&str], config: Config) -> Self {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = real_dir();
         for worktree in ["w", "v"] {
             std::fs::create_dir(dir.path().join(worktree)).unwrap();
         }
@@ -142,7 +150,13 @@ impl Fixture {
             tx,
             config,
             Box::new(clock.clone()),
-            Box::new(move |_| read.load(Ordering::SeqCst)),
+            Box::new(move |_| {
+                // At this one, reading it takes as long as a test keeps it there (20 s at most).
+                for _ in (0..2000).take_while(|_| read.load(Ordering::SeqCst) == u64::MAX) {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                read.load(Ordering::SeqCst)
+            }),
         );
         let running = manager.clone();
         let driver = tokio::spawn(async move { running.run(driver).await });
@@ -161,16 +175,16 @@ impl Fixture {
         dir.path().join(worktree).to_string_lossy().into_owned()
     }
 
-    fn worktree(&self, name: &str) -> String {
+    pub(super) fn worktree(&self, name: &str) -> String {
         Self::path_in(&self.dir, name)
     }
 
-    fn log(&self) -> PathBuf {
+    pub(super) fn log(&self) -> PathBuf {
         self.dir.path().join("log")
     }
 
     /// `code_open` of `path` in the worktree `w`, its project `w`.
-    fn open(&self, path: &str, text: &str) -> Control {
+    pub(super) fn open(&self, path: &str, text: &str) -> Control {
         self.open_in("w", path, Some(text))
     }
 
@@ -202,7 +216,7 @@ impl Fixture {
     }
 
     /// Waits (at most 10 s in all) for the status every app is sent with `state`; its message.
-    async fn status(&mut self, state: CodeState) -> Option<String> {
+    pub(super) async fn status(&mut self, state: CodeState) -> Option<String> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
             let next = tokio::time::timeout_at(deadline, self.out.recv()).await;
@@ -226,7 +240,7 @@ impl Fixture {
     }
 
     /// Waits until the server logged `count` messages of `method`; their params.
-    async fn logged(&self, method: &str, count: usize) -> Vec<Value> {
+    pub(super) async fn logged(&self, method: &str, count: usize) -> Vec<Value> {
         let log = self.log();
         let of = |lines: Vec<Value>| -> Vec<Value> {
             (lines.into_iter())
@@ -245,7 +259,7 @@ impl Fixture {
         (project.code_languages).insert(language.into(), allowed.into());
     }
 
-    fn settings_changed(&self) {
+    pub(super) fn settings_changed(&self) {
         self.manager
             .settings_changed(&self.settings, OsString::new());
     }
@@ -741,6 +755,48 @@ async fn an_edit_counts_as_a_use_for_the_least_recently_used() {
             break;
         }
     }
+}
+
+/// Hive asks for diagnostics by itself (30.4b), as often as files change: no use of the user's.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_hive_asks_by_itself_is_no_use_for_the_least_recently_used() {
+    let mut fixture = Fixture::new(&["pull=1"]);
+    fixture.settings.code.max_servers = 2;
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    fixture.clock.advance(Duration::from_secs(1));
+    fixture.open_in("v", "b.fk", Some("y"));
+    fixture.status(CodeState::Ready).await;
+    let asked = "textDocument/diagnostic";
+    let before = fixture.logged(asked, 2).await.len();
+    fixture.clock.advance(Duration::from_secs(1));
+    let key = (fixture.worktree("w"), "fake".to_owned());
+    fixture.manager.repull(&mut fixture.manager.state(), &key);
+    fixture.logged(asked, before + 1).await;
+    let state = fixture.manager.state();
+    let used = |worktree: &str| {
+        let key = (fixture.worktree(worktree), "fake".to_owned());
+        state.servers[&key].last_used
+    };
+    assert!(used("w") < used("v"));
+}
+
+/// A look at the servers' memory and caches may take long: their events are not kept waiting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_look_at_the_servers_holds_up_nothing() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    fixture.memory.store(u64::MAX, Ordering::SeqCst);
+    fixture.clock.advance(Duration::from_secs(11));
+    // The look began, and is not over.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    fixture.open_in("v", "b.fk", Some("y"));
+    fixture.status(CodeState::Ready).await;
+    assert_eq!(fixture.memory.load(Ordering::SeqCst), u64::MAX);
+    // What it finds counts once it is over.
+    fixture.memory.store(4 << 30, Ordering::SeqCst);
+    fixture.status(CodeState::Stopped).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

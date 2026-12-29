@@ -12,15 +12,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hive_protocol::servers::{ServerFailureKind, StoredServer};
 use hive_protocol::{CodeHelp, CodeLanguage, CodeState, Settings};
 
 use super::languages::Plugged;
-use super::{Key, Manager, State, Status, discover, starting};
+use super::{Key, Manager, May, State, Status, discover, starting};
 use crate::plugins::manifest::language::{Access, Need};
+use crate::ring::Ring;
 
 /// The most characters of a project's name in a sentence.
 const PROJECT_NAME: usize = 64;
@@ -37,6 +38,13 @@ pub(super) struct Looked {
     /// The program it needs that is not on the login `PATH`; never of one that
     /// [`was_there`](Self::was_there).
     pub lacks: Option<Need>,
+    /// Whether it was looked for as the server of a project that allowed it ([`State::checks`]).
+    pub checked: bool,
+    /// Whether it could not start limited to its project: it is not tried again until it is
+    /// looked for again ("Restart", a copy installed).
+    pub unconfined: bool,
+    /// Why it did not start, or why Hive's own copy cannot be used.
+    pub log: Option<Arc<Mutex<Ring>>>,
 }
 
 impl Looked {
@@ -107,11 +115,35 @@ impl State {
         settings.answer(language).or(before.then_some(true))
     }
 
-    /// Whether `key`'s server, as it was found, may run in `project`: allowed, and not off.
-    pub(super) fn allowed(&self, key: &Key, project: &str) -> bool {
-        let looked = self.looked.get(key);
-        let yes = looked.is_some_and(|l| self.answer(&key.1, project, l) == Some(true));
-        yes && self.sought(key, project)
+    /// What `key`'s server, as `looked` found it, may do in `project` (38.21b2, spike §6.4), or
+    /// why it does not run: refused or off, not found, or the question.
+    pub(super) fn may(&self, key: &Key, project: &str, looked: &Looked) -> Result<May, Status> {
+        if let Some(status) = self.gate(key, project) {
+            return Err(status);
+        }
+        let name = self.languages.name(&key.1);
+        if looked.found.is_none() {
+            return Err(self.absent(key, &name));
+        }
+        if self.answer(&key.1, project, looked) == Some(true) {
+            return Ok(May::Run);
+        }
+        match looked.copy && self.limits(&key.1) && !looked.unconfined {
+            true => Ok(May::Read),
+            false => Err(self.question(key, project, (&name, looked.unconfined))),
+        }
+    }
+
+    /// [`State::may`] of what was found; `None` when it may not run, or nothing was.
+    pub(super) fn may_run(&self, key: &Key, project: &str) -> Option<May> {
+        self.may(key, project, self.looked.get(key)?).ok()
+    }
+
+    /// Whether Hive's own copy of `language`'s server can be limited to a project never asked
+    /// about it: it only reads, and there is a sandbox.
+    pub(super) fn limits(&self, language: &str) -> bool {
+        let reads = |l: &Arc<Plugged>| l.language.server.access == Access::Read;
+        self.confines && self.language(language).is_some_and(reads)
     }
 
     /// Whether a program of `project` may run to be checked while `language`'s server is looked
@@ -142,10 +174,14 @@ impl State {
     }
 
     /// Whether `key`'s server, which does not run, is to be looked for in `project`: one found
-    /// there already waits for the user's answer.
+    /// there already, for the answer there is, waits for another.
     pub(super) fn to_look(&self, key: &Key, project: &str) -> bool {
-        let found = self.looked.get(key).is_some_and(|l| l.found.is_some());
-        self.sought(key, project) && (!found || self.allowed(key, project))
+        let waits = self.looked.get(key).is_some_and(|looked| {
+            looked.found.is_some()
+                && looked.checked == self.checks(&key.1, project)
+                && self.may(key, project, looked).is_err()
+        });
+        self.sought(key, project) && !waits
     }
 
     /// The files' servers: each worktree and language with a file open that a server may see,
@@ -181,12 +217,15 @@ impl State {
     /// Why no server of `key` runs in `project`, which neither refused it nor has it off.
     pub(super) fn idle(&self, key: &Key, project: &str) -> Status {
         let name = self.languages.name(&key.1);
-        match self.looked.get(key) {
-            Some(looked) if looked.found.is_none() => self.absent(key, &name),
-            Some(_) if !self.allowed(key, project) => self.question(key, project, &name),
-            Some(Looked {
-                lacks: Some(need), ..
-            }) => Status {
+        let Some(looked) = self.looked.get(key) else {
+            // It is being looked for.
+            return starting(&name);
+        };
+        if let Err(status) = self.may(key, project, looked) {
+            return status;
+        }
+        match &looked.lacks {
+            Some(need) => Status {
                 help: Some(CodeHelp::Tool {
                     name: need.name.clone(),
                     url: need.url.clone(),
@@ -196,13 +235,13 @@ impl State {
                     format!("{name} needs {}, which is not on your PATH.", need.program),
                 )
             },
-            // It is being looked for, or it starts.
-            _ => starting(&name),
+            // It starts.
+            None => starting(&name),
         }
     }
 
-    /// The question about `key`'s server in `project`.
-    fn question(&self, key: &Key, project: &str, name: &str) -> Status {
+    /// The question about `key`'s server in `project`; `unconfined`: it could not be limited.
+    fn question(&self, key: &Key, project: &str, (name, unconfined): (&str, bool)) -> Status {
         let folder = Path::new(project).file_name().unwrap_or_default();
         let shop = crate::adapter::clip(&folder.to_string_lossy(), PROJECT_NAME);
         let access = self.language(&key.1).map(|l| l.language.server.access);
@@ -215,7 +254,10 @@ impl State {
             }
             _ => format!("{name}'s server can run this project's code and any program, as you."),
         };
-        Status::new(CodeState::Ask, format!("{does} Allow it in {shop}?"))
+        Status {
+            help: unconfined.then_some(CodeHelp::Unconfined),
+            ..Status::new(CodeState::Ask, format!("{does} Allow it in {shop}?"))
+        }
     }
 
     /// No server of `key` was found: what Hive can do about it.
@@ -350,7 +392,9 @@ impl Manager {
             let mut again = Vec::new();
             for ((key, project), before) in open.into_iter().zip(before) {
                 let looked = state.looked.get(&key);
-                let found = looked.is_some_and(|l| l.found.is_some() && !l.copy);
+                // In a project never asked, a copy that can be limited comes first.
+                let first = state.limits(&key.1) && !state.checks(&key.1, &project);
+                let found = looked.is_some_and(|l| l.found.is_some() && !l.copy) && !first;
                 let served = found || state.servers.contains_key(&key);
                 let theirs = state.language(&key.1).is_some_and(|l| l.plugin == plugin);
                 let changed = changed || looked.is_none();

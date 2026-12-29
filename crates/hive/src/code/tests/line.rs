@@ -63,12 +63,19 @@ impl Line {
         let followed = folders.clone();
         fixture.manager.set_host(Host {
             stored: Box::new(move |plugin| {
-                let program = lock(&kept).clone().filter(|_| plugin == "p")?;
+                let program = lock(&kept).clone().filter(|_| plugin == "p");
+                let program = program.ok_or(NoCopy::NotInstalled)?;
+                let folder = program.parent().unwrap().to_owned();
                 let held = Box::new(());
-                Some(Stored { program, held })
+                Ok(Stored {
+                    program,
+                    folder,
+                    held,
+                })
             }),
             remote: remote.map(str::to_owned),
             folders: Box::new(move || lock(&followed).clone()),
+            ..Host::default()
         });
         std::fs::create_dir(fixture.dir.path().join("bin")).unwrap();
         let store = StoredServer {

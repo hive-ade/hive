@@ -13,7 +13,8 @@ use hive_protocol::{
 use super::State;
 use super::session::Session;
 use crate::code::references::{self, Kind, Located};
-use crate::code::{Askable, Host, Stored, discover, outline};
+use crate::code::sandbox::Sandbox;
+use crate::code::{Askable, Host, NoCopy, Stored, discover, outline};
 use crate::file;
 use crate::plugins::store;
 use crate::projects::Projects;
@@ -43,31 +44,33 @@ pub(super) async fn drive(state: Arc<State>) {
 const HOST_NAME: usize = 64;
 
 /// What this service gives the language servers: Hive's own copies (38.21a), of which a
-/// `remote` service has none, its computer's name to ask with, and the projects' folders.
-pub(super) fn host(state: &Arc<State>, remote: bool) -> Host {
-    let place = Arc::downgrade(state);
-    let folders = Box::new(move || {
-        let state = place.upgrade();
-        (state.map(|state| folders(&state.projects))).unwrap_or_default()
-    });
-    if remote {
-        return Host {
-            remote: Some(host_name(Path::new("/proc/sys/kernel/hostname"))),
-            folders,
-            ..Host::default()
-        };
-    }
-    let servers = state.server_store.clone();
+/// `remote` service has none, its computer's name to ask with, the sandbox, in `cache`
+/// (`~/.hive/cache`), where it can limit them (38.21b2), and where each worktree's files and the
+/// projects' folders are.
+pub(super) fn host(state: &Arc<State>, cache: PathBuf, remote: bool) -> Host {
+    let (place, tree) = (Arc::downgrade(state), Arc::downgrade(state));
+    let servers = (!remote).then(|| state.server_store.clone());
+    let name = || host_name(Path::new("/proc/sys/kernel/hostname"));
     Host {
         stored: Box::new(move |plugin| {
-            let lease = servers.lease(plugin).ok()?;
-            Some(Stored {
+            let servers = servers.as_ref().ok_or(NoCopy::NotInstalled)?;
+            let lease = servers.lease(plugin)?;
+            Ok(Stored {
                 program: lease.program().to_owned(),
+                folder: lease.folder().to_owned(),
                 held: Box::new(lease),
             })
         }),
-        remote: None,
-        folders,
+        sandbox: Sandbox::here(cache, remote),
+        tree: Box::new(move |worktree| {
+            let state = tree.upgrade().ok_or(io::ErrorKind::NotConnected)?;
+            state.projects.tree(worktree)
+        }),
+        remote: remote.then(name),
+        folders: Box::new(move || {
+            let state = place.upgrade();
+            (state.map(|state| folders(&state.projects))).unwrap_or_default()
+        }),
     }
 }
 
@@ -133,6 +136,15 @@ fn answers(project: Option<&ProjectSettings>, languages: &[Askable]) -> Vec<Code
 }
 
 impl State {
+    /// The servers' caches of the projects still followed and the plugins in use stay
+    /// (38.21b2).
+    pub(super) async fn keep_code_caches(&self) {
+        let projects = self.projects.list().into_iter().map(|p| p.id).collect();
+        let code = self.code.clone();
+        // Waited for, so two never cross; an error is only that it did not end.
+        let _ = tokio::task::spawn_blocking(move || code.keep_caches(&projects)).await;
+    }
+
     /// A message of the servers': to every app, or to the session it is for while it is there.
     async fn code_out(self: &Arc<Self>, (to, message): crate::code::Out) {
         let Some(id) = to else {
@@ -579,6 +591,33 @@ mod tests {
         assert_eq!(seen(emoji + "x"), None);
         assert_eq!(seen("a\0b".into()), None);
         assert_eq!(seen(String::new()), Some(String::new()));
+    }
+
+    /// What the servers' worktrees are watched and limited by: only those followed have files, and
+    /// a remote service has no copy of any server.
+    #[test]
+    fn the_servers_host_knows_the_followed_worktrees_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(&dir.path().join("hive"));
+        let host = host(&state, dir.path().join("cache"), true);
+        assert!(host.sandbox.is_none() && host.remote.is_some());
+        assert_eq!((host.folders)(), Vec::<PathBuf>::new());
+        assert_eq!(
+            (host.stored)("typescript").err(),
+            Some(crate::code::NoCopy::NotInstalled)
+        );
+        let shop = crate::paths::canonical(dir.path()).unwrap().join("shop");
+        std::fs::create_dir(&shop).unwrap();
+        let name = shop.to_string_lossy().into_owned();
+        assert!((host.tree)(&name).is_err());
+        state.projects.add(&name).unwrap();
+        assert_eq!((host.tree)(&name).unwrap().0, shop);
+        assert!((host.folders)().contains(&shop));
+        // The service ended.
+        drop(state);
+        let gone = (host.tree)(&name).unwrap_err();
+        assert_eq!(gone.kind(), io::ErrorKind::NotConnected);
+        assert_eq!((host.folders)(), Vec::<PathBuf>::new());
     }
 
     #[tokio::test(flavor = "multi_thread")]
