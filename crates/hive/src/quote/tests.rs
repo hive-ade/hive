@@ -470,6 +470,7 @@ fn harmless(out: &str) -> Result<(), TestCaseError> {
     let what = [
         "A failed GitHub Actions job and the end of its log",
         "A review thread of a GitHub pull request",
+        "A command run in a terminal and what it printed",
         "An element of the worktree's page in the browser preview",
     ];
     let hives = what.map(|what| format!("{what}{}", SAYS.trim_end()));
