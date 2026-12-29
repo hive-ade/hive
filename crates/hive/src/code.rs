@@ -1565,18 +1565,17 @@ impl Manager {
                 let Some(server) = current(&mut state, &key, generation) else {
                     return;
                 };
+                let why = why.as_deref().unwrap_or("it ended");
                 // In the sandbox and never up: whatever it lacks there, it may have outside.
                 if server.may == May::Read && server.phase == Phase::Starting {
                     let project = server.project.clone();
-                    let said = why.unwrap_or_else(|| "it ended".to_owned());
                     const WHY: &str = "it ended before it was ready";
-                    return self.unconfined(&mut state, (&key, &project), WHY, &said);
+                    return self.unconfined(&mut state, (&key, &project), WHY, why);
                 }
                 server.running = None;
                 server.progress = None;
                 server.crashes.retain(|&at| now.duration_since(at) < window);
                 server.crashes.push(now);
-                let why = why.as_deref().unwrap_or("it ended");
                 let crashes = server.crashes.len();
                 server.phase = match crashes {
                     1 => Phase::Starting,
