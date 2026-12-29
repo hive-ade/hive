@@ -78,6 +78,16 @@ export function AddProjectDialog() {
   const listing = useFolderListing(folder, windows);
   const typed = folder || listing?.path || "";
   const target = listing?.path === typed ? listing.linux_path : null;
+  // From the submit to the answer: a project closes the dialog, a refusal is `error`.
+  const [waiting, setWaiting] = useState(false);
+  useEffect(() => {
+    if (error !== null) setWaiting(false);
+  }, [error]);
+  // "New project" shows a name to fill in: it takes the focus.
+  const nameField = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (creating) nameField.current?.focus();
+  }, [creating]);
   const canSubmit = target !== null && (!creating || name !== "");
 
   // The service made the project: remember where, select it, open its terminal, close.
@@ -124,9 +134,14 @@ export function AddProjectDialog() {
       // The browser would focus the first control; the field is what the user needs.
       focus="input#add-project-path"
       onSubmit={() => {
-        if (!canSubmit) return;
-        if (creating) void transport.createProject(target, name, git);
-        else void transport.addProject(target);
+        if (!canSubmit || waiting) return;
+        // The same refusal again is still seen as an answer.
+        clearAddProjectError();
+        setWaiting(true);
+        const asked = creating
+          ? transport.createProject(target, name, git)
+          : transport.addProject(target);
+        asked.catch(() => setWaiting(false));
       }}
     >
       <Dialog.Header>Add project</Dialog.Header>
@@ -170,6 +185,7 @@ export function AddProjectDialog() {
               <label htmlFor="add-project-name">Name</label>
               <input
                 id="add-project-name"
+                ref={nameField}
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
@@ -224,8 +240,14 @@ export function AddProjectDialog() {
       </Dialog.Body>
       <Dialog.Footer>
         <Dialog.Cancel />
-        <Dialog.Submit disabled={!canSubmit}>
-          {creating ? "Create project" : "Add project"}
+        <Dialog.Submit disabled={!canSubmit || waiting}>
+          {creating
+            ? waiting
+              ? "Creating…"
+              : "Create project"
+            : waiting
+              ? "Adding…"
+              : "Add project"}
         </Dialog.Submit>
       </Dialog.Footer>
     </Dialog>

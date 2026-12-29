@@ -477,13 +477,17 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         collapsed,
       };
     }
-    case "project_added":
-      // Only the add-project dialog asks for this, so it has done its job.
+    case "project_added": {
+      // Only the add-project dialog asks for this, so it has done its job, and what was added is
+      // shown (38.15): the window would have nothing of it but a row of the tree.
+      const projects = { ...s.projects, [m.project.id]: m.project };
+      const asked = s.modal === "add-project";
       return {
-        projects: { ...s.projects, [m.project.id]: m.project },
+        projects,
         addProjectError: null,
-        modal: s.modal === "add-project" ? null : s.modal,
+        ...(asked && { modal: null, ...selected({ ...s, projects }, m.project.id) }),
       };
+    }
     case "add_project_failed":
       return { addProjectError: m.message };
     case "project_created":
@@ -720,7 +724,11 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         ...next,
         ...(archived !== null && {
           archiving: { ...s.archiving, asked: null },
-          ...withNotice(s, "info", `Archived ${archived}`, "“Archived worktrees…” brings it back."),
+          ...withNotice(
+            s,
+            "info",
+            `Archived ${archived}. “Archived worktrees…” in the project's menu brings it back.`,
+          ),
         }),
         selection: renamed ? m.path : next.selection,
         // Only the dialog opened for that worktree has done its job.

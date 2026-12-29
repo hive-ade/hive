@@ -7595,6 +7595,12 @@ fieldset.new-account {
   box-shadow: none;
 }
 
+.folder-path kbd {
+  flex: none;
+  align-self: center;
+  margin-right: var(--space-5);
+}
+
 .folder-list {
   height: 180px;
   margin: 0;

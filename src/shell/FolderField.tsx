@@ -1,5 +1,5 @@
 import { ArrowUpIcon, GitBranchIcon } from "@phosphor-icons/react";
-import { useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { useHive } from "../store";
 import { transport } from "../transport";
 import { Select } from "../ui/Select";
@@ -7,6 +7,18 @@ import { FolderIcon, ICON, NewFolderIcon } from "./icons";
 
 /** How long typing must pause before the folder is listed. */
 export const LIST_DELAY_MS = 150;
+
+/** ↓ and ↑ from the field to its rows, one by one, and back: WebKit's Tab skips buttons. */
+function moveInRows(event: KeyboardEvent<HTMLElement>) {
+  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  const stops = [
+    ...event.currentTarget.querySelectorAll<HTMLElement>(".folder-path input, button.folder-row"),
+  ];
+  const at = stops.indexOf(event.target as HTMLElement);
+  if (!step || at < 0) return;
+  event.preventDefault();
+  stops[at + step]?.focus();
+}
 
 /** Stable, so it focuses the name once when shown, not again on every render. */
 const focusOnMount = (el: HTMLInputElement | null) => el?.focus();
@@ -24,6 +36,17 @@ export const useFolderListing = (path: string, windows = false) =>
   useHive((s) =>
     s.dirs?.windows === windows && (s.dirs.path === path || path === "") ? s.dirs : null,
   );
+
+/**
+ * What the field holds once `now` was typed or pasted over `was`: a whole path entered after a
+ * folder that ends with a separator (the home folder the field begins with) takes its place
+ * (38.15), since what the two make together is never one.
+ */
+export function wholePath(was: string, now: string, backslash: boolean): string {
+  const added = /[/\\]$/.test(was) && now.startsWith(was) ? now.slice(was.length) : "";
+  const whole = backslash ? /^([A-Za-z]:[/\\]|\\\\)/ : /^\//;
+  return whole.test(added) ? added : now;
+}
 
 export type FolderFieldProps = {
   id: string;
@@ -48,7 +71,8 @@ export type FolderFieldProps = {
 /**
  * A folder typed or browsed: under the field, the subfolders of the typed folder (listed by
  * the service once typing pauses) filtered by the text after its last separator; a click enters
- * one, ↑ goes up. With the service on Windows itself, every path is a Windows one (`\` or `/`).
+ * one, its first row goes up; ↓ and ↑ go through them from the field (38.15), Enter enters the one
+ * they are on. With the service on Windows itself, every path is a Windows one (`\` or `/`).
  */
 export function FolderField(props: FolderFieldProps) {
   const { id, value, onChange, windows = false, onWindows, hidden = false } = props;
@@ -102,7 +126,8 @@ export function FolderField(props: FolderFieldProps) {
     input.current?.focus();
   };
   return (
-    <div className="folder-picker">
+    // biome-ignore lint/a11y/noStaticElementInteractions: the arrows of the field and rows in it.
+    <div className="folder-picker" onKeyDown={moveInRows}>
       <div className="folder-path">
         {wsl && onWindows && (
           <Select
@@ -122,7 +147,7 @@ export function FolderField(props: FolderFieldProps) {
           ref={input}
           value={value}
           onChange={(e) => {
-            onChange(e.target.value);
+            onChange(wholePath(value, e.target.value, backslash));
             setFill(false);
           }}
           onBlur={props.onBlur}
@@ -131,6 +156,7 @@ export function FolderField(props: FolderFieldProps) {
           autoComplete="off"
           aria-invalid={props.invalid}
         />
+        <kbd>↑↓</kbd>
         {props.newFolder && (
           <button
             type="button"
