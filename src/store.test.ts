@@ -9,8 +9,10 @@ import {
   addTab,
   DEFAULT_SETTINGS,
   dismissNotice,
+  type HiveState,
   initialState,
   keepFile,
+  LEAST_ROOM,
   mayChange,
   mayOwn,
   NOTICE_LIMIT,
@@ -1171,4 +1173,37 @@ test("notes are kept by host; a refused one is a toast; a new link starts with n
   apply({ type: "notes", items: [{ target: tree, text: "a" }] });
   apply({ type: "welcome", version: "0.1.0", distro: null });
   expect([on(null, tree), on("gpu", tree)]).toEqual([undefined, "there"]);
+});
+
+test("in a window with no room beside the side panel, what the user shows closes its view (38.15)", () => {
+  const path = "/home/u/shop";
+  const { sidebarWidth, panelWidth } = initialState;
+  const width = window.innerWidth;
+  const file = { worktree: path, path: "a.ts" };
+  const shows: [string, () => void][] = [
+    ["a tab", () => activateTab({ id: 1, cwd: path })],
+    ["a file", () => setOpenFile(file)],
+    ["a new terminal", () => addTab(9, path)],
+  ];
+  try {
+    for (const [what, show] of shows) {
+      const after = (room: number, state: Partial<HiveState> = {}) => {
+        useHive.setState({ ...initialState, rightPanel: "files", ...state }, true);
+        window.innerWidth = sidebarWidth + panelWidth + room;
+        show();
+        return [what, useHive.getState().rightPanel];
+      };
+      expect(after(LEAST_ROOM)).toEqual([what, "files"]);
+      expect(after(LEAST_ROOM - 1)).toEqual([what, null]);
+      // The sidebar hidden, its width is the terminals'.
+      expect(after(LEAST_ROOM - 1, { sidebarShown: false })).toEqual([what, "files"]);
+    }
+    // What the user did not ask for moves nothing: a file closed, a terminal of the last run.
+    useHive.setState({ ...initialState, rightPanel: "files" }, true);
+    setOpenFile(null);
+    addTab(10, path, undefined, false);
+    expect(useHive.getState().rightPanel).toBe("files");
+  } finally {
+    window.innerWidth = width;
+  }
 });

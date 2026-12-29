@@ -259,6 +259,8 @@ test("the menu says why it has nothing to give, or no agent to give it to", asyn
   expect(item("Copy output").disabled).toBe(false);
   expect(item("Paste into agent").disabled).toBe(true);
   expect(item("Paste into agent").title).toBe("No agent in this worktree");
+  // In words too: a menu's item that is off gets no keyboard, so no tooltip (38.15).
+  expect(screen.getByText("No agent in this worktree")).toBeDefined();
 });
 
 test("several agents and nothing to give: one item, off", async () => {

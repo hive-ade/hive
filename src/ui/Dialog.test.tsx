@@ -345,3 +345,36 @@ test("a row is brought into view as it unfolds, and only then (38.24)", () => {
   expect(scrolled).toHaveBeenCalledTimes(2);
   scrolled.mockRestore();
 });
+
+test("a dialog closed gives the focus back, even to a button on again only right after (38.15)", async () => {
+  const opener = document.createElement("button");
+  const node = document.createElement("dialog");
+  node.innerHTML = "<button>Push</button>";
+  document.body.append(opener, node);
+  const opened = () => {
+    opener.disabled = false;
+    opener.focus();
+    return showModal("button")(node) as () => void;
+  };
+  // Off while the request runs, as Push… is: a browser gives it no focus then.
+  const focus = opener.focus.bind(opener);
+  opener.focus = () => {
+    if (!opener.disabled) focus();
+  };
+  let close = opened();
+  opener.disabled = true;
+  close();
+  (document.activeElement as HTMLElement).blur();
+  opener.disabled = false;
+  await Promise.resolve();
+  expect(document.activeElement).toBe(opener);
+  // What took the focus as the dialog closed keeps it.
+  const other = document.createElement("input");
+  document.body.append(other);
+  close = opened();
+  close();
+  other.focus();
+  await Promise.resolve();
+  expect(document.activeElement).toBe(other);
+  for (const el of [opener, node, other]) el.remove();
+});
