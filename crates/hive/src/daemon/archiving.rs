@@ -203,12 +203,19 @@ impl State {
     /// Answers `delete_archive`.
     pub(super) fn delete_archive(self: &Arc<Self>, session: &Arc<Session>, id: u64) {
         let state = self.clone();
-        self.projects(session, move |_| match state.archives.delete(id) {
-            Ok(()) => state.archived(),
-            Err(err) => Control::ArchiveFailed {
-                id,
-                message: err.to_string(),
-            },
+        let app = session.clone();
+        self.projects(session, move |_| {
+            let deleted = state.archives.delete(id);
+            let message = match deleted {
+                Ok(None) => return state.archived(),
+                Ok(Some(stays)) => {
+                    // Gone from the list; what stays of it is said there.
+                    state.reply(&app, 0, &state.archived());
+                    format!("The archive is deleted. {stays}")
+                }
+                Err(err) => err.to_string(),
+            };
+            Control::ArchiveFailed { id, message }
         });
     }
 
@@ -417,6 +424,20 @@ mod tests {
         s.state.plan_archive_restore(&s.session, id);
         let gone = s.answer("archive_restore_plan").await;
         assert_eq!(gone["error"], "This archive is no longer there");
+        // One whose project was moved goes too, and what stays there is said.
+        let (token, ..) = s.plan().await;
+        s.archive(&token, &[]);
+        s.answer("worktree_removed").await;
+        let id = s.listed().await[0]["id"].as_u64().unwrap();
+        let moved = format!("{}-moved", s.root);
+        std::fs::rename(&s.root, &moved).unwrap();
+        s.state.delete_archive(&s.session, id);
+        assert_eq!(s.listed().await, json!([]));
+        let stays = s.answer("archive_failed").await["message"].take();
+        let stays = stays.as_str().unwrap();
+        assert!(stays.starts_with("The archive is deleted. "), "{stays}");
+        assert!(stays.contains("Hive's refs under"), "{stays}");
+        std::fs::rename(&moved, &s.root).unwrap();
         s.state.archives.leave();
         s.state.delete_archive(&s.session, id);
         let failed = s.answer("archive_failed").await;

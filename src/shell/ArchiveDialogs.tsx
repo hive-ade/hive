@@ -89,8 +89,9 @@ export function ArchiveDialog() {
           </p>
         ))}
         <p className="field-help">
-          Nor are empty folders, the permissions of folders, dates and tags of files, settings of
-          this worktree alone, or commits only its reflog has. Its note, review comments and turn
+          Nor are empty folders, the permissions of folders, dates and tags of files, git's
+          marks to skip a file (skip-worktree, assume-unchanged), settings of this worktree alone,
+          or commits only its reflog has. Its note, review comments and turn
           history go, as when it is deleted.
         </p>
       </Dialog.Body>

@@ -80,7 +80,7 @@ impl Archives {
         refused()
     }
 
-    pub fn delete(&self, _: u64) -> io::Result<()> {
+    pub fn delete(&self, _: u64) -> io::Result<Option<String>> {
         refused()
     }
 

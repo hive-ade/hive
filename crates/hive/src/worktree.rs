@@ -20,6 +20,9 @@ const SETTINGS_LIMIT: u64 = 1024 * 1024;
 /// Where Claude Code (and Hive) put worktrees, relative to the main worktree.
 pub const WORKTREES_DIR: &str = ".claude/worktrees";
 
+/// Git's setting that turns the repository's hooks off.
+const NO_HOOKS: &str = "core.hooksPath=/dev/null";
+
 /// `root`'s [`WORKTREES_DIR`], with the system's separators: on Windows a `/` in it would
 /// make the path differ from the one git lists.
 pub fn worktrees_dir(root: &Path) -> PathBuf {
@@ -304,13 +307,18 @@ fn create_within(dir: &Path, name: &str, head: Head, time: Duration) -> io::Resu
     Ok(Created { path, notes })
 }
 
-/// Makes the files of a new worktree.
-pub type Fill<'a> = &'a dyn Fn(&Path) -> io::Result<()>;
+/// What makes the files of a new worktree in the place of git's checkout.
+pub struct Fill<'a> {
+    /// Asked right before git makes the worktree: an error stops it.
+    pub ready: &'a dyn Fn() -> io::Result<()>,
+    /// Makes the files in the worktree's folder.
+    pub files: &'a dyn Fn(&Path) -> io::Result<()>,
+}
 
 /// Makes the worktree `path` (where nothing is) of the repository whose main worktree is `root`
 /// on `head`, with the files `.worktreeinclude` names when it is inside `root`, each step within
 /// `time`. With `fill` (38.13: an archived worktree's files), git checks nothing out, so none of
-/// the repository's filters nor its `post-checkout` hook runs, and `fill` makes its files. What
+/// the repository's filters nor its hooks runs, and `fill` makes its files. What
 /// fails leaves nothing behind ([`undo`]). Answers what to tell.
 pub fn add_at(
     root: &Path,
@@ -327,8 +335,11 @@ pub fn add_at(
     // They are never copied out of the project (32.12).
     let inside = path.starts_with(root);
     let included = inside.then(|| included_files(root, time)).transpose()?;
-    let mut args = vec![OsStr::new("worktree"), OsStr::new("add")];
-    args.extend(fill.map(|_| OsStr::new("--no-checkout")));
+    let mut args = Vec::new();
+    // One of them runs for each ref made, whatever is checked out.
+    args.extend(fill.iter().flat_map(|_| ["-c", NO_HOOKS].map(OsStr::new)));
+    args.extend(["worktree", "add"].map(OsStr::new));
+    args.extend(fill.iter().map(|_| OsStr::new("--no-checkout")));
     match head {
         // `-b` refuses an existing branch.
         Head::New { branch, start } => {
@@ -361,6 +372,7 @@ pub fn add_at(
             branch.unwrap_or("(none)")
         ),
     };
+    fill.as_ref().map_or(Ok(()), |fill| (fill.ready)())?;
     if let Err(err) = git::run_within(root, &args, &[], &[0], OUTPUT_LIMIT, time) {
         if err.kind() != io::ErrorKind::TimedOut {
             return Err(err);
@@ -383,7 +395,7 @@ pub fn add_at(
             return Err(err);
         }
     }
-    if let Some(Err(err)) = fill.map(|fill| fill(path)) {
+    if let Some(Err(err)) = fill.map(|fill| (fill.files)(path)) {
         let undone = undone();
         return Err(io::Error::new(err.kind(), format!("{err}; {undone}")));
     }
@@ -423,7 +435,7 @@ fn undo(
     let name = format!("refs/heads/{branch}");
     // None to delete when git was stopped before `-b` made it.
     let delete = |made| {
-        let args = ["update-ref", "-d", &name, made];
+        let args = ["-c", NO_HOOKS, "update-ref", "-d", &name, made];
         !has_branch(root, branch) || git::output_within(root, &args, &[0], git::WRITE_TIME).is_ok()
     };
     // A branch still checked out by a worktree left behind is kept.

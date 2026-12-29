@@ -1028,7 +1028,9 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 38.22 | The palette's command reads "Show a Markdown or SVG file rendered or as text"; its id stays `toggle-markdown`, so a user's own key keeps working. | pending |
 | 38.13 | An archive has the exact bytes of every file git would change, a Git LFS file's content too, not its pointer: it comes back even after `git lfs prune`, and takes that much disk. | pending |
 | 38.13 | A restore runs no hook nor filter of the repository: `post-checkout` does not run, so a failing one cannot stop it, and what the hook sets up is the user's to run again. | pending |
-| 38.13 | Only the dialog's general sentence, not the list, says that empty folders, folders' permissions, files' dates and tags, and commits only the worktree's reflog has are not kept. | pending |
+| 38.13 | Only the dialog's general sentence, not the list, says that empty folders, folders' permissions, files' dates and tags, `skip-worktree` and `assume-unchanged` marks, and commits only the worktree's reflog has are not kept. | pending |
+| 38.13 | A worktree of a partial clone with a file, or an older one of its branch, that git never downloaded is not archived: Hive downloads nothing, names the file and says how to get it. | pending |
+| 38.13 | A worktree with more than 2 million files and folders to look at, or that takes over a minute, is not archived: what would be lost could not be told. | pending |
 | 38.13 | "Archive anyway" goes past only what the service refused for and the dialog showed: a process in the worktree, a failed archive script, or both once both were shown. | pending |
 | 38.23 | The scrollbar is 7 px nearer the edge (its thumb 12 px from it, 19 before): with the text centred in the same columns, at its old place it would touch the text. | pending |
 | 38.23 | A split's panes have 14 px on every side, where the outer edges had 16 and the divider's sides 12: the same widths and columns, and each text centred in its half. The outline of a pane that needs you is 6 px out of it (4 before), clear of the scrollbar. | pending |

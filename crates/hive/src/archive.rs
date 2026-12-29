@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use crate::git::read_limited;
 use crate::projects::{risk, risky};
 use crate::snapshot::object_id;
-use crate::worktree::{self, Head};
+use crate::worktree::{self, Fill, Head};
 
 mod left_out;
 mod save;
@@ -348,49 +348,57 @@ impl Archives {
         scratch.hold(ask.root, id, &bases)
     }
 
-    /// Deletes the archive `id` for good.
-    pub fn delete(&self, id: u64) -> io::Result<()> {
+    /// Deletes the archive `id` for good. Answers what of it stays in its project, if anything.
+    pub fn delete(&self, id: u64) -> io::Result<Option<String>> {
         let _entered = self.entered()?;
         self.discard(id)
     }
 
-    fn discard(&self, id: u64) -> io::Result<()> {
+    fn discard(&self, id: u64) -> io::Result<Option<String>> {
         let gone = self.root.join(format!("{GONE}{id}"));
         // In one step: half deleted it would still be listed.
         match std::fs::rename(self.dir(id), &gone) {
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
             renamed => renamed?,
         }
         Self::drop_dir(&gone, Some(&id.to_string()))
     }
 
     /// Deletes the folder `dir`, of the archive `id` if it is one's, and the refs it had made.
-    fn drop_dir(dir: &Path, id: Option<&str>) -> io::Result<()> {
-        if let (Some(id), Ok(record)) = (id, Self::record(dir)) {
-            Self::release(id, &record);
-        }
-        std::fs::remove_dir_all(dir)
+    /// Answers as [`Archives::delete`].
+    fn drop_dir(dir: &Path, id: Option<&str>) -> io::Result<Option<String>> {
+        let id = id.and_then(|id| id.parse().ok());
+        let record = id.zip(Self::record(dir).ok());
+        let stays = record.and_then(|(id, record)| Self::release(id, &record));
+        std::fs::remove_dir_all(dir)?;
+        Ok(stays)
     }
 
-    /// The commits the archive `id` of `record` builds on are no longer kept for it.
-    fn release(id: &str, record: &Record) {
-        let root = Path::new(&record.project);
-        // Its repository may be gone. A ref left holds commits its main branch had: it is said,
-        // and the archive goes.
-        if let Ok(id) = id.parse()
-            && root.exists()
-            && let Err(err) = save::release(root, id)
-        {
-            eprintln!("hive: warning: cannot remove an archive's refs: {err}");
-        }
+    /// The commits the archive `id` of `record` builds on are no longer kept for it. Says, and
+    /// answers, why they still are: the archive goes all the same.
+    fn release(id: u64, record: &Record) -> Option<String> {
+        let (root, held) = (Path::new(&record.project), save::held(id));
+        let stays = match root.exists() {
+            true => format!(
+                "Hive could not remove its refs under {held} in {}: {}",
+                root.display(),
+                save::release(root, id).err()?
+            ),
+            false => format!(
+                "{} is no longer there. If the project was moved, Hive's refs under {held} stay \
+                 in it, and git keeps the commits they name.",
+                root.display()
+            ),
+        };
+        eprintln!("hive: warning: {stays}");
+        Some(stays)
     }
 
     /// Hive is being uninstalled, its archives with it: no repository keeps a ref for them.
     pub fn release_all(&self) {
         for id in self.ids().unwrap_or_default() {
-            if let Ok(record) = self.read(id) {
-                Self::release(&id.to_string(), &record);
-            }
+            let record = self.read(id).ok();
+            record.and_then(|record| Self::release(id, &record));
         }
     }
 
@@ -438,10 +446,12 @@ impl Archives {
                 start: Some(&record.head),
             },
         };
-        let fill = |at: &Path| scratch.fill(at, ids);
-        // Again: reading the archive took a while.
-        straight(Path::new(path))?;
-        let notes = worktree::add_at(root, Path::new(path), head, TIME, Some(&fill))?;
+        let fill = Fill {
+            // Again: reading the archive took a while.
+            ready: &|| straight(Path::new(path)),
+            files: &|at| scratch.fill(at, ids),
+        };
+        let notes = worktree::add_at(root, Path::new(path), head, TIME, Some(fill))?;
         let restored = Record {
             restored_ms: Some(now_ms),
             ..record

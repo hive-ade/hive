@@ -1678,7 +1678,8 @@ pub enum Control {
     DeleteArchive {
         id: u64,
     },
-    /// The archive `id` was not restored, or not deleted; `message` is shown as is.
+    /// The archive `id` was not restored, not deleted, or left something behind once it was;
+    /// `message` is shown as is.
     ArchiveFailed {
         id: u64,
         message: String,

@@ -4,6 +4,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use hive_protocol::ArchiveRisk;
 
 use super::*;
+use crate::disk_use::Bounds;
 use crate::git::{self, fake};
 use crate::health::tests::{commit, run};
 
@@ -472,7 +473,7 @@ fn what_is_not_kept_is_named_and_confirmed() {
 }
 
 /// Why something is not kept, as the user reads it.
-const NESTED: &str = "a repository of its own: only which commit it is on is kept";
+const NESTED: &str = "a repository of its own: only the commit git has for it here is kept";
 const MODULE: &str = "a submodule's repository: commits and branches only it has are not kept";
 const UNMADE: &str = "files where a submodule goes, which is not checked out";
 const REPOSITORY: &str = "a repository among files of this one: git keeps nothing of it";
@@ -875,6 +876,25 @@ fn a_worktree_without_an_index_and_outside_the_project_comes_back() {
 }
 
 #[test]
+fn a_file_is_deleted_with_the_folders_it_leaves_empty_and_never_through_a_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let at = tmp.path().join("w");
+    std::fs::create_dir_all(at.join("a/b/c")).unwrap();
+    for name in ["a/b/c/x", "a/y", "z"] {
+        std::fs::write(at.join(name), "").unwrap();
+    }
+    symlink("a", at.join("link")).unwrap();
+    let drop = |name: &str| save::drop_file(&at, Path::new(name)).unwrap();
+    drop("a/b/c/x");
+    assert!(!at.join("a/b").exists() && at.join("a/y").exists());
+    drop("link/y");
+    assert!(at.join("a/y").exists());
+    drop("a/none");
+    drop("z");
+    assert!(!at.join("z").exists());
+}
+
+#[test]
 fn a_name_that_is_not_text_and_no_object_are_refused() {
     use std::os::unix::ffi::OsStrExt;
     let name = std::ffi::OsStr::from_bytes(b"w\xff");
@@ -1026,6 +1046,7 @@ fn whichever_step_of_an_archive_fails_nothing_is_lost() {
         ("diff-tree", 5),
         ("hash-object", 2),
         ("commit-tree", 6),
+        ("--batch-check", 1),
         ("ls-tree", 4),
         ("refs/worktree/", 2),
         ("create", 1),
@@ -1320,4 +1341,286 @@ fn a_restore_whose_date_cannot_be_written_is_one_all_the_same() {
     restored.unwrap();
     assert!(s.path.exists());
     assert_eq!(s.archives.list().0[0].restored_ms, None);
+}
+
+/// The worktree of a clone of `s`'s project that downloads a file only when it needs it.
+fn partial(s: Setup, more: &[&str], start: &str) -> Setup {
+    for allow in ["uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"] {
+        run(&s.root, &["config", allow, "true"]);
+    }
+    let root = s.root.with_file_name("partial");
+    let from = format!("file://{}", s.root.display());
+    let to = [from.as_str(), root.to_str().unwrap()];
+    let clone = ["clone", "-q", "--filter=blob:none"];
+    run(&s.root, &[&clone[..], more, &to].concat());
+    let path = root.join("w");
+    let at = path.to_str().unwrap();
+    run(&root, &["worktree", "add", "-q", "-b", "w", at, start]);
+    Setup { root, path, ..s }
+}
+
+#[test]
+fn a_file_git_never_downloaded_stops_the_archive_until_it_is() {
+    let s = partial(setup(), &["--sparse"], "HEAD");
+    run(&s.path, &["sparse-checkout", "set", "--no-cone", "/edited"]);
+    s.write("edited", "precious\n");
+    let refused = s.archives.look(&s.root, &s.path).unwrap_err().to_string();
+    let why = "was never downloaded (a partial clone), so an archive could not bring it back";
+    assert!(refused.contains(why), "{refused}");
+    // As the message says.
+    run(&s.path, &["sparse-checkout", "disable"]);
+    let before = state(&s.path);
+    let id = s.archive().unwrap();
+    s.restore(id).unwrap();
+    assert_eq!(state(&s.path), before);
+}
+
+#[test]
+fn an_ordinary_partial_clone_is_archived_and_one_without_its_branchs_history_is_not() {
+    let s = setup();
+    std::fs::write(s.root.join("edited"), "second\n").unwrap();
+    run(&s.root, &["commit", "-q", "-a", "-m", "second"]);
+    // A branch of someone else, whose first version of the file only the remote has.
+    run(&s.root, &["checkout", "-q", "-b", "theirs"]);
+    for text in ["one\n", "two\n"] {
+        std::fs::write(s.root.join("edited"), text).unwrap();
+        run(&s.root, &["commit", "-q", "-a", "-m", text]);
+    }
+    run(&s.root, &["checkout", "-q", "main"]);
+    let s = partial(s, &[], "HEAD~1");
+    commit(&s.path, "own");
+    change(&s.path);
+    let before = state(&s.path);
+    let id = s.archive().unwrap();
+    s.restore(id).unwrap();
+    assert_eq!(state(&s.path), before);
+
+    let path = s.root.join("theirs");
+    let at = path.to_str().unwrap();
+    run(
+        &s.root,
+        &["worktree", "add", "-q", "--detach", at, "origin/theirs"],
+    );
+    let s = Setup { path, ..s };
+    let refused = s.archive().unwrap_err().to_string();
+    let why = "Git never downloaded some older files of this branch (a partial clone)";
+    assert!(refused.starts_with(why), "{refused}");
+    assert!(s.path.exists());
+}
+
+#[test]
+fn a_restore_runs_no_program_of_the_repositorys_configuration() {
+    let s = setup();
+    let id = s.archive().unwrap();
+    let ran = s.root.with_file_name("ran");
+    let config = |key: &str, value: &str| run(&s.root, &["config", key, value]);
+    let gone = || {
+        assert!(!ran.exists());
+        s.remove().unwrap();
+        run(&s.root, &["branch", "-D", "worktree-w"]);
+        let _ = std::fs::remove_file(&ran);
+    };
+    // Its hooks: one runs for each ref made, whatever is checked out; one that fails too.
+    let hook = s.root.join(".git/hooks/reference-transaction");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let script = format!("#!/bin/sh\ntouch '{}'\n", ran.display());
+    crate::program::write_program(&hook, &script);
+    let _ = std::fs::remove_file(&ran);
+    run_quiet(&s.root, &["branch", "-D", "worktree-w"], &ran);
+    s.restore(id).unwrap();
+    assert!(!ran.exists());
+    // And as a restore that fails is undone.
+    run(
+        &s.root,
+        &["worktree", "remove", "--force", s.path.to_str().unwrap()],
+    );
+    run_quiet(&s.root, &["branch", "-D", "worktree-w"], &ran);
+    {
+        let _fake = fake::before("checkout-index", "exit 9");
+        s.restore(id).unwrap_err();
+    }
+    assert!(!ran.exists() && !s.path.exists());
+    std::fs::remove_file(&hook).unwrap();
+    // What tells the refs of a repository it borrows objects from.
+    let other = s.root.with_file_name("other");
+    std::fs::create_dir(&other).unwrap();
+    run(&other, &["init", "-q"]);
+    commit(&other, "o");
+    let objects = other.join(".git/objects").display().to_string();
+    std::fs::write(s.root.join(".git/objects/info/alternates"), objects + "\n").unwrap();
+    config(
+        "core.alternateRefsCommand",
+        &format!("touch '{}'; true", ran.display()),
+    );
+    s.restore(id).unwrap();
+    gone();
+    // A transport put in the place of every path.
+    config("protocol.ext.allow", "always");
+    let ext = format!("url.ext::touch {} .insteadOf", ran.display());
+    config(&ext, "/");
+    s.restore(id).unwrap_err();
+    assert!(!ran.exists() && !s.path.exists());
+}
+
+/// Runs git, whose hook leaves `ran`, and removes that.
+fn run_quiet(at: &Path, args: &[&str], ran: &Path) {
+    run(at, args);
+    std::fs::remove_file(ran).unwrap();
+}
+
+#[test]
+fn a_ref_of_the_users_is_never_reached_through_hives() {
+    let s = setup();
+    run(&s.root, &["branch", "theirs"]);
+    let theirs = s.branch("theirs");
+    let point = |id: u64| {
+        let name = format!("refs/hive/archives/{id}/0");
+        run(&s.root, &["symbolic-ref", &name, "refs/heads/theirs"]);
+    };
+    commit(&s.root, "main moves on");
+    point(1000);
+    let id = s.archive().unwrap();
+    assert_eq!((id, s.branch("theirs")), (1000, theirs.clone()));
+    point(1000);
+    s.archives.delete(id).unwrap();
+    assert_eq!((s.branch("theirs"), s.held()), (theirs, vec![]));
+}
+
+#[test]
+fn a_deleted_file_does_not_come_back_as_the_projects_own() {
+    let s = setup();
+    let names = "x.env\ny.env\nz/z.env\n";
+    std::fs::write(s.root.join(".git/info/exclude"), names).unwrap();
+    std::fs::write(s.root.join(".worktreeinclude"), names).unwrap();
+    std::fs::create_dir(s.root.join("z")).unwrap();
+    for name in names.lines() {
+        std::fs::write(s.root.join(name), "of main").unwrap();
+        std::fs::create_dir_all(s.path.join("z")).unwrap();
+        s.write(name, "of the branch");
+        run(&s.path, &["add", "-f", name]);
+    }
+    run(&s.path, &["commit", "-q", "-m", "env"]);
+    // One not staged as deleted, one staged so, and one with its folder.
+    std::fs::remove_file(s.path.join("x.env")).unwrap();
+    run(&s.path, &["rm", "-q", "y.env"]);
+    std::fs::remove_dir_all(s.path.join("z")).unwrap();
+    let before = state(&s.path);
+    let id = s.archive().unwrap();
+    s.restore(id).unwrap();
+    assert_eq!(state(&s.path), before);
+    assert!(!s.path.join("z").exists());
+}
+
+#[test]
+fn a_link_put_there_right_before_git_runs_is_refused_too() {
+    let s = setup();
+    std::fs::write(s.root.join(".worktreeinclude"), "none\n").unwrap();
+    let id = s.archive().unwrap();
+    let to = (s.path.to_str().unwrap(), Some("worktree-w"));
+    let (folder, elsewhere) = (s.path.parent().unwrap(), s.root.with_file_name("elsewhere"));
+    std::fs::create_dir(&elsewhere).unwrap();
+    let (at, link) = (folder.display(), elsewhere.display());
+    let _fake = fake::before(
+        "check-ignore",
+        &format!("rmdir '{at}'; ln -s '{link}' '{at}'"),
+    );
+    let refused = s.archives.restore(id, &s.root, to, 2000).unwrap_err();
+    assert!(
+        refused.to_string().contains(" is a link, or no folder"),
+        "{refused}"
+    );
+    assert!(folder.is_symlink());
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+}
+
+#[test]
+fn a_submodules_link_is_read_through_no_other_and_no_longer_than_a_path() {
+    let s = setup();
+    s.submodule();
+    let modules = s.git_dir().join("modules");
+    let lost = [left_out::Lost {
+        name: b"sub/".to_vec(),
+        why: NESTED,
+    }];
+    let named = || {
+        let mut walk = left_out::Walk::new(Bounds::default());
+        let found = left_out::modules(&s.path, &modules, &lost, &mut walk).unwrap();
+        found
+            .iter()
+            .map(|lost| lost.name.clone())
+            .collect::<Vec<_>>()
+    };
+    let none: [Vec<u8>; 0] = [];
+    assert_eq!(named(), none);
+    // Whatever takes its place once git has read it: its repository is then named as well.
+    let (link, kept) = (s.path.join("sub/.git"), s.path.join("kept.git"));
+    let text = std::fs::read_to_string(&link).unwrap();
+    std::fs::rename(&link, &kept).unwrap();
+    symlink(&kept, &link).unwrap();
+    assert_eq!(named(), [b"sub/"]);
+    std::fs::remove_file(&link).unwrap();
+    // It would name the same folder, had it been read.
+    std::fs::write(&link, text + &"\n".repeat(8 << 10)).unwrap();
+    assert_eq!(named(), [b"sub/"]);
+    std::fs::remove_file(&link).unwrap();
+    nix::unistd::mkfifo(&link, nix::sys::stat::Mode::S_IRWXU).unwrap();
+    assert_eq!(named(), [b"sub/"]);
+}
+
+#[test]
+fn a_worktree_past_what_is_looked_at_is_refused() {
+    use std::time::Duration;
+    let s = setup();
+    s.submodule();
+    for folder in ["empty/a/b/c", "ignored/a"] {
+        std::fs::create_dir_all(s.path.join(folder)).unwrap();
+    }
+    s.write("ignored/a/x", "");
+    std::fs::rename(s.path.join("kept"), s.path.join("Kept")).unwrap();
+    let scratch = s.archives.scratch(&s.path).unwrap();
+    let saved = scratch.save(&s.path).unwrap();
+    let tree = scratch.tree(&saved.files).unwrap();
+    let modules = s.git_dir().join("modules");
+    let look = |entries: u64, time: Duration| {
+        let mut walk = left_out::Walk::new(Bounds { entries, time });
+        let mut lost = tree.left_out(&s.path, &mut walk)?;
+        lost.extend(left_out::modules(&s.path, &modules, &[], &mut walk)?);
+        Ok::<_, io::Error>(lost)
+    };
+    let minute = Duration::from_secs(60);
+    let whole = look(1000, minute).unwrap();
+    assert!(whole.iter().any(|lost| lost.name == b"ignored/"));
+    // At whichever file it ends, it is refused and names nothing.
+    let enough = (0..1000).find(|&entries| match look(entries, minute) {
+        Ok(lost) => lost == whole,
+        Err(err) => {
+            let err = err.to_string();
+            assert!(
+                err.starts_with("This worktree has more files than"),
+                "{err}"
+            );
+            false
+        }
+    });
+    assert!(enough.unwrap() > 20, "{enough:?}");
+    look(1000, Duration::ZERO).unwrap_err();
+}
+
+#[test]
+fn an_archive_deleted_without_its_project_says_what_stays() {
+    let s = setup();
+    let id = s.archive().unwrap();
+    let moved = s.root.with_file_name("moved");
+    std::fs::rename(&s.root, &moved).unwrap();
+    let said = s.archives.delete(id).unwrap().unwrap();
+    let refs = format!("refs/hive/archives/{id}/");
+    assert!(
+        said.contains(" is no longer there. If the project was moved"),
+        "{said}"
+    );
+    assert!(said.contains(&refs), "{said}");
+    assert_eq!(s.archives.list(), (vec![], None));
+    // Nothing to say when all of it went, or when there is none.
+    std::fs::rename(&moved, &s.root).unwrap();
+    assert_eq!(s.archives.delete(id).unwrap(), None);
 }
