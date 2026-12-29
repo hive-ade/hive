@@ -483,10 +483,13 @@ const someChanges = async (page: Page) => {
     added,
     removed,
     staged: "no",
+    class: "docs",
   });
   const two = [file("README.md", 4, 1), file("package.json", 1, 1)];
   for (const path of paths) await changed(page, path, { files: two, added: 5, removed: 2 });
-  await expect(files(page).getByRole("treeitem")).toHaveCount(2);
+  // In their group of the reading order (37.14), whose row is one more.
+  await expect(files(page).getByRole("treeitem", { name: /^Docs and settings/ })).toBeVisible();
+  await expect(files(page).getByRole("treeitem")).toHaveCount(3);
 };
 
 const summary = (page: Page) => side(page).locator(".files-summary");
@@ -604,7 +607,7 @@ panel("diff: what the changes are compared with", "/", async (page, shot, hover)
   await shot("diff-base-focus", summary(page), 4);
   await base.click();
   const list = page.getByRole("listbox");
-  await expect(page.getByRole("option")).toHaveCount(5);
+  await expect(page.getByRole("option")).toHaveCount(6);
   await shot("diff-base-menu", await around(page, summary(page), list), 12);
   await page.getByRole("option", { name: "Since fix login redirect's last turn" }).hover();
   await hover("diff-base-menu-hover", await around(page, summary(page), list), 12);
@@ -1023,7 +1026,11 @@ panel("pull requests: every state and mark, and none", "/", async (page, shot) =
 
 panel("pull requests: a repository that is not on GitHub", "/", async (page, shot) => {
   await show(page, "refactor-auth", "PRs");
-  await expect(pulls(page).getByRole("alert")).toBeVisible();
+  // A quiet note, not a failure (36.5).
+  await expect(
+    pulls(page).getByText("No remote of this repository is on github.com"),
+  ).toBeVisible();
+  await expect(pulls(page).getByRole("alert")).toHaveCount(0);
   await shot("pulls-no-repository", side(page), 0);
 });
 
@@ -1220,7 +1227,11 @@ panel("actions: no runs, a refusal, and while the service lists them", "/", asyn
 
 panel("actions: a repository that is not on GitHub", "/", async (page, shot) => {
   await show(page, "refactor-auth", "Actions");
-  await expect(actions(page).getByRole("alert")).toBeVisible();
+  // A quiet note, not a failure (36.5).
+  await expect(
+    actions(page).getByText("No remote of this repository is on github.com"),
+  ).toBeVisible();
+  await expect(actions(page).getByRole("alert")).toHaveCount(0);
   await shot("runs-no-repository", side(page), 0);
 });
 
