@@ -60,21 +60,25 @@ export const refuseSend = (why: string) => {
 const KEYS = /(?![\n\r\t])\p{Cc}/u;
 
 /**
- * Shows the agent's terminal `id` and pastes `text` there, without Enter; or says why it does not.
- * Every text a send gives an agent goes through here (38.15).
+ * Shows the agent's terminal `id` and pastes `text` there, without Enter; or says why not, and
+ * leaves the user where they are. Every text a send gives an agent goes through here (38.15).
  *
- * A program that takes no bracketed paste would read an Enter at the end of each line. This
- * terminal knows only what it was sent: after a new window or a reattach, a program that asked
- * earlier looks like one that never did, and nothing is pasted either.
+ * A program that takes no bracketed paste would read an Enter at each line break. This terminal
+ * knows only what it was sent: after a new window or a reattach, a program that asked earlier
+ * looks like one that never did. Then only one line of the user's `own` words (their comment, a
+ * reference) is pasted, which runs nothing; outside text never is (38.10).
  */
-export function pasteToAgent(id: number, text: string): string | null {
-  // First: xterm pastes only into a terminal it has shown.
-  showAgentTerminal(id);
-  if (!terminal(id)?.modes.bracketedPasteMode)
+export function pasteToAgent(id: number, text: string, own = false): string | null {
+  // xterm keeps the mode of a terminal not shown yet too.
+  const term = terminal(id);
+  const oneLine = term && own && !/[\n\r]/.test(text);
+  if (!oneLine && !term?.modes.bracketedPasteMode)
     return "Hive has not seen the program in its terminal ask for pasted text, without which each line could run on its own";
   // A comment's (another person's, in a shared Hive) or a file's name may hold one.
   if (KEYS.test(text))
     return "it holds a control character, which the program would take for a key";
+  // First: xterm pastes only into a terminal it has shown.
+  showAgentTerminal(id);
   pasteToTerminal(id, text);
   return null;
 }
@@ -86,6 +90,6 @@ export function pasteToAgent(id: number, text: string): string | null {
 export function sendReference(chosen?: number): void {
   const target = referenceTarget(useHive.getState(), chosen);
   if ("why" in target) return;
-  const why = pasteToAgent(target.terminal, target.text);
+  const why = pasteToAgent(target.terminal, target.text, true);
   if (why) refuseSend(why);
 }

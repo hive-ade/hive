@@ -70,13 +70,15 @@ export function openComments(s: HiveState): { worktree: string; comments: Review
 
 /**
  * Shows and focuses the agent's terminal (in front of a file's tab: xterm pastes only into a
- * terminal it has shown) and pastes `comments` of `worktree` into it, or says why it cannot. Sent
+ * terminal it has shown) and pastes `comments` of `worktree` into it, or says why not. Sent
  * or not, they stay until resolved.
  */
 export function sendComments(worktree: string, comments: ReviewComment[], chosen?: number): void {
   const target = commentsTarget(useHive.getState(), worktree, comments, chosen);
   if ("why" in target) return;
-  const why = pasteToAgent(target.terminal, target.text);
+  // Another person's, in a shared Hive, is outside text.
+  const own = comments.every((c) => c.can_edit);
+  const why = pasteToAgent(target.terminal, target.text, own);
   if (why) refuseSend(why);
 }
 

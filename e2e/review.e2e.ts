@@ -30,12 +30,6 @@ test("review comments on the diff are kept, listed, pasted into the agent and re
   await page.keyboard.type("claude");
   await page.keyboard.press("Enter");
   await expect(tree.locator(".tree-row.agent")).toHaveCount(1);
-  // The program in the terminal asks for bracketed paste, as Claude Code does.
-  await page.evaluate(async () => {
-    const url = "/src/terminals.ts";
-    const { terminal } = await import(/* @vite-ignore */ url);
-    terminal(1).write("\x1b[?2004h");
-  });
   const writes = await recordWrites(page);
 
   const panel = page.getByRole("complementary", { name: "Side panel" });
@@ -92,9 +86,20 @@ test("review comments on the diff are kept, listed, pasted into the agent and re
   ]);
   await page.screenshot({ path: "target/e2e/review.png" });
 
+  // Before its program asks for pasted text, two comments are refused, and the file stays (38.15).
+  const all = panel.getByRole("button", { name: "Send all open (2)" });
+  await all.click();
+  await expect(page.getByText(/Cannot send to the agent: Hive has not seen/)).toBeVisible();
+  await expect(view).toBeVisible();
+  // It asks, as Claude Code does, its terminal out of sight.
+  await page.evaluate(async () => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    await new Promise<void>((done) => terminal(1).write("\x1b[?2004h", done));
+  });
   // One text, bracketed so its newline does not submit; no Enter; the terminal is shown.
   expect(await writes()).toEqual([]);
-  await panel.getByRole("button", { name: "Send all open (2)" }).click();
+  await all.click();
   await expect
     .poll(writes)
     .toEqual([
