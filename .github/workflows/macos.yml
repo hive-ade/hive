@@ -33,8 +33,8 @@ jobs:
         with:
           fetch-depth: 0
       # The bundle takes about 30 min, so a branch builds it only when it changes the packaging: its
-      # scripts, Tauri's configuration, the entitlements, the release profile (the root
-      # Cargo.toml), these workflows. Any other change is bundled once merged,
+      # scripts, Tauri's configuration, the entitlements, the pins of the servers it
+      # carries, the release profile (the root Cargo.toml), these workflows. Any other change is bundled once merged,
       # by `main`'s run, which a release needs green (release.yml's `ci-green`) (the human,
       # 2026-12-27).
       - id: diff
@@ -46,7 +46,7 @@ jobs:
             grep -qvE '\.md$|^docs/|^\.claude/(skills|agents)/' <<< "$files" ||
               grep -qxE 'docs/(architecture|plugins)\.md' <<< "$files" ||
               code=false
-            grep -qE '^(([^/]*/)?tauri[^/]*\.json$|src-tauri/[^/]*\.(plist|entitlements)$|Cargo\.toml$|scripts/macos-bundle\.sh$|scripts/linux-smoke\.sh$|\.github/workflows/(macos|linux-remote)\.yml$)' <<< "$files" ||
+            grep -qE '^(([^/]*/)?tauri[^/]*\.json$|src-tauri/[^/]*\.(plist|entitlements)$|Cargo\.toml$|scripts/macos-bundle\.sh$|crates/hive/src/servers/pins\.json$|scripts/linux-smoke\.sh$|\.github/workflows/(macos|linux-remote)\.yml$)' <<< "$files" ||
               bundle=false
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
@@ -169,6 +169,8 @@ jobs:
           merge-multiple: true
       # An artifact keeps no file mode.
       - run: chmod 755 src-tauri/resources/hive-linux-*
+      # TypeScript's published archives, unchanged, by their pinned address and SHA-256 (TODO 38.21c).
+      - run: scripts/macos-bundle.sh fetch-typescript src-tauri/resources
       - run: bun install --frozen-lockfile
       # Built, then bundled, as release.yml does (its signing secrets reach only the bundling).
       # No updater artifacts, so no signing key: that stays in release.yml's `release`

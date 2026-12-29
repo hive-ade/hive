@@ -750,6 +750,36 @@ if [ "$(uname)" = Darwin ]; then
   cp src-tauri/icons/Assets.car "$app/Contents/Resources/Assets.car"
   mkdir "$app/Contents/Resources/licenses"
   cp src/assets/fonts/{LICENSE,README}-* "$app/Contents/Resources/licenses/"
+  # TypeScript's archives (TODO 38.21c): small ones, with pins of their own, "downloaded" by a curl
+  # that copies them.
+  mkdir -p "$tmp/npm/package" "$tmp/curl"
+  echo licence >"$tmp/npm/package/LICENSE" && echo notice >"$tmp/npm/package/NOTICE.txt"
+  export PINS=$tmp/pins.json
+  : >"$tmp/pins.lines"
+  for platform in darwin-arm64 darwin-x64; do
+    echo "$platform" >"$tmp/npm/package/tsc"
+    tar -czf "$tmp/npm/$platform.tgz" -C "$tmp/npm" package
+    jq -n --arg p "$platform" --arg sha256 "$(shasum -a 256 "$tmp/npm/$platform.tgz" | cut -d ' ' -f 1)" \
+      --argjson size "$(($(wc -c <"$tmp/npm/$platform.tgz")))" \
+      '{($p): {url: "https://registry.npmjs.org/\($p).tgz", $size, $sha256}}' >>"$tmp/pins.lines"
+  done
+  jq -s '[{plugin: "typescript", get: add}]' "$tmp/pins.lines" >"$PINS"
+  cat >"$tmp/curl/curl" <<EOF
+#!/bin/bash
+while [ \$# -gt 1 ]; do [ "\$1" != -o ] || out=\$2; shift; done
+exec cp "$tmp/npm/\${1##*/}" "\$out"
+EOF
+  chmod +x "$tmp/curl/curl"
+  fetch_typescript() { PATH=$tmp/curl:$PATH scripts/macos-bundle.sh fetch-typescript "$1" 2>&1; }
+  check "fetch-typescript: both archives, their licence and notice" \
+    'fetch_typescript "$app/Contents/Resources" >/dev/null && cmp "$tmp/npm/darwin-x64.tgz" "$app/Contents/Resources/servers/typescript-darwin-x64.tgz" && grep -q notice "$app/Contents/Resources/licenses/NOTICE-TypeScript.txt"'
+  cp "$tmp/npm/darwin-x64.tgz" "$tmp/x64.saved"
+  printf x | dd of="$tmp/npm/darwin-x64.tgz" bs=1 seek=20 conv=notrunc 2>/dev/null
+  check "fetch-typescript: a file that is not the pinned one fails, and is not kept" \
+    '[[ $(fetch_typescript "$tmp/fetched") == *"is not the file"* ]] && [ ! -e "$tmp/fetched/servers/typescript-darwin-x64.tgz" ]'
+  rm "$tmp/npm/darwin-x64.tgz"
+  check "fetch-typescript: a failed download fails" '[[ $(fetch_typescript "$tmp/fetched") == *"cannot download"* ]]'
+  mv "$tmp/x64.saved" "$tmp/npm/darwin-x64.tgz"
   new_hive() { universal "$app/Contents/Resources/hive"; }
   plugins_bin=$app/Contents/Resources/hive-plugins
   new_plugins() { universal "$plugins_bin" && scripts/macos-bundle.sh sign-plugins "$plugins_bin" 2>/dev/null; }
@@ -918,6 +948,20 @@ EOF
   mv "$tmp/LICENSE-Twemoji.txt" "$app/Contents/Resources/licenses/LICENSE-Twemoji.txt"
   seal --entitlements src-tauri/Entitlements.plist
   check "bundle: restored, it passes again" 'bundle_check'
+  # TypeScript's archives (TODO 38.21c): each the pinned one, with their licence and notice.
+  servers=$app/Contents/Resources/servers
+  typescript_case() { # typescript_case <name> <expected error> <command that breaks it>
+    expected=$2
+    eval "$3"
+    seal --entitlements src-tauri/Entitlements.plist
+    check "bundle: $1 fails" 'plugins_says "$expected"'
+    fetch_typescript "$app/Contents/Resources" >/dev/null
+  }
+  typescript_case "no TypeScript for Intel" "no typescript-darwin-x64.tgz in" 'rm "$servers/typescript-darwin-x64.tgz"'
+  typescript_case "the other CPU's TypeScript" "typescript-darwin-arm64.tgz is not the file" \
+    'cp "$servers/typescript-darwin-x64.tgz" "$servers/typescript-darwin-arm64.tgz"'
+  typescript_case "no TypeScript notice" "no NOTICE-TypeScript.txt in" 'rm "$app/Contents/Resources/licenses/NOTICE-TypeScript.txt"'
+  seal --entitlements src-tauri/Entitlements.plist
   # The remote Linux services (TODO 26.13): data to codesign, sealed by the app's signature.
   bundle_says() { [[ $(scripts/macos-bundle.sh check "$app" 2>&1) == *"$1"* ]]; }
   linux_case() { # linux_case <name> <expected error> <command that breaks it>
