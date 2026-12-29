@@ -11,6 +11,10 @@
 //!   the prompt's first, so a leading `/`, `!` or `#` runs nothing, and none reads as Hive's.
 //! - **No `@` names a file:** one that Claude Code would read as a mention, which puts the file
 //!   in the prompt, gets a space after it.
+//! - **No path is a piece by itself:** Claude Code splits a pasted text at each plain blank before
+//!   an absolute path, and a piece that is an image's path is read at once, before any Enter. The
+//!   blank before one is a no-break one ([`PATH_BLANK`]).
+//! - **No word sets how the turn runs** (`ultrathink` and its like): a space breaks it.
 //! - **Bounded** ([`TEXT_LIMIT`]), and a line of Hive's says where it was cut.
 
 use hive_protocol::{PullThread, Quote, ThreadLines};
@@ -18,12 +22,16 @@ use hive_protocol::{PullThread, Quote, ThreadLines};
 use crate::adapter::{clip, invisible};
 use crate::github::link;
 
-/// Most bytes of a quoted text, counted with what starts each line.
+/// Most bytes of a quoted text as it is pasted, with all that marking its lines adds.
 pub const TEXT_LIMIT: usize = 16 << 10;
 /// Most characters of a fact's value (a name, a path, a link).
 const FACT_LIMIT: usize = 1024;
 /// What starts each line from outside.
 const MARK: &str = "> ";
+/// The blank before an absolute path: it looks like one, and Claude Code splits nothing there.
+const PATH_BLANK: char = '\u{A0}';
+/// What makes a word after `ultra` one that sets how Claude Code runs the user's turn.
+const MODES: [&str; 4] = ["code", "plan", "review", "think"];
 /// The line that says where a text was cut.
 const CUT: &str = "[Hive cut the quoted text here: it was too long]";
 
@@ -42,12 +50,20 @@ pub fn for_agent(quote: &Quote) -> String {
             job,
             workflow,
             run,
+            branch,
+            event,
             url,
             log,
         } => {
             let run = format!("{workflow} #{run}");
             let page = link(url).unwrap_or_default();
-            let facts = [("Job", job.as_str()), ("Run", &run), ("Page", &page)];
+            let facts = [
+                ("Job", job.as_str()),
+                ("Run", &run),
+                ("Branch", branch),
+                ("Started by", event),
+                ("Page", &page),
+            ];
             quoted(
                 "A failed GitHub Actions job and the end of its log",
                 &facts,
@@ -137,7 +153,7 @@ pub fn quoted(
         out.push_str(CUT);
         out.push('\n');
     }
-    out.extend(lines.into_iter().map(marked));
+    out.extend(lines);
     if cut && keep == Keep::Start {
         out.push_str(CUT);
         out.push('\n');
@@ -160,26 +176,27 @@ fn plain(text: &str) -> String {
     clean.trim_end().trim_start_matches('\n').to_owned()
 }
 
-/// The lines of `text` within [`TEXT_LIMIT`], from the end `keep` says, and whether some were
-/// left out. Whole lines, but a first one over the limit by itself.
-fn within(text: &str, keep: Keep) -> (Vec<&str>, bool) {
+/// The lines of `text`, marked, within [`TEXT_LIMIT`] from the end `keep` says: whole ones, then
+/// as much as fits of the next; and whether some of it was left out.
+fn within(text: &str, keep: Keep) -> (Vec<String>, bool) {
     if text.is_empty() {
         return (Vec::new(), false);
     }
-    let mut lines: Vec<&str> = text.split('\n').collect();
+    let mut raw: Vec<&str> = text.split('\n').collect();
     if keep == Keep::End {
-        lines.reverse();
+        raw.reverse();
     }
-    let mut size = 0;
-    let fits = lines.iter().take_while(|line| {
-        size += MARK.len() + line.len() + 1;
-        size <= TEXT_LIMIT
-    });
-    let fits = fits.count();
-    let cut = fits < lines.len();
-    lines.truncate(fits.max(1));
-    if fits == 0 {
-        lines[0] = part(lines[0], keep);
+    let mut lines = Vec::new();
+    let (mut room, mut cut) = (TEXT_LIMIT, false);
+    for line in raw {
+        let whole = marked(line);
+        let Some(left) = room.checked_sub(whole.len()) else {
+            lines.extend(part(line, keep, room));
+            cut = true;
+            break;
+        };
+        room = left;
+        lines.push(whole);
     }
     if keep == Keep::End {
         lines.reverse();
@@ -187,21 +204,68 @@ fn within(text: &str, keep: Keep) -> (Vec<&str>, bool) {
     (lines, cut)
 }
 
-/// The start or the end of `line`, as much as fits by itself.
-fn part(line: &str, keep: Keep) -> &str {
-    let most = TEXT_LIMIT - MARK.len() - 1;
-    match keep {
-        Keep::Start => &line[..line.floor_char_boundary(most)],
-        Keep::End => &line[line.ceil_char_boundary(line.len() - most)..],
+/// The start or the end of `line`, marked, as much as fits in `room` bytes; none when nothing
+/// does. Marked again once cut: what is before an `@` or a path decides how it is marked.
+fn part(line: &str, keep: Keep, room: usize) -> Option<String> {
+    let mut piece = line;
+    while !piece.is_empty() {
+        let out = marked(piece);
+        if out.len() <= room {
+            return Some(out);
+        }
+        // In proportion, as marking makes some texts longer: less each time, as `room` is under
+        // what it takes.
+        let most = piece.len() * room / out.len();
+        piece = match keep {
+            Keep::Start => &piece[..piece.floor_char_boundary(most)],
+            Keep::End => &piece[piece.ceil_char_boundary(piece.len() - most)..],
+        };
     }
+    None
 }
 
-/// `line` with its mark and its end, and a space after each `@` that would name a file: Claude
-/// Code reads one after a space (or at a line's start) as a mention. After a letter, a digit or
-/// a name's punctuation (`me@example.com`, `node_modules/@types`) it is part of a word.
+/// `line` with its mark and its end, harmless to Claude Code: a space inside each word that sets
+/// how the turn runs, one after each `@` that would name a file, and a no-break blank before
+/// each absolute path.
 fn marked(line: impl AsRef<str>) -> String {
+    let words = no_modes(line.as_ref().trim_end());
+    let mut out = no_paths(&no_mentions(&words));
+    out.truncate(out.trim_end().len());
+    out.push('\n');
+    out
+}
+
+/// `line` with a space inside each word of [`MODES`], in any case, full-width letters too.
+fn no_modes(line: &str) -> String {
+    // The full-width forms of the printable ASCII follow its order.
+    let plain = |c: char| match c {
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
+        c => c,
+    };
+    // A character for each, so that the two lines have the same places.
+    let folded: Vec<char> = line
+        .chars()
+        .map(|c| plain(c).to_lowercase().next().unwrap_or(c))
+        .collect();
+    let ultra: Vec<char> = "ultra".chars().collect();
+    let modes = MODES.map(|mode| mode.chars().collect::<Vec<char>>());
+    let mut out = String::with_capacity(line.len());
+    for (at, c) in line.chars().enumerate() {
+        let (before, after) = folded.split_at(at);
+        if before.ends_with(&ultra) && modes.iter().any(|mode| after.starts_with(mode)) {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// `line` after its mark, with a space after each `@` that would name a file: Claude Code reads
+/// one after a space (or at a line's start) as a mention. After a letter, a digit or a name's
+/// punctuation (`me@example.com`, `node_modules/@types`) it is part of a word.
+fn no_mentions(line: &str) -> String {
     let mut out = String::from(MARK);
-    let mut chars = line.as_ref().trim_end().chars().peekable();
+    let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
         let word = |before: char| before.is_alphanumeric() || "/._-+".contains(before);
         let starts = !out.chars().next_back().is_some_and(word);
@@ -212,9 +276,25 @@ fn marked(line: impl AsRef<str>) -> String {
             out.push(' ');
         }
     }
-    out.truncate(out.trim_end().len());
-    out.push('\n');
     out
+}
+
+/// `line` with [`PATH_BLANK`] in place of each blank right before an absolute path, Unix or
+/// Windows, in a quote or not: every one, since a piece may start at a path and end in another's
+/// `.png`.
+fn no_paths(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    for (at, c) in line.char_indices() {
+        let splits = c == ' ' && starts_a_path(&line[at + 1..]);
+        out.push(if splits { PATH_BLANK } else { c });
+    }
+    out
+}
+
+fn starts_a_path(text: &str) -> bool {
+    let text = text.strip_prefix(['"', '\'']).unwrap_or(text);
+    let drive = |text: &str| text.starts_with(|c: char| c.is_ascii_alphabetic());
+    text.starts_with('/') || (drive(text) && text[1..].starts_with(":\\"))
 }
 
 #[cfg(test)]
