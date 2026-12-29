@@ -302,9 +302,10 @@ fn the_identity_is_required_and_checked() {
 fn the_api_must_be_one_this_hive_runs() {
     let api = |api: Json| problems(json!({ "api": api }));
     assert_eq!(api(json!("1.0")), none());
+    assert_eq!(api(json!("1.1")), none());
     assert_eq!(
-        api(json!("1.1")),
-        ["needs Hive with plugin API 1.1: this one runs 1.0"]
+        api(json!("1.2")),
+        ["needs Hive with plugin API 1.2: this one runs 1.1"]
     );
     assert_eq!(
         api(json!("2.0")),
@@ -1183,8 +1184,8 @@ fn every_manifest_the_docs_show_is_valid() {
         .collect();
     assert_eq!(
         blocks.len(),
-        2,
-        "the reference's manifest and the worked example's"
+        3,
+        "the reference's manifest, the languages' and the worked example's"
     );
     for json in blocks {
         let (manifest, problems) = parse(json.as_bytes());

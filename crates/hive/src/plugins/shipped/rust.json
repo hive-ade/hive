@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "api": "1.1",
+  "id": "rust",
+  "name": "Rust",
+  "version": "1.0.0",
+  "description": "Definitions, references, completion, types and errors in Rust files, by rust-analyzer.",
+  "authors": ["Hive"],
+  "languages": [
+    {
+      "id": "rust",
+      "name": "Rust",
+      "files": ["*.rs"],
+      "server": {
+        "name": "rust-analyzer",
+        "home": "https://rust-analyzer.github.io",
+        "access": "project",
+        "existing": [{ "program": "rust-analyzer", "check": true }]
+      }
+    }
+  ]
+}

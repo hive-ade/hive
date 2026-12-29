@@ -141,6 +141,68 @@ async fn a_plugins_theme_is_listed_and_shown_and_its_server_runs_in_an_allowed_p
     assert!(daemon.wait_exit().success());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugins_language_serves_the_folders_its_marker_names_and_stops_with_its_grant() {
+    let repo = Repo::new();
+    let env = &repo.env;
+    let root = repo.root.to_string_lossy().into_owned();
+    let bin = env.path("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::rename(fake_server(env), bin.join("fake-lsp")).unwrap();
+    let log = env.path("lsp.log");
+    let language = json!({
+        "id": "fake", "name": "Fake", "files": ["*.fk"], "markers": ["fake.json"],
+        "server": {"name": "fake-lsp", "access": "project", "existing": ["fake-lsp"],
+                   "args": [format!("log={}", log.display())]},
+    });
+    plugin(
+        &env.path("data/hive/plugins/faker"),
+        json!({"schema": 1, "api": "1.1", "id": "faker", "name": "Faker", "version": "1.0.0",
+               "languages": [language], "permissions": {"process": ["fake-lsp"]}}),
+    );
+    let installed = json!({"plugins": {"faker": {
+        "enabled": true,
+        "source": {"kind": "folder", "path": "/src/faker"},
+        "granted": {"process": ["fake-lsp"]},
+    }}});
+    std::fs::write(env.path("data/hive/plugins.json"), installed.to_string()).unwrap();
+    std::fs::create_dir(repo.root.join("sub")).unwrap();
+    std::fs::write(repo.root.join("sub/fake.json"), "{}").unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let mut daemon = env.daemon_with(env.hive().env("PATH", path));
+    let mut app = env.handshake(Role::App).await;
+    follow(&mut app, &root).await;
+    app.send(0, open(&root, "a.fk", "x")).await;
+    reaches(&mut app, CodeState::Unsupported).await;
+    app.send(0, open(&root, "sub/a.fk", "x")).await;
+    reaches(&mut app, CodeState::Ask).await;
+    let trust = Control::TrustProject {
+        project: root.clone(),
+        allowed: true,
+    };
+    app.send(0, trust).await;
+    reaches(&mut app, CodeState::Ready).await;
+    app.send(0, Control::ListCodeServers).await;
+    let servers = loop {
+        if let Control::CodeServers { servers } = app.control().await.1 {
+            break servers;
+        }
+    };
+    let theirs = servers.iter().find(|s| s.program == "fake-lsp").unwrap();
+    let from = Some("From the plugin Faker (faker)");
+    assert_eq!((&*theirs.name, theirs.note.as_deref()), ("Fake", from));
+    let revoked = Control::PluginGrant {
+        id: "faker".into(),
+        permission: PluginPermission::Process,
+        granted: false,
+    };
+    app.send(0, revoked).await;
+    reaches(&mut app, CodeState::Unsupported).await;
+    wait_logged(&log, "exit", 1);
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
 /// Writes a plugin folder `dir` whose manifest is `manifest`.
 fn plugin(dir: &Path, manifest: serde_json::Value) {
     std::fs::create_dir_all(dir).unwrap();
