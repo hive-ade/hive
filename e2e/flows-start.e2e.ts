@@ -8,6 +8,16 @@ import { mod } from "./host";
 const tree = (page: Page) => page.getByRole("navigation", { name: "Projects" });
 const row = (page: Page, name: string) => tree(page).getByRole("button", { name, exact: true });
 const files = (page: Page) => page.getByRole("region", { name: "Files" });
+/** Opens a terminal in worktree `name` from the picker: only a Mac has a key for a terminal here. */
+async function openTerminal(page: Page, name: string) {
+  await page.keyboard.press(`${mod}+Shift+T`);
+  const picker = page.getByRole("dialog", { name: "Open a terminal in worktree" });
+  await expect(picker.getByRole("textbox").or(picker.getByRole("combobox"))).toBeFocused();
+  await page.keyboard.type(name);
+  await expect(picker.getByRole("option")).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".terminal-pane:visible textarea")).toBeFocused();
+}
 
 test("a first project is found with the arrows, or its path pasted, and shown once added", async ({
   page,
@@ -44,7 +54,7 @@ test("From issue is typed at once, and the focus stays in the tree when a worktr
 }) => {
   await page.goto("/");
   await row(page, "fix-login").focus();
-  await page.keyboard.press(`${mod}+N`);
+  await page.keyboard.press(`${mod}+Shift+N`);
   const dialog = page.getByRole("dialog", { name: "New worktree" });
   await dialog.getByRole("button", { name: "From issue" }).click();
   await expect(dialog.getByLabel("Issue number")).toBeFocused();
@@ -73,9 +83,8 @@ test("From issue is typed at once, and the focus stays in the tree when a worktr
 test("after Reconnect one goes on typing in the terminal", async ({ page }) => {
   await page.goto("/");
   await row(page, "fix-login").click();
-  await page.keyboard.press(`${mod}+T`);
+  await openTerminal(page, "fix-login");
   const input = page.locator(".terminal-pane:visible textarea");
-  await expect(input).toBeFocused();
   await page.evaluate(async () => {
     const url = "/src/connect.ts";
     const { onMessage } = await import(/* @vite-ignore */ url);
@@ -94,8 +103,7 @@ test("a host lost and back lists the files of the worktree picked meanwhile", as
   await page.getByRole("option", { name: "Default · gpu-box", exact: true }).click();
   await row(page, "train-run").click();
   await expect(files(page).getByRole("treeitem").first()).toBeVisible();
-  await page.keyboard.press(`${mod}+T`);
-  await expect(page.locator(".terminal-pane:visible textarea")).toBeFocused();
+  await openTerminal(page, "train-run");
   await page.keyboard.type("drop-link");
   await page.keyboard.press("Enter");
   await expect(page.locator(".hosts-item")).toHaveText("1 host down");
@@ -129,7 +137,7 @@ test("while git works the button keeps the focus, and a refusal puts it where on
   await mute(page, "createWorktree");
   await mute(page, "removeWorktree");
   await row(page, "fix-login").focus();
-  await page.keyboard.press(`${mod}+N`);
+  await page.keyboard.press(`${mod}+Shift+N`);
   const make = page.getByRole("dialog", { name: "New worktree" });
   await make.getByLabel("Worktree name").fill("slow");
   const create = make.getByRole("button", { name: "Create worktree" });
@@ -164,7 +172,7 @@ test("a host's link lost while it makes a worktree ends the wait, and says so", 
   await page.getByRole("option", { name: "Default · gpu-box", exact: true }).click();
   await row(page, "train-run").click();
   await mute(page, "createWorktree");
-  await page.keyboard.press(`${mod}+N`);
+  await page.keyboard.press(`${mod}+Shift+N`);
   const make = page.getByRole("dialog", { name: "New worktree" });
   await make.getByLabel("Worktree name").fill("slow");
   await make.getByRole("button", { name: "Create worktree" }).click();
