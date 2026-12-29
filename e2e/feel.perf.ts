@@ -291,8 +291,11 @@ test("a sidebar of 200 agents: states, keys and scrolling", async ({ page, brows
 });
 
 // 17.25's prompt marks and 38.12's outputs, at their worst: 1,000 prompts in a full scrollback,
-// where each line of output moves every mark.
-test("output in a terminal with 1,000 prompts", async ({ page, browserName }) => {
+// where each line of output moves every mark, and each frame goes through every bar drawn.
+test("a terminal with 1,000 prompts: output, and the frames after it", async ({
+  page,
+  browserName,
+}) => {
   await start(page);
   const ms = await page.evaluate(async (cwd) => {
     const { openTerminal, terminal } = await import(
@@ -300,9 +303,10 @@ test("output in a terminal with 1,000 prompts", async ({ page, browserName }) =>
     );
     const wrote = (term: { write: (s: string, done: () => void) => void }, text: string) =>
       new Promise<void>((done) => term.write(text, done));
+    const frame = () => new Promise((done) => requestAnimationFrame(done));
     const lines = (n: number) =>
       Array.from({ length: n }, (_, i) => `output line ${i} of a build\r\n`).join("");
-    const out: Record<string, number[]> = { plain: [], marked: [] };
+    const out: Record<string, number[]> = { plain: [], marked: [], plainKey: [], markedKey: [] };
     for (const [kind, prompt] of [
       ["plain", (i: number) => `$ make ${i}\r\nok\r\n`],
       [
@@ -313,15 +317,39 @@ test("output in a terminal with 1,000 prompts", async ({ page, browserName }) =>
       const term = terminal(await openTerminal(cwd));
       await new Promise((done) => setTimeout(done, 500));
       await wrote(term, lines(6000));
-      await wrote(term, Array.from({ length: 1000 }, (_, i) => prompt(i)).join(""));
+      // Ten at a time, so each is on screen in a frame, as when they are run.
+      for (let i = 0; i < 1000; i += 10) {
+        await wrote(term, Array.from({ length: 10 }, (_, n) => prompt(i + n)).join(""));
+        await frame();
+        await frame();
+      }
       for (let i = 0; i < 5; i++) {
         const start = performance.now();
         await wrote(term, lines(500));
         (out[kind] as number[]).push(performance.now() - start);
       }
+      // One line more at a time: the frame that draws it, up to the task after it.
+      for (let i = 0; i < 60; i++) {
+        await wrote(term, "x\r\n");
+        const work = await new Promise<number>((done) =>
+          requestAnimationFrame((began) => {
+            const channel = new MessageChannel();
+            channel.port1.onmessage = () => done(performance.now() - began);
+            channel.port2.postMessage(null);
+          }),
+        );
+        (out[`${kind}Key`] as number[]).push(work);
+      }
     }
     return out;
   }, CWD);
   const [plain, marked] = [at(ms.plain as number[], 0.5), at(ms.marked as number[], 0.5)];
-  record("output-1000-prompts", browserName, { lines: 500, plain, marked, ratio: marked / plain });
+  record("output-1000-prompts", browserName, {
+    lines: 500,
+    plain,
+    marked,
+    ratio: round(marked / plain),
+    framePlainMs: stats(ms.plainKey as number[]),
+    frameMarkedMs: stats(ms.markedKey as number[]),
+  });
 });

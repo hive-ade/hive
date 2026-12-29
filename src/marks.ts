@@ -292,8 +292,14 @@ export class Marks {
     if (run.barred || !run.prompt || this.promptLine(run) === null) return;
     run.barred = true;
     const { marker } = run.prompt.row;
+    // xterm calls this for every bar it ever drew, each frame, in view or not: only what changed is
+    // written, or a thousand prompts take a part of each frame (38.16).
+    let drawn: Status | undefined;
     this.term.registerDecoration({ marker, width: 1 })?.onRender((el) => {
-      renderMark(el, run.status ?? null);
+      const status = run.status ?? null;
+      if (drawn === status) return;
+      drawn = status;
+      renderMark(el, status);
       this.bars.set(el, run);
     });
   }
