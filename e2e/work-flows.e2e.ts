@@ -84,7 +84,16 @@ test("comments a program would run line by line stay unsent, and it says why", a
   const send = side(page).getByRole("button", { name: "Send all open (2)" });
   await send.click();
   await expect(page.getByText(/without which each line could run on its own/)).toBeVisible();
-  await expect(page.locator(".terminal-pane:visible .xterm-rows")).not.toContainText("rename");
+  const screen = await page.evaluate(async () => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    const { active } = terminal(1).buffer;
+    return Array.from({ length: active.length }, (_, y) =>
+      active.getLine(y).translateToString(true),
+    ).join("\n");
+  });
+  expect(screen).toContain("claude");
+  expect(screen).not.toContain("rename");
   await expect(send).toBeEnabled();
 });
 
@@ -148,7 +157,19 @@ test("the tab shown stays in sight in a strip that scrolls", async ({ page }) =>
     strip.scrollLeft = 200;
   });
   await page.waitForTimeout(100);
-  expect(await tabs(page).evaluate((strip) => strip.scrollLeft)).toBe(200);
+  const scrolled = () => tabs(page).evaluate((strip) => strip.scrollLeft);
+  expect(await scrolled()).toBe(200);
+  // Even when the shown tab, out of sight, gets another name.
+  await page.evaluate(async () => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    await new Promise<void>((done) => terminal(1).write("\x1b]2;a name much longer\x07", done));
+    const store = "/src/store.ts";
+    const { useHive } = await import(/* @vite-ignore */ store);
+    useHive.setState({ sidebarWidth: 300 });
+  });
+  await page.waitForTimeout(100);
+  expect(await scrolled()).toBe(200);
 });
 
 for (const width of [900, 1440]) {
@@ -196,26 +217,70 @@ for (const width of [900, 1440]) {
   });
 }
 
-test("in a 640 px window what the user opens is not left under the side panel", async ({
+/** The width the terminal area leaves for what is open in it. */
+const area = async (page: Page) =>
+  (await page.locator(".terminal-pane:visible, .file-view:visible").first().boundingBox())?.width;
+/** Whether the side panel's view was left open, as the next run will read it. */
+const savedOpen = (page: Page) =>
+  page.evaluate(() => JSON.parse(localStorage.getItem("hive.widths") ?? "{}").rightPanel !== null);
+
+test("in a 640 px window what the user opens shows, and nothing typed in the side panel is lost", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 640, height: 500 });
   await page.goto("/");
-  // Looking at another worktree keeps the view.
-  await openChange(page);
+  await tree(page).getByRole("button", { name: "fix-login" }).click();
+  await icon(page, "Diff").click();
+  const message = side(page).getByLabel("Commit message");
+  await message.fill("Keep the session for 30 days");
+  const files = side(page).getByRole("tree", { name: "Files" });
+  for (const name of ["src", "auth", "session.ts"])
+    await files.getByRole("treeitem", { name }).click();
   const file = page.getByRole("region", { name: "src/auth/session.ts" });
   await expect(file.locator(".cm-line").first()).toBeInViewport();
   await expect(icon(page, "Diff")).toHaveAttribute("aria-selected", "false");
-  // One click brings the list back, at the file it was on.
+  // The keyboard is in the text, not on a button of its header.
+  await expect(file.locator(".cm-content")).toBeFocused();
+  expect(await savedOpen(page)).toBe(true);
+
+  // More room brings the view back, with what was typed, and takes no focus.
+  await page.setViewportSize({ width: 1000, height: 500 });
+  await expect(message).toHaveValue("Keep the session for 30 days");
+  await expect(file.locator(".cm-content")).toBeFocused();
+  await page.setViewportSize({ width: 640, height: 500 });
+
+  // Closed and opened by hand, it keeps it too, and the file it was on.
+  await page.keyboard.press(`${mod}+Shift+B`);
+  await expect(message).toHaveCount(0);
+  expect(await savedOpen(page)).toBe(false);
   await icon(page, "Diff").click();
-  const files = side(page).getByRole("tree", { name: "Files" });
+  await expect(message).toHaveValue("Keep the session for 30 days");
   await expect(files.getByRole("treeitem", { name: "session.ts" })).toBeVisible();
+
+  // Looking at another worktree keeps the view, whose message is its own.
   await tree(page).getByRole("button", { name: "feat-checkout" }).click();
   await expect(icon(page, "Diff")).toHaveAttribute("aria-selected", "true");
-  // A terminal, opened and then shown again from the tree.
+  await expect(message).toHaveValue("");
+
+  // A terminal opened from the picker.
   await page.keyboard.press(`${mod}+Shift+T`);
   await page.getByRole("dialog").getByRole("option", { name: "fix-login" }).click();
   await expect(typed(page)).toBeFocused();
   await expect(icon(page, "Diff")).toHaveAttribute("aria-selected", "false");
-  expect((await page.locator(".terminal-pane:visible").boundingBox())?.width).toBeGreaterThan(200);
+  expect(await area(page)).toBeGreaterThan(200);
+  // A tab closed over the view and brought back.
+  await icon(page, "Files").click();
+  await page.evaluate(async () => {
+    const [store, right] = ["/src/store.ts", "/src/shell/RightPanel.tsx"];
+    const { useHive } = await import(/* @vite-ignore */ store);
+    const { closeFile } = await import(/* @vite-ignore */ right);
+    closeFile(useHive.getState().openFiles[0]);
+  });
+  await expect(tabs(page).getByRole("tab", { name: "session.ts" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(file.locator(".cm-line").first()).toBeInViewport();
+  expect(await savedOpen(page)).toBe(true);
+  // Reloaded, the view is as the user left it.
+  await page.reload();
+  await expect(side(page).getByLabel("Find files")).toBeVisible();
 });

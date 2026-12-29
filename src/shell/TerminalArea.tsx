@@ -436,15 +436,19 @@ function useShownTabInSight(shown: PaneId | null): RefObject<HTMLDivElement | nu
     const tab = tabs.querySelector<HTMLElement>('.tab[data-active="true"]');
     if (!tab) return;
     let seen = true;
+    let widths = "";
     const look = () => {
       const [room, box] = [tabs.getBoundingClientRect(), tab.getBoundingClientRect()];
+      // A width changed since: what is out of sight is not the user's doing.
+      if (widths !== `${room.width} ${box.width}`) return;
       // Whole, or filling the strip; a scroll is in whole pixels, a tab's width is not.
       const [start, end] = [box.left - room.left, room.right - box.right];
       seen = Math.min(start, end) > -1 || (Math.abs(start) < 1 && end < 0);
     };
     const show = () => {
-      if (!seen) return;
       const [room, box] = [tabs.getBoundingClientRect(), tab.getBoundingClientRect()];
+      widths = `${room.width} ${box.width}`;
+      if (!seen) return;
       // Of one wider than the strip, its start.
       const over = Math.min(box.right - room.right, box.left - room.left);
       if (over > 0) tabs.scrollLeft += over;

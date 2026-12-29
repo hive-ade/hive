@@ -1807,6 +1807,9 @@ const PREVIEW_TITLE = { markdown: "Show rendered", svg: "Show as an image" };
 /** A file's body until the service answers (motion.md: loading is a line of text, at once). */
 const LOADING = <div className="hint file-why">Loading…</div>;
 
+/** The file views given the focus before their text came: their editor takes it. */
+const awaiting = new WeakSet<HTMLElement>();
+
 /**
  * Puts the focus in the file view `el`: its editor; without one the view itself, whose editor
  * takes it once it is there (`FileView`), never one of its buttons, which an Enter would press.
@@ -1816,7 +1819,10 @@ const LOADING = <div className="hint file-why">Loading…</div>;
 function focusFile(el: HTMLElement) {
   const editor = EditorView.findFromDOM(el);
   // Alone, a click leaves the focus where it is: only this gives it to the view.
-  if (!editor) el.tabIndex = -1;
+  if (!editor) {
+    el.tabIndex = -1;
+    awaiting.add(el);
+  }
   (editor ?? el).focus();
 }
 
@@ -1887,11 +1893,14 @@ export function FileView(props: {
     if (!focused || !el || el.contains(document.activeElement)) return;
     focusFile(el);
   }, [focused]);
-  // The focus given to the view while its text was on its way goes to the text (38.15).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: what brings an editor
+  // The focus given to the view while its text was on its way goes to the text (38.15), unless the
+  // user took it elsewhere. Once every effect ran: React's strict mode makes the editor twice.
   useEffect(() => {
     const el = section.current;
-    if (el && document.activeElement === el) focusFile(el);
+    if (!el || !(text || edit) || !awaiting.delete(el)) return;
+    queueMicrotask(() => {
+      if (document.activeElement === el) focusFile(el);
+    });
   }, [text, edit]);
   if (openFile?.worktree !== worktree) return null;
   const why = text && notice(text);
