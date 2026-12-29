@@ -349,7 +349,7 @@ mod tests {
 
     #[test]
     fn it_answers_as_the_naive_matcher_does() {
-        // A small deterministic generator (no `proptest` in the workspace).
+        // A small deterministic generator.
         let mut seed: u64 = 0x37_09;
         let mut next = |most: u64| {
             seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);

@@ -2252,12 +2252,18 @@ impl State {
             let key = share::open_key(&request);
             let gh = state.gh().await;
             let projects = &state.projects;
+            // What an open is sent before the rest is asked for (a pull request, 38.10).
+            let early = std::sync::Mutex::new(Vec::new());
             // A checkout or an issue makes a worktree: in turn with the registry watch, as
             // `change_worktrees`, once GitHub was asked and the branch fetched (R32.2.5). Kept
             // until the new worktree is sent, so no older list of the worktrees follows it.
             let send = |replies: Vec<Control>| {
                 for reply in state.prepared(&session, replies) {
                     state.reply(&session, 0, &reply);
+                    early
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(reply);
                 }
             };
             let turn = crate::github::Turn::new(&state.changing, &send);
@@ -2279,7 +2285,11 @@ impl State {
             };
             let replies = tokio::task::block_in_place(|| state.prepared(&session, replies));
             #[cfg(unix)]
-            state.keep_opened(key, &replies);
+            {
+                let mut opened = early.lock().unwrap_or_else(PoisonError::into_inner);
+                opened.extend_from_slice(&replies);
+                state.keep_opened(key, &opened);
+            }
             for reply in replies {
                 state.reply(&session, 0, &reply);
             }

@@ -1012,6 +1012,17 @@ pub(super) async fn app_frame(
             gh_config_dir,
             account,
         }) => state.gh_identity(session, gh_config_dir, account),
+        Ok(Control::QuoteForAgent { id, quote }) => {
+            let (state, session, work) = (state.clone(), session.clone(), session.clone());
+            work.spawn(async move { state.quote_for_agent(&session, channel, id, quote).await });
+        }
+        Ok(Control::ShowQuote { id, quote }) => {
+            let (state, session, work) = (state.clone(), session.clone(), session.clone());
+            work.spawn(async move {
+                let text = state.quoted(quote);
+                state.reply(&session, 0, &Control::QuoteShown { id, text });
+            });
+        }
         Ok(
             request @ (Control::ListPulls { .. }
             | Control::OpenPull { .. }

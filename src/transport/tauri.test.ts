@@ -92,12 +92,17 @@ test("a shared terminal is watched on a channel of its own, and unwatched (29.14
   await tauriTransport.askToDrive(3);
   // The files its output names (36.19).
   await tauriTransport.findPaths(3, 8, ["a.ts:4"]);
+  // Someone else's words for its agent (38.10).
+  const run = { workflow: "CI", run: 1, branch: "b", event: "push", url: "" };
+  const quote = { kind: "job_log" as const, job: "t", ...run, log: "x" };
+  await tauriTransport.quoteForAgent(9, quote, 3);
   expect(calls.slice(3)).toEqual([
     ["hand_over", { id: 3, to: "bob", app: null }],
     ["hand_over", { id: 3, to: "bob", app: "bobs-mac" }],
     ["take_back", { id: 3 }],
     ["ask_to_drive", { id: 3 }],
     ["find_paths", { id: 3, query: 8, texts: ["a.ts:4"] }],
+    ["quote_for_agent", { id: 3, query: 9, quote }],
   ]);
 });
 
@@ -433,6 +438,23 @@ test("terminal and project actions call their commands", async () => {
   ]);
 });
 
+test("an element of the page is asked for on a channel of its own (38.14)", async () => {
+  const calls = record();
+  const ask = { kind: "point", x: 1, y: 2 } as const;
+  const answer = tauriTransport.pickElement(20_000, ask);
+  type Args = { port: number; ask: unknown; onAnswer: Channel<unknown> };
+  const [name, args] = calls[0] as [string, Args];
+  expect([name, args.port, args.ask]).toEqual(["pick_element", 20_000, ask]);
+  args.onAnswer.onmessage({ element: null });
+  expect(await answer).toEqual({ element: null });
+  // The layer says it, without a toast.
+  mockIPC(() => {
+    throw "this app cannot point at an element";
+  });
+  const failed = await tauriTransport.pickElement(20_000, ask).catch((error) => error);
+  expect([failed, notice()]).toEqual(["this app cannot point at an element", null]);
+});
+
 test("pull request actions call their commands", async () => {
   const calls = record();
   await tauriTransport.listPulls("/r", true);
@@ -491,6 +513,7 @@ test("a command that fails shows why as an error toast, and rejects already hand
     "findReferences",
     "findDefinition",
     "outline",
+    "pickElement",
   ];
   const methods = Object.entries(tauriTransport).filter(([name]) => !own.includes(name));
   expect(methods.length).toBe(Object.keys(tauriTransport).length - own.length);

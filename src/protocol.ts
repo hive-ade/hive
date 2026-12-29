@@ -1,6 +1,6 @@
 import type { GitAction, PushTarget, Staged, Workflows } from "./git";
 import type { FileHunks } from "./hunks";
-import type { PullDetail, PullState, Pulls } from "./pulls";
+import type { PullDetail, PullState, Pulls, PullThreads } from "./pulls";
 import type { JobLog, RunDetail, Runs } from "./runs";
 
 // The service's messages to the app and what they carry: `hive_protocol::Control` as the app
@@ -104,6 +104,9 @@ export type ServiceMessage =
   // From the app side (Rust): macOS runs the app translocated (17.10), so updates cannot
   // install; `notice` on the first UI of the run only.
   | { type: "translocated"; notice: boolean }
+  // From the app side (Rust, macOS): whether an element of the previewed page can be pointed at
+  // (38.14); false: this macOS is too old.
+  | { type: "element_picker"; ready: boolean }
   // From the app side (Rust): the user clicked the OS notification about `agent` (13.5).
   | { type: "notification_clicked"; agent: string }
   // From the app side (Rust): ⌘Q, the Dock's Quit or logging out while agents would end
@@ -264,6 +267,12 @@ export type ServiceMessage =
   | { type: "notice"; message: string }
   | ({ type: "pulls" } & Pulls)
   | { type: "pull"; project: string; number: number; pull: PullDetail | null; error: string | null }
+  | ({ type: "pull_threads"; project: string; number: number } & PullThreads)
+  // `quote_for_agent`'s answer (38.10), handled by `quoteAnswered` (src/viewer/quote.ts), not
+  // stored.
+  | { type: "quoted"; id: number; paste: string; error: string | null }
+  // `show_quote`'s (38.14), by `quoteShown` there: only looked at.
+  | { type: "quote_shown"; id: number; text: string }
   | { type: "pull_done"; project: string; number: number; message: string }
   | { type: "pull_failed"; project: string; number: number | null; message: string }
   // A worktree's pull request merged or closed (17.27): the inbox offers to remove the worktree.

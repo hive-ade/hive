@@ -12,6 +12,7 @@ use bytes::{Buf, BufMut, Bytes, BytesMut};
 use serde::{Deserialize, Serialize};
 use tokio_util::codec::{Decoder, Encoder};
 
+pub mod element;
 pub mod keymap;
 pub mod multiplayer;
 pub mod plugin;
@@ -801,6 +802,43 @@ pub enum Control {
         number: u64,
         pull: Option<PullDetail>,
         error: Option<String>,
+    },
+    /// Service → app, after the `Pull` `OpenPull` is answered with (38.10): its review threads,
+    /// the open ones first, then the outdated and the resolved, each oldest first; `more` that
+    /// GitHub has are not here. None with an `error`.
+    PullThreads {
+        project: String,
+        number: u64,
+        threads: Vec<PullThread>,
+        more: u64,
+        error: Option<String>,
+    },
+    /// App → service, channel n (38.10): the text to paste into terminal n, an agent's, for
+    /// `quote`, someone else's words the user picked. Answered by `Quoted` with `id`. Nothing is
+    /// sent to the agent: the app pastes it, and the user presses Enter (#52).
+    QuoteForAgent {
+        id: u64,
+        quote: Quote,
+    },
+    /// The answer to `quote_for_agent` `id`, on channel 0: `quote` as marked text, bounded, with
+    /// nothing in it a terminal or Claude Code acts on (`hive::quote`). Empty with an `error`: why
+    /// it is not to be pasted there (no `claude` runs in the terminal: a shell would run it).
+    Quoted {
+        id: u64,
+        paste: String,
+        error: Option<String>,
+    },
+    /// App → service (38.14): the text `quote_for_agent` would give for `quote`, only to be shown
+    /// to the user before it is sent. It names no terminal, so its answer, `QuoteShown` with `id`,
+    /// is another message: nothing pastes it.
+    ShowQuote {
+        id: u64,
+        quote: Quote,
+    },
+    /// The answer to `show_quote` `id`, on channel 0.
+    QuoteShown {
+        id: u64,
+        text: String,
     },
     /// App → service: acts on a pull request (the app asks before merging or closing).
     /// Answered by `PullDone` (then the pull request and the list again) or `PullFailed`; a
@@ -3282,6 +3320,9 @@ pub struct PullSummary {
     pub updated_at: String,
     /// The id of the project's worktree on its branch (same repository only), if any.
     pub worktree: Option<String>,
+    /// Its branch is in another repository, a fork: no worktree is looked for (38.10).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fork: bool,
 }
 
 /// A pull request's details.
@@ -3331,6 +3372,74 @@ pub struct PullCheck {
     pub url: Option<String>,
     /// The Actions run it belongs to, when its page is one (9.32's run view).
     pub run: Option<u64>,
+}
+
+/// A pull request's review thread (38.10): comments on lines of a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullThread {
+    /// GitHub's id, to tell it from the others.
+    pub id: String,
+    pub path: String,
+    /// The lines it is on (1-based, both ends in it): where they were when it is outdated. None
+    /// for a thread on the whole file.
+    pub lines: Option<ThreadLines>,
+    pub resolved: bool,
+    /// The code it is on changed since.
+    pub outdated: bool,
+    /// Its page on GitHub (`https://` only).
+    pub url: Option<String>,
+    /// Oldest first (hidden comments left out), at most 20.
+    pub comments: Vec<ThreadComment>,
+    /// How many later comments are not here.
+    pub more: u64,
+}
+
+/// The lines a review thread is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadLines {
+    pub from: u64,
+    pub to: u64,
+    /// Counted in the file before the pull request's changes (a comment on removed lines).
+    pub old: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadComment {
+    /// GitHub's, one to a comment.
+    pub id: String,
+    pub author: String,
+    /// Markdown, untrusted, cut at 16 KiB.
+    pub body: String,
+    /// ISO 8601.
+    pub at: String,
+}
+
+/// What `QuoteForAgent` quotes (38.10): someone else's words, as the service sent them to the
+/// app or as the app has them, and what they are. All of it is untrusted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Quote {
+    /// A failed job of the workflow run `run` (its number within `workflow`) and the end of its
+    /// log, as `JobLog` gave it.
+    JobLog {
+        job: String,
+        workflow: String,
+        run: u64,
+        /// The run's branch and what started it: a fork's branch may have the name of one of the
+        /// repository's, and GitHub's answer does not say whose it is.
+        branch: String,
+        event: String,
+        url: String,
+        log: String,
+    },
+    /// A review thread of the pull request `pull`.
+    ReviewThread { pull: u64, thread: PullThread },
+    /// An element of `worktree`'s previewed page (38.14), and the user's own `note` on it.
+    Element {
+        worktree: String,
+        picked: element::Picked,
+        note: String,
+    },
 }
 
 /// A workflow run as the Actions view lists it (9.32).
@@ -8250,6 +8359,7 @@ mod tests {
             checks: Some(CheckState::Running),
             updated_at: "2026-09-25T08:18:47Z".into(),
             worktree: None,
+            fork: false,
         };
         let pulls = Control::Pulls {
             project: "/r".into(),
@@ -8301,7 +8411,7 @@ mod tests {
             project,
             number: 7,
             pull: Some(PullDetail {
-                summary,
+                summary: summary.clone(),
                 body: "b".into(),
                 head: "abc".into(),
                 additions: 1,
@@ -8331,8 +8441,111 @@ mod tests {
         let json = serde_json::to_string(&detail).unwrap();
         let tail = r#""notes":[{"author":"a","body":"n","at":"t","review":"approved"}],"checks":[{"name":"c","workflow":null,"state":"skipped","url":null,"run":3}],"files":[{"path":"f","additions":3,"deletions":4}]"#;
         assert!(json.contains(tail), "{json}");
+        let thread = PullThread {
+            id: "t".into(),
+            path: "f".into(),
+            lines: Some(ThreadLines {
+                from: 3,
+                to: 4,
+                old: false,
+            }),
+            resolved: false,
+            outdated: true,
+            url: None,
+            comments: vec![ThreadComment {
+                id: "c".into(),
+                author: "a".into(),
+                body: "b".into(),
+                at: "t".into(),
+            }],
+            more: 1,
+        };
+        let ask = Control::QuoteForAgent {
+            id: 2,
+            quote: Quote::ReviewThread {
+                pull: 7,
+                thread: thread.clone(),
+            },
+        };
+        let json = serde_json::to_string(&ask).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"quote_for_agent","id":2,"quote":{"kind":"review_thread","pull":7,"thread":{"id":"t","path":"f","lines":{"from":3,"to":4,"old":false},"resolved":false,"outdated":true,"url":null,"comments":[{"id":"c","author":"a","body":"b","at":"t"}],"more":1}}}"#
+        );
         for msg in [
             detail,
+            ask,
+            Control::QuoteForAgent {
+                id: 3,
+                quote: Quote::JobLog {
+                    job: "test".into(),
+                    workflow: "CI".into(),
+                    run: 36,
+                    branch: "b".into(),
+                    event: "push".into(),
+                    url: String::new(),
+                    log: "x".into(),
+                },
+            },
+            Control::QuoteForAgent {
+                id: 4,
+                quote: Quote::Element {
+                    worktree: "/w".into(),
+                    picked: element::Picked {
+                        page: "http://localhost:20000/".into(),
+                        selector: "button#save".into(),
+                        matches: 1,
+                        text: "Save".into(),
+                        hint: Some(element::Hint {
+                            component: Some("Save".into()),
+                            file: None,
+                            line: None,
+                            used: true,
+                        }),
+                    },
+                    note: String::new(),
+                },
+            },
+            Control::Quoted {
+                id: 3,
+                paste: "p".into(),
+                error: None,
+            },
+            Control::ShowQuote {
+                id: 5,
+                quote: Quote::JobLog {
+                    job: "test".into(),
+                    workflow: "CI".into(),
+                    run: 36,
+                    branch: String::new(),
+                    event: String::new(),
+                    url: String::new(),
+                    log: "x".into(),
+                },
+            },
+            Control::QuoteShown {
+                id: 5,
+                text: "p".into(),
+            },
+            Control::Pulls {
+                project: "/r".into(),
+                repo: None,
+                mine: vec![],
+                review: vec![PullSummary {
+                    fork: true,
+                    ..summary
+                }],
+                fetched_ms: 1,
+                error: None,
+                no_remote: false,
+            },
+            Control::PullThreads {
+                project: "/r".into(),
+                number: 7,
+                threads: vec![thread],
+                more: 0,
+                error: None,
+            },
             Control::ListPulls {
                 project: "/r".into(),
                 force: true,

@@ -65,19 +65,22 @@ for (const panelWidth of [280, 640]) {
     const back = panel.getByRole("button", { name: "Pull requests" });
     const fit = await back.evaluate((button) => {
       const bar = button.closest(".pulls-bar") as HTMLElement;
+      const panel = bar.closest(".pulls") as HTMLElement;
       const box = bar.getBoundingClientRect();
       const inner = box.left + Number.parseFloat(getComputedStyle(bar).paddingLeft);
       const self = button.getBoundingClientRect();
       const icon = (button.querySelector("svg") as SVGElement).getBoundingClientRect();
       return {
-        width: box.width,
+        panel: panel.offsetWidth,
+        bar: Math.round(box.width) - panel.clientWidth,
         inside: self.left >= inner && self.right <= box.right,
         icon: icon.left >= self.left && icon.right <= self.right,
         whole: button.scrollWidth <= button.clientWidth,
       };
     });
-    // The panel's border and the rail's 36 px (25.3).
-    expect(Math.round(fit.width)).toBe(panelWidth - 1 - 36);
+    // The panel's border and the rail's 36 px (25.3); the bar has all its scrollbar leaves.
+    expect(fit.panel).toBe(panelWidth - 1 - 36);
+    expect(fit.bar).toBe(0);
     expect(fit).toMatchObject({ inside: true, icon: true, whole: true });
     await expect(back).toHaveText("Pull requests");
   });

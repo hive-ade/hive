@@ -27,6 +27,8 @@ export type PullSummary = {
   updated_at: string;
   /** The project's worktree on its branch, if any. */
   worktree: string | null;
+  /** Its branch is in a fork, which no worktree is looked for (38.10). */
+  fork?: boolean;
 };
 export type PullNote = {
   author: string;
@@ -54,6 +56,25 @@ export type PullDetail = {
   checks: PullCheck[];
   files: PullFile[];
 };
+/** The lines a review thread is on; `old`: of the file before the pull request. */
+export type ThreadLines = { from: number; to: number; old: boolean };
+export type ThreadComment = { id: string; author: string; body: string; at: string };
+/** Comments on lines of a file (38.10). */
+export type PullThread = {
+  id: string;
+  path: string;
+  /** Null for a thread on the whole file. */
+  lines: ThreadLines | null;
+  resolved: boolean;
+  /** The code it is on changed since: `lines` are where it was. */
+  outdated: boolean;
+  url: string | null;
+  comments: ThreadComment[];
+  /** How many later comments GitHub has. */
+  more: number;
+};
+/** A pull request's review threads, or why there are none; `more` that GitHub has. */
+export type PullThreads = { threads: PullThread[]; more: number; error: string | null };
 export type PullAction =
   | { kind: "ready" }
   | { kind: "close" }
@@ -76,6 +97,8 @@ export type OpenPull = {
   number: number;
   detail: PullDetail | null;
   error: string | null;
+  /** They come after the details (38.10). */
+  threads: PullThreads | null;
 };
 /** An action sent and not answered yet; `number` is null while creating one. */
 export type PullBusy = {
@@ -94,7 +117,8 @@ export const PULLS_INTERVAL_MS = 120_000;
 
 /** Shows pull request `number`'s details and asks for them. */
 export function showPull(project: string, number: number): void {
-  useHive.setState({ openPull: { project, number, detail: null, error: null }, pullError: null });
+  const openPull = { project, number, detail: null, error: null, threads: null };
+  useHive.setState({ openPull, pullError: null });
   void transport.openPull(project, number);
 }
 
