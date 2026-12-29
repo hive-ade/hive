@@ -115,12 +115,14 @@ fn the_designs_example_is_read_whole() {
         existing: vec![Existing {
             program: "rust-analyzer".into(),
             project: None,
+            folder: None,
             args: Vec::new(),
             check: false,
         }],
         project: None,
         init: None,
         setup: None,
+        told: false,
         get: BTreeMap::from([(Platform::DarwinArm64, get)]),
     };
     let read = Language {
@@ -366,6 +368,7 @@ fn a_server_already_there_is_a_name_or_says_how_it_starts() {
     let own = |check: bool, project: Option<&str>, args: &[&str]| Existing {
         program: "l-ls".into(),
         project: project.map(str::to_owned),
+        folder: None,
         args: args.iter().map(|&arg| arg.to_owned()).collect(),
         check,
     };
@@ -472,6 +475,51 @@ fn the_options_hives_own_servers_are_told_are_small_and_without_run_external_cod
     }
     // Only as a key.
     assert_eq!(init(json!({"a": "runExternalCode"})), none());
+}
+
+#[test]
+fn a_server_that_never_looks_at_the_disk_is_one_of_hives_own_alone() {
+    let told = |origin, told: Json| from(origin, serving(json!({"told": told})), &["l-ls"]);
+    assert_eq!(told(Origin::Shipped, json!(true)), none());
+    assert_eq!(
+        told(Origin::Shipped, json!("yes")),
+        ["languages[0].server.told must be true or false (got \"yes\")"]
+    );
+    for origin in [Origin::Outside, Origin::Dev] {
+        assert_eq!(told(origin, json!(false)), none());
+        assert_eq!(
+            told(origin, json!(true)),
+            [
+                "languages[0].server.told: only a server that comes with Hive is told of changes on disk everywhere"
+            ]
+        );
+    }
+    for told in [true, false] {
+        assert_eq!(shipped(serving(json!({"told": told}))).server.told, told);
+    }
+    assert!(!shipped(small()).server.told);
+}
+
+#[test]
+fn a_folder_of_the_home_is_relative_and_stays_in_it() {
+    let folder =
+        |folder: Json| serving(json!({"existing": [{"program": "l-ls", "folder": folder}]}));
+    let read = |value: Json| shipped(folder(value)).server.existing[0].folder.clone();
+    assert_eq!(read(json!("go/bin")).as_deref(), Some("go/bin"));
+    for wrong in [
+        json!("/bin"),
+        json!("../bin"),
+        json!("a/../b"),
+        json!(""),
+        json!(1),
+    ] {
+        let got = problems(folder(wrong.clone()));
+        assert_eq!(got.len(), 1, "{wrong}");
+        assert!(
+            got[0].starts_with(".server.existing[0].folder must be a folder"),
+            "{got:?}"
+        );
+    }
 }
 
 #[test]

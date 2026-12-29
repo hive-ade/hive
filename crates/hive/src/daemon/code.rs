@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hive_protocol::{
-    CODE_TEXT_LIMIT, CodeAnswer, CodeProject, CodeSource, CodeState, Control, ProjectSettings,
+    CODE_TEXT_LIMIT, CodeAnswer, CodeProject, CodeSource, CodeState, Control, Project,
+    ProjectSettings,
 };
 
 use super::State;
@@ -71,7 +72,13 @@ pub(super) fn host(state: &Arc<State>, cache: PathBuf, remote: bool) -> Host {
             let state = place.upgrade();
             (state.map(|state| folders(&state.projects))).unwrap_or_default()
         }),
+        home: home(),
     }
+}
+
+/// The user's home folder.
+fn home() -> Option<PathBuf> {
+    std::env::var_os(crate::dirs::HOME).map(PathBuf::from)
 }
 
 /// The folders of every followed project and its worktrees; a group's own only when its files
@@ -79,12 +86,16 @@ pub(super) fn host(state: &Arc<State>, cache: PathBuf, remote: bool) -> Host {
 fn folders(projects: &Projects) -> Vec<PathBuf> {
     let list = projects.list().into_iter();
     list.filter(|project| project.folder || !project.group)
-        .flat_map(|project| {
-            let worktrees = project.worktrees.into_iter().map(|worktree| worktree.path);
-            std::iter::once(project.path).chain(worktrees)
-        })
-        .map(PathBuf::from)
+        .flat_map(|project| places(&project).collect::<Vec<_>>())
         .collect()
+}
+
+/// The folders of `project` and of its worktrees.
+pub(super) fn places(project: &Project) -> impl Iterator<Item = PathBuf> {
+    let worktrees = project.worktrees.iter().map(|worktree| &worktree.path);
+    std::iter::once(&project.path)
+        .chain(worktrees)
+        .map(PathBuf::from)
 }
 
 /// This computer's name, as Linux (the only remote hosts) has it in `file`.
@@ -190,6 +201,7 @@ impl State {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
             let login = state.users_path().await;
+            state.code_change_tried().await;
             let reply = tokio::task::block_in_place(|| state.code.start(opening, login));
             state.reply(&session, 0, &reply);
             state.offered(&reply).await;
@@ -253,9 +265,10 @@ impl State {
             self.projects
                 .followed(&project)
                 .map_err(|err| err.to_string())?;
-            // Those the project's one answer for every language is about.
+            // Those the project's one answer for every language is about; an old "allowed", once
+            // changed (38.21e), is about none.
             let known = self.code.askable(&self.code_view()).into_iter();
-            let known = known.filter(|language| allowed || language.before);
+            let known = known.filter(|l| allowed || (l.before && !self.code_changed()));
             let others: Vec<String> = known.map(|language| language.id).collect();
             self.settings
                 .trust(&project, language.as_deref(), &others, allowed)
@@ -473,6 +486,7 @@ impl State {
             let plugins = state.plugin_servers();
             let path = discover::search_path(Some(login));
             let languages = state.code.languages();
+            let path = languages.reach(None, &path, home().as_deref());
             let servers =
                 tokio::task::block_in_place(|| languages.list(&settings.code, &plugins, &path));
             state.reply(&session, 0, &Control::CodeServers { servers });
@@ -485,6 +499,7 @@ impl State {
         let (state, session, work) = (self.clone(), session.clone(), session.clone());
         work.spawn(async move {
             let path = discover::search_path(Some(state.users_path().await));
+            state.code_change_tried().await;
             let settings = state.code_view();
             let reply = tokio::task::block_in_place(|| {
                 let languages = state.code.askable(&settings);

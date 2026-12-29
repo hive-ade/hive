@@ -416,7 +416,7 @@ impl Manager {
     }
 
     /// Whether `program` is in a followed project or one of its worktrees. Blocks.
-    pub(super) fn in_projects(&self, program: &Path) -> bool {
+    pub fn in_projects(&self, program: &Path) -> bool {
         let folders = (self.host().folders)();
         (folders.iter()).any(|folder| discover::inside(folder, program))
     }
@@ -425,6 +425,7 @@ impl Manager {
     /// one on the login `PATH` `path`. Blocks: a program found may be checked.
     pub fn available(&self, settings: &Settings, path: &OsString) -> Vec<CodeLanguage> {
         let languages = self.languages();
+        let home = self.host().home.clone();
         let offered = |l: &Arc<Plugged>| {
             let state = self.state();
             let (server, size) = state.offers.installable(l)?;
@@ -443,7 +444,8 @@ impl Manager {
                 let id = l.language.id.as_str();
                 // No worktree: only what is on the `PATH` counts, and of no project's answer.
                 let may = |program: &Path| !self.in_projects(program);
-                (languages.look(&settings.code, (id, None), path, &may)).is_none()
+                let path = languages.reach(Some(id), path, home.as_deref());
+                (languages.look(&settings.code, (id, None), &path, &may)).is_none()
             })
             .map(|(_, language)| language)
             .collect()

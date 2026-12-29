@@ -8,7 +8,7 @@ use std::process::{Command, Output, Stdio};
 
 use hive_protocol::{Control, Role, UninstallItem, UninstallKind};
 
-use crate::common::Env;
+use crate::common::{Env, wait_until};
 
 /// A home with what Hive makes and what it must never touch, its runtime folder beside it.
 struct Home {
@@ -140,6 +140,7 @@ fn expected(data: bool, accounts: bool) -> Vec<(&'static str, UninstallKind)> {
     if data {
         items.extend([
             (".hive/plugins", Data),
+            (".hive/plugins.json", Data),
             (".hive/ports.json", Data),
             (".hive/servers", Data),
             // A new install's themes, written as it first starts (33.20).
@@ -200,6 +201,8 @@ fn owned(items: Vec<(&str, UninstallKind)>) -> Vec<(String, UninstallKind)> {
 async fn the_app_uninstalls_hive_after_its_terminals_ended() {
     let home = Home::new();
     let mut daemon = home.env.daemon_with(&mut home.hive());
+    // Written once the plugins are read (38.21e).
+    wait_until(|| home.has(".hive/plugins.json"));
     let mut app = home.env.connect(Role::App).await;
     app.open_terminal(1, &home.path("src/shop")).await;
     let app_path = Some(home.app().display().to_string());
@@ -311,7 +314,9 @@ async fn the_app_uninstalls_hive_after_its_terminals_ended() {
 fn hive_uninstall_lists_asks_and_removes() {
     let home = Home::new();
     // A service makes Hive's folder as it is, then ends.
-    crate::common::stop(home.env.daemon_with(&mut home.hive()));
+    let daemon = home.env.daemon_with(&mut home.hive());
+    wait_until(|| home.has(".hive/plugins.json"));
+    crate::common::stop(daemon);
 
     // Refused while a service runs.
     let daemon = home.env.daemon_with(&mut home.hive());

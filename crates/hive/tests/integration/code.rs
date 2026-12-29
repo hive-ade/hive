@@ -279,7 +279,7 @@ async fn a_server_outside_the_sandbox_is_told_of_no_change_on_disk() {
         plugin: false,
     }];
     let allowed = ProjectSettings {
-        code: Some(true),
+        code_languages: [("fake".to_owned(), true.into())].into(),
         ..Default::default()
     };
     settings.projects.insert(root.clone(), allowed);
@@ -350,7 +350,7 @@ async fn an_apps_files_are_closed_at_their_server_when_it_drops() {
         ..Default::default()
     }];
     let allowed = ProjectSettings {
-        code: Some(true),
+        code_languages: [("fake".to_owned(), true.into())].into(),
         ..Default::default()
     };
     settings.projects.insert(root.clone(), allowed);
@@ -383,7 +383,7 @@ async fn an_open_files_outline_is_its_servers_symbols() {
         ..Default::default()
     }];
     let allowed = ProjectSettings {
-        code: Some(true),
+        code_languages: [("fake".to_owned(), true.into())].into(),
         ..Default::default()
     };
     settings.projects.insert(root.clone(), allowed);
@@ -492,7 +492,7 @@ async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
     allowed.projects.insert(
         worktree.clone(),
         ProjectSettings {
-            code: Some(true),
+            code_languages: [("typescript".to_owned(), true.into())].into(),
             ..Default::default()
         },
     );
@@ -587,7 +587,7 @@ async fn a_hover_is_answered_with_the_servers_markdown_or_nothing() {
         ..Default::default()
     }];
     let allowed = ProjectSettings {
-        code: Some(true),
+        code_languages: [("fake".to_owned(), true.into())].into(),
         ..Default::default()
     };
     settings.projects.insert(root.clone(), allowed);
@@ -652,7 +652,7 @@ async fn completions_and_an_items_docs_are_answered_from_the_server() {
         ..Default::default()
     }];
     let allowed = ProjectSettings {
-        code: Some(true),
+        code_languages: [("fake".to_owned(), true.into())].into(),
         ..Default::default()
     };
     settings.projects.insert(root.clone(), allowed);
@@ -795,7 +795,7 @@ async fn occurrences_are_asked_of_the_server_and_cancelled_by_their_id() {
         ..Default::default()
     }];
     let allowed = ProjectSettings {
-        code: Some(true),
+        code_languages: [("fake".to_owned(), true.into())].into(),
         ..Default::default()
     };
     settings.projects.insert(root.clone(), allowed);
@@ -873,7 +873,7 @@ async fn references_and_definitions_come_from_the_server_or_the_worktrees_text()
         ..Default::default()
     }];
     let allowed = ProjectSettings {
-        code: Some(true),
+        code_languages: [("fake".to_owned(), true.into())].into(),
         ..Default::default()
     };
     settings.projects.insert(root.clone(), allowed);

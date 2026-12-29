@@ -311,14 +311,15 @@ When a teammate's link drops, it comes back on its own as any host's does; the o
 
 ## Code intelligence
 
-The editor asks the project's language server about the names in a file. Hive looks for one in the project and on your login `PATH`. For Rust, when there is none, it offers once to download it, from its publisher and checked against the SHA-256 Hive has for it; nothing is downloaded without your click, and the command palette's **Install language support** does it later. A server can run the project's code and any program, as you, so Hive asks once for each project and language before it starts one; Settings → Plugins changes the answers. Without a server, the editor falls back to text matches.
+The editor asks the project's language server about the names in a file. Hive looks for one in the project and on your login `PATH`. For Rust, Python and Deno, when there is none, it offers once to download it, from its publisher and checked against the SHA-256 Hive has for it; nothing is downloaded without your click, and the command palette's **Install language support** does it later. Go publishes no ready-made server, so Hive shows the command that installs it, to copy. A server can run the project's code and any program, as you, so Hive asks once for each project and language before it starts one; Settings → Plugins changes the answers. Without a server, the editor falls back to text matches.
 
 | Language | Server Hive looks for |
 |---|---|
 | TypeScript, JavaScript | TypeScript 7's own (`tsc --lsp`, in the project's `node_modules` only), else `typescript-language-server` or `vtsls` |
-| Rust | `rust-analyzer` (its rustup component) |
-| Python | `basedpyright-langserver` or `pyright-langserver`, the project's `.venv` first |
-| Go | `gopls` |
+| Rust | `rust-analyzer` (its rustup component), else Hive's download, which needs `cargo` and `rustc` |
+| Python | `basedpyright-langserver` or `pyright-langserver`, the project's `.venv` first, else Hive's download, `ty` |
+| Go | `gopls`, on the `PATH` or in `~/go/bin` |
+| Deno, in a folder with a `deno.json` or `deno.jsonc` and below it | `deno`, else Hive's download |
 
 Settings → Code intelligence lists what was found, turns a language off, and sets the limits (servers at once, memory, idle time). Another language's server goes in the settings file's `code.servers`.
 

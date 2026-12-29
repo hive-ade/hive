@@ -27,10 +27,10 @@ fn plugged(plugin: &str, id: &str, files: &[&str], markers: &[&str]) -> Plugged 
     }
 }
 
-/// A plugin's Deno, as `docs/spike/plugins-languages.md` §3.4 has it.
-fn deno() -> Plugged {
+/// A plugin's language with markers, as Deno (`docs/spike/plugins-languages.md` §3.4).
+fn dino() -> Plugged {
     let files = ["*.ts", "*.tsx", "*.js"];
-    plugged("deno", "deno", &files, &["deno.json", "deno.jsonc"])
+    plugged("dino", "dino", &files, &["dino.json", "dino.jsonc"])
 }
 
 fn languages(theirs: Vec<Plugged>) -> Languages {
@@ -71,7 +71,7 @@ const BEFORE: &[(&str, &[&str])] = &[
 fn hives_own_languages_take_the_files_they_took_before() {
     let languages = Languages::default();
     let ids: Vec<&str> = languages.iter().map(|l| &*l.language.id).collect();
-    assert_eq!(ids, ["typescript", "rust", "python", "go"]);
+    assert_eq!(ids, ["typescript", "rust", "python", "go", "deno"]);
     assert!(languages.iter().all(|l| l.shipped));
     let stems = ["a", "", "a.b", "é", "ts", ".x", "a.d", "A B", "rs."];
     let endings = [
@@ -94,16 +94,41 @@ fn hives_own_languages_take_the_files_they_took_before() {
     }
 }
 
+/// Hive's own Deno (38.21e): picked by its marker alone, for the files TypeScript takes, and not
+/// where the user turned TypeScript off.
+#[test]
+fn hives_deno_takes_the_files_of_a_deno_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let languages = Languages::default();
+    let mut code = CodeSettings::default();
+    touch(dir.path(), "api/deno.json");
+    touch(dir.path(), "tool/deno.jsonc");
+    let pick = |code: &CodeSettings, path: &str| languages.pick(code, dir.path(), path);
+    for ending in BEFORE[0].1 {
+        for (folder, id) in [("api/src", "deno"), ("tool", "deno"), ("web", "typescript")] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+            let path = format!("{folder}/a.{ending}");
+            assert_eq!(pick(&code, &path).as_deref(), Some(id), "{path}");
+        }
+    }
+    assert_eq!(pick(&code, "api/a.py").as_deref(), Some("python"));
+    code.off = vec!["deno".into()];
+    assert_eq!(pick(&code, "api/a.ts").as_deref(), Some("deno"));
+    code.off = vec!["typescript".into()];
+    assert_eq!(pick(&code, "api/a.ts").as_deref(), Some("typescript"));
+    assert_eq!(languages.get(&code, "deno"), None);
+}
+
 #[test]
 fn a_marker_picks_its_language_in_its_folder_and_below() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("w");
-    let languages = languages(vec![deno()]);
+    let languages = languages(vec![dino()]);
     let code = CodeSettings::default();
     let pick = |path: &str| languages.pick(&code, &root, path);
     let is = |id: &str| Some(id.to_owned());
     // Above the worktree, one is not looked at.
-    touch(dir.path(), "deno.json");
+    touch(dir.path(), "dino.json");
     for path in [
         "web/a.ts",
         "tools/deep/er/b.ts",
@@ -116,9 +141,9 @@ fn a_marker_picks_its_language_in_its_folder_and_below() {
     }
     assert_eq!(pick("tools/c.ts"), is("typescript"));
     // A worktree uses both, one for each folder.
-    touch(&root, "tools/deno.jsonc");
-    assert_eq!(pick("tools/c.ts"), is("deno"));
-    assert_eq!(pick("tools/deep/er/b.ts"), is("deno"));
+    touch(&root, "tools/dino.jsonc");
+    assert_eq!(pick("tools/c.ts"), is("dino"));
+    assert_eq!(pick("tools/deep/er/b.ts"), is("dino"));
     assert_eq!(pick("web/a.ts"), is("typescript"));
     assert_eq!(pick("d.ts"), is("typescript"));
     // Only for the files it takes: the others are as anywhere.
@@ -126,12 +151,12 @@ fn a_marker_picks_its_language_in_its_folder_and_below() {
     assert_eq!(pick("tools/f.py"), is("python"));
     assert_eq!(pick("tools/g.txt"), None);
     // At the worktree's own folder: all of it.
-    touch(&root, "deno.json");
-    assert_eq!(pick("web/a.ts"), is("deno"));
-    assert_eq!(pick("d.ts"), is("deno"));
+    touch(&root, "dino.json");
+    assert_eq!(pick("web/a.ts"), is("dino"));
+    assert_eq!(pick("d.ts"), is("dino"));
     // A folder of that name marks nothing.
     let other = dir.path().join("other");
-    std::fs::create_dir_all(other.join("deno.json")).unwrap();
+    std::fs::create_dir_all(other.join("dino.json")).unwrap();
     assert_eq!(languages.pick(&code, &other, "a.ts"), is("typescript"));
     // Nor a path that leaves the worktree, which `code_open` refuses before.
     assert_eq!(
@@ -153,34 +178,34 @@ fn no_link_out_of_the_worktree_picks_a_language() {
     let dir = tempfile::tempdir().unwrap();
     let (root, out) = (dir.path().join("w"), dir.path().join("out"));
     let link = |to: &Path, at: &str| std::os::unix::fs::symlink(to, root.join(at)).unwrap();
-    let languages = languages(vec![deno()]);
+    let languages = languages(vec![dino()]);
     let pick = |root: &Path, path: &str| languages.pick(&CodeSettings::default(), root, path);
     let is = |id: &str| Some(id.to_owned());
-    touch(&out, "deno.json");
+    touch(&out, "dino.json");
     touch(&out, "sub/a.ts");
     touch(&root, "a/b.ts");
     // A linked marker is none, one inside the worktree neither.
-    link(&out.join("deno.json"), "a/deno.json");
+    link(&out.join("dino.json"), "a/dino.json");
     assert_eq!(pick(&root, "a/b.ts"), is("typescript"));
-    touch(&root, "c/deno.jsonc");
-    link(&root.join("c/deno.jsonc"), "a/deno.jsonc");
+    touch(&root, "c/dino.jsonc");
+    link(&root.join("c/dino.jsonc"), "a/dino.jsonc");
     assert_eq!(pick(&root, "a/b.ts"), is("typescript"));
     // A folder linked out of it: neither its markers nor, for its files, those above the link.
     link(&out, "linked");
     assert_eq!(pick(&root, "linked/a.ts"), is("typescript"));
     assert_eq!(pick(&root, "linked/sub/a.ts"), is("typescript"));
-    touch(&root, "deno.json");
+    touch(&root, "dino.json");
     assert_eq!(pick(&root, "linked/sub/a.ts"), is("typescript"));
-    assert_eq!(pick(&root, "a/b.ts"), is("deno"));
+    assert_eq!(pick(&root, "a/b.ts"), is("dino"));
     // One linked inside it is as any other, and a folder not there yet holds nothing.
-    std::fs::remove_file(root.join("deno.json")).unwrap();
+    std::fs::remove_file(root.join("dino.json")).unwrap();
     link(&root.join("c"), "inner");
-    assert_eq!(pick(&root, "inner/a.ts"), is("deno"));
-    assert_eq!(pick(&root, "c/new/er/a.ts"), is("deno"));
+    assert_eq!(pick(&root, "inner/a.ts"), is("dino"));
+    assert_eq!(pick(&root, "c/new/er/a.ts"), is("dino"));
     // The worktree itself may be reached by a link.
     let other = dir.path().join("other");
     std::os::unix::fs::symlink(&root, &other).unwrap();
-    assert_eq!(pick(&other, "c/a.ts"), is("deno"));
+    assert_eq!(pick(&other, "c/a.ts"), is("dino"));
 }
 
 fn languages_of(theirs: &[Plugged]) -> Languages {
@@ -191,14 +216,14 @@ fn languages_of(theirs: &[Plugged]) -> Languages {
 fn the_nearest_marker_wins_over_one_above_and_the_first_plugin_in_one_folder() {
     let dir = tempfile::tempdir().unwrap();
     let bun = plugged("bun", "bun", &["*.ts"], &["bunfig.toml"]);
-    let languages = languages(vec![bun, deno()]);
+    let languages = languages(vec![bun, dino()]);
     let pick = |path: &str| languages.pick(&CodeSettings::default(), dir.path(), path);
-    touch(dir.path(), "deno.json");
+    touch(dir.path(), "dino.json");
     touch(dir.path(), "apps/shop/bunfig.toml");
-    assert_eq!(pick("apps/a.ts").as_deref(), Some("deno"));
+    assert_eq!(pick("apps/a.ts").as_deref(), Some("dino"));
     assert_eq!(pick("apps/shop/src/a.ts").as_deref(), Some("bun"));
-    touch(dir.path(), "apps/shop/src/deno.json");
-    assert_eq!(pick("apps/shop/src/a.ts").as_deref(), Some("deno"));
+    touch(dir.path(), "apps/shop/src/dino.json");
+    assert_eq!(pick("apps/shop/src/a.ts").as_deref(), Some("dino"));
     touch(dir.path(), "apps/shop/src/bunfig.toml");
     assert_eq!(pick("apps/shop/src/a.ts").as_deref(), Some("bun"));
 }
@@ -206,28 +231,28 @@ fn the_nearest_marker_wins_over_one_above_and_the_first_plugin_in_one_folder() {
 #[test]
 fn the_settings_own_servers_come_before_a_marker_and_a_plugin_before_hives_own() {
     let dir = tempfile::tempdir().unwrap();
-    touch(dir.path(), "deno.json");
+    touch(dir.path(), "dino.json");
     let vue = plugged("vue", "vue", &["*.js", "*.vue"], &[]);
-    let languages = languages(vec![deno(), vue]);
+    let languages = languages(vec![dino(), vue]);
     let mut code = CodeSettings::default();
     let pick = |code: &CodeSettings, path: &str| languages.pick(code, dir.path(), path);
-    assert_eq!(pick(&code, "a.ts").as_deref(), Some("deno"));
+    assert_eq!(pick(&code, "a.ts").as_deref(), Some("dino"));
     // The marker before the name, the plugin before Hive's.
-    assert_eq!(pick(&code, "a.js").as_deref(), Some("deno"));
-    std::fs::remove_file(dir.path().join("deno.json")).unwrap();
+    assert_eq!(pick(&code, "a.js").as_deref(), Some("dino"));
+    std::fs::remove_file(dir.path().join("dino.json")).unwrap();
     assert_eq!(pick(&code, "a.js").as_deref(), Some("vue"));
     assert_eq!(pick(&code, "a.cjs").as_deref(), Some("typescript"));
-    touch(dir.path(), "deno.json");
+    touch(dir.path(), "dino.json");
     code.servers = vec![own("mine", &["*.ts"])];
     assert_eq!(pick(&code, "a.ts").as_deref(), Some("mine"));
-    assert_eq!(pick(&code, "a.tsx").as_deref(), Some("deno"));
+    assert_eq!(pick(&code, "a.tsx").as_deref(), Some("dino"));
 }
 
 #[test]
 fn a_plugin_never_turns_on_a_language_the_user_turned_off() {
     let dir = tempfile::tempdir().unwrap();
     let ferris = plugged("ferris", "ferris", &["*.rs", "*.fe"], &[]);
-    let languages = languages(vec![deno(), ferris]);
+    let languages = languages(vec![dino(), ferris]);
     let mut code = CodeSettings::default();
     let pick = |code: &CodeSettings, path: &str| languages.pick(code, dir.path(), path);
     assert_eq!(pick(&code, "a.rs").as_deref(), Some("ferris"));
@@ -241,8 +266,8 @@ fn a_plugin_never_turns_on_a_language_the_user_turned_off() {
     // Hive's own is itself still: its state says it is off.
     assert!(languages.get(&code, "rust").is_some());
     // By a marker neither.
-    touch(dir.path(), "deno.json");
-    assert_eq!(pick(&code, "a.ts").as_deref(), Some("deno"));
+    touch(dir.path(), "dino.json");
+    assert_eq!(pick(&code, "a.ts").as_deref(), Some("dino"));
     code.off = vec!["typescript".into()];
     assert_eq!(pick(&code, "a.ts").as_deref(), Some("typescript"));
 }
@@ -263,7 +288,9 @@ fn a_language_already_there_is_not_used_and_its_plugin_is_told() {
         named("f", "zog", "Zog"),
     ]);
     let ids: Vec<&str> = languages.iter().map(|l| &*l.language.id).collect();
-    assert_eq!(ids, ["zig", "zog", "typescript", "rust", "python", "go"]);
+    let hives = ["typescript", "rust", "python", "go", "deno"];
+    assert_eq!(ids[..2], ["zig", "zog"]);
+    assert_eq!(ids[2..], hives);
     let refused: Vec<(&str, &str)> = refused.iter().map(|(p, w)| (&**p, &**w)).collect();
     assert_eq!(
         refused,
@@ -358,7 +385,7 @@ impl Rng {
 fn whatever_the_worktree_the_order_is_the_users_the_nearest_marker_the_files() {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let folders = ["", "a", "a/b", "a/b/c", "a/d", "e", "e/a", "e/a/b"];
-    let markers = ["deno.json", "deno.jsonc", "bunfig.toml", "Cargo.toml"];
+    let markers = ["dino.json", "dino.jsonc", "bunfig.toml", "Cargo.toml"];
     let names = [
         "x.ts",
         "x.tsx",
@@ -366,13 +393,13 @@ fn whatever_the_worktree_the_order_is_the_users_the_nearest_marker_the_files() {
         "x.rs",
         "x.vue",
         "x.txt",
-        "deno.json",
+        "dino.json",
     ];
     let theirs = [
-        deno(),
+        dino(),
         plugged("bun", "bun", &["*.ts", "*.rs"], &["bunfig.toml"]),
         plugged("vue", "vue", &["*.vue", "*.js"], &[]),
-        plugged("ws", "workspace", &["*.rs", "deno.json"], &["Cargo.toml"]),
+        plugged("ws", "workspace", &["*.rs", "dino.json"], &["Cargo.toml"]),
     ];
     let mut seen = BTreeSet::new();
     for _ in 0..150 {

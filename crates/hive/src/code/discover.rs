@@ -131,13 +131,15 @@ pub(super) fn matches(pattern: &str, name: &str) -> bool {
     }
 }
 
-/// LSP's `languageId` of the file `path` of `language` (TypeScript's family has four).
+/// LSP's `languageId` of the file `path` of `language` (TypeScript's family has four, and Deno's
+/// files are of it).
 pub fn language_id(language: &str, path: &str) -> String {
     let extension = path.rsplit_once('.').map_or("", |(_, ext)| ext);
     let id = match (language, extension) {
-        ("typescript", "tsx") => "typescriptreact",
-        ("typescript", "js" | "mjs" | "cjs") => "javascript",
-        ("typescript", "jsx") => "javascriptreact",
+        ("typescript" | "deno", "tsx") => "typescriptreact",
+        ("typescript" | "deno", "js" | "mjs" | "cjs") => "javascript",
+        ("typescript" | "deno", "jsx") => "javascriptreact",
+        ("deno", _) => "typescript",
         (language, _) => language,
     };
     id.to_owned()
@@ -149,6 +151,20 @@ pub fn own<'s>(settings: &'s CodeSettings, language: &str) -> Option<&'s CodeSer
 }
 
 impl Languages {
+    /// `path` (the login `PATH`), then the folders of the user's `home` where the servers of
+    /// `language` (`None`: of every one) may be too (Go's `go/bin`): where one is looked for, never
+    /// what it is started with.
+    pub fn reach(&self, language: Option<&str>, path: &OsStr, home: Option<&Path>) -> OsString {
+        let these = (self.iter().map(|l| &l.language))
+            .filter(|l| language.is_none_or(|language| l.id == language));
+        let folders =
+            these.flat_map(|l| l.server.existing.iter().filter_map(|e| e.folder.as_ref()));
+        let folders = folders.filter_map(|folder| Some(home?.join(folder)));
+        let all = std::env::split_paths(path).chain(folders);
+        // A home with a `:` in its name has none.
+        std::env::join_paths(all).unwrap_or_else(|_| path.to_owned())
+    }
+
     /// The server for `language` in the worktree `root` (without one: on this computer), looked
     /// for in the project and on `path` (the login `PATH`); `None` when none is there. A
     /// program that is to be checked runs only if it `may` (38.21d): else it is as found.

@@ -27,6 +27,7 @@ fn plugged(access: Access, args: Vec<String>) -> Plugged {
     server.existing.clear();
     server.project = None;
     server.init = None;
+    server.told = false;
     server.get.clear();
     plugged
 }
@@ -270,6 +271,7 @@ async fn whether_and_how_a_server_starts_is_of_the_answer_and_of_what_is_there()
                 language.language.server.existing = vec![Existing {
                     program: "fake-lsp".into(),
                     project: None,
+                    folder: None,
                     args: fixture.args(&[]),
                     check: false,
                 }];
@@ -378,6 +380,7 @@ async fn never_asked_only_hives_own_copy_starts() {
     theirs.language.server.existing = vec![Existing {
         program: own.to_string_lossy().into_owned(),
         project: Some("own-ls".into()),
+        folder: None,
         args: Vec::new(),
         check: false,
     }];
@@ -568,6 +571,7 @@ async fn allowed_a_server_starts_without_the_sandbox() {
     theirs.language.server.existing = vec![Existing {
         program: "fake-lsp".into(),
         project: None,
+        folder: None,
         args: fixture.args(&["full"]),
         check: false,
     }];
@@ -624,6 +628,7 @@ async fn allowed_while_it_was_looked_for_the_users_own_program_starts() {
     theirs.language.server.existing = vec![Existing {
         program: "fake-lsp".into(),
         project: None,
+        folder: None,
         args: fixture.args(&[]),
         check: false,
     }];
@@ -920,6 +925,43 @@ async fn on_a_mac_the_whole_way_works_in_the_real_sandbox() {
     assert_eq!(std::fs::read(&secret).unwrap(), b"secret");
     // Outside its cache it could not write: the file its log would be otherwise.
     assert!(!fixture.log().exists());
+}
+
+/// A server whose manifest says it never looks for what changes on disk (ty, Deno) is told of it
+/// outside the sandbox too (38.21e): Hive's own copy, and the user's own of the same one, not
+/// another program started with other arguments (a pyright, which looks for itself).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_never_looks_at_the_disk_is_told_outside_the_sandbox() {
+    for (told, own, expected) in [
+        (true, None, true),
+        (true, Some(vec![]), true),
+        (true, Some(vec!["other"]), false),
+        (false, None, false),
+    ] {
+        let mut fixture = Fixture::plugged(Access::Project, &[]);
+        let mut language = plugged(Access::Project, fixture.args(&[]));
+        let server = &mut language.language.server;
+        server.told = told;
+        if let Some(modes) = &own {
+            fixture.host(|host| host.stored = Box::new(|_| Err(NoCopy::NotInstalled)));
+            server.existing = vec![Existing {
+                program: "fake-lsp".into(),
+                project: None,
+                folder: None,
+                args: fixture.args(modes),
+                check: false,
+            }];
+        }
+        fixture.told(language);
+        fixture.allow(Some(true));
+        let bin = fake_server().parent().unwrap().as_os_str().to_owned();
+        (fixture.manager).settings_changed(&fixture.settings, bin);
+        fixture.open("a.fk", "x");
+        fixture.status(CodeState::Ready).await;
+        let asked = fixture.logged("initialize", 1).await;
+        let offered = asked[0]["capabilities"]["workspace"].get("didChangeWatchedFiles");
+        assert_eq!(offered.is_some(), expected, "{told} {own:?}");
+    }
 }
 
 /// What the test above is refused is refused by the sandbox: allowed, the same server does it.

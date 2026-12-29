@@ -428,3 +428,44 @@ fn an_offer_never_writes_over_a_file_that_cannot_be_used() {
     assert!(offer(&file, "rust").is_err());
     assert!(file.is_dir());
 }
+
+#[test]
+fn the_change_of_the_settings_is_recorded_once_beside_the_plugins() {
+    let (_dir, file) = temp();
+    assert!(!Installed::load(&file).0.languages_changed);
+    changed(&file, &["swift".into()]).unwrap();
+    let written = || serde_json::from_slice::<Json>(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        written(),
+        json!({"languages_changed": true, "offered": ["swift"]})
+    );
+    assert!(Installed::load(&file).0.languages_changed);
+    // A plugin's change keeps it; one that never changed says nothing.
+    let (installed, _) = Installed::load(&file);
+    installed.save(&file).unwrap();
+    assert_eq!(written()["languages_changed"], json!(true));
+    Installed::default().save(&file).unwrap();
+    assert_eq!(written(), json!({"plugins": {}}));
+    // Only `true` is it, and the rest of the file stays.
+    let text = json!({"languages_changed": "yes", "newer": 1, "plugins": {}});
+    std::fs::write(&file, text.to_string()).unwrap();
+    assert!(!Installed::load(&file).0.languages_changed);
+    changed(&file, &[]).unwrap();
+    assert_eq!(
+        written(),
+        json!({"languages_changed": true, "newer": 1, "plugins": {}})
+    );
+}
+
+#[test]
+fn a_file_there_that_cannot_be_used_says_no_plugins() {
+    let (_dir, file) = temp();
+    assert!(usable(&file).is_ok());
+    std::fs::create_dir(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "{}").unwrap();
+    assert!(usable(&file).is_ok());
+    for text in ["{", r#"{"plugins": []}"#] {
+        std::fs::write(&file, text).unwrap();
+        assert!(usable(&file).is_err(), "{text}");
+    }
+}

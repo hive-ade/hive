@@ -13,6 +13,7 @@ mod app;
 #[cfg(unix)]
 mod claim;
 mod code;
+mod code_change;
 mod conflicts;
 mod drive;
 mod history;
@@ -685,6 +686,8 @@ struct State {
     /// Whether the plugins were read once (31.2c): until then a new app's themes, a theme
     /// setting and a file's language server wait for them, at most [`PLUGINS_WAIT`].
     plugins_read: tokio::sync::watch::Sender<bool>,
+    /// The one change of today's settings (38.21e), once the plugins were read.
+    code_change: tokio::sync::watch::Sender<code_change::Change>,
     ports: Ports,
     /// The pull requests already offered for removing their worktree (17.27).
     offers: crate::offers::Offers,
@@ -900,6 +903,7 @@ impl State {
             plugins_poke: Default::default(),
             plugin_servers: Default::default(),
             plugins_read: tokio::sync::watch::Sender::new(false),
+            code_change: Default::default(),
             ports,
             offers,
             // In Hive's folder, with the open sessions: `<data>/seen.json`.
@@ -1607,15 +1611,28 @@ impl State {
         let servers = self.server_store.clone();
         let read = tokio::task::spawn_blocking(move || {
             let (installed, _) = crate::plugins::store::Installed::load(&file);
-            let offers = (servers.all(), installed.offered);
+            let offers = (
+                servers.all(),
+                installed.offered,
+                installed.languages_changed,
+            );
             (crate::plugins::Catalog::read(&dir, &file), offers)
         });
-        let read = read.await.ok().map(|(catalog, (servers, offered))| {
-            // Before the servers follow the plugins: what the editor's line may offer (38.21d).
-            self.code.set_offers(servers, offered);
-            catalog
-        });
+        let mut change = false;
+        let read = read
+            .await
+            .ok()
+            .map(|(catalog, (servers, offered, changed))| {
+                // Before the servers follow the plugins: what the editor's line may offer (38.21d),
+                // and what the projects' answers mean (38.21e).
+                self.code.set_offers(servers, offered);
+                change = self.code_change_due(changed);
+                catalog
+            });
         self.plugins_changed(read).await;
+        if change {
+            tokio::spawn(self.clone().change_code());
+        }
         // Read once (or failed): nothing waits for them any longer.
         self.plugins_read.send_replace(true);
     }
@@ -1759,12 +1776,16 @@ impl State {
     }
 
     /// The settings as code intelligence uses them: `code.servers` with the plugins' servers
-    /// after the user's own (31.2c, `discover::view`).
+    /// after the user's own (31.2c, `discover::view`), and the projects' answers as they mean
+    /// since they were changed (38.21e).
     fn code_view(&self) -> hive_protocol::Settings {
         let (mut settings, _) = self.settings.get();
         let plugins = self.plugin_servers_held();
         settings.code = crate::code::discover::view(&settings.code, &plugins);
-        settings
+        match self.code_changed() {
+            true => crate::code::change::changed(settings),
+            false => settings,
+        }
     }
 
     /// The plugins' language servers.

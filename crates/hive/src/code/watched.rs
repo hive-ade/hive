@@ -5,7 +5,8 @@
 //! watcher ([`disk::Disk`]). One that registers nothing is told nothing, as LSP says. A server that
 //! runs outside the sandbox is offered none of it ([`super::server::Spec::told`]) and does as it did
 //! before: one that watches for itself goes on seeing files Hive does not list, which it may stop
-//! doing once it is offered this; one that never does (ty) sees no change on disk there either.
+//! doing once it is offered this. Only one that never does (`told` in its manifest: ty, Deno,
+//! 38.21e) is offered it there too.
 //!
 //! A worktree is watched only while a server that runs in it has files registered, and a little
 //! after. What git ignores (`node_modules`, `target`) is not watched, as in the files panel.

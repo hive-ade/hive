@@ -90,6 +90,15 @@ impl Languages {
         known.filter(|l| usable(code, l))
     }
 
+    /// Whether a server of Hive's language `id` is looked for in each project.
+    pub fn in_projects(&self, id: &str) -> bool {
+        let known = self.iter().find(|l| l.shipped && l.language.id == id);
+        known.is_some_and(|l| {
+            let server = &l.language.server;
+            server.project.is_some() || server.existing.iter().any(|e| e.project.is_some())
+        })
+    }
+
     /// The language's name to show ("Rust"); a language of the settings alone shows its id.
     pub fn name(&self, id: &str) -> String {
         let known = self.iter().find(|l| l.language.id == id);
@@ -119,9 +128,11 @@ impl Languages {
 }
 
 /// Whether `language` may serve a file as `code` is: a plugin never turns on a language of
-/// Hive's that the user turned off ([`turned_off`]).
+/// Hive's that the user turned off ([`turned_off`]), nor does one of Hive's own with markers,
+/// which takes the files of another (Deno's are TypeScript's).
 fn usable(code: &CodeSettings, language: &Plugged) -> bool {
-    language.shipped || !turned_off(code, &language.language.files)
+    let itself = language.shipped && language.language.markers.is_empty();
+    itself || !turned_off(code, &language.language.files)
 }
 
 /// The first of `marked` with a marker in the nearest folder above the file `path` that has

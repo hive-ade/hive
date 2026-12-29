@@ -26,6 +26,7 @@
 //!   it ([`May`]); anywhere else the project is asked about.
 //! - **Changes on disk** (38.21b2, [`watched`]): told to every server that registered files.
 
+pub mod change;
 mod completion;
 mod diagnostics;
 pub mod discover;
@@ -135,6 +136,8 @@ pub struct Host {
     pub remote: Option<String>,
     /// The folders of every followed project and of its worktrees; blocks (git may be asked).
     pub folders: Folders,
+    /// The user's home folder, where a server may be off the `PATH` ([`Languages::reach`]).
+    pub home: Option<PathBuf>,
 }
 
 /// No copy, no sandbox, on this Mac, and no project; every worktree in a repository.
@@ -146,6 +149,7 @@ impl Default for Host {
             tree: Box::new(|worktree| Ok((worktree.into(), None))),
             remote: None,
             folders: Box::new(Vec::new),
+            home: None,
         }
     }
 }
@@ -355,6 +359,15 @@ struct Server {
     /// Since when no file of its language is open.
     idle_since: Option<Instant>,
     log: Arc<Mutex<Ring>>,
+}
+
+impl Server {
+    /// Whether it is a server that never looks for the files changed on disk (`server.told` of its
+    /// manifest, 38.21e): Hive's own copy, or the user's own of the same one, started as that is.
+    fn never_looks(&self) -> bool {
+        let known = self.language.as_ref().map(|l| &l.language.server);
+        known.is_some_and(|server| server.told && server.args == self.found.args)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -799,8 +812,9 @@ impl Manager {
                 || !(here.iter().any(|folder| discover::inside(folder, program))
                     || self.in_projects(program))
         };
+        let reach = languages.reach(Some(&key.1), &path, self.host().home.as_deref());
         let theirs = || {
-            let found = languages.look(&code, (&key.1, root), &path, &may);
+            let found = languages.look(&code, (&key.1, root), &reach, &may);
             found.map(|found| (found, None))
         };
         let mut log = None;
@@ -951,7 +965,7 @@ impl Manager {
             confined: server.confined.clone(),
             // In the sandbox none sees macOS's file events. Outside it one that would watch for
             // itself may stop once it is offered this, and see less.
-            told: server.confined.is_some(),
+            told: server.confined.is_some() || server.never_looks(),
             stored: server.stored.clone(),
         };
         server.generation = generation;
