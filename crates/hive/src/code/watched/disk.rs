@@ -82,7 +82,7 @@ impl Disk {
         watcher.whole();
         // Kept from now on.
         watcher.touched();
-        let listing = list(&mut watcher)?;
+        let listing = watcher.settled()?;
         let mut disk = Self {
             root: watcher.root().to_owned(),
             watcher,
@@ -135,7 +135,7 @@ impl Disk {
         let same = !touched.any && !touched.git && touched.paths.iter().all(written);
         let listing = match same {
             true => None,
-            false => match list(&mut self.watcher) {
+            false => match self.watcher.settled() {
                 Ok(listing) => Some(listing),
                 // The worktree is gone, or git cannot tell now.
                 Err(_) => {
@@ -236,18 +236,6 @@ impl Disk {
         };
         let own = names.iter().find(is).or(names.first());
         own.map(|name| (*name).clone()).unwrap_or_default()
-    }
-}
-
-/// `watcher`'s list, made again (twice at most) while the last one began to watch a folder.
-fn list(watcher: &mut Watcher) -> io::Result<Listing> {
-    let mut lists = 0;
-    loop {
-        let listing = watcher.list()?;
-        lists += 1;
-        if lists == 3 || !watcher.began() {
-            return Ok(listing);
-        }
     }
 }
 

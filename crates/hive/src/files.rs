@@ -600,12 +600,6 @@ impl Watcher {
         &self.root
     }
 
-    /// Whether the last list began to watch a folder of its own (inotify): what came to it between
-    /// the two is in no list and no event.
-    pub fn began(&self) -> bool {
-        self.began
-    }
-
     /// What the events named since this was last asked; kept from the first time on (the files
     /// panel, which lists everything again, never asks).
     pub fn touched(&mut self) -> Touched {
@@ -614,6 +608,19 @@ impl Watcher {
             touched.any = true;
         }
         touched
+    }
+
+    /// [`Watcher::list`], made again (twice at most) while the last one began to watch a folder of
+    /// its own (inotify): what came to it between the two is in no list and no event.
+    pub fn settled(&mut self) -> io::Result<Listing> {
+        let mut lists = 0;
+        loop {
+            let listing = self.list()?;
+            lists += 1;
+            if lists == 3 || !self.began {
+                return Ok(listing);
+            }
+        }
     }
 
     /// Lists the worktree and moves the watches to the directories it lists. Blocks on git.
@@ -1862,9 +1869,11 @@ pub(crate) mod tests {
             assert!(!lock(&watcher.filter).counts(&root.join("z/new")));
             // Watched since the list before, and then no more.
             let own = watcher.strategy == Strategy::Folders;
-            assert_eq!(watcher.began(), own);
-            watcher.list().unwrap();
-            assert!(!watcher.began());
+            assert_eq!(watcher.began, own);
+            write(&root, "w/e");
+            watcher.settled().unwrap();
+            assert!(!watcher.began);
+            assert_eq!(watched(&watcher), ["", "w", "x", "y"]);
         }
         // The names' bytes neither: as many as the app is sent hold no more than this.
         let long = "n".repeat(1000);
