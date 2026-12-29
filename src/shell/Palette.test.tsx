@@ -787,6 +787,35 @@ test("Plugins: Check for updates asks the service and shows Settings → Plugins
   expect(labels).not.toContain("Plugins: Check for updates");
 });
 
+test("Install language support: the languages Hive has a server for, asked as the palette opens (38.21d)", () => {
+  const list = spyOn(transport, "listCodeLanguages").mockResolvedValue();
+  const install = spyOn(transport, "installServer").mockResolvedValue();
+  const labels = () =>
+    paletteCommands(useHive.getState())
+      .map((c) => c.label)
+      .filter((l) => l.startsWith("Install"));
+  open();
+  expect(list).toHaveBeenCalledTimes(1);
+  expect(labels()).toEqual([]);
+  const rust = { plugin: "rust", name: "Rust", size: 14_628_291 };
+  act(() => apply({ type: "code_languages", available: [rust], projects: [] }));
+  type("install language");
+  expect(picked()?.textContent).toBe("Install language support: Rust");
+  expect(screen.getByRole("dialog").textContent).toContain("14.6 MB");
+  key("Enter");
+  expect(install.mock.calls).toEqual([["rust"]]);
+  // On its way: not offered a second time. Nor in a remote space, whose host installs nothing.
+  act(() => useHive.setState({ installing: ["rust"] }));
+  expect(labels()).toEqual([]);
+  act(() => useHive.setState({ installing: [], host: "gpu-box" }));
+  expect(labels()).toEqual([]);
+  cleanup();
+  open();
+  expect(list).toHaveBeenCalledTimes(1);
+  list.mockRestore();
+  install.mockRestore();
+});
+
 /** The editor has `a.ts` of fix-login open: its sync records the outlines asked (30.4c). */
 function editorFile() {
   const file = { worktree: fixLogin.path, path: "src/a.ts" };

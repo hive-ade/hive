@@ -464,7 +464,7 @@ impl Manager {
         let resolves = caps["completionProvider"]["resolveProvider"] == true;
         let mut item = raw;
         if let (true, Value::Object(fields)) = (resolves, &mut item) {
-            let asked = (fields.clone(), false);
+            let asked = (fields.clone(), false, true);
             let resolved = self.ask((session, now), place, RESOLVE, asked, Some(id));
             match resolved.await {
                 // The server's, over the list's: a field it left out stays as the list gave it.

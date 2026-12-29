@@ -47,6 +47,9 @@ fn started_as(program: PathBuf, dir: &Path, modes: &[&str]) -> Started {
         args,
         root: dir.to_owned(),
         path: std::env::var_os("PATH").unwrap_or_default(),
+        confined: None,
+        told: false,
+        stored: None,
     };
     let (events, rx) = mpsc::unbounded_channel();
     let log = Arc::new(Mutex::new(Ring::new(hive_protocol::CODE_LOG_LIMIT)));
@@ -79,6 +82,9 @@ fn the_command_runs_the_server_through_nice_when_there_in_its_own_group() {
         args: vec!["--stdio".into()],
         root: PathBuf::from("/w"),
         path: OsString::from("/login/bin"),
+        confined: None,
+        told: false,
+        stored: None,
     };
     let nice = fake_server();
     let through = command(&spec, Some(&nice));
@@ -373,6 +379,61 @@ async fn a_manifests_init_is_told_at_the_start_and_never_replaces_an_option_of_h
     }
 }
 
+/// The files a server registers (38.21b2) are told to the manager, all of them each time; what
+/// is past the limits is answered as an error, and nothing else is told.
+#[test]
+fn the_files_a_server_registers_are_handed_on() {
+    let (mut reading, mut events, mut written) = reading();
+    let mut ask = |method: &str, params: Value| {
+        reading.message(json!({"jsonrpc": "2.0", "id": 3, "method": method, "params": params}));
+        reply(&mut written)
+    };
+    let mut told = || match events.try_recv() {
+        Ok(Event::Watches {
+            key: k,
+            generation,
+            watches,
+        }) => {
+            assert_eq!((k, generation), (key(), 7));
+            Some(watches.is_empty())
+        }
+        _ => None,
+    };
+    let done = json!({"jsonrpc": "2.0", "id": 3, "result": null});
+    let files = |id: &str| {
+        let watchers = json!({"watchers": [{"globPattern": "**/*.ts"}]});
+        json!({"registrations": [
+            {"id": id, "method": "workspace/didChangeWatchedFiles", "registerOptions": watchers}
+        ]})
+    };
+    assert_eq!(ask("client/registerCapability", files("a")), done);
+    assert_eq!(told(), Some(false));
+    let other = json!({"registrations": [{"id": "b", "method": "textDocument/hover"}]});
+    assert_eq!(ask("client/registerCapability", other), done);
+    assert_eq!(told(), None);
+    let refused = ask("client/registerCapability", files(&"i".repeat(300)));
+    let error = json!({"code": -32602, "message": "the registration's id is too long"});
+    assert_eq!(refused, json!({"jsonrpc": "2.0", "id": 3, "error": error}));
+    assert_eq!(told(), None);
+    let gone = |id: &str| json!({"unregisterations": [{"id": id}]});
+    assert_eq!(ask("client/unregisterCapability", gone("b")), done);
+    assert_eq!(told(), None);
+    assert_eq!(ask("client/unregisterCapability", gone("a")), done);
+    assert_eq!(told(), Some(true));
+    // One outside the sandbox was offered none of it: answered as ever, whatever it says.
+    let (mut reading, mut events, mut written) = self::reading();
+    reading.told = false;
+    for (method, params) in [
+        ("client/registerCapability", files("a")),
+        ("client/registerCapability", files(&"i".repeat(300))),
+        ("client/unregisterCapability", gone("a")),
+    ] {
+        reading.message(json!({"jsonrpc": "2.0", "id": 3, "method": method, "params": params}));
+        assert_eq!(reply(&mut written), done);
+        assert!(events.try_recv().is_err());
+    }
+}
+
 /// A reader fed messages by hand, and what it tells and writes.
 fn reading() -> (
     Reading,
@@ -396,6 +457,8 @@ fn reading() -> (
         root: "/w x".to_owned(),
         progress: HashMap::new(),
         reports: 0,
+        told: true,
+        watches: Arc::default(),
     };
     (reading, events_rx, written)
 }
@@ -598,6 +661,34 @@ fn the_servers_diagnostics_are_handed_on_and_its_other_notifications_left() {
     };
     assert_eq!(events.try_recv().ok(), Some(notified));
     assert!(events.try_recv().is_err());
+}
+
+/// Who has much to tell waits for a server that reads, and not for ever for one that does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn much_to_tell_waits_for_the_server_to_read_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "x".repeat(1 << 20);
+    let (running, _events, _) = started(dir.path(), &[]);
+    let until = Instant::now() + 6 * SECOND;
+    for _ in 0..48 {
+        running.paced(until).await;
+        running.notify("test/note", json!({ "text": text }));
+        assert!(running.out.queued.load(Ordering::SeqCst) <= QUEUE);
+    }
+    assert_eq!(*lock(&running.out.why), None);
+    let (running, _events, _) = started(dir.path(), &["noread"]);
+    for _ in 0..20 {
+        running.notify("test/note", json!({ "text": text }));
+    }
+    let start = Instant::now();
+    running.paced(start + Duration::from_millis(200)).await;
+    assert!(start.elapsed() >= Duration::from_millis(200));
+    assert!(start.elapsed() < SECOND);
+    // One that ended is not waited for.
+    signal_group(running.pid, nix::sys::signal::Signal::SIGKILL);
+    let start = Instant::now();
+    running.paced(start + 6 * SECOND).await;
+    assert!(start.elapsed() < SECOND);
 }
 
 #[test]

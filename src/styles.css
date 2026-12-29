@@ -9402,7 +9402,7 @@ input[type].stage-box {
 }
 
 /* The count and the server's line, one fact each, apart (35.1: they ran together). */
-.code-status-count + .code-status-text:not(:empty)::before {
+.code-status-count + .code-status-text:has(> :first-child:not(:empty), code)::before {
   content: "·";
   margin-right: var(--space-3);
   color: var(--text-3);
@@ -9412,11 +9412,45 @@ input[type].stage-box {
   flex: 1 1 140px;
   min-width: 0;
   overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Nothing to say: only its live region stays (38.21d). */
+.code-status[data-empty] {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}
+
+.code-status-text code {
+  font-family: var(--font-mono);
+  color: var(--text);
+  user-select: text;
 }
 
 .code-status[data-state="stopped"],
-.code-status[data-state="crashed"] {
-  color: var(--warning);
+.code-status[data-state="crashed"],
+.code-status[data-state="failed"],
+.code-status[data-state="damaged"] {
+  color: var(--text);
+}
+
+/* A dot says it went wrong, as the count's: the colour itself is too faint for text (38.21d). */
+.code-status:is(
+    [data-state="stopped"],
+    [data-state="crashed"],
+    [data-state="failed"],
+    [data-state="damaged"]
+  )
+  [role="status"]::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: var(--space-3);
+  border-radius: 50%;
+  vertical-align: middle;
+  background: var(--warning);
 }
 
 /* A plugin grammar stopped (31.2b): why its file shows plain text, above the text. */
@@ -9495,18 +9529,43 @@ input[type].stage-box {
   font-family: var(--font-mono);
 }
 
-.code-project {
+.code-projects,
+.code-project ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.code-project summary {
+  cursor: pointer;
+}
+
+.code-project summary .code-project-name {
+  margin-right: var(--space-3);
+}
+
+.code-project ul {
+  margin: var(--space-3) 0;
+}
+
+.code-answer {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: var(--space-6);
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto auto;
+  gap: var(--space-3);
   align-items: center;
+}
+
+.code-answer button[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .code-project-name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   color: var(--text);
 }
 

@@ -116,7 +116,7 @@ test("the editor's text stays put as the cursor's line, a change and a problem s
   await expect(bars).toHaveCount(0);
 
   // Problems on the first two lines, the cursor away: in view, then out of it.
-  await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+  await view.locator(".code-status").getByRole("button", { name: "Allow", exact: true }).click();
   await expect(dots).toHaveCount(2);
   expect(await textLeft(view, 0)).toBe(left);
   expect(await textLeft(view, 1)).toBe(left);
@@ -191,7 +191,7 @@ test("a problem's dot keeps its place, its message and its line's menu (37.19)",
   page,
 }) => {
   const view = await openServer(page);
-  await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+  await view.locator(".code-status").getByRole("button", { name: "Allow", exact: true }).click();
   const dot = view.locator(DOT).nth(1);
   await expect(dot).toHaveAttribute("title", /^Warning: /);
   // Whole, within its gutter, which hides what passes its edges.
@@ -266,7 +266,7 @@ test("the text stays put in the diff, with comments, and in the buffer against t
 
 test("the text of a file outside the worktree stays put too (37.19)", async ({ page }) => {
   const view = await openServer(page);
-  await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+  await view.locator(".code-status").getByRole("button", { name: "Allow", exact: true }).click();
   await expect(view.locator(DOT)).toHaveCount(2);
   await view.locator(".cm-line").nth(1).click();
   await page.keyboard.press("F12");

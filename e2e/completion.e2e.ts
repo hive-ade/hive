@@ -55,7 +55,7 @@ for (const theme of ["one-dark", "one-light"]) {
     page,
   }) => {
     const view = await openServer(page);
-    await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+    await view.locator(".code-status").getByRole("button", { name: "Allow", exact: true }).click();
     await expect(view.locator(".code-status")).toHaveAttribute("data-state", "ready");
     // The settings have loaded by now, so the theme set here stays.
     await pickTheme(page, theme);
@@ -144,7 +144,7 @@ test("Ctrl+Space asks where nothing is typed; a dozen rows show, the rest scroll
   page,
 }) => {
   const view = await openServer(page);
-  await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+  await view.locator(".code-status").getByRole("button", { name: "Allow", exact: true }).click();
   await expect(view.locator(".code-status")).toHaveAttribute("data-state", "ready");
   await newLine(page, view, "end");
   await page.keyboard.type("x = ");
@@ -256,7 +256,10 @@ for (const side of ["below", "above"] as const) {
       page,
     }) => {
       const view = await openServer(page);
-      await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+      await view
+        .locator(".code-status")
+        .getByRole("button", { name: "Allow", exact: true })
+        .click();
       await expect(view.locator(".code-status")).toHaveAttribute("data-state", "ready");
       // The file's start puts the list below the line; its end, the last line in view, above.
       await newLine(page, view, side === "below" ? "start" : "end");
@@ -326,7 +329,7 @@ for (const theme of ["one-dark", "one-light"]) {
     page,
   }) => {
     const view = await openServer(page);
-    await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+    await view.locator(".code-status").getByRole("button", { name: "Allow", exact: true }).click();
     await expect(view.locator(".code-status")).toHaveAttribute("data-state", "ready");
     await pickTheme(page, theme);
     await newLine(page, view, "end");
@@ -366,7 +369,7 @@ for (const theme of ["one-dark", "one-light"]) {
     page,
   }) => {
     const view = await openServer(page);
-    await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+    await view.locator(".code-status").getByRole("button", { name: "Allow", exact: true }).click();
     await expect(view.locator(".code-status")).toHaveAttribute("data-state", "ready");
     await pickTheme(page, theme);
     await newLine(page, view, "start");
@@ -445,7 +448,7 @@ for (const label of ["short", "long"] as const) {
   }) => {
     await page.setViewportSize({ width: 1440, height: 250 });
     const view = await openServer(page);
-    await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+    await view.locator(".code-status").getByRole("button", { name: "Allow", exact: true }).click();
     await expect(view.locator(".code-status")).toHaveAttribute("data-state", "ready");
     await newLine(page, view, "start");
     await page.keyboard.type(label === "short" ? "quickS" : "drawEvery");

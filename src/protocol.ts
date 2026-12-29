@@ -437,6 +437,8 @@ export type ServiceMessage =
   // A worktree's language server (30.2a): to every app on a change, and as `code_open`'s
   // answer with its `path` (`language` null: no server for the file's type).
   | ({ type: "code_status" } & CodeStatus)
+  // The answer to `list_code_languages` (38.21d).
+  | ({ type: "code_languages" } & CodeLanguages)
   // The last of a server's error output (the header's "Show log").
   | { type: "code_log"; worktree: string; language: string; text: string }
   // The servers Settings shows (30.2a), the local service's only.
@@ -1672,10 +1674,14 @@ export type Settings = {
   };
   worktrees: { default_base: string | null };
   /**
-   * By project id. `code` (30.2a, Q4): whether its language servers may run (they run its
-   * build tools); null until the user answered.
+   * By project id. `code` (30.2a, Q4): the one answer for every language's server given before
+   * 38.21d; false refuses them all. `code_languages` (38.21d): the answer for each language;
+   * anything but true or false is a newer Hive's, kept as it is.
    */
-  projects: Record<string, { scripts: ProjectScripts; code?: boolean | null }>;
+  projects: Record<
+    string,
+    { scripts: ProjectScripts; code?: boolean | null; code_languages?: Record<string, unknown> }
+  >;
   /**
    * The Claude accounts (12.2) besides the default one (`~/.claude`, always there); each space
    * names its own (`SpaceEnv.claude_account`, 22.5). `default_name`: the default account's name
@@ -1749,11 +1755,53 @@ export type CodeState =
   | "not_trusted"
   | "off"
   | "missing"
+  // 38.21d: Hive can install one; its download; why the last one failed; its files damaged; a
+  // program it needs is not there; a command of the user's installs it.
+  | "offer"
+  | "installing"
+  | "failed"
+  | "damaged"
+  | "needs_tool"
+  | "command"
   | "starting"
   | "indexing"
   | "ready"
   | "stopped"
   | "crashed";
+
+/** Mirrors `hive_protocol::CodeHelp` (38.21d): what the line's buttons act on. */
+export type CodeHelp =
+  /**
+   * Hive's server of `plugin`, as `installServer` names it, and its download's bytes; `report`:
+   * the last one failed for what Hive's own list or the publisher must put right.
+   */
+  | { kind: "server"; plugin: string; size: number; report: boolean }
+  /** The page that says how to install the program `name`. */
+  | { kind: "tool"; name: string; url: string }
+  /** A command the user runs in a terminal; Hive never does. */
+  | { kind: "command"; command: string }
+  /** Nothing could limit the server, so the line asks: a restart tries again, its log says why. */
+  | { kind: "unconfined" };
+
+/** Mirrors `hive_protocol::CodeLanguage`: a language Hive can install a server for. */
+export type CodeLanguage = { plugin: string; name: string; size: number };
+
+/**
+ * Mirrors `hive_protocol::CodeAnswer`: `allowed` is null until the user answered; `before`: no
+ * answer, but the project was allowed before 38.21d, for a server of the user's own alone.
+ */
+export type CodeAnswer = {
+  language: string;
+  name: string;
+  allowed: boolean | null;
+  before: boolean;
+};
+
+/** Mirrors `hive_protocol::CodeProject`; `refused`: every language at once. */
+export type CodeProject = { id: string; name: string; refused: boolean; languages: CodeAnswer[] };
+
+/** What `code_languages` tells (38.21d). */
+export type CodeLanguages = { available: CodeLanguage[]; projects: CodeProject[] };
 
 /** Mirrors the fields of `hive_protocol::Control::CodeStatus` (30.2a). */
 export type CodeStatus = {
@@ -1766,8 +1814,9 @@ export type CodeStatus = {
   state: CodeState;
   /** The header's line, as the service wrote it. */
   message: string | null;
-  /** The server's own progress while indexing. */
+  /** The server's own progress while indexing, or how far its download is. */
   progress: string | null;
+  help: CodeHelp | null;
 };
 
 /** Mirrors `hive_protocol::CodeServerInfo`: a server Settings lists. */

@@ -4,7 +4,8 @@
 //! and renamed into place), never the plugin's folder, which an update replaces. Read as
 //! untrusted all the same: a file that cannot be read is ignored with a problem (every plugin
 //! then off, nothing granted), kept as it is until the next save moves it aside; an entry that
-//! is not right is dropped with a problem, the others kept.
+//! is not right is dropped with a problem, the others kept. It also has the languages whose
+//! server Hive offered on this Mac, once each (38.21d).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -27,6 +28,10 @@ const SOURCE_TEXT_LIMIT: usize = 4096;
 /// The most keys of secrets recorded for a plugin: what its manifest declares, and those of an
 /// earlier version that could not be deleted yet.
 pub const SECRETS_LIMIT: usize = 2 * SETTING_LIMIT;
+/// The most languages recorded as offered.
+pub const OFFERED_LIMIT: usize = 256;
+/// Their key.
+const OFFERED: &str = "offered";
 
 /// One installed plugin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +52,9 @@ pub struct Entry {
 pub struct Installed {
     #[serde(default)]
     pub plugins: BTreeMap<String, Entry>,
+    /// The languages whose server was offered in the editor, by id.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub offered: BTreeSet<String>,
 }
 
 impl Installed {
@@ -66,20 +74,12 @@ impl Installed {
     /// by saving over them.
     pub fn save(&self, file: &Path) -> io::Result<()> {
         let json = serde_json::to_vec_pretty(self)?;
-        if json.len() as u64 > FILE_LIMIT {
-            return Err(io::Error::other(format!(
-                "plugins.json would be larger than {FILE_LIMIT} bytes"
-            )));
-        }
-        let make = |dir: &Path| {
-            crate::mode::folder(std::fs::DirBuilder::new().recursive(true), 0o700).create(dir)
-        };
-        file.parent().map_or(Ok(()), make)?;
+        fits(&json)?;
         if parse(file).is_err_and(|e| e.kind() != io::ErrorKind::NotFound) {
             // Renamed, never copied: a link is moved as itself, never followed.
             std::fs::rename(file, file.with_extension("json.corrupt"))?;
         }
-        write_atomic(file, &json, 0o600)
+        write(file, &json)
     }
 
     /// Why `id` cannot be installed from `source` (spike §7.1): it is already installed from
@@ -93,6 +93,54 @@ impl Installed {
             )
         })
     }
+}
+
+/// Records in `file` that `language`'s server was offered; nothing is written when it was
+/// already. The rest of the file stays as it is, whatever it holds: a file that cannot be used
+/// is left alone, with why.
+pub fn offer(file: &Path, language: &str) -> io::Result<()> {
+    let mut json = match read(file) {
+        Ok(bytes) => serde_json::from_slice(&bytes)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Json::Object(Map::new()),
+        Err(e) => return Err(e),
+    };
+    let offered = json.as_object_mut().map(|map| {
+        map.entry(OFFERED)
+            .or_insert_with(|| Json::Array(Vec::new()))
+    });
+    let Some(Json::Array(offered)) = offered else {
+        return Err(io::Error::other("plugins.json is not as Hive writes it"));
+    };
+    if offered.iter().any(|id| id == language) {
+        return Ok(());
+    }
+    if offered.len() >= OFFERED_LIMIT {
+        return Err(io::Error::other(format!(
+            "plugins.json already names {OFFERED_LIMIT} languages offered"
+        )));
+    }
+    offered.push(language.into());
+    write(file, &serde_json::to_vec_pretty(&json)?)
+}
+
+/// Whether `json` may be the file.
+fn fits(json: &[u8]) -> io::Result<()> {
+    match json.len() as u64 > FILE_LIMIT {
+        true => Err(io::Error::other(format!(
+            "plugins.json would be larger than {FILE_LIMIT} bytes"
+        ))),
+        false => Ok(()),
+    }
+}
+
+/// Writes `json` as `file` whole (0600), its folder made when missing.
+fn write(file: &Path, json: &[u8]) -> io::Result<()> {
+    fits(json)?;
+    let make = |dir: &Path| {
+        crate::mode::folder(std::fs::DirBuilder::new().recursive(true), 0o700).create(dir)
+    };
+    file.parent().map_or(Ok(()), make)?;
+    write_atomic(file, json, 0o600)
 }
 
 /// The folder or URL a source names.
@@ -132,7 +180,15 @@ fn parse(file: &Path) -> io::Result<(Installed, Vec<String>)> {
             "plugins.json: only the first {PLUGIN_LIMIT} plugins are read"
         ));
     }
-    let mut read = Installed::default();
+    let offered = json.get(OFFERED).and_then(Json::as_array);
+    let offered = offered.into_iter().flatten().filter_map(Json::as_str);
+    let mut read = Installed {
+        offered: (offered.filter(|id| is_id(id)))
+            .take(OFFERED_LIMIT)
+            .map(str::to_owned)
+            .collect(),
+        ..Installed::default()
+    };
     for (id, value) in entries.iter().take(PLUGIN_LIMIT) {
         let entry = serde_json::from_value::<Entry>(value.clone()).map_err(|e| e.to_string());
         match entry.and_then(|entry| check(id, &entry).map(|()| entry)) {

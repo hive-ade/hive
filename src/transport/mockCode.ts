@@ -1,15 +1,18 @@
 import type {
   CodeChange,
   CodeDiagnostic,
+  CodeHelp,
   CodeServerInfo,
   CodeStatus,
   CodeSymbol,
   ServiceMessage,
   Settings,
+  StoredServer,
 } from "../protocol";
 
 // The fake service's language servers (30.2a), with fixed answers: a TypeScript server in each
-// project's node_modules, no rust-analyzer, and pyright on the PATH.
+// project's node_modules, pyright on the PATH, and no rust-analyzer but the one of the fake store
+// (38.21d), offered once.
 
 /** The servers Settings lists (`code_servers`). */
 export const MOCK_CODE_SERVERS: CodeServerInfo[] = [
@@ -205,19 +208,58 @@ export function wholeWords(text: string, symbol: string) {
   });
 }
 
-/** The project settings' allowed flag (`code`), absent until answered. */
-const trustOf = (settings: Settings, project: string) => settings.projects[project]?.code;
+/** How long an offer stands once no file of its language is open, as the service has it. */
+const OFFER_KEPT_MS = 60_000;
+
+/** The names of the languages the fake service serves, by id. */
+const NAMES: Record<string, string> = {
+  typescript: "TypeScript",
+  rust: "Rust",
+  python: "Python",
+  go: "Go",
+};
+
+/** The languages with a server of the user's own; Rust's is the fake store's. */
+const OWN = ["typescript", "python"];
+
+/** The user's own answer for a language in the project; null until there is one (38.21d). */
+function answerOf(settings: Settings, project: string, lang: string): boolean | null {
+  const { code, code_languages } = settings.projects[project] ?? {};
+  if (code === false) return false;
+  const answer = code_languages?.[lang];
+  return typeof answer === "boolean" ? answer : null;
+}
+
+/** Whether the one "allowed" from before 38.21d still stands for the language. */
+function isBefore(settings: Settings, project: string, lang: string): boolean {
+  const { code, code_languages } = settings.projects[project] ?? {};
+  const stands = code === true || code_languages?.[lang] === "before";
+  return stands && answerOf(settings, project, lang) === null;
+}
 
 /**
  * The fake service's code intelligence: `send` delivers a message later, `projectOf` names a
- * worktree's project, `settings` reads the fake settings and `trusted` changes a project's.
+ * worktree's project, `settings` reads the fake settings, `trusted` changes a project's answers
+ * and `store` is the fake store's server of a plugin.
  */
 export function createMockCode(
   send: (message: ServiceMessage) => void,
   projectOf: (worktree: string) => string | null,
   settings: () => Settings,
-  trusted: (project: string, allowed: boolean) => void,
+  trusted: (
+    project: string,
+    change: { code?: boolean | null; code_languages?: Record<string, unknown> },
+  ) => void,
+  store: (plugin: string) => StoredServer | undefined,
+  projects: () => { id: string; name: string }[],
+  /** On a remote host: it installs nothing, and says a refusal, shown nowhere else (38.21d). */
+  remote = false,
 ) {
+  /** The languages offered, and those whose offer still stands (38.21d). */
+  const offered = new Set<string>();
+  const standing = new Set<string>();
+  /** When the last Rust file was closed; none while one is open. */
+  let closed: number | null = null;
   /** The files open in the editor, by worktree and path, with the text they were opened with. */
   const open = new Map<string, { worktree: string; path: string; text: string }>();
   const status = (
@@ -227,6 +269,7 @@ export function createMockCode(
     state: CodeStatus["state"],
     message: string | null = null,
     progress: string | null = null,
+    help: CodeHelp | null = null,
   ): ServiceMessage => ({
     type: "code_status",
     worktree,
@@ -236,32 +279,65 @@ export function createMockCode(
     state,
     message,
     progress,
+    help,
   });
+  /** Why there is no Rust server: the store's own, its offer made once, or nothing to say. */
+  function rust(server: StoredServer): [CodeStatus["state"], string | null, string | null] {
+    const mb = (bytes: number) => (bytes / 1e6).toFixed(1);
+    if (server.download) {
+      const { received, size } = server.download;
+      return ["installing", "Installing Rust", `${mb(received)} of ${mb(size)} MB`];
+    }
+    if (server.failed) return ["failed", server.failed.message, null];
+    if (offered.has("rust") && !standing.has("rust")) return ["missing", null, null];
+    offered.add("rust");
+    standing.add("rust");
+    return ["offer", "Rust can show definitions, references and errors here.", null];
+  }
   /** The state of the file's server, as the service would say it. */
   function statusOf(worktree: string, path: string): ServiceMessage[] {
     const lang = language(path);
-    if (lang === "rust") {
+    if (!lang) return [status(worktree, path, null, "unsupported")];
+    const project = projectOf(worktree) ?? worktree;
+    const trust =
+      answerOf(settings(), project, lang) ??
+      (OWN.includes(lang) && isBefore(settings(), project, lang));
+    if (answerOf(settings(), project, lang) === false) {
+      const why = remote ? "Not allowed for this project" : null;
+      return [status(worktree, path, lang, "not_trusted", why)];
+    }
+    const name = NAMES[lang] ?? lang;
+    if (settings().code.off.includes(lang)) {
+      return [status(worktree, path, lang, "off", `${name}: off in Settings`)];
+    }
+    const server = store("rust");
+    if (lang === "rust" && remote) {
       const missing = "No Rust server: rust-analyzer not found on PATH";
       return [status(worktree, path, lang, "missing", missing)];
     }
-    if (!lang) return [status(worktree, path, null, "unsupported")];
-    if (settings().code.off.includes(lang)) {
-      return [status(worktree, path, lang, "off", "TypeScript: off in Settings")];
+    if (lang === "rust" && server?.offered && !server.installed) {
+      const { bytes: size } = server.offered;
+      const help = { kind: "server", plugin: "rust", size, report: false } as const;
+      return [status(worktree, path, lang, ...rust(server), help)];
     }
-    const trust = trustOf(settings(), projectOf(worktree) ?? worktree);
-    if (trust === false) {
-      return [status(worktree, path, lang, "not_trusted", "Not allowed for this project")];
-    }
-    if (trust !== true) {
-      const ask = "Code intelligence runs this project's build tools";
+    if (!trust) {
+      const folder = project.split("/").at(-1);
+      const ask = `${name}'s server can run this project's code and any program, as you. Allow it in ${folder}?`;
       return [status(worktree, path, lang, "ask", ask)];
     }
-    const indexing = status(worktree, path, lang, "indexing", "TypeScript: indexing…", "3/12");
+    const indexing = status(worktree, path, lang, "indexing", `${name}: indexing…`, "3/12");
     const ready = [indexing, status(worktree, null, lang, "ready")];
-    if (settings().code.diagnostics_off.includes(lang)) return ready;
+    if (lang === "rust" || settings().code.diagnostics_off.includes(lang)) return ready;
     const text = open.get(`${worktree}\n${path}`)?.text ?? "";
     const items = mockDiagnostics(text);
     return [...ready, { type: "code_diagnostics", worktree, path, seq: 0, items }];
+  }
+  /** Tells the open files' states again, of the language `lang` or of `project`. */
+  function tell(of: { lang?: string; project?: string }) {
+    for (const f of open.values()) {
+      const same = of.lang ? language(f.path) === of.lang : projectOf(f.worktree) === of.project;
+      if (same) for (const m of statusOf(f.worktree, f.path)) send(m);
+    }
   }
   /** Whether the file is open and its server ready: only then does it answer (30.3, 30.4a). */
   function ready(worktree: string, path: string): boolean {
@@ -278,6 +354,10 @@ export function createMockCode(
   return {
     codeOpen(worktree: string, path: string, text = "") {
       open.set(`${worktree}\n${path}`, { worktree, path, text });
+      if (language(path) === "rust") {
+        if (closed !== null && Date.now() - closed >= OFFER_KEPT_MS) standing.delete("rust");
+        closed = null;
+      }
       buffers.set(`${worktree}\n${path}`, { text, seq: 0 });
       for (const m of statusOf(worktree, path)) send(m);
     },
@@ -333,14 +413,59 @@ export function createMockCode(
     },
     codeClose(worktree: string, path: string) {
       open.delete(`${worktree}\n${path}`);
+      if (![...open.values()].some((f) => language(f.path) === "rust")) closed ??= Date.now();
     },
-    trustProject(project: string, allowed: boolean) {
-      trusted(project, allowed);
-      // The open files' servers start or stop at once.
-      for (const f of open.values()) {
-        if (projectOf(f.worktree) === project)
-          for (const m of statusOf(f.worktree, f.path)) send(m);
+    /**
+     * As the service keeps an answer (38.21d): one against the project's for every language takes
+     * its place, the others told by name; the whole refusal lifted, no "allowed" is kept.
+     */
+    trustProject(project: string, lang: string | null, allowed: boolean) {
+      const { code, code_languages: kept = {} } = settings().projects[project] ?? {};
+      const against = code === !allowed;
+      if (lang !== null) {
+        const said = allowed ? false : "before";
+        const named = Object.fromEntries(Object.keys(NAMES).map((id) => [id, said]));
+        trusted(project, {
+          ...(against && { code: null }),
+          code_languages: {
+            ...(against && named),
+            ...(!(against && allowed) && kept),
+            [lang]: allowed,
+          },
+        });
+      } else if (!allowed) trusted(project, { code: false });
+      else if (against) {
+        const left = Object.entries(kept).filter(([, a]) => a !== true && a !== "before");
+        trusted(project, { code: null, code_languages: Object.fromEntries(left) });
       }
+      // The open files' servers start or stop at once.
+      tell({ project });
+    },
+    dismissCodeOffer(lang: string) {
+      standing.delete(lang);
+      tell({ lang });
+    },
+    listCodeLanguages() {
+      const server = store("rust");
+      const free = server?.offered && !server.installed && !server.download;
+      send({
+        type: "code_languages",
+        available: free ? [{ plugin: "rust", name: "Rust", size: server.offered?.bytes ?? 0 }] : [],
+        projects: projects().map(({ id, name }) => ({
+          id,
+          name,
+          refused: settings().projects[id]?.code === false,
+          languages: Object.entries(NAMES).map(([language, name]) => {
+            const allowed = answerOf(settings(), id, language);
+            return { language, name, allowed, before: isBefore(settings(), id, language) };
+          }),
+        })),
+      });
+    },
+    /** The store's server of `plugin` changed (38.21a): the open files of its language follow. */
+    storeChanged(plugin: string) {
+      if (store(plugin)?.installed) standing.delete(plugin);
+      tell({ lang: plugin });
     },
     restartCodeServer(worktree: string, lang: string) {
       send(status(worktree, null, lang, "ready"));

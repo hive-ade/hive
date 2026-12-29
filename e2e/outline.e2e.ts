@@ -25,7 +25,7 @@ test("outline: @ in the palette lists the open file's symbols and goes to one", 
   await field.fill("@");
   await expect(note).toHaveText("No language server for this file");
   await page.keyboard.press("Escape");
-  await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+  await view.locator(".code-status").getByRole("button", { name: "Allow", exact: true }).click();
   // Ready: no state to say (the line keeps the file's diagnostics, 30.4b).
   await expect(view.locator(".code-status").getByRole("status")).toHaveText("");
 

@@ -103,6 +103,7 @@ async fn a_file_opened_in_an_allowed_project_gets_its_server_which_ends_with_the
         files: vec!["*.fk".into()],
         program: fake.to_string_lossy().into_owned(),
         args: vec!["progress-end".into(), format!("log={}", log.display())],
+        ..Default::default()
     }];
     app.send(
         0,
@@ -123,13 +124,18 @@ async fn a_file_opened_in_an_allowed_project_gets_its_server_which_ends_with_the
             path: Some("a.fk".into()),
             language: Some("fake".into()),
             state: CodeState::Ask,
-            message: Some("Code intelligence runs this project's build tools".into()),
+            message: Some(format!(
+                "fake's server can run this project's code and any program, as you. Allow it in {}?",
+                repo.root.file_name().unwrap().to_string_lossy()
+            )),
             progress: None,
+            help: None,
         }
     );
     // An unfollowed project's answer is refused.
     let trust = |project: &str, allowed| Control::TrustProject {
         project: project.into(),
+        language: Some("fake".into()),
         allowed,
     };
     app.send(0, trust("/nowhere", true)).await;
@@ -144,7 +150,8 @@ async fn a_file_opened_in_an_allowed_project_gets_its_server_which_ends_with_the
     else {
         panic!("no settings");
     };
-    assert_eq!(saved.projects[&root].code, Some(true));
+    assert_eq!(saved.projects[&root].code, None);
+    assert_eq!(saved.projects[&root].answer("fake"), Some(true));
     reaches(&mut app, CodeState::Indexing).await;
     reaches(&mut app, CodeState::Ready).await;
     let opened = wait_logged(&log, "textDocument/didOpen", 1);
@@ -240,6 +247,91 @@ async fn a_file_opened_in_an_allowed_project_gets_its_server_which_ends_with_the
     wait_until(|| repo.env.processes().is_empty());
 }
 
+/// A server in a project the user allowed starts and is told as ever: Hive watches files only for
+/// one in the sandbox (38.21b2), so nothing it registers is watched for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_outside_the_sandbox_is_told_of_no_change_on_disk() {
+    let repo = Repo::new();
+    let root = repo.root.to_string_lossy().into_owned();
+    let fake = fake_server(&repo.env);
+    let (log, register) = (repo.env.path("lsp.log"), repo.env.path("register.json"));
+    let registration = json!({
+        "id": "r", "method": "workspace/didChangeWatchedFiles",
+        "registerOptions": {"watchers": [{"globPattern": "**/*.fk"}]},
+    });
+    let message = json!({
+        "jsonrpc": "2.0", "id": 9, "method": "client/registerCapability",
+        "params": {"registrations": [registration]},
+    });
+    std::fs::write(&register, message.to_string()).unwrap();
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.app().await;
+    follow(&mut app, &root).await;
+    let mut settings = hive::settings::new_install();
+    settings.code.servers = vec![CodeServerSetting {
+        language: "fake".into(),
+        files: vec!["*.fk".into()],
+        program: fake.to_string_lossy().into_owned(),
+        args: vec![
+            format!("send={}", register.display()),
+            format!("log={}", log.display()),
+        ],
+        plugin: false,
+    }];
+    let allowed = ProjectSettings {
+        code: Some(true),
+        ..Default::default()
+    };
+    settings.projects.insert(root.clone(), allowed);
+    app.send(0, Control::SetSettings { settings }).await;
+    app.send(0, open(&root, "a.fk", "x")).await;
+    reaches(&mut app, CodeState::Ready).await;
+    let asked = wait_logged(&log, "initialize", 1);
+    assert_eq!(
+        asked[0]["capabilities"]["workspace"],
+        json!({"configuration": true, "workspaceFolders": true})
+    );
+    // Its registration is answered, and that is all.
+    wait_until(|| logged(&log).iter().any(|l| l["id"] == 9));
+    repo.write("b.fk", "x");
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    let changed = "workspace/didChangeWatchedFiles";
+    assert!(!logged(&log).iter().any(|l| l["method"] == changed));
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// The caches of the servers in the sandbox (38.21b2, macOS) go when the service starts without
+/// their project, and with a project removed.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_servers_cache_goes_with_its_project() {
+    let repo = Repo::new();
+    let root = repo.root.to_string_lossy().into_owned();
+    let dir = repo.env.path("data/hive/cache/servers");
+    let caches = hive::code::sandbox::caches::Caches::new(dir);
+    let plugin = hive::code::languages::Languages::default();
+    let plugin = plugin.iter().next().unwrap().plugin.clone();
+    let stale = caches.open("/not/followed", &plugin, "x").unwrap();
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.app().await;
+    wait_until(|| !stale.exists());
+    follow(&mut app, &root).await;
+    let own = caches.open(&root, &plugin, "x").unwrap();
+    let left = caches.open("/not/followed", &plugin, "x").unwrap();
+    // The service started again keeps a followed project's.
+    drop(app);
+    assert!(daemon.wait_exit().success());
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(hive_protocol::Role::App).await;
+    wait_until(|| !left.exists());
+    assert!(own.is_dir());
+    app.send(0, Control::RemoveProject { id: root }).await;
+    wait_until(|| !own.exists());
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_apps_files_are_closed_at_their_server_when_it_drops() {
     let repo = Repo::new();
@@ -255,6 +347,7 @@ async fn an_apps_files_are_closed_at_their_server_when_it_drops() {
         files: vec!["*.fk".into()],
         program: fake.to_string_lossy().into_owned(),
         args: vec![format!("log={}", log.display())],
+        ..Default::default()
     }];
     let allowed = ProjectSettings {
         code: Some(true),
@@ -287,6 +380,7 @@ async fn an_open_files_outline_is_its_servers_symbols() {
         files: vec!["*.fk".into()],
         program: fake.to_string_lossy().into_owned(),
         args: vec!["symbols".into(), "symbols-slow".into()],
+        ..Default::default()
     }];
     let allowed = ProjectSettings {
         code: Some(true),
@@ -367,7 +461,9 @@ async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
     let languages = hive::code::languages::Languages::default();
     let Some(installed) = installed else {
         // Not installed: no server is found in a project without it either.
-        let found = languages.find(&settings.code, "typescript", &root, empty);
+        let found = languages.look(&settings.code, ("typescript", Some(&root)), empty, &|_| {
+            true
+        });
         assert_eq!(found, None);
         eprintln!("TypeScript 7 is not installed: its server was not started");
         return;
@@ -383,7 +479,9 @@ async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
     .unwrap();
     let text = "export function hello() {}\nhello();\nhello();\n";
     std::fs::write(root.join("a.ts"), text).unwrap();
-    let found = languages.find(&settings.code, "typescript", &root, empty);
+    let found = languages.look(&settings.code, ("typescript", Some(&root)), empty, &|_| {
+        true
+    });
     assert!(found.is_some_and(|f| f.args == ["--lsp", "--stdio"]));
     let (tx, mut statuses) = tokio::sync::mpsc::unbounded_channel();
     let (manager, driver) = hive::code::Manager::system(tx);
@@ -486,6 +584,7 @@ async fn a_hover_is_answered_with_the_servers_markdown_or_nothing() {
         files: vec!["*.fk".into()],
         program: fake.to_string_lossy().into_owned(),
         args: vec!["hover".into(), format!("log={}", log.display())],
+        ..Default::default()
     }];
     let allowed = ProjectSettings {
         code: Some(true),
@@ -550,6 +649,7 @@ async fn completions_and_an_items_docs_are_answered_from_the_server() {
         files: vec!["*.fk".into()],
         program: fake.to_string_lossy().into_owned(),
         args: vec!["complete".into(), format!("log={}", log.display())],
+        ..Default::default()
     }];
     let allowed = ProjectSettings {
         code: Some(true),
@@ -692,6 +792,7 @@ async fn occurrences_are_asked_of_the_server_and_cancelled_by_their_id() {
         files: vec!["*.fk".into()],
         program: fake.to_string_lossy().into_owned(),
         args: vec!["highlight-slow".into(), format!("log={}", log.display())],
+        ..Default::default()
     }];
     let allowed = ProjectSettings {
         code: Some(true),
@@ -769,6 +870,7 @@ async fn references_and_definitions_come_from_the_server_or_the_worktrees_text()
         files: vec!["*.fk".into()],
         program: fake.to_string_lossy().into_owned(),
         args: vec!["references".into(), format!("log={}", log.display())],
+        ..Default::default()
     }];
     let allowed = ProjectSettings {
         code: Some(true),

@@ -542,6 +542,31 @@ fn copied(from: &std::fs::File, to: &std::fs::File, what: libc::copyfile_flags_t
     let _ = unsafe { libc::fcopyfile(from, to, std::ptr::null_mut(), what) };
 }
 
+/// For `delete`: takes the flags (`uchg` keeps a file as it is) and the access control list off the
+/// file or folder `path`, or off a link itself. One that is refused stops nothing.
+pub fn unlock(path: &Path) {
+    /// `attrreference_t` to what follows it, then `kauth_filesec` (`<sys/kauth.h>`): its magic
+    /// number, no owner's nor group's id, and `KAUTH_FILESEC_NOACL` entries, which is no list. The
+    /// calls of `<sys/acl.h>` look at the file first, which a list may refuse; this one does not.
+    const NONE: [u32; 13] = [8, 44, 0x012c_c16d, 0, 0, 0, 0, 0, 0, 0, 0, u32::MAX, 0];
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+        return;
+    };
+    // SAFETY: an all-zero `attrlist` is valid: it names nothing.
+    let mut what: libc::attrlist = unsafe { std::mem::zeroed() };
+    what.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+    what.commonattr = libc::ATTR_CMN_EXTENDED_SECURITY;
+    let mut none = NONE;
+    let (what, size) = ((&raw mut what).cast(), std::mem::size_of_val(&none));
+    // SAFETY: `path` is a NUL-terminated string, and it, `what` and the `size` bytes of `none` live
+    // until each call returns.
+    unsafe {
+        libc::lchflags(path.as_ptr(), 0);
+        let none = none.as_mut_ptr().cast();
+        libc::setattrlist(path.as_ptr(), what, none, size, libc::FSOPT_NOFOLLOW);
+    }
+}
+
 /// What `statfs` says of a folder's volume: its mount flags and its file system type.
 pub type Volume = (u32, String);
 

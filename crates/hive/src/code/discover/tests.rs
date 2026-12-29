@@ -17,6 +17,7 @@ fn own(language: &str, files: &[&str], program: &str) -> CodeServerSetting {
         files: files.iter().map(|&f| f.to_owned()).collect(),
         program: program.to_owned(),
         args: vec!["--stdio".to_owned(), "a b".to_owned()],
+        ..Default::default()
     }
 }
 
@@ -221,7 +222,8 @@ fn the_users_servers_win_over_a_plugins_and_a_plugin_never_turns_on_a_language_t
     };
     let theirs = [plugin("p", "P", own("fake", &["*.fk"], "theirs-ls"))];
     let both = view(&settings, &theirs);
-    assert_eq!(both.servers.len(), 2);
+    let plugins: Vec<bool> = both.servers.iter().map(|s| s.plugin).collect();
+    assert_eq!(plugins, [false, true]);
     assert_eq!(language_of(&both, "a.fk").as_deref(), Some("fake"));
     let found = find(&both, "fake", dir.path(), path).unwrap();
     assert_eq!(
@@ -253,7 +255,11 @@ fn the_users_servers_win_over_a_plugins_and_a_plugin_never_turns_on_a_language_t
     )];
     assert_eq!(view(&off, &named).servers, vec![]);
     off.off.clear();
-    assert_eq!(view(&off, &rust).servers, [rust[0].server.clone()]);
+    let taken = CodeServerSetting {
+        plugin: true,
+        ..rust[0].server.clone()
+    };
+    assert_eq!(view(&off, &rust).servers, [taken]);
     assert_eq!(
         language_of(&view(&off, &rust), "a.rs").as_deref(),
         Some("rust-x")
@@ -276,6 +282,28 @@ fn the_users_servers_win_over_a_plugins_and_a_plugin_never_turns_on_a_language_t
     assert_eq!(view(&off, &bare).servers.len(), 1);
     off.off = vec!["rust".into()];
     assert_eq!(view(&off, &x).servers.len(), 1);
+}
+
+#[test]
+fn a_program_is_in_a_folder_by_its_name_or_by_where_it_leads() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, bin) = (dir.path().join("root"), dir.path().join("bin"));
+    let (mine, theirs) = (
+        script(&bin, "mine", "1", 0),
+        script(&root, "theirs", "1", 0),
+    );
+    assert!(inside(&root, &theirs) && !inside(&root, &mine));
+    let link = |to: &Path, at: PathBuf| {
+        std::os::unix::fs::symlink(to, &at).unwrap();
+        at
+    };
+    // A link out of the folder is in it still; one into it leads there.
+    assert!(inside(&root, &link(&mine, root.join("out"))));
+    assert!(inside(&root, &link(&theirs, bin.join("in"))));
+    let other = link(&root, dir.path().join("other"));
+    assert!(inside(&other, &theirs));
+    // One that is gone cannot be told.
+    assert!(inside(&root, &bin.join("gone")));
 }
 
 #[test]

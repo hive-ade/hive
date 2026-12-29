@@ -357,3 +357,74 @@ fn an_id_is_taken_by_another_source_only() {
 }
 
 use serde_json::Value as Json;
+
+#[test]
+fn a_language_is_recorded_as_offered_once_and_the_rest_of_the_file_stays() {
+    let (_dir, file) = temp();
+    let offered = || Installed::load(&file).0.offered;
+    // No file yet: it is made, private.
+    offer(&file, "rust").unwrap();
+    assert_eq!(offered(), BTreeSet::from(["rust".to_owned()]));
+    // Whatever this Hive does not read is kept: an entry that is not right, a newer Hive's key.
+    let text = json!({"plugins": {"x": {"enabled": 1}}, "newer": [1], "offered": ["go", 7]});
+    std::fs::write(&file, text.to_string()).unwrap();
+    offer(&file, "rust").unwrap();
+    let written = || serde_json::from_slice::<Json>(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(
+        written(),
+        json!({"plugins": {"x": {"enabled": 1}}, "newer": [1], "offered": ["go", 7, "rust"]})
+    );
+    assert_eq!(offered(), BTreeSet::from(["go".into(), "rust".into()]));
+    // Again: nothing is written.
+    let before = std::fs::metadata(&file).unwrap().modified().unwrap();
+    offer(&file, "go").unwrap();
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().modified().unwrap(),
+        before
+    );
+    // A plugin's change keeps them.
+    let (installed, _) = Installed::load(&file);
+    installed.save(&file).unwrap();
+    assert_eq!(offered(), BTreeSet::from(["go".into(), "rust".into()]));
+    assert_eq!(written()["offered"], json!(["go", "rust"]));
+}
+
+#[test]
+fn an_offer_never_writes_over_a_file_that_cannot_be_used() {
+    let (_dir, file) = temp();
+    std::fs::create_dir(file.parent().unwrap()).unwrap();
+    for text in ["{", "[]", r#"{"offered": {}}"#, r#"{"offered": null}"#] {
+        std::fs::write(&file, text).unwrap();
+        assert!(offer(&file, "rust").is_err(), "{text}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        assert_eq!(Installed::load(&file).0.offered, BTreeSet::new());
+    }
+    // Nor past the most, read or written.
+    let ids = |n: usize| (0..n).map(|i| format!("l{i}")).collect::<Vec<_>>();
+    std::fs::write(
+        &file,
+        json!({"offered": ids(OFFERED_LIMIT - 1)}).to_string(),
+    )
+    .unwrap();
+    offer(&file, "rust").unwrap();
+    assert_eq!(Installed::load(&file).0.offered.len(), OFFERED_LIMIT);
+    let full = offer(&file, "go").unwrap_err().to_string();
+    assert_eq!(full, "plugins.json already names 256 languages offered");
+    std::fs::write(
+        &file,
+        json!({"offered": ids(OFFERED_LIMIT + 9)}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(Installed::load(&file).0.offered.len(), OFFERED_LIMIT);
+    // A name that is no id is not one.
+    std::fs::write(&file, json!({"offered": ["../x", "go"]}).to_string()).unwrap();
+    assert_eq!(
+        Installed::load(&file).0.offered,
+        BTreeSet::from(["go".to_owned()])
+    );
+    // Something that is not a file is left there.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert!(offer(&file, "rust").is_err());
+    assert!(file.is_dir());
+}

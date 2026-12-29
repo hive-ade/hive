@@ -141,6 +141,8 @@ sort! {
         | CodeClose
         | RestartCodeServer
         | TrustProject
+        | DismissCodeOffer
+        | ListCodeLanguages
         | GetCodeLog
         | ListCodeServers
         | FindOccurrences
@@ -308,6 +310,7 @@ sort! {
         | CodeStatus
         | CodeLog
         | CodeServers
+        | CodeLanguages
         | Occurrences
         | CodeDiagnostics
         | HoverInfo
@@ -1429,6 +1432,11 @@ fn samples() -> Vec<Control> {
             state: CodeState::Indexing,
             message: Some(s("Rust: indexing…")),
             progress: Some(s("Indexing 40/120")),
+            help: Some(CodeHelp::Server {
+                plugin: s("rust"),
+                size: 14_628_291,
+                report: false,
+            }),
         },
         CodeLog {
             worktree: s("/r"),
@@ -1455,6 +1463,24 @@ fn samples() -> Vec<Control> {
                 path: Some(s("/usr/bin/rust-analyzer")),
                 version: Some(s("rust-analyzer 1.95.0")),
                 note: None,
+            }],
+        },
+        CodeLanguages {
+            available: vec![CodeLanguage {
+                plugin: s("rust"),
+                name: s("Rust"),
+                size: 14_628_291,
+            }],
+            projects: vec![CodeProject {
+                id: s("/r"),
+                name: s("r"),
+                refused: false,
+                languages: vec![CodeAnswer {
+                    language: s("rust"),
+                    name: s("Rust"),
+                    allowed: None,
+                    before: true,
+                }],
             }],
         },
         HoverInfo {

@@ -316,6 +316,8 @@ fn main() {
             commands::trust_project,
             commands::get_code_log,
             commands::list_code_servers,
+            commands::dismiss_code_offer,
+            commands::list_code_languages,
             commands::find_occurrences,
             commands::cancel_query,
             commands::hover,

@@ -2026,7 +2026,11 @@ export function FileView(props: {
       <CommentInput worktree={worktree} path={openFile.path} />
       {/* The editable file's language server (30.2a). */}
       {edit && change && !asTable && !rendered && (
-        <CodeStatusLine worktree={worktree} path={openFile.path} />
+        <CodeStatusLine
+          worktree={worktree}
+          path={openFile.path}
+          leave={() => focusFile(section.current as HTMLElement)}
+        />
       )}
       {editorNotice && (
         <div className="file-notice">

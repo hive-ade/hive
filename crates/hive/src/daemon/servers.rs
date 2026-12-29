@@ -69,7 +69,12 @@ pub(super) async fn drive(state: Arc<State>) {
         return;
     };
     while let Some(server) = changed.recv().await {
-        state.to_app(0, &Control::StoredServer { server }).await;
+        let told = Control::StoredServer {
+            server: server.clone(),
+        };
+        state.to_app(0, &told).await;
+        // The open files' line and servers follow (38.21d): one may be looked for.
+        tokio::task::block_in_place(|| state.code.store_changed(server));
     }
 }
 
