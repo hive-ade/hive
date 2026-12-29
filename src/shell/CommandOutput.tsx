@@ -106,7 +106,12 @@ export function OutputMenu({ at, onClose }: { at: OutputAt; onClose: () => void 
 const READING: Extension = [
   keymap.of([...editorSearchKeymap, ...defaultKeymap]),
   search({ top: true, createPanel: createSearchPanel }),
-  EditorView.contentAttributes.of({ "aria-label": "Output", "aria-readonly": "true" }),
+  EditorView.contentAttributes.of({
+    "aria-label": "Output",
+    "aria-readonly": "true",
+    // Focusable as what scrolls it, by any browser's rule.
+    tabindex: "0",
+  }),
 ];
 
 /** `text` in Hive's editor, read-only, shown from its end, where a command says how it went. */

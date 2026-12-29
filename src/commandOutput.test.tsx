@@ -17,7 +17,7 @@ import { OutputDialog } from "./shell/CommandOutput";
 import { TerminalArea } from "./shell/TerminalArea";
 import { COMMANDS, commandHolds } from "./shortcuts";
 import { activateTab, initialState, openModal, select, useHive } from "./store";
-import { closeTerminal, commandAt, openTerminal, terminal } from "./terminals";
+import { closeTerminal, commandAt, marksOf, openTerminal, terminal } from "./terminals";
 import { transport } from "./transport";
 import type { Quote } from "./viewer/quote";
 import { savedPick, savePick } from "./viewer/target";
@@ -63,7 +63,14 @@ afterEach(() => {
   act(() => useHive.setState(initialState, true));
 });
 
-const open = () => act(() => openTerminal(wt));
+/** A terminal at the mock shell's first prompt, which comes after it opened. */
+async function open() {
+  const id = await act(() => openTerminal(wt));
+  for (let n = 0; n < 100 && marksOf(id)?.list().length === 0; n++)
+    await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+  expect(marksOf(id)?.list()).toHaveLength(1);
+  return id;
+}
 
 test("the output is copied, and what it is missing is said", async () => {
   const id = await open();

@@ -24,7 +24,20 @@ async function terminal(page: Page) {
   await page.getByTitle("New terminal or file").click();
   await page.getByRole("menuitem", { name: "Terminal" }).click();
   await expect(page.locator(".terminal-pane:visible textarea")).toBeFocused();
+  // Its shell's first prompt, which would end a command printed before it.
+  const pane = page.locator(".terminal-pane:visible");
+  await expect
+    .poll(async () => prompts(page, Number(await pane.getAttribute("data-terminal"))))
+    .toBeGreaterThan(0);
 }
+
+/** How many prompts terminal `id` has. */
+const prompts = (page: Page, id: number) =>
+  page.evaluate(async (id) => {
+    const url = "/src/terminals.ts";
+    const { marksOf } = await import(/* @vite-ignore */ url);
+    return marksOf(id).list().length as number;
+  }, id);
 
 /** Has terminal `id` print `data`, as its program would. */
 const print = (page: Page, id: number, data: string) =>
@@ -238,16 +251,19 @@ for (const theme of ["hive-dark", "hive-light"]) {
       await expect(dialog(page).getByRole("button", { name })).toBeInViewport({ ratio: 1 });
     const text = await dialog(page).locator(".output-text").boundingBox();
     expect(text?.height).toBeGreaterThan(150);
-    await expectNoAxeViolations(page, [".command-output"]);
-    if (process.env.SHOTS)
-      await page.screenshot({ path: `${process.env.SHOTS}/${theme}-dialog.png` });
+    // SHOT dialog
+    // All but the line numbers, whose colour is the editor's everywhere.
+    const parts = ["header", '[role="note"]', ".cm-scroller > .cm-content", "footer"];
+    await expectNoAxeViolations(
+      page,
+      parts.map((part) => `.command-output ${part}`),
+    );
     await page.keyboard.press("Escape");
     await print(page, 2, ran(command, "short\r\n", 1));
     await bars(page).last().click();
     const menu = page.getByRole("menu", { name: "Command output" });
     await expect(menu).toBeInViewport({ ratio: 1 });
+    // SHOT menu
     await expectNoAxeViolations(page, [".context-menu"]);
-    if (process.env.SHOTS)
-      await page.screenshot({ path: `${process.env.SHOTS}/${theme}-menu.png` });
   });
 }

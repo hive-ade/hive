@@ -1,4 +1,4 @@
-import type { IDecoration, Terminal } from "@xterm/xterm";
+import type { Terminal } from "@xterm/xterm";
 import { lastRow, outputEnd, type Place, Spot, textBetween, wholeResizes } from "./bufferText";
 import { plainText } from "./plainText";
 
@@ -93,7 +93,6 @@ type Start = { spot: Spot; below: boolean } | "top";
 export type Block = {
   /** Its prompt; null for a command whose prompt was erased or never marked. */
   prompt: Spot | null;
-  decoration?: IDecoration;
   /** How its command ended; undefined until it did. */
   status?: Status;
   exit: number | null;
@@ -150,17 +149,15 @@ export class Marks {
     wholeResizes(term);
   }
 
-  /** The prompts still in the buffer. */
-  private get prompts(): { line: number; status?: Status }[] {
+  /**
+   * The line of each prompt still in the buffer, and its command's status (undefined until it
+   * ended).
+   */
+  list(): { line: number; status?: Status }[] {
     return this.blocks.flatMap((b) => {
       const line = promptLine(b);
       return line === null ? [] : [{ line, status: b.status }];
     });
-  }
-
-  /** Each prompt's line and its command's status (undefined until it ended). */
-  list(): { line: number; status?: Status }[] {
-    return this.prompts;
   }
 
   private mark(mark: Mark): void {
@@ -186,18 +183,13 @@ export class Marks {
       this.ended(run);
       const status: Status = mark.exit === null ? null : mark.exit === 0 ? "ok" : "failed";
       run.status = status;
-      if (run.prompt && promptLine(run) !== null) this.decorate(run, run.prompt);
+      if (!run.prompt || run.prompt.line === null) return;
+      const decoration = this.term.registerDecoration({ marker: run.prompt.marker, width: 1 });
+      decoration?.onRender((el) => {
+        renderMark(el, status);
+        this.bars.set(el, run);
+      });
     }
-  }
-
-  /** Draws the bar of `run` at its prompt. */
-  private decorate(run: Block, prompt: Spot): void {
-    const decoration = this.term.registerDecoration({ marker: prompt.marker, width: 1 });
-    decoration?.onRender((el) => {
-      renderMark(el, run.status ?? null);
-      this.bars.set(el, run);
-    });
-    run.decoration = decoration;
   }
 
   /**
@@ -335,7 +327,7 @@ export class Marks {
    */
   clear(): void {
     const buffer = this.term.buffer.active;
-    const line = this.running ? undefined : this.prompts.at(-1)?.line;
+    const line = this.running ? undefined : this.list().at(-1)?.line;
     const row = line === undefined ? -1 : line - buffer.baseY;
     if (buffer.type !== "normal" || row < 0 || row > buffer.cursorY) this.term.clear();
     // Scrolled up by its row (the lines above it are dropped, not kept), the cursor with it.
@@ -350,7 +342,7 @@ export class Marks {
   jump(direction: -1 | 1): boolean {
     const buffer = this.term.buffer.active;
     const from = buffer.viewportY;
-    const lines = this.prompts.map((p) => p.line);
+    const lines = this.list().map((p) => p.line);
     const target =
       direction < 0 ? lines.filter((l) => l < from).pop() : lines.find((l) => l > from);
     if (target === undefined && direction < 0) return false;
