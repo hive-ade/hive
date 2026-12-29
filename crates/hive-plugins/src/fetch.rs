@@ -33,16 +33,23 @@ pub fn unpack(into: &Path, carried: &Path, download: &Download, said: &mut dyn W
 fn copied(into: &Path, carried: &Path, download: &Download) -> Result<u64, ServerFailure> {
     // Either way it is not the file it should be, which a click then downloads.
     let unusable = |why: &str| failed(Kind::Mismatch, format!("Hive's own copy of it {why}."));
-    let from = File::open(carried);
-    let from = from.map_err(|e| unusable(&format!("cannot be read: {e}")))?;
-    let mut file = made(into, download)?;
+    let mut bytes = Vec::new();
     // One byte more is already another file.
-    let copied = std::io::copy(&mut from.take(download.size + 1), &mut file);
-    copied.map_err(|e| archive::unwritten(download, &e))?;
+    let read =
+        File::open(carried).and_then(|from| from.take(download.size + 1).read_to_end(&mut bytes));
+    read.map_err(|e| unusable(&format!("cannot be read: {e}")))?;
+    let mut file = made(into, download)?;
+    fill(&mut file, &bytes, download)?;
     archive::unpack(&mut file, download, &into.join(FILES)).map_err(|why| match why.kind {
         Kind::Mismatch => unusable("is not the file Hive's list names"),
         _ => why,
     })
+}
+
+/// Writes the archive's `bytes` to `file`.
+fn fill(file: &mut dyn Write, bytes: &[u8], download: &Download) -> Result<(), ServerFailure> {
+    let written = file.write_all(bytes);
+    written.map_err(|e| archive::unwritten(download, &e))
 }
 
 /// The new file the archive goes to, in the folder `into`.
