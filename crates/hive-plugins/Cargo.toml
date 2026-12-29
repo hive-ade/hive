@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 bytes = "1.12.1"
-hive = { version = "0.42.0", path = "../hive" }
+hive = { path = "../hive" }
 hive-protocol = { version = "0.1.0", path = "../hive-protocol" }
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider"] }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }

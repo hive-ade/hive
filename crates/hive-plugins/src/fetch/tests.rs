@@ -1,5 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use hive::servers::{Format, Get};
 use sha2::{Digest, Sha256};
@@ -13,10 +14,12 @@ const REGISTRY: &str = "https://registry.npmjs.org/a/-/a-1.tgz";
 const RELEASE: &str = "https://github.com/a/b/releases/download/v1/x.gz";
 const ASSETS: &str = "https://release-assets.githubusercontent.com/x?sig=secret";
 
-/// Every name resolves to `ip`, and a connection goes to the test's server at `port`.
+/// Every name resolves to `ip`, and a connection goes to the test's server at `port`: the first
+/// `served` of them; then to a port nobody listens on.
 struct Routed {
     ip: IpAddr,
     port: u16,
+    served: AtomicUsize,
 }
 
 impl Resolve for Routed {
@@ -29,7 +32,8 @@ impl Resolve for Routed {
     }
 
     fn port(&self, _: u16) -> u16 {
-        self.port
+        let left = self.served.fetch_sub(1, Ordering::Relaxed);
+        if left == 0 { 1 } else { self.port }
     }
 
     fn roots(&self) -> Option<Vec<reqwest::Certificate>> {
@@ -38,10 +42,19 @@ impl Resolve for Routed {
 }
 
 fn fetcher(server: &Server, ip: IpAddr) -> Fetcher {
-    let port = server.port;
+    fetcher_of(server, ip, usize::MAX)
+}
+
+/// [`fetcher`] whose connections past the first `served` are refused.
+fn fetcher_of(server: &Server, ip: IpAddr, served: usize) -> Fetcher {
+    let routed = Routed {
+        ip,
+        port: server.port,
+        served: AtomicUsize::new(served),
+    };
     Fetcher {
         every: Duration::ZERO,
-        ..Fetcher::new(Net::new(Arc::new(Routed { ip, port })))
+        ..Fetcher::new(Net::new(Arc::new(routed)))
     }
 }
 
@@ -292,6 +305,49 @@ fn a_server_that_goes_silent_or_takes_too_long_is_given_up_on() {
 }
 
 #[test]
+fn a_download_that_cannot_be_written_says_the_space_it_needs() {
+    bounded(|| {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("archive");
+        std::fs::write(&path, "").unwrap();
+        // Open for reading alone: the disk takes nothing.
+        let mut file = File::open(&path).unwrap();
+        let (server, download) = (github(b"x".to_vec()), download(RELEASE, b"x"));
+        let fetcher = fetcher(&server, GLOBAL);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let answer = fetcher.answer(&download.url, deadline).unwrap();
+        let (mut said, last) = (Vec::new(), Instant::now());
+        let progress = Progress {
+            said: &mut said,
+            last,
+        };
+        let wrote = fetcher.write(answer, &download, &mut file, (progress, deadline));
+        let failed = wrote.unwrap_err();
+        assert_eq!(failed.kind, Kind::Disk);
+        assert!(failed.message.ends_with("MB of free space."));
+        assert_eq!(std::fs::read(&path).unwrap(), b"");
+    });
+}
+
+#[test]
+fn a_refused_connection_says_its_cause_and_never_the_address() {
+    bounded(|| {
+        let server = github(Vec::new());
+        // GitHub answers with a signed address, whose host then refuses the connection.
+        let failed = why(&fetcher_of(&server, GLOBAL, 1), &download(RELEASE, b"x"));
+        assert_eq!(server.seen.lock().unwrap().len(), 1);
+        assert_eq!(failed.kind, Kind::Network);
+        let start = "Hive could not download from release-assets.githubusercontent.com: ";
+        assert!(failed.message.starts_with(start), "{}", failed.message);
+        let cause = failed.message.to_lowercase();
+        assert!(cause.contains("connection refused"), "{cause}");
+        for hidden in ["https:", "sig=", "secret"] {
+            assert!(!cause.contains(hidden), "{cause}");
+        }
+    });
+}
+
+#[test]
 fn a_download_cut_or_not_read_fails() {
     bounded(|| {
         // Fewer bytes than it said.
@@ -313,30 +369,18 @@ fn a_download_cut_or_not_read_fails() {
     });
 }
 
-/// An output nobody reads.
-struct Gone;
-
-impl Write for Gone {
-    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-        Err(std::io::ErrorKind::BrokenPipe.into())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 #[test]
 fn a_download_nobody_waits_for_ends() {
     bounded(|| {
-        assert!(Gone.flush().is_ok());
         let body = gz(b"x");
         let sent = body.clone();
         let server = serve(move |_| answer("200 OK", &[], &sent));
         let tmp = tempfile::tempdir().unwrap();
         let fetcher = fetcher(&server, GLOBAL);
         let download = download(REGISTRY, &body);
-        assert_eq!(fetcher.run(tmp.path(), &download, &mut Gone), 1);
+        // An output that takes nothing any more, as a closed pipe.
+        let mut gone: &mut [u8] = &mut [];
+        assert_eq!(fetcher.run(tmp.path(), &download, &mut gone), 1);
         assert!(!tmp.path().join(FILES).exists());
     });
 }

@@ -68,14 +68,14 @@ async fn every_app_is_told_of_an_install_and_a_removal() {
         let installed = ended(queue).await.installed.unwrap();
         assert_eq!(installed.version, "2026-12-21");
     }
-    state.remove_server(&asking, "rust".into());
+    state.remove_server(&asking, "rust");
     for queue in [&mut asked, &mut other] {
         assert_eq!(ended(queue).await.installed, None);
     }
 
     // A refusal is the asker's alone.
     let message = "rust-analyzer is not installed".to_owned();
-    state.remove_server(&asking, "rust".into());
+    state.remove_server(&asking, "rust");
     assert_eq!(next(&mut asked).await, Control::PluginFailed { message });
     let message = "No plugin \"x\" has a server to download".to_owned();
     state.install_server(&asking, "x");
@@ -100,7 +100,7 @@ async fn a_remote_service_downloads_nothing() {
     assert_eq!(state.stored_servers(), refused);
     state.install_server(&asking, "rust");
     assert_eq!(next(&mut asked).await, refused);
-    state.remove_server(&asking, "rust".into());
+    state.remove_server(&asking, "rust");
     assert_eq!(next(&mut asked).await, refused);
     assert!(!dir.path().join("servers").exists());
 }

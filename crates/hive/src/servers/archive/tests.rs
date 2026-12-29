@@ -7,6 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use proptest::prelude::*;
+use proptest::test_runner::RngSeed;
 use zip::write::SimpleFileOptions;
 
 use super::super::Get;
@@ -251,6 +252,10 @@ fn two_names_that_are_one_somewhere_refuse_the_whole_archive() {
     assert_eq!(tar_why(&over), "a is there twice");
     let folder = (&b"a/"[..], tar::EntryType::Directory, &b""[..], &b""[..]);
     assert_eq!(tar_why(&[folder, folder]), "a is there twice");
+    assert_eq!(
+        tar_why(&[folder, file("a/x", b"1"), folder]),
+        "a is there twice"
+    );
     // Composed and decomposed: one name on APFS. Neither is ASCII.
     for name in ["caf\u{e9}", "cafe\u{301}"] {
         assert_eq!(
@@ -360,9 +365,35 @@ fn what_cannot_be_written_says_the_space_it_needs() {
 }
 
 #[test]
-fn a_hash_has_nothing_to_flush() {
-    let mut hash = Sha256::new();
-    assert!(Hash(&mut hash).flush().is_ok());
+fn an_encrypted_zip_is_refused() {
+    let mut bytes = zip_of(&[("bin/server", 0o755, b"x")]);
+    // The first bit of the flags, in the file's own header and in the zip's list of files.
+    let list = bytes.windows(4).position(|at| at == b"PK\x01\x02").unwrap();
+    bytes[6] |= 1;
+    bytes[list + 8] |= 1;
+    let why = why(Format::Zip, &bytes);
+    assert!(why.contains("Password required"), "{why}");
+}
+
+#[test]
+fn a_folder_deleted_meanwhile_is_never_made_again() {
+    // The next service's start deleted it: the child that outlived the last one cannot go on.
+    let tmp = tempfile::tempdir().unwrap();
+    let bytes = gz(b"");
+    let named = download(Format::TarGz, &bytes, 100);
+    let gone = tmp.path().join("staging/files");
+    let refused = Tree::new(&gone, &named).err().unwrap();
+    assert_eq!(refused.kind, Kind::Disk);
+    let into = tmp.path().join("files");
+    let mut tree = Tree::new(&into, &named).unwrap();
+    tree.file(b"a/b/x", &mut &b"1"[..]).unwrap();
+    std::fs::remove_dir_all(&into).unwrap();
+    for name in [&b"x"[..], b"a/y", b"c/d/z"] {
+        let failed = tree.file(name, &mut &b"1"[..]).unwrap_err();
+        assert_eq!(failed.kind, Kind::Disk);
+    }
+    assert_eq!(tree.folder(b"e/").unwrap_err().kind, Kind::Disk);
+    assert!(!into.exists());
 }
 
 #[test]
@@ -379,7 +410,20 @@ fn a_path_has_limits() {
     assert_eq!(path(b"a b~"), Ok("a b~"));
 }
 
+/// The same names on every run, so no run of the gates (nor a mutant's) differs from another, and
+/// no file is written in the repository: a counterexample worth keeping becomes a test of its own.
+fn same_every_run() -> ProptestConfig {
+    ProptestConfig {
+        cases: 512,
+        failure_persistence: None,
+        rng_seed: RngSeed::Fixed(38_21),
+        ..ProptestConfig::default()
+    }
+}
+
 proptest! {
+    #![proptest_config(same_every_run())]
+
     /// Whatever a name is, a path accepted stays inside its folder and is itself.
     #[test]
     fn an_accepted_path_stays_inside_its_folder(

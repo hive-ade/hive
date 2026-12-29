@@ -15,12 +15,12 @@ const TEAM: &str = "UBF8T346G9";
 /// A publisher that refuses with its words, or accepts, and keeps what it was asked.
 #[derive(Default)]
 struct Signed {
-    refused: Option<String>,
+    refused: Option<Unsigned>,
     asked: Mutex<Vec<(PathBuf, String)>>,
 }
 
 impl Publisher for Signed {
-    fn check(&self, program: &Path, team: &str) -> Result<(), String> {
+    fn check(&self, program: &Path, team: &str) -> Result<(), Unsigned> {
         let mut asked = self.asked.lock().unwrap();
         asked.push((program.to_owned(), team.to_owned()));
         self.refused.clone().map_or(Ok(()), Err)
@@ -207,21 +207,30 @@ async fn a_click_downloads_checks_and_installs_a_server() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_program_its_publisher_did_not_sign_is_never_installed() {
     let mut at = Fixture::new();
-    at.publisher = Arc::new(Signed {
-        refused: Some("not theirs\n".into()),
-        ..Signed::default()
-    });
     let pins = || vec![pin("rust", "1", Some(TEAM))];
-    let mut on = at.servers(pins(), at.config(UNPACK));
-    on.servers.install("rust").unwrap();
-    let ended = on.ended().await;
-    let failed = ended.failed.unwrap();
-    assert_eq!(failed.kind, Kind::Publisher);
-    assert_eq!(
-        failed.message.trim(),
-        "The program is not signed by its publisher: not theirs"
-    );
-    assert_eq!((ended.installed, at.hidden()), (None, 0));
+    for (why, kind, message) in [
+        // Not known: never said to be another's.
+        (
+            Unsigned::Unchecked("timed out".into()),
+            Kind::Other,
+            "Hive could not check who signed the program: timed out",
+        ),
+        (
+            Unsigned::Refused("not theirs".into()),
+            Kind::Publisher,
+            "The program is not signed by its publisher: not theirs",
+        ),
+    ] {
+        at.publisher = Arc::new(Signed {
+            refused: Some(why),
+            ..Signed::default()
+        });
+        let mut on = at.servers(pins(), at.config(UNPACK));
+        on.servers.install("rust").unwrap();
+        let ended = on.ended().await;
+        assert_eq!(ended.failed, Some(failure(kind, message)));
+        assert_eq!((ended.installed, at.hidden()), (None, 0));
+    }
 
     // Linux has no such signature: only the SHA-256.
     let config = Config {
@@ -277,8 +286,12 @@ async fn a_failure_is_told_until_the_next_try() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_child_that_cannot_start_or_never_ends_fails_the_install() {
     let at = Fixture::new();
-    let config = Config::new(at.path("none"));
+    // There, but not one that may run.
+    let program = at.path("broken");
+    std::fs::write(&program, "").unwrap();
+    let config = Config::new(program.clone());
     assert_eq!((config.platform, config.time), (Platform::here(), TIME));
+    assert_eq!(config.leave, LEAVE);
     let config = Config {
         platform: Some(HERE),
         ..config
@@ -287,10 +300,7 @@ async fn a_child_that_cannot_start_or_never_ends_fails_the_install() {
     on.servers.install("rust").unwrap();
     let failed = on.ended().await.failed.unwrap();
     assert_eq!(failed.kind, Kind::Other);
-    let start = format!(
-        "rust-server cannot be installed: {}: ",
-        at.path("none").display()
-    );
+    let start = format!("rust-server cannot be installed: {}: ", program.display());
     assert!(failed.message.starts_with(&start), "{}", failed.message);
 
     let config = Config {
@@ -400,7 +410,7 @@ async fn a_cancelled_download_ends_its_child_and_leaves_nothing() {
 struct Cancelling(Mutex<Option<Servers>>);
 
 impl Publisher for Cancelling {
-    fn check(&self, _: &Path, _: &str) -> Result<(), String> {
+    fn check(&self, _: &Path, _: &str) -> Result<(), Unsigned> {
         let servers = self.0.lock().unwrap().take().unwrap();
         servers.cancel("rust");
         // Still on its way: a new click is told to wait.
@@ -483,7 +493,8 @@ async fn a_plugin_without_a_server_or_a_build_is_refused() {
     let on = at.rust(UNPACK);
     let unknown = "No plugin \"x\" has a server to download";
     assert_eq!(on.servers.install("x"), Err(unknown.into()));
-    assert_eq!(on.servers.remove("x").await, Err(unknown.into()));
+    let none = on.servers.remove("x").await;
+    assert_eq!(none, Err("x is not installed".into()));
     for platform in [None, Some(Platform::DarwinX64)] {
         let config = Config {
             platform,
@@ -495,6 +506,108 @@ async fn a_plugin_without_a_server_or_a_build_is_refused() {
         let none = "rust-server has no build for this computer";
         assert_eq!(refused, Err(none.into()));
     }
+    // A service with no `hive-plugins` beside it (Linux, WSL) offers none either.
+    let config = Config {
+        program: at.path("none"),
+        ..at.config(UNPACK)
+    };
+    let on = at.servers(vec![pin("rust", "1", None)], config);
+    assert_eq!(on.servers.all()[0].offered, None);
+    assert!(on.servers.install("rust").is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_hive_no_longer_lists_can_only_be_removed() {
+    let at = Fixture::new();
+    let mut on = at.rust(UNPACK);
+    on.servers.install("rust").unwrap();
+    on.ended().await;
+    // The next Hive lists others.
+    let pins = ["deno", "zig"].map(|plugin| pin(plugin, "1", None));
+    let mut on = at.servers(pins.to_vec(), at.config(UNPACK));
+    on.servers.sweep();
+    let all = on.servers.all();
+    let ids: Vec<_> = all.iter().map(|server| &*server.plugin).collect();
+    assert_eq!(ids, ["deno", "rust", "zig"]);
+    let kept = StoredServer {
+        plugin: "rust".into(),
+        name: "rust-server".into(),
+        offered: None,
+        installed: version("1", 3),
+        update: false,
+        download: None,
+        failed: None,
+        left: 0,
+    };
+    assert_eq!(all[1], kept);
+    assert!(on.servers.install("rust").is_err());
+    on.servers.remove("rust").await.unwrap();
+    let removed = StoredServer {
+        installed: None,
+        ..kept
+    };
+    assert_eq!(on.next().await, removed);
+    assert_eq!(on.servers.all().len(), 2);
+    assert!(!at.path("servers/rust").exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_comes_before_the_install_asked_after_it() {
+    let at = Fixture::new();
+    let mut on = at.rust(UNPACK);
+    on.servers.install("rust").unwrap();
+    on.ended().await;
+    // Asked, not run yet: an install now would be the one it removes.
+    let removal = on.servers.remove("rust");
+    let refused = "rust-server is still being removed";
+    assert_eq!(on.servers.install("rust"), Err(refused.into()));
+    // A second one is the first.
+    assert_eq!(on.servers.remove("rust").await, Ok(()));
+    assert!(on.servers.install("rust").is_err());
+    removal.await.unwrap();
+    assert_eq!(on.next().await.installed, None);
+    on.servers.install("rust").unwrap();
+    assert_eq!(on.ended().await.installed, version("1", 3));
+    // One given up before it ran (its app left) removes nothing, and holds nothing up.
+    drop(on.servers.remove("rust"));
+    assert!(on.servers.install("rust").is_ok());
+    assert_eq!(on.ended().await.installed, version("1", 3));
+}
+
+/// A publisher that answers once it is told to, at most 20 s later.
+struct Slow(Mutex<std::sync::mpsc::Receiver<()>>);
+
+impl Publisher for Slow {
+    fn check(&self, _: &Path, _: &str) -> Result<(), Unsigned> {
+        let told = self.0.lock().unwrap();
+        let _ = told.recv_timeout(Duration::from_secs(20));
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_uninstall_waits_for_an_install_only_so_long() {
+    let at = Fixture::new();
+    let (tell, told) = std::sync::mpsc::channel();
+    let config = Config {
+        publisher: Arc::new(Slow(Mutex::new(told))),
+        leave: Duration::from_millis(100),
+        ..at.config("echo '{\"received\":1}'; echo '{\"unpacked\":3}'")
+    };
+    let mut on = at.servers(vec![pin("rust", "1", Some(TEAM))], config);
+    on.servers.install("rust").unwrap();
+    on.until(|server| server.download.is_some_and(|d| d.received == 1))
+        .await;
+    let before = Instant::now();
+    tokio::task::block_in_place(|| on.servers.leave());
+    let waited = before.elapsed();
+    assert!(waited >= Duration::from_millis(100), "{waited:?}");
+    assert!(waited < Duration::from_secs(10), "{waited:?}");
+    // Still there, and it puts nothing in place once it goes on.
+    assert!(on.servers.jobs().running.contains_key("rust"));
+    tell.send(()).unwrap();
+    let ended = on.ended().await;
+    assert_eq!((ended.failed, ended.installed), (None, None));
 }
 
 #[tokio::test(flavor = "multi_thread")]

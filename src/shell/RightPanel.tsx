@@ -64,7 +64,6 @@ import {
   type FileTarget,
   focusFilePane,
   type HiveState,
-  isMarkdown,
   isTable,
   isWorkbook,
   keepFile,
@@ -75,6 +74,7 @@ import {
   openFileMenu,
   type PanelView,
   panelWorktree,
+  previewOf,
   renderedShown,
   setDiffBase,
   setEditing,
@@ -100,7 +100,7 @@ import { CodeStatusLine } from "../viewer/CodeStatus";
 import { CodeView, notice } from "../viewer/CodeView";
 import { BufferNotes, EditView, saveOpenFile } from "../viewer/EditView";
 import { openInEditor } from "../viewer/external";
-import { isPage, MediaView, PagePreview } from "../viewer/MediaView";
+import { asMedia, isPage, MediaView, PagePreview, SvgPreview } from "../viewer/MediaView";
 import { useRenderedPlace } from "../viewer/place";
 import { noSelection, sendReference } from "../viewer/reference";
 import { CommentButton, CommentInput, CommentsView } from "../viewer/review";
@@ -1762,7 +1762,7 @@ export function sinceSeenOffered(s: HiveState): boolean {
   const { openFile, file } = s;
   if (!openFile || s.editing || renderedShown(s) || tableShown(s)) return false;
   const text = file && isFor(file, openFile) ? file : null;
-  if (text && (notice(text) || (text.media && !isPage(text.media)))) return false;
+  if (text && (notice(text) || asMedia(text))) return false;
   const changed = s.changes[openFile.worktree]?.files.find((f) => f.path === openFile.path);
   return !!changed && (!!changed.since_seen || sinceSeenShown(s));
 }
@@ -1780,6 +1780,10 @@ const SINCE_SEEN_GONE =
 /** Why the header's "Seen" stayed off (37.12). */
 const NOT_MARKED =
   "This file changed after it was shown, so it was not marked as seen. Mark it once you have read it as it is now.";
+
+/** The preview button's name and tooltip: a Markdown file's (11.2), an SVG's (38.22). */
+const PREVIEW_LABEL = { markdown: "Show rendered Markdown", svg: "Show as an image" };
+const PREVIEW_TITLE = { markdown: "Show rendered", svg: "Show as an image" };
 
 /** A file's body until the service answers (motion.md: loading is a line of text, at once). */
 const LOADING = <div className="hint file-why">Loading…</div>;
@@ -1838,6 +1842,7 @@ export function FileView(props: {
   const edit = usePane(own, (s) => s.edit);
   const editorNotice = usePane(own, (s) => s.editorNotice);
   const rendered = usePane(own, renderedShown);
+  const preview = usePane(own, previewOf);
   const asTable = usePane(own, tableShown);
   const table = usePane(own, (s) =>
     s.table?.worktree === worktree && s.table.path === openFile?.path ? s.table : null,
@@ -1867,6 +1872,7 @@ export function FileView(props: {
   const dirty = !!edit && isDirty(edit);
   // An HTML page (24.4) shows as its text, with a Preview as Markdown's.
   const page = text?.media && isPage(text.media) ? text.media : null;
+  const media = text && asMedia(text);
   // Before the click it ends in: what a button acts on is the open file, this one by then.
   const take = own && pane ? () => focusFilePane(own) : undefined;
   return (
@@ -1955,13 +1961,13 @@ export function FileView(props: {
               Edit
             </button>
           ))}
-        {isMarkdown(openFile.path) && (
+        {preview && (
           <button
             type="button"
             className="ghost"
-            aria-label="Show rendered Markdown"
+            aria-label={PREVIEW_LABEL[preview]}
             aria-pressed={rendered}
-            title={withKeys(rendered ? "Show the text" : "Show rendered", "toggle-markdown")}
+            title={withKeys(rendered ? "Show the text" : PREVIEW_TITLE[preview], "toggle-markdown")}
             onClick={() => setRendered(!rendered)}
           >
             <EyeIcon />
@@ -2073,6 +2079,13 @@ export function FileView(props: {
           )
         ) : rendered && page ? (
           <PagePreview media={page} path={openFile.path} />
+        ) : rendered && preview === "svg" && (edit || text) ? (
+          // The text being edited, even when the file on disk has none to show any more (`why`).
+          <SvgView
+            file={openFile}
+            text={edit ? edit.doc.toString() : (text?.content ?? "")}
+            deleted={edit?.saved === null}
+          />
         ) : rendered ? (
           why ? (
             <div className="hint file-why">{why}</div>
@@ -2095,9 +2108,9 @@ export function FileView(props: {
               <CodeView key={`${worktree}\n${openFile.path}`} text={text} diff={false} />
             </>
           )
-        ) : text?.media && !page ? (
+        ) : media ? (
           // An image or a PDF (24.2, 24.3) shows as itself, not as its text or diff.
-          <MediaView media={text.media} path={openFile.path} />
+          <MediaView media={media} path={openFile.path} />
         ) : why ? (
           <div className="hint file-why">{why}</div>
         ) : text ? (
@@ -2235,4 +2248,17 @@ function RenderedView({ file, text }: { file: OpenFile; text: string }) {
       {editor}
     </div>
   );
+}
+
+/**
+ * An SVG as its image (38.22), with its unsaved edits; Ctrl+S saves them and shows the text
+ * again, as in a Markdown file's preview.
+ */
+function SvgView(props: { file: OpenFile; text: string; deleted?: boolean }) {
+  const { file, text, deleted } = props;
+  useSaveKey(file, () => {
+    saveOpenFile();
+    setRendered(false);
+  });
+  return <SvgPreview text={text} path={file.path} deleted={deleted} />;
 }

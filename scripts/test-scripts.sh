@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests the portable scripts on this OS, Linux or macOS (TODO 17.2):
-#   - release.sh in a scratch repository holding a copy of the manifests (a fake `cargo`)
+#   - release.sh in a scratch repository holding a copy of the manifests (a fake `cargo`); and that
+#     no manifest names, by version, a package whose version a release changes (38.21a)
 #   - gates-lib.sh: a failing gate or mutants run is reported and counted (a fake `cargo`); the
 #     watchdog stops its own mutants run only; fseventsd's CPU is noted, and warned of above 50%
 #     (a fake `ps`)
@@ -72,6 +73,33 @@ check "release: json versions" \
   '[ "$(grep -h "^  \"version\": \"9.8.7\",$" "$tmp/rel/package.json" "$tmp/rel/src-tauri/tauri.conf.json" | wc -l | tr -d " ")" = 2 ]'
 check "release: toml versions" \
   '[ "$(grep -h "^version = \"9.8.7\"$" "$tmp/rel/src-tauri/Cargo.toml" "$tmp/rel/crates/hive/Cargo.toml" | wc -l | tr -d " ")" = 2 ]'
+# The fake cargo resolves nothing: with `hive = { version = "0.42.0", path = … }` in a manifest, the
+# real one would refuse the new version's lockfile, so the release would fail. Path only.
+pins() { # <manifest>...: the dependencies on `hive` or `hive-app` that ask for a version
+  python3 - "$@" <<'EOF'
+import re, sys
+for path in sys.argv[1:]:
+    table = ""
+    for line in open(path):
+        head = re.match(r"\s*\[+([^\]]*)\]", line)
+        if head:
+            table = head[1].strip()
+            continue
+        inline = re.search(r"dependencies$", table) and re.match(r"\s*\"?hive(-app)?\"?(\s*=|\.version)", line)
+        own = re.search(r"dependencies\.\"?hive(-app)?\"?$", table)
+        bare = re.match(r"[^=]*=\s*[\"']", line)
+        if (inline and (bare or "version" in line)) or (own and re.match(r"\s*version\s*=", line)):
+            print(f"{path}: {line.strip()}")
+EOF
+}
+printf '%s\n' '[package]' 'version = "1.0.0"' '[dependencies]' 'hive = { path = "../hive" }' \
+  'hive-protocol = { version = "0.1.0", path = "../p" }' >"$tmp/free.toml"
+check "release: a path alone pins nothing" '[ -z "$(pins "$tmp/free.toml")" ]'
+printf '%s\n' '[dependencies]' 'hive = { version = "0.42.0", path = "../hive" }' \
+  '[dev-dependencies]' 'hive-app = "0.42.0"' '[build-dependencies.hive]' 'version = "0.42.0"' >"$tmp/pinned.toml"
+check "release: a pinned version is seen" '[ "$(pins "$tmp/pinned.toml" | wc -l | tr -d " ")" = 3 ]'
+check "release: no manifest pins a version a release changes" \
+  '[ -z "$(pins Cargo.toml crates/*/Cargo.toml src-tauri/Cargo.toml | tee /dev/stderr)" ]'
 
 # --- memwatch.sh --------------------------------------------------------------------------------
 check "memwatch: available memory" '[[ $(scripts/memwatch.sh --available) =~ ^[1-9][0-9]*$ ]]'

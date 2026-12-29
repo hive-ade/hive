@@ -9,7 +9,7 @@
 //!
 //! Nothing here starts by itself: only [`Servers::install`] does, called for a user's click.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -22,8 +22,8 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{Semaphore, mpsc, watch};
 
-use super::publisher::{Codesign, Publisher};
-use super::store::{Lease, Missing, Store};
+use super::publisher::{Codesign, Publisher, Unsigned};
+use super::store::{Installed, Lease, Missing, Store};
 use super::{Download, FILES, Pin, Platform, Said, archive, failure};
 
 /// The most downloads at a time.
@@ -45,7 +45,10 @@ pub struct Config {
     /// This computer's platform, when Hive knows it.
     pub platform: Option<Platform>,
     pub publisher: Arc<dyn Publisher>,
+    /// The longest a child may take.
     pub time: Duration,
+    /// The longest an uninstall waits for the installs to end.
+    pub leave: Duration,
 }
 
 impl Config {
@@ -57,6 +60,7 @@ impl Config {
             platform: Platform::here(),
             publisher: Arc::new(Codesign::default()),
             time: TIME,
+            leave: LEAVE,
         }
     }
 }
@@ -79,6 +83,8 @@ struct Inner {
 #[derive(Default)]
 struct Jobs {
     running: BTreeMap<String, Job>,
+    /// The plugins whose server is being removed.
+    removing: BTreeSet<String>,
     /// Why each plugin's last install failed.
     failed: BTreeMap<String, ServerFailure>,
 }
@@ -86,8 +92,22 @@ struct Jobs {
 /// An install on its way.
 struct Job {
     received: u64,
+    size: u64,
     /// Set to cancel it; closed once it has ended.
     cancel: watch::Sender<bool>,
+}
+
+/// A removal on its way: its plugin's installs are refused until this is dropped, however it
+/// ends.
+struct Removing {
+    servers: Servers,
+    plugin: String,
+}
+
+impl Drop for Removing {
+    fn drop(&mut self) {
+        self.servers.jobs().removing.remove(&self.plugin);
+    }
 }
 
 /// How an install ended without a server.
@@ -132,18 +152,16 @@ impl Servers {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn pin(&self, plugin: &str) -> Result<&Pin, String> {
-        let found = self.inner.pins.iter().find(|pin| pin.plugin == plugin);
-        found.ok_or_else(|| {
-            let shown = crate::plugins::clip(plugin);
-            format!("No plugin {shown:?} has a server to download")
-        })
+    fn pin(&self, plugin: &str) -> Option<&Pin> {
+        self.inner.pins.iter().find(|pin| pin.plugin == plugin)
     }
 
-    /// `pin`'s build for this computer.
+    /// `pin`'s build for this computer; none where Hive has no `hive-plugins` to download it
+    /// with (a service on Linux or in WSL).
     fn build<'a>(&self, pin: &'a Pin) -> Option<(Platform, &'a Download)> {
         let platform = self.inner.config.platform?;
-        Some((platform, pin.get.get(&platform)?))
+        let found = pin.get.get(&platform)?;
+        (self.inner.config.program.is_file()).then_some((platform, found))
     }
 
     /// Deletes what a service that ended left ([`Store::sweep`]). Blocks on the disk.
@@ -151,24 +169,34 @@ impl Servers {
         self.inner.store.sweep();
     }
 
-    /// Every server, by plugin. Blocks on the disk.
+    /// Every server, by plugin: those Hive can download, and one installed whose plugin it no
+    /// longer lists, which can only be removed. Blocks on the disk.
     pub fn all(&self) -> Vec<StoredServer> {
-        self.inner.pins.iter().map(|pin| self.stored(pin)).collect()
+        let mut installed = self.inner.store.all();
+        let pins = self.inner.pins.iter();
+        let mut all: Vec<_> = pins
+            .map(|pin| self.stored((&pin.plugin, &pin.name), installed.remove(&pin.plugin)))
+            .collect();
+        for (plugin, server) in installed {
+            let name = server.name.clone();
+            all.push(self.stored((&plugin, &name), Some(server)));
+        }
+        all.sort_by(|a, b| a.plugin.cmp(&b.plugin));
+        all
     }
 
-    /// `pin`'s server as it is now. Blocks on the disk.
-    fn stored(&self, pin: &Pin) -> StoredServer {
-        let store = &self.inner.store;
-        let build = self.build(pin);
-        let installed = store.installed(&pin.plugin);
-        let named = build.map(|(platform, download)| download.folder(platform));
-        let left = store.left(&pin.plugin);
+    /// `plugin`'s server, named `name`, as it is now.
+    fn stored(&self, (plugin, name): (&str, &str), installed: Option<Installed>) -> StoredServer {
+        let pin = self.pin(plugin);
+        let build = pin.and_then(|pin| Some((pin, self.build(pin)?)));
+        let named = build.map(|(_, (platform, download))| download.folder(platform));
+        let left = self.inner.store.left(plugin);
         let jobs = self.jobs();
-        let job = jobs.running.get(&pin.plugin);
+        let job = jobs.running.get(plugin);
         StoredServer {
-            plugin: pin.plugin.clone(),
-            name: pin.name.clone(),
-            offered: build.map(|(_, download)| ServerVersion {
+            plugin: plugin.to_owned(),
+            name: name.to_owned(),
+            offered: build.map(|(pin, (_, download))| ServerVersion {
                 version: pin.version.clone(),
                 bytes: download.size,
             }),
@@ -177,19 +205,20 @@ impl Servers {
                 version: installed.version,
                 bytes: installed.bytes,
             }),
-            download: job.zip(build).map(|(job, (_, download))| ServerDownload {
+            download: job.map(|job| ServerDownload {
                 received: job.received,
-                size: download.size,
+                size: job.size,
             }),
-            failed: jobs.failed.get(&pin.plugin).cloned(),
+            failed: jobs.failed.get(plugin).cloned(),
             left,
         }
     }
 
-    /// Tells `pin`'s server as it is now. Blocks on the disk.
-    fn tell(&self, pin: &Pin) {
+    /// Tells `plugin`'s server as it is now. Blocks on the disk.
+    fn tell(&self, (plugin, name): (&str, &str)) {
+        let installed = self.inner.store.installed(plugin);
         // Nobody listens once the service ends.
-        let _ = self.inner.changed.send(self.stored(pin));
+        let _ = (self.inner.changed).send(self.stored((plugin, name), installed));
     }
 
     /// `plugin`'s server, to start it: its files stay while the lease is held. Blocks on the
@@ -201,13 +230,19 @@ impl Servers {
     /// Installs or updates `plugin`'s server in the background, for a user's click; one on its
     /// way already is joined. Why not, when there is nothing to install.
     pub fn install(&self, plugin: &str) -> Result<(), String> {
-        let pin = self.pin(plugin)?.clone();
+        let Some(pin) = self.pin(plugin).cloned() else {
+            let shown = crate::plugins::clip(plugin);
+            return Err(format!("No plugin {shown:?} has a server to download"));
+        };
         let Some((platform, download)) = self.build(&pin) else {
             return Err(format!("{} has no build for this computer", pin.name));
         };
         let download = download.clone();
         let cancelled = {
             let mut jobs = self.jobs();
+            if jobs.removing.contains(plugin) {
+                return Err(format!("{} is still being removed", pin.name));
+            }
             if let Some(job) = jobs.running.get(plugin) {
                 return match *job.cancel.borrow() {
                     true => Err(format!("{} is still being cancelled", pin.name)),
@@ -218,12 +253,13 @@ impl Servers {
             let (cancel, cancelled) = watch::channel(false);
             let job = Job {
                 received: 0,
+                size: download.size,
                 cancel,
             };
             jobs.running.insert(plugin.to_owned(), job);
             cancelled
         };
-        self.tell(&pin);
+        self.tell((&pin.plugin, &pin.name));
         let servers = self.clone();
         tokio::spawn(async move {
             let ended = servers.run((&pin, platform, &download), cancelled).await;
@@ -241,7 +277,7 @@ impl Servers {
                 }
                 jobs.running.remove(&pin.plugin)
             };
-            tokio::task::block_in_place(|| servers.tell(&pin));
+            tokio::task::block_in_place(|| servers.tell((&pin.plugin, &pin.name)));
             // Closed last: who waits for its end finds everything done, and told.
             drop(job);
         });
@@ -263,35 +299,58 @@ impl Servers {
     }
 
     /// Removes `plugin`'s server, its install stopped first. A server still running from it
-    /// keeps its files until it ends.
-    pub async fn remove(&self, plugin: &str) -> Result<(), String> {
-        let pin = self.pin(plugin)?.clone();
-        let stopped = self.stop(plugin);
-        let was = stopped.is_some();
-        if let Some(mut ended) = stopped {
-            // Until its sender is dropped.
-            while ended.changed().await.is_ok() {}
-        }
-        tokio::task::block_in_place(|| {
-            let removed = self.inner.store.remove(plugin);
-            let there = removed.map_err(|e| format!("{} was not removed: {e}", pin.name))?;
-            if !there && !was {
-                return Err(format!("{} is not installed", pin.name));
+    /// keeps its files until it ends. It has begun when this returns, so what is asked next
+    /// comes after it: an install is refused until it is done.
+    pub fn remove(&self, plugin: &str) -> impl Future<Output = Result<(), String>> + Send + use<> {
+        let plugin = plugin.to_owned();
+        let begun = self.jobs().removing.insert(plugin.clone());
+        let removing = begun.then(|| Removing {
+            servers: self.clone(),
+            plugin: plugin.clone(),
+        });
+        let stopped = removing.as_ref().and_then(|_| self.stop(&plugin));
+        let servers = self.clone();
+        async move {
+            // One on its way already does it, and tells it.
+            let Some(removing) = removing else {
+                return Ok(());
+            };
+            let was = stopped.is_some();
+            if let Some(mut ended) = stopped {
+                // Until its sender is dropped.
+                while ended.changed().await.is_ok() {}
             }
-            self.jobs().failed.remove(plugin);
-            self.tell(&pin);
-            Ok(())
-        })
+            tokio::task::block_in_place(|| servers.removed(removing, was))
+        }
     }
 
-    /// Stops every install, lets nothing be written any more, and waits (at most [`LEAVE`]) for
+    /// The end of the removal `removing`, its install (`was` there one) over.
+    fn removed(&self, removing: Removing, was: bool) -> Result<(), String> {
+        let plugin = removing.plugin.clone();
+        let store = &self.inner.store;
+        let pinned = self.pin(&plugin).map(|pin| pin.name.clone());
+        let name = pinned.or_else(|| Some(store.installed(&plugin)?.name));
+        let name = name.unwrap_or_else(|| crate::plugins::clip(&plugin));
+        let removed = store.remove(&plugin);
+        // Told once it can be installed again.
+        drop(removing);
+        let there = removed.map_err(|e| format!("{name} was not removed: {e}"))?;
+        if !there && !was {
+            return Err(format!("{name} is not installed"));
+        }
+        self.jobs().failed.remove(&plugin);
+        self.tell((&plugin, &name));
+        Ok(())
+    }
+
+    /// Stops every install, lets nothing be written any more, and waits (at most [`Config::leave`]) for
     /// the children that write to end: Hive is being uninstalled. Blocks.
     pub fn leave(&self) {
         self.inner.store.close();
         for job in self.jobs().running.values() {
             job.cancel.send_replace(true);
         }
-        let deadline = Instant::now() + LEAVE;
+        let deadline = Instant::now() + self.inner.config.leave;
         while !self.jobs().running.is_empty() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -363,10 +422,11 @@ impl Servers {
             match serde_json::from_str(&line).map_err(|_| lost())? {
                 Said::Received(bytes) => {
                     let received = bytes.min(download.size);
-                    if let Some(job) = self.jobs().running.get_mut(&pin.plugin) {
-                        job.received = received;
-                    }
-                    tokio::task::block_in_place(|| self.tell(pin));
+                    let mut jobs = self.jobs();
+                    let job = jobs.running.entry(pin.plugin.clone());
+                    job.and_modify(|job| job.received = received);
+                    drop(jobs);
+                    tokio::task::block_in_place(|| self.tell((&pin.plugin, &pin.name)));
                 }
                 Said::Unpacked(bytes) => return Ok(bytes),
                 Said::Failed(why) => {
@@ -391,10 +451,17 @@ impl Servers {
         if let Some(team) = team {
             let program = files.join(&download.program);
             let signed = self.inner.config.publisher.check(&program, team);
-            signed.map_err(|why| {
-                let why = crate::adapter::clip(&why, MESSAGE);
-                let message = format!("The program is not signed by its publisher: {why}");
-                failure(Kind::Publisher, message)
+            signed.map_err(|why| match why {
+                Unsigned::Refused(why) => {
+                    let why = crate::adapter::clip(&why, MESSAGE);
+                    let message = format!("The program is not signed by its publisher: {why}");
+                    failure(Kind::Publisher, message)
+                }
+                Unsigned::Unchecked(why) => {
+                    let why = crate::adapter::clip(&why, MESSAGE);
+                    let message = format!("Hive could not check who signed the program: {why}");
+                    failure(Kind::Other, message)
+                }
             })?;
         }
         if *cancelled.borrow() {

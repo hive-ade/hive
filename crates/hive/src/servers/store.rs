@@ -10,6 +10,13 @@
 //!
 //! A server that runs holds a [`Lease`] on its folder: an update installs the new version beside
 //! it, and the old folder goes with the last lease on it.
+//!
+//! The store, a plugin's folder and what is in it are real folders, made here: where one is a
+//! link (or a file), nothing is read, written or deleted through it ([`Store::own`]). Only
+//! `~/.hive` itself, and what is above it, may be a link.
+//!
+//! Folders are renamed under the store's lock and deleted after it is released, since a large
+//! one takes long and the app's requests wait for the lock.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, DirBuilder};
@@ -40,6 +47,8 @@ pub fn dir(settings: &Path) -> PathBuf {
 /// What is installed for a plugin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Installed {
+    /// The server's name, for one whose plugin Hive no longer lists.
+    pub name: String,
     pub version: String,
     /// Its folder's name, in the plugin's.
     pub folder: String,
@@ -56,11 +65,14 @@ struct Record {
 }
 
 /// Why there is no server to start.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Missing {
     NotInstalled,
-    /// Installed, but its program is not there: install it again.
+    /// Installed, but its program or some of its files' bytes are not there (a full disk, a power
+    /// cut): install it again.
     Damaged,
+    /// Its folder is not Hive's own (a link): why, for people.
+    Refused(String),
 }
 
 /// The store. Cheap to clone; each call may block on the disk.
@@ -109,6 +121,7 @@ impl Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
+        let mut aside = None;
         let mut held = self.store.held();
         let left = held.leases.get(&self.folder).map_or(0, |n| n - 1);
         held.leases.insert(self.folder.clone(), left);
@@ -116,9 +129,11 @@ impl Drop for Lease {
             held.leases.remove(&self.folder);
             if held.outdated.remove(&self.folder) {
                 // What cannot go now goes at the next start.
-                self.store.discard(&self.folder);
+                aside = self.store.aside(&self.folder).ok();
             }
         }
+        drop(held);
+        delete(aside);
     }
 }
 
@@ -139,9 +154,34 @@ impl Store {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The record, its entries that could name another folder left out.
+    /// Why the folder `inside` the store (empty: the store itself) is not Hive's own: it, or one
+    /// above it up to the store, is a link or a file. One that is not there yet is.
+    fn own(&self, inside: &Path) -> io::Result<()> {
+        let mut at = self.inner.dir.clone();
+        let mut parts = inside.components();
+        loop {
+            match fs::symlink_metadata(&at) {
+                Ok(meta) if !meta.is_dir() => {
+                    let at = at.display();
+                    let why = format!("{at} is not a folder Hive made, so it is left alone");
+                    return Err(io::Error::other(why));
+                }
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+            let Some(part) = parts.next() else {
+                return Ok(());
+            };
+            at.push(part);
+        }
+    }
+
+    /// The record, its entries that could name another folder left out; none when the store is
+    /// not Hive's own.
     fn record(&self) -> Record {
-        let mut record = self.inner.record.read().unwrap_or_default();
+        let own = self.own(Path::new("")).is_ok();
+        let read = own.then(|| self.inner.record.read()).flatten();
+        let mut record = read.unwrap_or_default();
         record.servers.retain(|plugin, installed| {
             let folder = archive::path(installed.folder.as_bytes());
             is_id(plugin)
@@ -149,6 +189,12 @@ impl Store {
                 && archive::path(installed.program.as_bytes()).is_ok()
         });
         record
+    }
+
+    /// Everything installed, by plugin.
+    pub fn all(&self) -> BTreeMap<String, Installed> {
+        let _held = self.held();
+        self.record().servers
     }
 
     /// What is installed for `plugin`.
@@ -165,11 +211,18 @@ impl Store {
     /// `plugin`'s server, to start it: its folder stays while the lease is held.
     pub fn lease(&self, plugin: &str) -> Result<Lease, Missing> {
         let mut held = self.held();
+        let refused = |e: io::Error| Missing::Refused(e.to_string());
+        self.own(Path::new("")).map_err(refused)?;
         let installed = self.record().servers.remove(plugin);
         let installed = installed.ok_or(Missing::NotInstalled)?;
-        let folder = self.inner.dir.join(plugin).join(&installed.folder);
-        let program = folder.join(&installed.program);
-        if !is_program(&program) {
+        let inside = Path::new(plugin).join(&installed.folder);
+        let program = inside.join(&installed.program);
+        self.own(program.parent().unwrap_or(&inside))
+            .map_err(refused)?;
+        let folder = self.inner.dir.join(inside);
+        let program = self.inner.dir.join(program);
+        // More bytes than it had are not its own (Finder's `.DS_Store`).
+        if !is_program(&program) || size(&folder) < installed.bytes {
             return Err(Missing::Damaged);
         }
         *held.leases.entry(folder.clone()).or_default() += 1;
@@ -184,17 +237,19 @@ impl Store {
     pub fn staging(&self) -> io::Result<PathBuf> {
         let held = self.held();
         self.open(&held)?;
+        crate::mode::folder(DirBuilder::new().recursive(true), 0o700).create(&self.inner.dir)?;
         let folder = self.hidden(STAGING);
-        private(&folder)?;
+        // Never one that is there already.
+        new_folder(&folder)?;
         Ok(folder)
     }
 
-    /// Why nothing is written any more, when it is so.
+    /// Why nothing is written in the store: it is not Hive's own, or Hive is being uninstalled.
     fn open(&self, held: &Held) -> io::Result<()> {
-        match held.closed {
-            true => Err(io::Error::other("Hive is being uninstalled")),
-            false => Ok(()),
+        if held.closed {
+            return Err(io::Error::other("Hive is being uninstalled"));
         }
+        self.own(Path::new(""))
     }
 
     fn hidden(&self, prefix: &str) -> PathBuf {
@@ -215,22 +270,26 @@ impl Store {
     ) -> io::Result<()> {
         let mut held = self.held();
         self.open(&held)?;
+        self.own(Path::new(&pin.plugin))?;
         if !is_program(&files.join(&download.program)) {
             return Err(io::Error::other("its program is not there"));
         }
         let plugin = self.inner.dir.join(&pin.plugin);
-        private(&plugin)?;
+        if !plugin.exists() {
+            new_folder(&plugin)?;
+        }
         let folder = download.folder(platform);
         let target = plugin.join(&folder);
         // The same build again (a damaged one): moved aside, back again if this fails.
-        let aside = self.hidden(LEAVING);
-        let moved = match fs::rename(&target, &aside) {
-            Ok(()) => true,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => false,
-            Err(e) => return Err(e),
-        };
+        let mut again = None;
+        if fs::symlink_metadata(&target).is_ok() {
+            let aside = self.hidden(LEAVING);
+            fs::rename(&target, &aside)?;
+            again = Some(aside);
+        }
         let mut record = self.record();
         let installed = Installed {
+            name: pin.name.clone(),
             version: pin.version.clone(),
             folder,
             program: download.program.clone(),
@@ -239,44 +298,44 @@ impl Store {
         let before = record.servers.insert(pin.plugin.clone(), installed);
         let placed = fs::rename(files, &target).and_then(|()| self.inner.record.write(&record));
         if let Err(e) = placed {
-            self.discard(&target);
-            if moved {
-                let _ = fs::rename(&aside, &target);
+            let undone = self.aside(&target).ok();
+            if let Some(again) = again {
+                let _ = fs::rename(again, &target);
             }
+            drop(held);
+            delete(undone);
             return Err(e);
-        }
-        if moved {
-            let _ = fs::remove_dir_all(&aside);
         }
         // Back to a version that was waiting to go.
         held.outdated.remove(&target);
         held.left.remove(&pin.plugin);
         let before = before.map(|before| plugin.join(before.folder));
-        if let Some(before) = before.filter(|before| *before != target) {
-            self.retire(&mut held, before);
-        }
+        let before = before.filter(|before| *before != target);
+        let old = before.and_then(|before| self.retire(&mut held, before).ok()?);
+        drop(held);
+        delete(again.into_iter().chain(old));
         Ok(())
     }
 
-    /// Deletes `folder` now, or with the last lease on it: the bytes that could not go.
-    fn retire(&self, held: &mut Held, folder: PathBuf) -> u64 {
+    /// Moves `folder` aside, to delete, or keeps it until the last lease on it ends (`None`);
+    /// the bytes that stay when it cannot be moved.
+    fn retire(&self, held: &mut Held, folder: PathBuf) -> Result<Option<PathBuf>, u64> {
         if held.leases.contains_key(&folder) {
             held.outdated.insert(folder);
-            return 0;
+            return Ok(None);
         }
-        self.discard(&folder)
+        self.aside(&folder).map(Some)
     }
 
-    /// Deletes the store's folder `folder`: renamed to a hidden one first, so what is not whole
-    /// never has a server's name. The bytes that could not go.
-    fn discard(&self, folder: &Path) -> u64 {
+    /// Renames the store's folder `folder` to a hidden one, to delete once the lock is released:
+    /// what is not whole never has a server's name. The bytes that stay when it cannot be.
+    fn aside(&self, folder: &Path) -> Result<PathBuf, u64> {
+        let inside = folder.strip_prefix(&self.inner.dir).unwrap_or(folder);
+        // Not Hive's own: nothing of it is counted either.
+        self.own(inside).map_err(|_| 0_u64)?;
         let aside = self.hidden(LEAVING);
-        // One that is not there has none.
-        if fs::rename(folder, &aside).is_err() {
-            return size(folder);
-        }
-        let _ = fs::remove_dir_all(&aside);
-        size(&aside)
+        let moved = fs::rename(folder, &aside);
+        moved.map(|()| aside).map_err(|_| size(folder))
     }
 
     /// Removes `plugin`'s server: no longer recorded, then its folders deleted (one still in use
@@ -289,14 +348,22 @@ impl Store {
         if record.servers.remove(plugin).is_none() {
             return Ok(false);
         }
+        // A recorded one is an id: a folder of the store.
+        self.own(Path::new(plugin))?;
         self.inner.record.write(&record)?;
         let own = self.inner.dir.join(plugin);
-        let mut left = 0;
+        let (mut aside, mut left) = (Vec::new(), 0);
         for folder in folders(&own) {
-            left += self.retire(&mut held, folder);
+            match self.retire(&mut held, folder) {
+                Ok(moved) => aside.extend(moved),
+                Err(bytes) => left += bytes,
+            }
         }
         // Only when it is empty.
         let _ = fs::remove_dir(&own);
+        drop(held);
+        left += delete(aside);
+        let mut held = self.held();
         held.left.remove(plugin);
         if left > 0 {
             held.left.insert(plugin.to_owned(), left);
@@ -306,16 +373,20 @@ impl Store {
 
     /// Deletes what a service that ended left: each hidden folder, and each folder the record
     /// does not name. Only at start, before anything is installed or run. Without a record that
-    /// can be read, only the hidden ones.
+    /// can be read, only the hidden ones; nothing when the store is not Hive's own.
     pub fn sweep(&self) {
         let _held = self.held();
+        if let Err(why) = self.own(Path::new("")) {
+            eprintln!("hive: warning: the language servers' folder is not cleaned: {why}");
+            return;
+        }
         let record = self.record();
         // A corrupt one was just moved aside, and reads as none; one that cannot be read, not.
         let readable = self.inner.record.told().is_some();
         for entry in folders(&self.inner.dir) {
             let name = entry.file_name().unwrap_or_default().to_string_lossy();
             if name.starts_with(STAGING) || name.starts_with(LEAVING) {
-                let _ = fs::remove_dir_all(&entry);
+                delete([entry]);
                 continue;
             }
             if !readable {
@@ -323,11 +394,8 @@ impl Store {
             }
             let used = record.servers.get(name.as_ref());
             let used = used.map(|installed| entry.join(&installed.folder));
-            for folder in folders(&entry) {
-                if Some(&folder) != used.as_ref() {
-                    self.discard(&folder);
-                }
-            }
+            let unused = folders(&entry).filter(|folder| Some(folder) != used.as_ref());
+            delete(unused.filter_map(|folder| self.aside(&folder).ok()));
             // Only when it is empty.
             let _ = fs::remove_dir(&entry);
         }
@@ -339,9 +407,19 @@ impl Store {
     }
 }
 
-/// Makes `folder` (0700) with those above it.
-fn private(folder: &Path) -> io::Result<()> {
-    crate::mode::folder(DirBuilder::new().recursive(true), 0o700).create(folder)
+/// Makes the new folder `folder` (0700), in one that is there.
+fn new_folder(folder: &Path) -> io::Result<()> {
+    crate::mode::folder(&mut DirBuilder::new(), 0o700).create(folder)
+}
+
+/// Deletes the hidden `folders`, no link followed: the bytes that could not go.
+fn delete(folders: impl IntoIterator<Item = PathBuf>) -> u64 {
+    let mut left = 0;
+    for folder in folders {
+        let _ = fs::remove_dir_all(&folder);
+        left += size(&folder);
+    }
+    left
 }
 
 /// Whether `path` is a regular file (a link is not) that may be run.

@@ -40,7 +40,7 @@ The tokens live as CSS custom properties in `src/styles.css`, with Hive Dark's v
 | `--backdrop` | the theme's `panel` | Behind a modal dialog: the frame's colour (36.1), drawn at 78 %, at 45 % beside a message, at 30 % behind Settings (37.18), not at all behind the themes' list |
 | `--shadow` / `--shadow-picker` / `--shadow-toast` | `rgba(0,0,0,0.45)` / `0.4` / `0.3` | Shadow colours (dialogs and popovers / the picker / the terminal's search bar); their geometry is the `--elevation-*` tokens' (below) |
 
-Since 30.5a no colour outside these tokens is written in `src/styles.css`; a web page's white under the Preview is the token `--page-bg` (33.1). Other values seen: canvas behind the prototype `#1B1E23` (not used in the app), dialog shadow `0 16px 40px`, picker shadow `0 12px 32px`, pending chip `rgba(222,193,132,0.10)` background (`0.18` hover) and `0.28` border, sidebar resize hover `rgba(71,103,158,0.6)`.
+Since 30.5a no colour outside these tokens is written in `src/styles.css`; a web page's white under the Preview is the token `--page-bg` (33.1), and the checks under an SVG's image `--svg-check` and `--svg-check-alt` (38.22). Other values seen: canvas behind the prototype `#1B1E23` (not used in the app), dialog shadow `0 16px 40px`, picker shadow `0 12px 32px`, pending chip `rgba(222,193,132,0.10)` background (`0.18` hover) and `0.28` border, sidebar resize hover `rgba(71,103,158,0.6)`.
 
 ### Agent states (color + state cell, TODO 7.6, 33.20)
 

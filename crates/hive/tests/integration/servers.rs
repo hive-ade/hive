@@ -46,7 +46,8 @@ async fn an_installed_server_is_listed_and_removed() {
     let program = folder.join("rust-analyzer");
     std::fs::write(&program, "old").unwrap();
     std::fs::set_permissions(&program, PermissionsExt::from_mode(0o500)).unwrap();
-    let old = json!({"version": "2026-01-01", "folder": "darwin-arm64-000000000000",
+    let old = json!({"name": "rust-analyzer", "version": "2026-01-01",
+                     "folder": "darwin-arm64-000000000000",
                      "program": "rust-analyzer", "bytes": 3});
     let record = json!({"servers": {"rust": old}}).to_string();
     std::fs::write(store.join("installed.json"), record).unwrap();
@@ -67,7 +68,8 @@ async fn an_installed_server_is_listed_and_removed() {
         bytes: 3,
     };
     assert_eq!(servers[2].installed, Some(version));
-    assert!(servers[2].update);
+    // Another build than the one Hive names, where it can download one (`hive-plugins` is built).
+    assert_eq!(servers[2].update, servers[2].offered.is_some());
 
     // Nothing on its way: a cancel says nothing, and the removal is what is told next.
     app.send(0, Control::CancelServer { plugin: rust() }).await;
