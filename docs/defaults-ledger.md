@@ -1000,4 +1000,8 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 38.14 | The card shows the text the service made, whole, and Send waits for it. It stays open when the paste is refused, so the note is not lost. | pending |
 | 38.14 | A page that gives no answer within a second is said to give none, and nothing more is asked until it answers or the preview is reloaded. | pending |
 | 38.14 | The page cannot be scrolled while pointing: the layer takes the wheel. Scroll first, then point (the spike's). | pending |
-| 38.14 | `frame_navigation` lets a subframe go to a file, a dev server or `about:blank` only (R32.5.19); any other address, before left to the navigation guard, is refused there. | pending |
+| 38.14 | `frame_navigation` lets a subframe go to a dev server, `about:blank`, or a file the app asks for, only (R32.5.19); any other address, before left to the navigation guard, is refused there. | pending |
+| 38.14 | Enter in the note's field ends it as it ends a comment on a diff, so it is Send to agent: the text is pasted, or the menu of agents opens. It never presses Enter in the terminal. | pending |
+| 38.14 | An element pointed at before the page was loaded again, or changed in place, is picked only if the page's path, its tag and its selector are still the same there; else "The page changed. Point at the element again." | pending |
+| 38.14 | Left with Esc, the focus goes back to what had it before; after a paste it stays in the agent's terminal. | pending |
+| 38.14 | A page that takes the keyboard while the user points, or writes the note, has it taken back; at the third time its frame is closed until the user leaves (it is then loaded again), and Hive says so. A key typed in the instant between may still reach the page. | pending |
