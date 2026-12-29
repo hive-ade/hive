@@ -1147,3 +1147,10 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 38.21e | Only Hive's own copy is asked about as "Nothing limits …"; a program of the user's or the project's is asked about as one that can run the project's code, whatever the manifest says of Hive's (§6.4). | pending |
 | 38.21e | The change allows Deno in a project allowed before when `deno` is on the `PATH`, though the user never answered about Deno: without it, TypeScript's files in that project's Deno folders would stop working with no click. | pending |
 | 38.21e | Where no `deno` is installed, a folder with `deno.json` that TypeScript's server serves today shows Deno's offer instead, and TypeScript says nothing there (§3.4), so what worked before the update there needs a click. | pending |
+| 38.15 | Where the side panel's view leaves the terminal area less than 200 px (a 640 px window with both sides open), what the user shows there (a tab, a file, an agent, a new terminal) closes the view; its icon opens it again. Selecting a worktree, or a jump to an agent with no tab in Hive, closes nothing. Before, it opened unseen, under nothing. | pending |
+| 38.15 | The palette's "Show <view>" also moves the keyboard to that view's icon in the rail, from where Tab goes into the view: from a terminal there was no other way in, Tab being its program's. | pending |
+| 38.15 | A side panel view closed with the keyboard in it gives the keyboard to the terminal or file shown. | pending |
+| 38.15 | A comment saved or cancelled by key puts the keyboard back on the file's lines; an edited one, on its Edit button. | pending |
+| 38.15 | The strip scrolls by itself to the tab shown when another is shown or its width or the strip's changes, never against the user's own scroll. | pending |
+| 38.15 | In a pane too narrow for it, the terminal's search bar goes to two, three or four lines instead of squeezing its field to nothing; with room it is as before (180 px field, 32 px high). | pending |
+| 38.15 | The command output's menu says "No agent in this worktree" in words, not only in the tooltip of an item that is off. | pending |
