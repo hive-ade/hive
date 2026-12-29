@@ -44,6 +44,7 @@ fn catalog(plugins: Vec<Plugin>) -> Catalog {
     Catalog {
         plugins,
         problems: Vec::new(),
+        languages: Default::default(),
         grammars: Vec::new(),
         read: 0,
     }

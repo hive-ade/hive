@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "api": "1.1",
+  "id": "python",
+  "name": "Python",
+  "version": "1.0.0",
+  "description": "Definitions, references, completion, types and errors in Python files, by basedpyright or pyright.",
+  "authors": ["Hive"],
+  "languages": [
+    {
+      "id": "python",
+      "name": "Python",
+      "files": ["*.py", "*.pyi"],
+      "server": {
+        "name": "basedpyright",
+        "args": ["--stdio"],
+        "access": "project",
+        "existing": [
+          {
+            "program": "basedpyright-langserver",
+            "project": ".venv/bin/basedpyright-langserver"
+          },
+          { "program": "pyright-langserver", "project": ".venv/bin/pyright-langserver" }
+        ]
+      }
+    }
+  ]
+}

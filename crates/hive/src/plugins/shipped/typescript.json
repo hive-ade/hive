@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "api": "1.1",
+  "id": "typescript",
+  "name": "TypeScript and JavaScript",
+  "version": "1.0.0",
+  "description": "Definitions, references, completion, types and errors in TypeScript and JavaScript files.",
+  "authors": ["Hive"],
+  "languages": [
+    {
+      "id": "typescript",
+      "name": "TypeScript",
+      "files": ["*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"],
+      "server": {
+        "name": "TypeScript",
+        "args": ["--lsp", "--stdio"],
+        "access": "project",
+        "project": "node_modules/@typescript/typescript-{platform}/lib/tsc",
+        "existing": [
+          { "program": "typescript-language-server", "args": ["--stdio"] },
+          { "program": "vtsls", "args": ["--stdio"] }
+        ]
+      }
+    }
+  ]
+}
