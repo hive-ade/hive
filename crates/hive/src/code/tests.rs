@@ -123,6 +123,7 @@ impl Fixture {
             files: vec!["*.fk".into()],
             program: fake_server().to_string_lossy().into_owned(),
             args,
+            ..Default::default()
         }];
         for worktree in ["w", "v"] {
             let project = ProjectSettings {
@@ -348,12 +349,17 @@ async fn no_server_starts_for_a_project_not_allowed_or_a_language_off() {
         (state_of(&off), message.as_deref()),
         (CodeState::Off, Some("fake: off in Settings"))
     );
-    // A project the settings do not name was never asked.
     assert_eq!(
         state_of(&fixture.open_in("v", "b.fk", Some(""))),
         CodeState::Off
     );
+    // A project the settings do not name was never asked; nor is it while the language is off.
     fixture.settings.projects.clear();
+    assert_eq!(
+        state_of(&fixture.open_in("v", "b.fk", Some(""))),
+        CodeState::Off
+    );
+    fixture.settings.code.off.clear();
     assert_eq!(
         state_of(&fixture.open_in("v", "b.fk", Some(""))),
         CodeState::Ask
@@ -405,7 +411,15 @@ async fn a_server_not_found_is_missing() {
         message.as_deref(),
         Some("No fake server: /no/such/server not found on PATH")
     );
-    assert_eq!(fixture.status(CodeState::Missing).await, message.clone());
+    // The answer says it: every other app with a file of it open had its own.
+    assert!(fixture.out.try_recv().is_err());
+    // Opened again with another program that is not there: each of them hears it.
+    fixture.settings.code.servers[0].program = "/nor/this".into();
+    let status = fixture.open_as(2, "w", "a.fk", Some("x"));
+    assert_eq!(state_of(&status), CodeState::Missing);
+    let told = fixture.status(CodeState::Missing).await;
+    let expected = "No fake server: /nor/this not found on PATH";
+    assert_eq!(told.as_deref(), Some(expected));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -3156,6 +3156,12 @@ impl ProjectSettings {
             _ => self.code_languages.get(language)?.as_bool(),
         }
     }
+
+    /// Whether the one "allowed" for every language given before 38.21d is still what stands
+    /// for `language`, with no answer of its own.
+    pub fn before(&self, language: &str) -> bool {
+        self.code == Some(true) && self.answer(language).is_none()
+    }
 }
 
 /// The user's scripts for a project's worktrees. They live only in the settings, never in the
@@ -4564,11 +4570,14 @@ pub struct CodeProject {
 }
 
 /// The user's answer for one language in a project: `allowed` is `None` until there is one.
+/// `before`: there is none, but the project was allowed for every language before 38.21d, which
+/// still covers a server of the user's own, never the copy Hive installs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodeAnswer {
     pub language: String,
     pub name: String,
     pub allowed: Option<bool>,
+    pub before: bool,
 }
 
 /// A language server Settings shows (30.2a): where it was found, if it was, and its version.
@@ -4632,6 +4641,10 @@ pub struct CodeServerSetting {
     pub program: String,
     /// Its arguments, each one as it is: never a shell string.
     pub args: Vec<String>,
+    /// Whether it is a plugin's (31.2c), which the service puts after the user's own: never
+    /// written, nor read.
+    #[serde(skip)]
+    pub plugin: bool,
 }
 
 /// A line of a worktree's file holding the searched text.
@@ -7957,6 +7970,10 @@ mod tests {
         // Not a yes nor a no: no answer, and written back as it was.
         assert_eq!(read.answer("go"), None);
         assert_eq!(read.answer("deno"), None);
+        // The one answer for every language stands where there is no other.
+        let before = ["rust", "python", "go", "deno"].map(|language| read.before(language));
+        assert_eq!(before, [false, false, true, true]);
+        assert!(!ProjectSettings::default().before("deno"));
         let written = serde_json::to_value(&read).unwrap();
         let asked: serde_json::Value = serde_json::from_str(text).unwrap();
         assert_eq!(written["code_languages"], asked["code_languages"]);
@@ -7967,6 +7984,7 @@ mod tests {
         };
         assert_eq!(refused.answer("rust"), Some(false));
         assert_eq!(refused.answer("deno"), Some(false));
+        assert!(!refused.before("deno"));
     }
 
     #[test]

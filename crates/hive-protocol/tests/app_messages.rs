@@ -1439,7 +1439,8 @@ fn samples() -> Vec<Control> {
                 languages: vec![CodeAnswer {
                     language: s("rust"),
                     name: s("Rust"),
-                    allowed: Some(true),
+                    allowed: None,
+                    before: true,
                 }],
             }],
         },

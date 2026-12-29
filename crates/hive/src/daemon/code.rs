@@ -89,22 +89,23 @@ fn seen(text: String) -> Option<String> {
     (fits && !text.contains('\0')).then_some(text)
 }
 
+/// Whether `message` offers a server.
+fn is_offer(message: &Control) -> bool {
+    matches!(message, Control::CodeStatus { state, .. } if *state == CodeState::Offer)
+}
+
 /// Whether a project with these settings refuses every language.
 fn is_refused(project: Option<&ProjectSettings>) -> bool {
     project.is_some_and(|project| project.code == Some(false))
 }
 
-/// The answers of a project with these settings for `languages`. The one answer for every
-/// language given before 38.21d shows as "allowed" for those it is about.
+/// The answers of a project with these settings for `languages`: each one's own, and whether the
+/// one "allowed" from before 38.21d still stands for it (`code::line` says for which server).
 fn answers(project: Option<&ProjectSettings>, languages: &[Askable]) -> Vec<CodeAnswer> {
-    let answer = |language: &Askable| {
-        let project = project?;
-        let before = project.code.filter(|_| language.before);
-        project.answer(&language.id).or(before)
-    };
     (languages.iter())
         .map(|language| CodeAnswer {
-            allowed: answer(language),
+            allowed: project.and_then(|project| project.answer(&language.id)),
+            before: language.before && project.is_some_and(|p| p.before(&language.id)),
             language: language.id.clone(),
             name: language.name.clone(),
         })
@@ -113,10 +114,15 @@ fn answers(project: Option<&ProjectSettings>, languages: &[Askable]) -> Vec<Code
 
 impl State {
     /// A message of the servers': to every app, or to the session it is for while it is there.
-    async fn code_out(&self, (to, message): crate::code::Out) {
+    async fn code_out(self: &Arc<Self>, (to, message): crate::code::Out) {
         let Some(id) = to else {
             self.to_app(0, &message).await;
-            return self.offered(&message).await;
+            // Apart: the statuses that follow never wait for the disk.
+            if is_offer(&message) {
+                let state = self.clone();
+                tokio::spawn(async move { state.offered(&message).await });
+            }
+            return;
         };
         let session = self.apps.all().into_iter().find(|s| s.id == id);
         if let Some(session) = session {
@@ -211,14 +217,26 @@ impl State {
         (project, language): (String, Option<String>),
         allowed: bool,
     ) {
+        let refused = language.as_deref().filter(|_| !allowed);
+        // Only then is a server looked for.
+        let path = match refused {
+            Some(_) => discover::search_path(Some(self.users_path().await)),
+            None => Default::default(),
+        };
         let saved = tokio::task::block_in_place(|| {
             self.projects
                 .followed(&project)
                 .map_err(|err| err.to_string())?;
-            let known = self.code.askable(&self.code_view()).into_iter();
-            let known: Vec<String> = known.map(|l| l.id).collect();
+            let settings = self.code_view();
+            let others = match refused {
+                Some(refused) => self.code.covered(&settings, (&project, refused), &path),
+                None => {
+                    let known = self.code.askable(&settings).into_iter();
+                    known.map(|l| l.id).collect()
+                }
+            };
             self.settings
-                .trust(&project, language.as_deref(), &known, allowed)
+                .trust(&project, language.as_deref(), &others, allowed)
         });
         let reply = match saved {
             Ok(settings) => self.settings.message(settings),
@@ -622,9 +640,21 @@ mod tests {
         let mut state = super::super::test_state(dir.path());
         state.offered(&rust(CodeState::Ready)).await;
         assert!(!file.exists());
-        // Told to every app: recorded.
-        state.code_out((None, rust(CodeState::Offer))).await;
+        // Told to every app: recorded, and what comes next never waits for it (a change of the
+        // plugins is on its way).
+        let changing = state.plugin_changes.lock().await;
+        let told = state.code_out((None, rust(CodeState::Offer)));
+        let told = tokio::time::timeout(std::time::Duration::from_secs(10), told).await;
+        assert_eq!(told, Ok(()));
+        assert!(!file.exists());
+        drop(changing);
         let offered = || store::Installed::load(&file).0.offered;
+        for _ in 0..1000 {
+            if !offered().is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
         assert_eq!(offered().into_iter().collect::<Vec<_>>(), ["rust"]);
         // A file that cannot be used stays as it is.
         std::fs::write(&file, "{").unwrap();
@@ -665,19 +695,23 @@ mod tests {
         let of = |project: Option<&ProjectSettings>| {
             let answers = answers(project, &languages);
             assert_eq!((&*answers[0].language, &*answers[0].name), ("rust", "RUST"));
-            (answers[0].allowed, answers[1].allowed)
+            let of = |answer: &CodeAnswer| (answer.allowed, answer.before);
+            (of(&answers[0]), of(&answers[1]))
         };
-        assert_eq!(of(None), (None, None));
+        let (yes, no) = ((Some(true), false), (Some(false), false));
+        let (none, before) = ((None, false), (None, true));
+        assert_eq!(of(None), (none, none));
         let mut project = ProjectSettings::default();
-        assert_eq!(of(Some(&project)), (None, None));
+        assert_eq!(of(Some(&project)), (none, none));
         assert!(!is_refused(Some(&project)) && !is_refused(None));
         project.code = Some(true);
-        assert_eq!(of(Some(&project)), (Some(true), None));
+        // Told apart from an explicit yes: it stands for the user's own server alone.
+        assert_eq!(of(Some(&project)), (before, none));
         project.code_languages.insert("zig".into(), true.into());
         project.code_languages.insert("rust".into(), false.into());
-        assert_eq!(of(Some(&project)), (Some(false), Some(true)));
+        assert_eq!(of(Some(&project)), (no, yes));
         project.code = Some(false);
-        assert_eq!(of(Some(&project)), (Some(false), Some(false)));
+        assert_eq!(of(Some(&project)), (no, no));
         assert!(is_refused(Some(&project)));
     }
 }

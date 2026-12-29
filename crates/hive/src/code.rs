@@ -252,7 +252,8 @@ struct State {
     versions: i64,
     /// When the memory was last read.
     memory_read: Option<Instant>,
-    /// The last status every app was sent, by server.
+    /// The last status said of each server, to every app or to the one that asked: an app with
+    /// a line for it has this one.
     sent: HashMap<Key, Status>,
     /// The app's queries waiting, and the cancels that came before theirs.
     queries: queries::Queries,
@@ -390,24 +391,6 @@ impl State {
     fn serves(&self, id: &str, found: &discover::Server, language: Option<&Arc<Plugged>>) -> bool {
         found.own.as_ref() == discover::own(&self.settings.code, id)
             && language == self.language(id)
-    }
-
-    /// Why no server of `key` runs in `project`, as the settings say: not allowed, or off.
-    fn gate(&self, key: &Key, project: &str) -> Option<Status> {
-        let answer = self.answer(key, project);
-        if answer == Some(false) {
-            return Some(self.refused());
-        }
-        let off = self.settings.code.off.contains(&key.1);
-        (off && answer == Some(true)).then(|| {
-            let name = self.languages.name(&key.1);
-            Status::new(CodeState::Off, format!("{name}: off in Settings"))
-        })
-    }
-
-    /// Whether `key`'s server may run in `project`: allowed, and not off.
-    fn allowed(&self, key: &Key, project: &str) -> bool {
-        self.answer(key, project) == Some(true) && self.gate(key, project).is_none()
     }
 
     /// A generation never used before (a server started, or stopped).
@@ -651,20 +634,20 @@ impl Manager {
     }
 
     /// Looks for `key`'s server unless one is there (outside the lock: a version check runs a
-    /// program), and starts it when it is allowed and lacks nothing. In a project never asked
-    /// about it is only looked for, and nothing of the project runs: whether to ask, or to offer
-    /// one, depends on it (38.21d).
+    /// program), then starts it when what was found is allowed and lacks nothing. In a project
+    /// never asked about it is only looked for, and nothing of the project runs: whether to ask,
+    /// or to offer one, depends on it (38.21d).
     fn ensure(&self, key: &Key, project: &str) {
-        let (code, path, languages, language, allowed) = {
+        let (code, path, languages, language, checks) = {
             let state = self.state();
             let language = state.language(&key.1).cloned();
             let code = state.settings.code.clone();
-            let allowed = state.allowed(key, project);
+            let checks = state.checks(&key.1, project);
             let languages = state.languages.clone();
-            (code, state.path.clone(), languages, language, allowed)
+            (code, state.path.clone(), languages, language, checks)
         };
-        let root = PathBuf::from(&key.0);
-        let theirs = languages.look(&code, (&key.1, &root), &path, allowed);
+        let root = Some(Path::new(&key.0));
+        let theirs = languages.look(&code, (&key.1, root), &path, checks);
         let theirs = theirs.map(|found| (found, None));
         let found = theirs.or_else(|| {
             let (found, stored) = self.stored(language.as_deref()?)?;
@@ -694,10 +677,6 @@ impl Manager {
         // As the user's answer is now, for what was found.
         let ready = ready && state.allowed(key, project);
         let Some((found, stored)) = found.filter(|_| ready) else {
-            // Allowed until it was looked for: every app hears why none runs.
-            if allowed {
-                self.publish(&mut state, key, project);
-            }
             return;
         };
         let server = Server {
@@ -1126,8 +1105,8 @@ impl Manager {
             .collect();
         for key in gone {
             self.remove(&mut state, &key);
-            state.sent.remove(&key);
         }
+        (state.sent).retain(|(worktree, _), _| followed.contains(worktree));
         (state.looked).retain(|(worktree, _), _| followed.contains(worktree));
         state.end_offers(self.now());
     }
@@ -1496,10 +1475,24 @@ impl Manager {
         }
     }
 
-    /// `key`'s `code_status`, answering `code_open` of `path` when given. An offer is made its
-    /// one time by it.
+    /// `key`'s `code_status`, for the app that asked: the answer to `code_open` of `path` when
+    /// given. Another app with a line for it hears what changed since.
     fn status(&self, state: &mut State, key: &Key, project: &str, path: Option<&str>) -> Control {
+        if state.sent.contains_key(key) {
+            self.publish(state, key, project);
+        }
         let now = self.current(state, key, project);
+        self.said(state, (key, project, path), now)
+    }
+
+    /// The `code_status` that says `now` of `key`. An offer is made its one time by it.
+    fn said(
+        &self,
+        state: &mut State,
+        (key, project, path): (&Key, &str, Option<&str>),
+        now: Status,
+    ) -> Control {
+        state.sent.insert(key.clone(), now.clone());
         if now.state == CodeState::Offer {
             state.offers.make(&key.1);
         }
@@ -1515,14 +1508,13 @@ impl Manager {
         }
     }
 
-    /// Tells every app `key`'s status, unless it is the one they have.
+    /// Tells every app `key`'s status, unless it is the one said last.
     fn publish(&self, state: &mut State, key: &Key, project: &str) {
         let now = self.current(state, key, project);
         if state.sent.get(key) == Some(&now) {
             return;
         }
-        state.sent.insert(key.clone(), now);
-        let status = self.status(state, key, project, None);
+        let status = self.said(state, (key, project, None), now);
         let _ = self.inner.out.send((None, status));
     }
 }

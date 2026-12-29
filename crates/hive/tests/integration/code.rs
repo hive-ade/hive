@@ -103,6 +103,7 @@ async fn a_file_opened_in_an_allowed_project_gets_its_server_which_ends_with_the
         files: vec!["*.fk".into()],
         program: fake.to_string_lossy().into_owned(),
         args: vec!["progress-end".into(), format!("log={}", log.display())],
+        ..Default::default()
     }];
     app.send(
         0,
@@ -261,6 +262,7 @@ async fn an_apps_files_are_closed_at_their_server_when_it_drops() {
         files: vec!["*.fk".into()],
         program: fake.to_string_lossy().into_owned(),
         args: vec![format!("log={}", log.display())],
+        ..Default::default()
     }];
     let allowed = ProjectSettings {
         code: Some(true),
@@ -293,6 +295,7 @@ async fn an_open_files_outline_is_its_servers_symbols() {
         files: vec!["*.fk".into()],
         program: fake.to_string_lossy().into_owned(),
         args: vec!["symbols".into(), "symbols-slow".into()],
+        ..Default::default()
     }];
     let allowed = ProjectSettings {
         code: Some(true),
@@ -373,7 +376,7 @@ async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
     let languages = hive::code::languages::Languages::default();
     let Some(installed) = installed else {
         // Not installed: no server is found in a project without it either.
-        let found = languages.look(&settings.code, ("typescript", &root), empty, true);
+        let found = languages.look(&settings.code, ("typescript", Some(&root)), empty, true);
         assert_eq!(found, None);
         eprintln!("TypeScript 7 is not installed: its server was not started");
         return;
@@ -389,7 +392,7 @@ async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
     .unwrap();
     let text = "export function hello() {}\nhello();\nhello();\n";
     std::fs::write(root.join("a.ts"), text).unwrap();
-    let found = languages.look(&settings.code, ("typescript", &root), empty, true);
+    let found = languages.look(&settings.code, ("typescript", Some(&root)), empty, true);
     assert!(found.is_some_and(|f| f.args == ["--lsp", "--stdio"]));
     let (tx, mut statuses) = tokio::sync::mpsc::unbounded_channel();
     let (manager, driver) = hive::code::Manager::system(tx);
@@ -492,6 +495,7 @@ async fn a_hover_is_answered_with_the_servers_markdown_or_nothing() {
         files: vec!["*.fk".into()],
         program: fake.to_string_lossy().into_owned(),
         args: vec!["hover".into(), format!("log={}", log.display())],
+        ..Default::default()
     }];
     let allowed = ProjectSettings {
         code: Some(true),
@@ -556,6 +560,7 @@ async fn completions_and_an_items_docs_are_answered_from_the_server() {
         files: vec!["*.fk".into()],
         program: fake.to_string_lossy().into_owned(),
         args: vec!["complete".into(), format!("log={}", log.display())],
+        ..Default::default()
     }];
     let allowed = ProjectSettings {
         code: Some(true),
@@ -698,6 +703,7 @@ async fn occurrences_are_asked_of_the_server_and_cancelled_by_their_id() {
         files: vec!["*.fk".into()],
         program: fake.to_string_lossy().into_owned(),
         args: vec!["highlight-slow".into(), format!("log={}", log.display())],
+        ..Default::default()
     }];
     let allowed = ProjectSettings {
         code: Some(true),
@@ -775,6 +781,7 @@ async fn references_and_definitions_come_from_the_server_or_the_worktrees_text()
         files: vec!["*.fk".into()],
         program: fake.to_string_lossy().into_owned(),
         args: vec!["references".into(), format!("log={}", log.display())],
+        ..Default::default()
     }];
     let allowed = ProjectSettings {
         code: Some(true),

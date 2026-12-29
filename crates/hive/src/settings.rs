@@ -346,8 +346,12 @@ impl Store {
 
     /// Keeps whether `language`'s server may run in the followed project `project` (30.2a, Q4;
     /// 38.21d), or without one whether the project is refused as a whole; the settings then in
-    /// use. Allowing one language where all are refused allows that one alone: the `others`
-    /// stay refused.
+    /// use. An answer for one language against the project's one answer for all (`code`) takes
+    /// that one's place, and the `others` get by name what it said: every other language when
+    /// one is allowed where all were refused; when one is refused where all were allowed, only
+    /// those the old "allowed" stands for. So an older Hive, which reads `code` alone, asks.
+    /// The refusal of the project lifted, each language is asked about again: only what was
+    /// refused by name stays.
     pub fn trust(
         &self,
         project: &str,
@@ -358,22 +362,28 @@ impl Store {
         let mut current = self.current();
         let mut settings = current.0.clone();
         let entry = settings.projects.entry(project.to_owned()).or_default();
-        let refused = entry.code == Some(false);
-        if allowed && refused {
-            entry.code = None;
-        }
+        let against = entry.code == Some(!allowed);
         match language {
             Some(language) => {
-                if allowed && refused {
-                    for answer in entry.code_languages.values_mut() {
-                        *answer = false.into();
+                if against {
+                    entry.code = None;
+                    if allowed {
+                        for answer in entry.code_languages.values_mut() {
+                            *answer = false.into();
+                        }
                     }
-                    let others = others.iter().map(|other| (other.clone(), false.into()));
-                    entry.code_languages.extend(others);
+                    for other in others {
+                        let answer = entry.code_languages.entry(other.clone());
+                        answer.or_insert((!allowed).into());
+                    }
                 }
                 (entry.code_languages).insert(language.to_owned(), allowed.into());
             }
             None if !allowed => entry.code = Some(false),
+            None if against => {
+                entry.code = None;
+                (entry.code_languages).retain(|_, answer| *answer != true);
+            }
             None => {}
         }
         check(&settings)?;
@@ -1765,14 +1775,24 @@ mod tests {
         assert_eq!(project.code, None);
         let answers = ["rust", "go", "python", "vue"].map(|language| project.answer(language));
         assert_eq!(answers, [Some(true), Some(false), Some(false), None]);
-        // Taken back as a whole: each language has its own answer again.
+        // Taken back as a whole: each language is asked about again, but for what was refused by
+        // name and what a newer Hive wrote.
         store.trust("/r", None, &others, false).unwrap();
+        let newer = serde_json::json!({"until": 3});
+        {
+            let mut current = store.current();
+            let refused = current.0.projects.get_mut("/r").unwrap();
+            (refused.code_languages).insert("vue".into(), newer.clone());
+        }
         let project = &store.trust("/r", None, &others, true).unwrap().projects["/r"];
-        assert_eq!((project.code, project.answer("rust")), (None, Some(true)));
+        assert_eq!(project.code, None);
+        let answers = ["rust", "go", "python"].map(|language| project.answer(language));
+        assert_eq!(answers, [None, Some(false), Some(false)]);
+        assert_eq!(project.code_languages["vue"], newer);
     }
 
     #[test]
-    fn an_old_answer_for_every_language_stays_beside_the_new_ones() {
+    fn an_old_allowed_for_every_language_stays_until_one_is_refused_and_then_goes() {
         let (tmp, store) = store();
         let file = tmp.path().join("hive/settings.json");
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -1782,13 +1802,25 @@ mod tests {
         drop(store);
         let store = Store::load(file.clone());
         assert_eq!(store.get().1, None);
-        store.trust("/r", Some("rust"), &[], false).unwrap();
+        store.trust("/r", Some("rust"), &[], true).unwrap();
         store.trust("/r", None, &[], true).unwrap();
-        let written: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
-        let project = &written["projects"]["/r"];
+        let written = || -> serde_json::Value {
+            let written = std::fs::read(&file).unwrap();
+            let mut written: serde_json::Value = serde_json::from_slice(&written).unwrap();
+            written["projects"]["/r"].take()
+        };
+        let project = written();
         assert_eq!(project["code"], true);
-        let languages = serde_json::json!({"go": {"until": 3}, "rust": false});
+        let languages = serde_json::json!({"go": {"until": 3}, "rust": true});
+        assert_eq!(project["code_languages"], languages);
+        // An older Hive would start what is refused if the "allowed" stayed: it stands by name
+        // for what it was about alone.
+        let others = ["go".to_owned(), "python".to_owned(), "rust".to_owned()];
+        store.trust("/r", Some("vue"), &others, false).unwrap();
+        let project = written();
+        assert_eq!(project["code"], serde_json::Value::Null);
+        let languages =
+            serde_json::json!({"go": {"until": 3}, "python": true, "rust": true, "vue": false});
         assert_eq!(project["code_languages"], languages);
     }
 
@@ -1887,6 +1919,7 @@ mod tests {
             files: vec!["*.zig".into(), "build.zig.zon".into()],
             program: "zls".into(),
             args: vec!["--stdio".into()],
+            ..Default::default()
         };
         let with = |change: &dyn Fn(&mut CodeSettings)| {
             let mut settings = Settings::default();

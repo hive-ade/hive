@@ -1498,7 +1498,8 @@
           {
             "language": "rust",
             "name": "Rust",
-            "allowed": true
+            "allowed": null,
+            "before": true
           }
         ]
       }

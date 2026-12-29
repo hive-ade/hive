@@ -2,8 +2,9 @@
 //! a file of a language, and what the user can do about it. The sentences are Hive's, the same
 //! for every plugin.
 //!
-//! - **The answer** is one for each project and language ([`State::answer`]); a project refused
-//!   as a whole starts nothing and is offered nothing.
+//! - **The answer** is one for each project and language, of the settings and of what was found
+//!   ([`State::answer`]); a project refused as a whole starts nothing and is offered nothing, nor
+//!   is a language turned off.
 //! - **The offer** of Hive's server is made once for each language on this Mac, when its line is
 //!   first shown ([`Offers::make`]); it stays until "Not now", until the server is installed, or
 //!   until no file of the language was open for a minute.
@@ -49,10 +50,11 @@ impl Looked {
     }
 
     /// Whether the one answer a project had for every language before 38.21d covers it: a server
-    /// that ran then (an entry of the settings, a program of Hive's own languages), never a copy
-    /// installed since nor another plugin's language.
+    /// that ran then (the user's own entry of the settings, a program of Hive's own languages),
+    /// never a copy installed since nor another plugin's.
     pub fn was_there(&self) -> bool {
-        let own = self.found.as_ref().is_some_and(|found| found.own.is_some());
+        let own = self.found.as_ref().and_then(|found| found.own.as_ref());
+        let own = own.is_some_and(|own| !own.plugin);
         let shipped = self.language.as_ref().is_some_and(|l| l.shipped);
         own || (shipped && self.found.is_some() && !self.copy)
     }
@@ -64,7 +66,7 @@ pub struct Askable {
     pub id: String,
     pub name: String,
     /// Whether the one answer for every language given before 38.21d is about it too: the
-    /// settings' own and Hive's.
+    /// user's own of the settings and Hive's ([`Looked::was_there`]).
     pub before: bool,
 }
 
@@ -97,20 +99,46 @@ impl Offers {
 }
 
 impl State {
-    /// The user's answer for `key`'s server in `project`; `None` when never asked.
-    pub(super) fn answer(&self, key: &Key, project: &str) -> Option<bool> {
+    /// The user's answer for `language`'s server in `project`, which `looked` found; `None` when
+    /// never asked. Of the settings and `looked` alone.
+    fn answer(&self, language: &str, project: &str, looked: &Looked) -> Option<bool> {
         let settings = self.settings.projects.get(project)?;
-        let before = || {
-            let was_there = self.looked.get(key).is_none_or(Looked::was_there);
-            (settings.code == Some(true) && was_there).then_some(true)
-        };
-        settings.answer(&key.1).or_else(before)
+        let before = settings.before(language) && looked.was_there();
+        settings.answer(language).or(before.then_some(true))
     }
 
-    /// Whether `key`'s server is to be looked for in `project`: allowed, or never asked about.
+    /// Whether `key`'s server, as it was found, may run in `project`: allowed, and not off.
+    pub(super) fn allowed(&self, key: &Key, project: &str) -> bool {
+        let looked = self.looked.get(key);
+        let yes = looked.is_some_and(|l| self.answer(&key.1, project, l) == Some(true));
+        yes && self.sought(key, project)
+    }
+
+    /// Whether a program of `project` may run to be checked while `language`'s server is looked
+    /// for: the server it would be is allowed.
+    pub(super) fn checks(&self, language: &str, project: &str) -> bool {
+        let shipped = self.language(language).is_some_and(|l| l.shipped);
+        (self.settings.projects.get(project)).is_some_and(|settings| {
+            settings.answer(language) == Some(true) || (shipped && settings.before(language))
+        })
+    }
+
+    /// Why no server of `key` runs in `project` whatever is found, as the settings say: refused,
+    /// or off.
+    pub(super) fn gate(&self, key: &Key, project: &str) -> Option<Status> {
+        let settings = self.settings.projects.get(project);
+        if settings.is_some_and(|settings| settings.answer(&key.1) == Some(false)) {
+            return Some(self.refused());
+        }
+        self.settings.code.off.contains(&key.1).then(|| {
+            let name = self.languages.name(&key.1);
+            Status::new(CodeState::Off, format!("{name}: off in Settings"))
+        })
+    }
+
+    /// Whether `key`'s server is to be looked for in `project`: neither refused nor off.
     pub(super) fn sought(&self, key: &Key, project: &str) -> bool {
-        let off = self.settings.code.off.contains(&key.1);
-        !off && self.answer(key, project) != Some(false)
+        self.gate(key, project).is_none()
     }
 
     /// Whether `key`'s server, which does not run, is to be looked for in `project`: one found
@@ -145,7 +173,7 @@ impl State {
 
     /// The language is not allowed in the project: nothing is shown here, where Settings →
     /// Plugins shows it; a remote host's answers are shown nowhere else.
-    pub(super) fn refused(&self) -> Status {
+    fn refused(&self) -> Status {
         let why = "Not allowed for this project".to_owned();
         Status::new(CodeState::NotTrusted, self.remote.is_some().then_some(why))
     }
@@ -153,10 +181,9 @@ impl State {
     /// Why no server of `key` runs in `project`, which neither refused it nor has it off.
     pub(super) fn idle(&self, key: &Key, project: &str) -> Status {
         let name = self.languages.name(&key.1);
-        let allowed = self.answer(key, project) == Some(true);
         match self.looked.get(key) {
             Some(looked) if looked.found.is_none() => self.absent(key, &name),
-            _ if !allowed => self.question(key, project, &name),
+            Some(_) if !self.allowed(key, project) => self.question(key, project, &name),
             Some(Looked {
                 lacks: Some(need), ..
             }) => Status {
@@ -169,6 +196,7 @@ impl State {
                     format!("{name} needs {}, which is not on your PATH.", need.program),
                 )
             },
+            // It is being looked for, or it starts.
             _ => starting(&name),
         }
     }
@@ -308,14 +336,16 @@ impl Manager {
             let of = |language: &Option<Arc<Plugged>>| {
                 language.as_ref().is_some_and(|l| l.plugin == plugin)
             };
-            // Its copy, found or not, is no longer what was found.
+            // Its copy is no longer what was found, for the files closed since either.
+            if gone {
+                state.looked.retain(|_, l| !(l.copy && of(&l.language)));
+            }
             let copies: Vec<Key> = (state.servers.iter())
                 .filter(|(_, s)| gone && s.stored.is_some() && of(&s.language))
                 .map(|(key, _)| key.clone())
                 .collect();
             for key in &copies {
                 self.remove(&mut state, key);
-                state.looked.remove(key);
             }
             let mut again = Vec::new();
             for ((key, project), before) in open.into_iter().zip(before) {
@@ -323,6 +353,7 @@ impl Manager {
                 let found = looked.is_some_and(|l| l.found.is_some() && !l.copy);
                 let served = found || state.servers.contains_key(&key);
                 let theirs = state.language(&key.1).is_some_and(|l| l.plugin == plugin);
+                let changed = changed || looked.is_none();
                 if changed && theirs && !served && state.sought(&key, &project) {
                     again.push((key, project, before));
                 } else if self.current(&mut state, &key, &project) != before {
@@ -356,13 +387,12 @@ impl Manager {
                 size,
             })
         };
-        // No worktree: only what is on the `PATH` counts.
-        let none = Path::new("/");
         (languages.iter())
             .filter_map(|l| Some((l, offered(l)?)))
             .filter(|(l, _)| {
                 let id = l.language.id.as_str();
-                (languages.look(&settings.code, (id, none), path, false)).is_none()
+                // No worktree: only what is on the `PATH` counts.
+                (languages.look(&settings.code, (id, None), path, false)).is_none()
             })
             .map(|(_, language)| language)
             .collect()
@@ -372,7 +402,11 @@ impl Manager {
     /// those in use.
     pub fn askable(&self, settings: &Settings) -> Vec<Askable> {
         let languages = self.languages();
-        let own = settings.code.servers.iter().map(|s| (&s.language, true));
+        let own = settings
+            .code
+            .servers
+            .iter()
+            .map(|s| (&s.language, !s.plugin));
         let theirs = languages.iter().map(|l| (&l.language.id, l.shipped));
         let mut seen = BTreeSet::new();
         (own.chain(theirs))
@@ -382,6 +416,27 @@ impl Manager {
                 name: languages.name(id),
                 before,
             })
+            .collect()
+    }
+
+    /// The languages that `project`'s one "allowed" from before 38.21d stands for, but for
+    /// `refused`: those of its kind ([`Askable::before`]) with a server of the user's in the
+    /// project or on the login `PATH` `path`. Blocks, as [`Manager::available`].
+    pub fn covered(
+        &self,
+        settings: &Settings,
+        (project, refused): (&str, &str),
+        path: &OsString,
+    ) -> Vec<String> {
+        let Some(answers) = settings.projects.get(project) else {
+            return Vec::new();
+        };
+        let languages = self.languages();
+        let root = Some(Path::new(project));
+        (self.askable(settings).into_iter())
+            .filter(|l| l.before && l.id != refused && answers.before(&l.id))
+            .filter(|l| (languages.look(&settings.code, (&l.id, root), path, true)).is_some())
+            .map(|l| l.id)
             .collect()
     }
 }

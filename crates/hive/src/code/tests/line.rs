@@ -511,9 +511,10 @@ async fn a_project_allowed_before_asks_nothing_for_a_server_there_and_asks_for_a
     line.before(Some(true));
     line.changed();
     assert_eq!(line.open(), offer());
-    assert_eq!(line.told(), [offer()]);
+    assert_eq!(line.told(), []);
     line.install();
     assert_eq!(line.told(), [ask(QUESTION)]);
+    assert_eq!(line.manager().pids(), Vec::<u32>::new());
     // An answer for the language wins over it.
     let mut line = Line::new(json!({}));
     line.on_path("plug-ls");
@@ -556,29 +557,188 @@ async fn a_language_off_is_not_offered() {
     line.install();
     assert_eq!(line.open(), off);
     assert_eq!(line.manager().pids(), Vec::<u32>::new());
+    // Nor asked about, in a project never asked: also once it was offered, or found.
+    let turned_off = |line: &mut Line| {
+        line.fixture.settings.code.off = vec!["plug".into()];
+        line.changed();
+        assert_eq!(line.told(), std::slice::from_ref(&off));
+        assert_eq!(line.open(), off);
+    };
+    let mut line = Line::offered(json!({}));
+    assert_eq!(line.open(), offer());
+    turned_off(&mut line);
+    let mut line = Line::offered(json!({}));
+    line.on_path("plug-ls");
+    assert_eq!(line.open(), ask(QUESTION));
+    turned_off(&mut line);
+    // Turned on again, it is asked about as before.
+    line.fixture.settings.code.off.clear();
+    line.changed();
+    assert_eq!(line.told(), [ask(QUESTION)]);
+    // None was found in a project allowed before 38.21d.
+    let mut line = Line::new(json!({}));
+    line.before(Some(true));
+    line.changed();
+    assert_eq!(line.open().state, CodeState::Missing);
+    turned_off(&mut line);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whether_a_server_runs_is_of_the_answers_and_of_what_was_found() {
+    use CodeState::{Ask, NotTrusted, Starting};
+    for access in ["project", "read"] {
+        // The project's old answer for all, the language's own: with Hive's copy, with a server
+        // of the user's on the `PATH`.
+        for (code, plug, copy, path) in [
+            (None, None, Ask, Ask),
+            (Some(true), None, Ask, Starting),
+            (None, Some(true), Starting, Starting),
+            (Some(true), Some(true), Starting, Starting),
+            (None, Some(false), NotTrusted, NotTrusted),
+            (Some(true), Some(false), NotTrusted, NotTrusted),
+            (Some(false), Some(true), NotTrusted, NotTrusted),
+        ] {
+            for (copied, expected) in [(true, copy), (false, path)] {
+                let mut line = Line::offered(json!({"access": access}));
+                match copied {
+                    true => line.install(),
+                    false => line.on_path("plug-ls"),
+                }
+                line.before(code);
+                if let Some(plug) = plug {
+                    line.answer(plug);
+                }
+                line.changed();
+                let case = format!("{access} {code:?} {plug:?} copy: {copied}");
+                assert_eq!(line.open().state, expected, "{case}");
+                let running = usize::from(expected == Starting);
+                assert_eq!(line.manager().pids().len(), running, "{case}");
+                // The settings told again decide the same.
+                line.changed();
+                assert_eq!(line.manager().pids().len(), running, "{case}");
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_answer_stands_for_the_users_own_entry_and_not_for_a_plugins() {
+    for (plugin, expected) in [(false, CodeState::Starting), (true, CodeState::Ask)] {
+        let mut line = Line::new(json!({}));
+        let mut entry = line.fixture.settings.code.servers[0].clone();
+        entry.language = "mine".into();
+        entry.files = vec!["*.mine".into()];
+        entry.plugin = plugin;
+        line.fixture.settings.code.servers.push(entry);
+        line.before(Some(true));
+        line.changed();
+        let opened = status(line.fixture.open("a.mine", "x"));
+        assert_eq!(opened.state, expected);
+        let askable = line.manager().askable(&line.fixture.settings);
+        let mine = askable.iter().find(|l| l.id == "mine").unwrap();
+        assert_eq!(mine.before, !plugin);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_answer_is_about_the_languages_with_a_server_of_the_users() {
+    let mut line = Line::offered(json!({}));
+    let w = line.fixture.worktree("w");
+    let covered = |line: &Line, refused: &str| {
+        let place = (w.as_str(), refused);
+        (line.manager()).covered(&line.fixture.settings, place, &line.bin())
+    };
+    assert_eq!(covered(&line, "rust"), Vec::<String>::new());
+    line.before(Some(true));
+    // The settings' own; Hive's copy is not the user's.
+    line.install();
+    assert_eq!(covered(&line, "rust"), ["fake"]);
+    line.on_path("plug-ls");
+    assert_eq!(covered(&line, "rust"), ["fake", "plug"]);
+    assert_eq!(covered(&line, "plug"), ["fake"]);
+    // One with its own answer needs none.
+    line.answer(false);
+    assert_eq!(covered(&line, "rust"), ["fake"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_app_hears_what_checking_again_or_opening_a_file_found() {
+    let mut line = Line::offered(json!({}));
+    let open_as =
+        |line: &Line, session, path| status(line.fixture.open_as(session, "w", path, Some("x")));
+    assert_eq!(open_as(&line, 1, "a.plug"), offer());
+    assert_eq!(open_as(&line, 2, "a.plug"), offer());
+    assert_eq!(line.told(), []);
+    // "Check again" in one: the other hears it too, once.
+    line.on_path("plug-ls");
+    let w = line.fixture.worktree("w");
+    let again = line.manager().restart(&w, "plug", line.bin());
+    assert_eq!(again.map(status), Some(ask(QUESTION)));
+    assert_eq!(line.told(), [ask(QUESTION)]);
+    // As when one opens another file.
+    let mut line = Line::offered(json!({}));
+    assert_eq!(open_as(&line, 1, "a.plug"), offer());
+    line.on_path("plug-ls");
+    assert_eq!(open_as(&line, 2, "b.plug"), ask(QUESTION));
+    assert_eq!(line.told(), [ask(QUESTION)]);
+    assert_eq!(open_as(&line, 2, "a.plug"), ask(QUESTION));
+    assert_eq!(line.told(), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_removed_while_its_files_were_closed_is_not_asked_about() {
+    let mut line = Line::offered(json!({}));
+    line.install();
+    assert_eq!(line.open(), ask(QUESTION));
+    let w = line.fixture.worktree("w");
+    line.manager().close(1, &w, "a.plug");
+    *lock(&line.copy) = None;
+    line.stored(|s| s.installed = None);
+    assert_eq!(line.open(), offer());
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_of_a_project_never_asked_about_runs_even_to_be_checked() {
     let existing = json!([{"program": "plug-ls", "project": "tools/plug-ls", "check": true}]);
-    let mut line = Line::new(json!({"existing": existing}));
-    let w = PathBuf::from(line.fixture.worktree("w"));
-    let ran = line.fixture.dir.path().join("ran");
-    let script = format!("#!/bin/sh\necho ran >> '{}'\nexit 1\n", ran.display());
-    std::fs::create_dir(w.join("tools")).unwrap();
-    crate::program::write_program(&w.join("tools/plug-ls"), script);
-    assert_eq!(line.open(), ask(QUESTION));
-    let restarted = (line.manager()).restart(&line.fixture.worktree("w"), "plug", OsString::new());
-    assert_eq!(restarted.map(status), Some(ask(QUESTION)));
-    assert!(!ran.exists());
-    // Allowed, it is checked, and does not pass.
-    line.answer(true);
-    line.changed();
-    assert_eq!(
-        line.told().last().map(|s| s.state),
-        Some(CodeState::Missing)
-    );
-    assert!(ran.exists());
+    let on_path = json!([{"program": "plug-ls", "check": true}]);
+    // In the project; there, but found on the `PATH`; a link on the `PATH` that leads there.
+    for (existing, on_path, linked) in [
+        (existing, false, false),
+        (on_path.clone(), true, false),
+        (on_path, false, true),
+    ] {
+        let mut line = Line::new(json!({"existing": existing}));
+        let w = PathBuf::from(line.fixture.worktree("w"));
+        let ran = line.fixture.dir.path().join("ran");
+        let script = format!("#!/bin/sh\necho ran >> '{}'\nexit 1\n", ran.display());
+        std::fs::create_dir(w.join("tools")).unwrap();
+        let program = w.join("tools/plug-ls");
+        crate::program::write_program(&program, script);
+        if linked {
+            std::os::unix::fs::symlink(&program, Path::new(&line.bin()).join("plug-ls")).unwrap();
+        }
+        let path = match on_path {
+            true => w.join("tools").into_os_string(),
+            false => line.bin(),
+        };
+        let changed = |line: &Line| {
+            (line.manager()).settings_changed(&line.fixture.settings, path.clone());
+        };
+        changed(&line);
+        assert_eq!(line.open(), ask(QUESTION));
+        let w = line.fixture.worktree("w");
+        let restarted = line.manager().restart(&w, "plug", OsString::new());
+        assert_eq!(restarted.map(status), Some(ask(QUESTION)));
+        assert!(!ran.exists());
+        // Allowed, it is checked, and does not pass.
+        line.answer(true);
+        changed(&line);
+        assert_eq!(
+            line.told().last().map(|s| s.state),
+            Some(CodeState::Missing)
+        );
+        assert!(ran.exists());
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
