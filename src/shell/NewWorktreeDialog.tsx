@@ -8,7 +8,7 @@ import {
   showOpenFailure,
 } from "../terminals";
 import { transport } from "../transport";
-import { Dialog, Fact } from "../ui/Dialog";
+import { Dialog, Fact, useWaiting } from "../ui/Dialog";
 import { rowId } from "../ui/Picker";
 import { Select } from "../ui/Select";
 import { BranchIcon, CheckIcon } from "./icons";
@@ -41,6 +41,15 @@ export function NewWorktreeDialog() {
   const [picked, setPicked] = useState<string | null>(null);
   const [openTerminal, setOpenTerminal] = useState(true);
   const [startClaude, setStartClaude] = useState(true);
+
+  const { waiting, wait } = useWaiting(createFailure);
+  // The field "Start from" shows takes the focus: it is what is filled in next.
+  const field = useRef<HTMLInputElement>(null);
+  const shownFor = useRef(fromIssue);
+  useEffect(() => {
+    if (shownFor.current !== fromIssue) field.current?.focus();
+    shownFor.current = fromIssue;
+  }, [fromIssue]);
 
   useEffect(() => void transport.listBranches(project), [project]);
   useEffect(() => void transport.validateWorktreeName(project, name), [project, name]);
@@ -131,8 +140,8 @@ export function NewWorktreeDialog() {
       onSubmit={() => {
         if (created) close();
         else if (canCreate && fromIssue)
-          void transport.createIssueWorktree(project, number as number, base);
-        else if (canCreate) void transport.createWorktree(project, name, base);
+          wait(() => transport.createIssueWorktree(project, number as number, base));
+        else if (canCreate) wait(() => transport.createWorktree(project, name, base));
       }}
     >
       <Dialog.Header subject={projects.find((p) => p.id === project)?.name}>
@@ -185,6 +194,7 @@ export function NewWorktreeDialog() {
                 <label htmlFor="new-worktree-issue">Issue number</label>
                 <input
                   id="new-worktree-issue"
+                  ref={field}
                   name="issue"
                   value={issue}
                   onChange={(e) => setIssue(e.target.value)}
@@ -200,6 +210,7 @@ export function NewWorktreeDialog() {
                 <label htmlFor="new-worktree-name">Worktree name</label>
                 <input
                   id="new-worktree-name"
+                  ref={field}
                   name="name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
@@ -321,7 +332,9 @@ export function NewWorktreeDialog() {
         ) : (
           <>
             <Dialog.Cancel />
-            <Dialog.Submit disabled={!canCreate}>Create worktree</Dialog.Submit>
+            <Dialog.Submit disabled={!canCreate || waiting}>
+              {waiting ? "Creating…" : "Create worktree"}
+            </Dialog.Submit>
           </>
         )}
       </Dialog.Footer>

@@ -29,7 +29,7 @@ import {
 import { fileName } from "../tabs";
 import { openTerminal, showOpenFailure } from "../terminals";
 import { transport } from "../transport";
-import { Dialog, Fact } from "../ui/Dialog";
+import { Dialog, Fact, useWaiting } from "../ui/Dialog";
 import { openInEditor } from "../viewer/external";
 import { isMac } from "../window";
 import { askRemoveProject } from "./ConfirmDialog";
@@ -650,13 +650,20 @@ export function DeleteWorktreeDialog(props: {
   title: string;
   verb: string;
   remove: (path: string, force: boolean) => Promise<unknown>;
+  /** What to say of "anyway" once refused. */
+  instead?: string | null;
   children: ReactNode;
 }) {
   const { worktree: w, verb } = props;
   const failure = useHive((s) => s.worktreeDialog.failure);
   const failed = failure?.path === w.path && failure.name === null ? failure.message : null;
+  const { waiting, wait } = useWaiting(failure);
   return (
-    <Dialog destructive refusal={failed} onSubmit={() => void props.remove(w.path, !!failed)}>
+    <Dialog
+      destructive
+      refusal={failed}
+      onSubmit={() => wait(() => props.remove(w.path, !!failed))}
+    >
       <Dialog.Header>{props.title}</Dialog.Header>
       <Dialog.Body>
         {props.children}
@@ -665,10 +672,13 @@ export function DeleteWorktreeDialog(props: {
             {failed}
           </p>
         )}
+        {failed && props.instead && <p className="field-help">{props.instead}</p>}
       </Dialog.Body>
       <Dialog.Footer>
         <Dialog.Cancel />
-        <Dialog.Submit>{failed ? `${verb} anyway` : verb}</Dialog.Submit>
+        <Dialog.Submit disabled={waiting}>
+          {waiting ? `${verb.replace(/e$/, "")}ing…` : failed ? `${verb} anyway` : verb}
+        </Dialog.Submit>
       </Dialog.Footer>
     </Dialog>
   );
@@ -677,22 +687,28 @@ export function DeleteWorktreeDialog(props: {
 /** Deleting a worktree from its menu. The branch is always kept. */
 export function RemoveWorktreeDialog() {
   const w = useHive((s) => findWorktree(s.projects, s.modalWorktree));
+  const own = useHive(mayOwn);
   if (!w) return null;
+  const keeps = own && !w.review_of && (w.status?.changes ?? 0) > 0;
   return (
     <DeleteWorktreeDialog
       worktree={w}
       title="Delete worktree"
       verb="Delete"
+      instead={keeps ? "“Archive…” in its menu keeps the changes not committed." : null}
       remove={(path, force) => transport.removeWorktree(path, force)}
     >
       <p>
         Delete <strong>{w.name}</strong> and its folder <code>{w.path}</code>?
       </p>
-      {w.branch && (
-        <p className="field-help">
-          The branch <code>{w.branch}</code> is kept.
-        </p>
-      )}
+      <p className="field-help">
+        {w.branch && (
+          <>
+            The branch <code>{w.branch}</code> is kept.{" "}
+          </>
+        )}
+        Files git ignores are lost.
+      </p>
     </DeleteWorktreeDialog>
   );
 }

@@ -17,6 +17,18 @@ import { keyText } from "../window";
 // submits. Every dialog with a title uses it, so they open, focus and close alike. Its foot closes
 // it and names the key that does (36.1): there is no second way out in the corner.
 
+/** The selected row of the sidebar's tree: the place the window shows. */
+const PLACE = ".tree-row .row-main[aria-current='true']";
+
+/**
+ * The row or button a dialog was opened from went with what it did (an archived or deleted
+ * worktree's, the first project's): the focus goes to the place now shown, not to the page's body.
+ */
+function focusPlace(before: HTMLElement) {
+  if (before.isConnected || document.activeElement !== document.body) return;
+  document.querySelector<HTMLElement>(PLACE)?.focus();
+}
+
 /** The footer's Cancel (`Dialog.Cancel`), which a destructive dialog focuses. */
 export const CANCEL = "[data-cancel]";
 /** Its submit button (`Dialog.Submit`), for a dialog that only asks to go on (Push). */
@@ -42,6 +54,10 @@ export const showModal =
       dialog.addEventListener("close", ours, { capture: true, once: true });
       dialog.close();
       before?.focus();
+      // Once React is done: the same change may take `before` away and show another place.
+      // Nothing had it (a click, in WebKit): nothing gets it, nor for what was in this dialog.
+      if (before && before !== document.body && !dialog.contains(before))
+        queueMicrotask(() => focusPlace(before));
     };
   };
 
@@ -80,6 +96,22 @@ export function useUnfolded<T extends HTMLElement>(open: boolean): RefObject<T |
     if (open) ref.current?.scrollIntoView({ block: "nearest" });
   }, [open]);
   return ref;
+}
+
+/**
+ * A dialog's request, from its submit to the service's answer: `waiting` until `answer` (what the
+ * service refuses with) is another one, or the request could not be sent. A second Enter meanwhile
+ * sends nothing. Cancel stays: an answer that never comes does not hold the user.
+ */
+export function useWaiting(answer: unknown) {
+  const [sent, setSent] = useState<{ answer: unknown } | null>(null);
+  const waiting = sent !== null && sent.answer === answer;
+  const wait = (request: () => Promise<unknown>) => {
+    if (waiting) return;
+    setSent({ answer });
+    request().catch(() => setSent(null));
+  };
+  return { waiting, wait };
 }
 
 type Common = {

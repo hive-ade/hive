@@ -270,6 +270,10 @@ test("delete asks first; a refusal shows why and offers to force it", () => {
   submit.focus();
   fireEvent.click(submit);
   expect(remove).toHaveBeenLastCalledWith(login.path, false);
+  // Until the answer it says so, and a second press sends nothing (38.15).
+  expect([submit.textContent, (submit as HTMLButtonElement).disabled]).toEqual(["Deleting…", true]);
+  fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+  expect(remove).toHaveBeenCalledTimes(1);
 
   // A refusal for another worktree, or a rename's, is not this one's.
   act(() => apply({ type: "remove_worktree_failed", path: "/other", message: "x" }));
@@ -284,6 +288,8 @@ test("delete asks first; a refusal shows why and offers to force it", () => {
   const message = "contains modified or untracked files, use --force to delete it";
   act(() => apply({ type: "remove_worktree_failed", path: login.path, message }));
   expect(within(dialog).getByRole("alert").textContent).toBe(message);
+  const keeps = "“Archive…” in its menu keeps the changes not committed.";
+  expect(dialog.textContent?.includes(keeps)).toBe((login.status?.changes ?? 0) > 0);
   // The button now forces: the focus goes back to Cancel, so a second Enter deletes nothing.
   expect(document.activeElement).toBe(cancel);
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete anyway" }));
@@ -299,6 +305,7 @@ test("delete asks first; a refusal shows why and offers to force it", () => {
   act(() => openModal("remove-worktree", null, detached.id));
   const again = screen.getByRole("dialog", { name: "Delete worktree" });
   expect(again.textContent).not.toContain("is kept");
+  expect(again.textContent).toContain("Files git ignores are lost.");
   fireEvent.click(within(again).getByRole("button", { name: "Cancel" }));
   expect(useHive.getState().modal).toBeNull();
   remove.mockRestore();
@@ -833,4 +840,33 @@ test("a menu by the window's right edge is placed by its own width, not a squeez
     `${window.innerWidth - 320 - 8}px`,
   );
   width.mockRestore();
+});
+
+test("a refused deletion names Archive only where it keeps something (38.15)", () => {
+  const keeps = "“Archive…” in its menu keeps the changes not committed.";
+  const status = {
+    changes: 2,
+    added: 1,
+    removed: 0,
+    ahead: 0,
+    behind: 0,
+    merged: false,
+    last_commit_ms: 0,
+  };
+  const said = (worktree: Partial<typeof login>) => {
+    show();
+    const now = { ...project, worktrees: [main, { ...login, ...worktree }] };
+    act(() => apply({ type: "projects", projects: [now] }));
+    act(() => openModal("remove-worktree", null, login.id));
+    const dialog = screen.getByRole("dialog", { name: "Delete worktree" });
+    expect(dialog.textContent).not.toContain(keeps);
+    act(() => apply({ type: "remove_worktree_failed", path: login.path, message: "no" }));
+    const text = dialog.textContent?.includes(keeps);
+    cleanup();
+    return text;
+  };
+  expect(said({ status })).toBe(true);
+  expect(said({ status: { ...status, changes: 0 } })).toBe(false);
+  expect(said({ status: null })).toBe(false);
+  expect(said({ status, review_of: main.id })).toBe(false);
 });

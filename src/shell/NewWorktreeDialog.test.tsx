@@ -405,3 +405,33 @@ test("a refused issue is explained under its number until it changes; back to a 
   expect(screen.getByLabelText("Start claude in the terminal")).toBeDefined();
   expect(create().disabled).toBe(true);
 });
+
+// 38.15: git takes seconds in a large repository.
+test("until the answer the button says Creating…, and a second Enter creates nothing more", async () => {
+  const createWorktree = spyOn(transport, "createWorktree").mockResolvedValue();
+  const dialog = open();
+  type("slow");
+  await waitFor(() => expect(create().disabled).toBe(false));
+  fireEvent.click(create());
+  const creating = screen.getByRole("button", { name: "Creating…" }) as HTMLButtonElement;
+  expect(creating.disabled).toBe(true);
+  fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+  expect(createWorktree).toHaveBeenCalledTimes(1);
+  // Cancel stays: no answer holds the user.
+  expect((screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(
+    false,
+  );
+  act(() =>
+    apply({ type: "create_worktree_failed", project: shop.id, name: "slow", message: "no" }),
+  );
+  expect(create().textContent).toBe("Create worktree");
+  createWorktree.mockRestore();
+});
+
+test("the field Start from shows takes the focus", () => {
+  open();
+  fireEvent.click(screen.getByRole("button", { name: "From issue" }));
+  expect(document.activeElement).toBe(screen.getByLabelText("Issue number"));
+  fireEvent.click(screen.getByRole("button", { name: "New branch" }));
+  expect(document.activeElement).toBe(nameField());
+});

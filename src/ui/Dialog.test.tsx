@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode, useState } from "react";
 import { initialState, openModal, useHive } from "../store";
 import { keyText } from "../window";
@@ -344,4 +344,42 @@ test("a row is brought into view as it unfolds, and only then (38.24)", () => {
   rerender(<Row open />);
   expect(scrolled).toHaveBeenCalledTimes(2);
   scrolled.mockRestore();
+});
+
+// 38.15: an archived or deleted worktree's row goes with its dialog.
+test("the focus goes to the place shown when what opened the dialog is gone", async () => {
+  const shown = (step: "before" | "open" | "gone" | "closed") => (
+    <>
+      <div className="tree-row">
+        <button type="button" className="row-main" aria-current={step !== "before"}>
+          main
+        </button>
+      </div>
+      {step !== "gone" && <button type="button">Opener</button>}
+      {step === "open" && (
+        <Dialog>
+          <Dialog.Header>Archive worktree</Dialog.Header>
+          <Dialog.Cancel />
+        </Dialog>
+      )}
+    </>
+  );
+  const { rerender } = render(shown("before"));
+  button("Opener").focus();
+  rerender(shown("open"));
+  rerender(shown("gone"));
+  await waitFor(() => expect(document.activeElement).toBe(button("main")));
+  // What opened it is still there: it has the focus, not the place.
+  rerender(shown("closed"));
+  button("Opener").focus();
+  rerender(shown("open"));
+  rerender(shown("closed"));
+  await Promise.resolve();
+  expect(document.activeElement).toBe(button("Opener"));
+  // Nothing had it: nothing gets it.
+  button("Opener").blur();
+  rerender(shown("open"));
+  rerender(shown("gone"));
+  await Promise.resolve();
+  expect(document.activeElement).toBe(document.body);
 });
