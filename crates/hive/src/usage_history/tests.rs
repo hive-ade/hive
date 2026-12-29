@@ -375,7 +375,7 @@ fn a_day_begins_and_ends_where_the_app_says() {
     assert_eq!((by_day(&left), left.projects), (vec![[0; 4]; 2], vec![]));
 }
 
-/// A small deterministic generator (no `proptest` in the workspace).
+/// A small deterministic generator.
 struct Rng(u64);
 
 impl Rng {

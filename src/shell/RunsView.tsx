@@ -13,6 +13,7 @@ import {
   type OpenRun,
   RUN_INTERVAL_MS,
   type RunJob,
+  type RunSummary,
   runOf,
   showJobLog,
   showRun,
@@ -22,8 +23,11 @@ import { ago, copy } from "../sessions";
 import { ask, mayOwn, runsKey, select, setPanelView, setRightPanel, useHive } from "../store";
 import { transport } from "../transport";
 import { Select } from "../ui/Select";
+import { sendQuote } from "../viewer/quote";
+import { SendButton } from "../viewer/SendButton";
 import { ExternalIcon, RefreshIcon } from "./icons";
 import { openLink } from "./Markdown";
+import { NO_WORKTREE } from "./PullThreads";
 import { ListError, Meta, PanelHead } from "./panelParts";
 import { useKept, viewKey } from "./panelPlace";
 import { Scroller } from "./Scroller";
@@ -269,7 +273,7 @@ function RunDetails({ open, branch }: { open: OpenRun; branch: string | null }) 
           ) : (
             <ul>
               {d.jobs.map((job) => (
-                <Job key={job.id} project={project} job={job} />
+                <Job key={job.id} project={project} run={r} job={job} />
               ))}
             </ul>
           )}
@@ -280,7 +284,10 @@ function RunDetails({ open, branch }: { open: OpenRun; branch: string | null }) 
 }
 
 /** A job with its steps (open when it failed or runs), and a failed one's log tail. */
-function Job({ project, job }: { project: string; job: RunJob }) {
+function Job({ project, run, job }: { project: string; run: RunSummary; job: RunJob }) {
+  // The owner's agents take the owner's words only (38.10, D29.4).
+  const acts = useHive(mayOwn);
+  const { worktree } = run;
   const log = useHive((s) =>
     s.jobLog?.project === project && s.jobLog.job === job.id ? s.jobLog : null,
   );
@@ -327,6 +334,22 @@ function Job({ project, job }: { project: string; job: RunJob }) {
                 <button type="button" className="ghost text" onClick={() => copy(text, "log")}>
                   Copy the log
                 </button>
+              )}
+              {text !== null && acts && (
+                <SendButton
+                  worktree={worktree ?? ""}
+                  why={worktree ? null : NO_WORKTREE}
+                  className="ghost text"
+                  title="Paste the end of the log into the agent's terminal, without Enter"
+                  onSend={(chosen) => {
+                    const { workflow, number, branch, event } = run;
+                    const { name, url } = job;
+                    const of = { job: name, workflow, run: number, branch, event, url, log: text };
+                    sendQuote(worktree ?? "", { kind: "job_log", ...of }, chosen);
+                  }}
+                >
+                  Send to agent
+                </SendButton>
               )}
             </div>
             {log?.error && (

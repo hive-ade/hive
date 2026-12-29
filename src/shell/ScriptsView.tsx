@@ -1,12 +1,13 @@
-import { PlayIcon, StopIcon, TerminalWindowIcon } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import { CrosshairIcon, PlayIcon, StopIcon, TerminalWindowIcon } from "@phosphor-icons/react";
+import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Project, Script, ScriptSource, Worktree } from "../protocol";
 import { runningScripts, runScript, stopScript } from "../scripts";
-import { activateTab, mayChange, onRemote, openModal, useHive } from "../store";
+import { activateTab, askToPoint, mayChange, onRemote, openModal, useHive } from "../store";
 import { showOpenFailure } from "../terminals";
 import { transport } from "../transport";
 import { Select } from "../ui/Select";
+import { ElementLayer } from "./ElementLayer";
 import { RefreshIcon } from "./icons";
 import { PanelHead } from "./panelParts";
 
@@ -59,6 +60,18 @@ export function ScriptsView({ project, worktree }: { project: Project; worktree:
   // The previewed port's place in the block (24.4), and a count of reloads asked.
   const [preview, setPreview] = useState<number | null>(null);
   const [loads, setLoads] = useState(0);
+  // The worktree whose page's elements the user points at (38.14); the palette asks for it too.
+  const [pointing, setPointing] = useState<string | null>(null);
+  const previewed = port !== null && preview !== null && !remote;
+  if (pointing !== null && (pointing !== path || !previewed)) setPointing(null);
+  // Asked before the ports are listed, it waits for them.
+  const asked = useHive((s) => s.pointAsked === path) && port !== null;
+  useEffect(() => {
+    if (!asked) return;
+    setPreview((at) => at ?? 0);
+    setPointing(path);
+    askToPoint(null);
+  }, [asked, path]);
   return (
     <div className="scripts">
       {port !== null && (
@@ -84,8 +97,11 @@ export function ScriptsView({ project, worktree }: { project: Project; worktree:
           )}
         </div>
       )}
-      {port !== null && preview !== null && !remote ? (
+      {previewed ? (
         <DevServer
+          worktree={path}
+          pointing={pointing === path}
+          onPoint={(on) => setPointing(on ? path : null)}
           port={port}
           at={preview}
           onPick={setPreview}
@@ -187,13 +203,25 @@ export function ScriptsView({ project, worktree }: { project: Project; worktree:
  * admits only at a block's port (`dev_server_url`) and which never reaches the app's IPC.
  */
 function DevServer(props: {
+  worktree: string;
+  pointing: boolean;
+  onPoint: (on: boolean) => void;
   port: number;
   at: number;
   onPick: (at: number) => void;
   loads: number;
   onReload: () => void;
 }) {
+  const { worktree, pointing, onPoint } = props;
   const shown = props.port + props.at;
+  const load = `${shown} ${props.loads}`;
+  const frame = useRef<HTMLIFrameElement>(null);
+  // The load whose page took the keyboard from the pointing user: closed meanwhile.
+  const [taken, setTaken] = useState<string | null>(null);
+  if (taken !== null && (!pointing || taken !== load)) setTaken(null);
+  // Its elements can be shown to an agent (38.14), on macOS. A teammate's Hive has no preview:
+  // it is another machine's.
+  const picker = useHive((s) => s.elementPicker);
   const options = Array.from({ length: BLOCK }, (_, i) => ({
     value: String(i),
     label: `localhost:${props.port + i}${i === 0 ? " ($PORT)" : ""}`,
@@ -216,16 +244,54 @@ function DevServer(props: {
         >
           <RefreshIcon />
         </button>
+        {picker !== null && (
+          <button
+            type="button"
+            className="ghost icon"
+            title={
+              picker ? "Point at an element" : "Pointing at an element needs macOS 14 or later"
+            }
+            aria-label="Point at an element"
+            aria-pressed={pointing}
+            disabled={!picker}
+            // The focus stays where it was, to go back there once the user leaves.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onPoint(!pointing)}
+          >
+            <CrosshairIcon {...ICON} />
+          </button>
+        )}
         {/* The frame cannot tell a page from nothing listening: true of both. */}
-        <span className="scripts-preview-note">Blank if no server answers on this port.</span>
+        {!pointing && (
+          <span className="scripts-preview-note">Blank if no server answers on this port.</span>
+        )}
       </div>
-      <iframe
-        key={props.loads}
-        className="page-frame"
-        title={`Dev server at localhost:${shown}`}
-        src={`http://localhost:${shown}/`}
-        sandbox="allow-scripts allow-same-origin allow-forms"
-      />
+      <div className="scripts-preview-page">
+        {taken === null && (
+          <iframe
+            key={props.loads}
+            ref={frame}
+            className="page-frame"
+            title={`Dev server at localhost:${shown}`}
+            src={`http://localhost:${shown}/`}
+            sandbox="allow-scripts allow-same-origin allow-forms"
+            // No key or click goes to it while the user points; what it takes itself, the layer
+            // takes back.
+            inert={pointing}
+          />
+        )}
+        {pointing && (
+          <ElementLayer
+            key={load}
+            worktree={worktree}
+            port={shown}
+            frame={frame}
+            taken={taken !== null}
+            onTaken={() => setTaken(load)}
+            onLeave={() => onPoint(false)}
+          />
+        )}
+      </div>
     </div>
   );
 }

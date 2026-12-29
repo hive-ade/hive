@@ -71,7 +71,7 @@ fn self_mentions_repeats_and_names_past_eight_are_left_out() {
     assert_eq!(parse("@Bad @Odd @x", &odd, "nobody"), ["x"]);
 }
 
-/// A small deterministic generator for the property tests (no `proptest` in the workspace).
+/// A small deterministic generator for the property tests.
 struct Rng(u64);
 
 impl Rng {

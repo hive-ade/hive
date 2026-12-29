@@ -50,12 +50,14 @@ import { DEFAULT_SETTINGS, NO_SCRIPTS, scriptsOf } from "../store";
 import type { Tray } from "../tray";
 import type { Transport } from ".";
 import { createMockCode, MOCK_LIBRARY, MOCK_LIBRARY_TEXT, wholeWords } from "./mockCode";
+import { mockPage } from "./mockElement";
 import { createMockGit } from "./mockGit";
 import grammarsFixture from "./mockGrammars.json";
 import { createMockHunks } from "./mockHunks";
 import { MOCK_MOVED, movedBlocks, movedTexts } from "./mockMoved";
 import { MOCK_EXAMPLE, mockPlugins } from "./mockPlugins";
 import { createMockPulls } from "./mockPulls";
+import { mockPaste } from "./mockQuote";
 import { mockResources } from "./mockResources";
 import { mockResume } from "./mockResume";
 import { refusedRule, ruleProblems } from "./mockRules";
@@ -2123,6 +2125,7 @@ export function createMockTransport(
     // The plugins after the themes (31.2a); a reloaded UI keeps the ones it has, and "Tidy bar"
     // (31.2e) is sent with them by `settingsAndThemes`.
     if (!options.plugins && !options.tidy) answer(plugins.messages());
+    later({ type: "element_picker", ready: true });
     sendSpaces();
     later({ type: "projects", projects });
     resume.welcome();
@@ -2149,6 +2152,7 @@ export function createMockTransport(
     later({ type: "session_usage", usage, week });
   }
 
+  const askPage = mockPage();
   return {
     async connect(onMessage) {
       send = onMessage;
@@ -2252,6 +2256,13 @@ export function createMockTransport(
     },
     listPulls: pulls.listPulls,
     openPull: pulls.openPull,
+    pickElement: async (port, ask) => askPage(port, ask),
+    async quoteForAgent(id, quote) {
+      later({ type: "quoted", id, paste: mockPaste(quote), error: null });
+    },
+    async showQuote(id, quote) {
+      later({ type: "quote_shown", id, text: mockPaste(quote) });
+    },
     async actOnPull(project, number, action) {
       // A checkout is a new worktree `pr-<number>`, as the service makes it.
       if (action.kind === "checkout") return this.createWorktree(project, `pr-${number}`, null);

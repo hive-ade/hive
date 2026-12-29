@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { App } from "../App";
 import type { Script } from "../protocol";
 import { apply } from "../reduce";
-import { initialState, select, setPanelView, useHive } from "../store";
+import { askToPoint, initialState, select, setPanelView, useHive } from "../store";
 import { transport } from "../transport";
 import { MOCK_REPOS } from "../transport/mock";
 
@@ -153,6 +153,86 @@ test("Preview shows the dev server at a port of the block in a sandboxed frame, 
   fireEvent.click(toggle);
   expect(frame()).toBeNull();
   expect(within(view()).getByRole("region", { name: "Settings" })).toBeTruthy();
+  list.mockRestore();
+});
+
+test("the preview's button points at the page's elements, on a macOS that can (38.14)", async () => {
+  const list = spyOn(transport, "listScripts").mockResolvedValue();
+  show();
+  listed(scripts);
+  fireEvent.click(within(view()).getByRole("button", { name: "Preview" }));
+  const button = () =>
+    within(view()).queryByRole<HTMLButtonElement>("button", { name: "Point at an element" });
+  const layer = () =>
+    within(view()).queryByRole("button", { name: "Point at an element of the page" });
+  act(() => useHive.setState({ elementPicker: null }));
+  expect(button()).toBeNull();
+  act(() => apply({ type: "element_picker", ready: false }));
+  expect([button()?.disabled, button()?.title]).toEqual([
+    true,
+    "Pointing at an element needs macOS 14 or later",
+  ]);
+  act(() => apply({ type: "element_picker", ready: true }));
+  expect([button()?.disabled, button()?.title]).toEqual([false, "Point at an element"]);
+  const frameOf = () => view().querySelector("iframe");
+  const frame = frameOf();
+  // A click on it takes the focus from nothing.
+  expect(fireEvent.mouseDown(button() as HTMLButtonElement)).toBe(false);
+  fireEvent.click(button() as HTMLButtonElement);
+  expect(button()?.getAttribute("aria-pressed")).toBe("true");
+  // Over the same frame, which is not loaded again.
+  expect(view().querySelector("iframe")).toBe(frame);
+  fireEvent.keyDown(layer() as HTMLElement, { key: "Escape" });
+  expect(layer()).toBeNull();
+  // Another worktree's page is not pointed at.
+  fireEvent.click(button() as HTMLButtonElement);
+  expect(layer()).toBeTruthy();
+  act(() => select(shop.worktrees[0].id));
+  act(() => select(login.id));
+  expect(layer()).toBeNull();
+  // The preview closed, or its port gone: opened again, it is not pointed at.
+  const toggle = () => fireEvent.click(within(view()).getByRole("button", { name: "Preview" }));
+  fireEvent.click(button() as HTMLButtonElement);
+  expect([layer() !== null, frameOf()?.hasAttribute("inert")]).toEqual([true, true]);
+  toggle();
+  toggle();
+  expect([layer(), frameOf()?.hasAttribute("inert")]).toEqual([null, false]);
+  fireEvent.click(button() as HTMLButtonElement);
+  const { scripts: known } = useHive.getState();
+  act(() => useHive.setState({ scripts: {} }));
+  act(() => useHive.setState({ scripts: known }));
+  expect(frameOf()).toBeTruthy();
+  expect(layer()).toBeNull();
+  // A page that goes on taking the keyboard is closed until it is no longer pointed at.
+  spyOn(document, "hasFocus").mockReturnValue(true);
+  const waited = () => act(() => new Promise((done) => setTimeout(done, 5)));
+  fireEvent.click(button() as HTMLButtonElement);
+  await waited();
+  for (let i = 0; i < 3; i++) {
+    const page = frameOf() as HTMLIFrameElement;
+    page.tabIndex = 0;
+    // `inert` keeps no page of a browser from it, only this DOM's.
+    page.inert = false;
+    page.focus();
+    expect(document.activeElement).toBe(page);
+    fireEvent.blur(window);
+    await waited();
+    expect(document.activeElement).toBe(layer());
+  }
+  expect(frameOf()).toBeNull();
+  expect(within(view()).getByRole("status").textContent).toBe(
+    "The page took the keyboard, so it is closed until you leave.",
+  );
+  spyOn(document, "hasFocus").mockRestore();
+  fireEvent.keyDown(layer() as HTMLElement, { key: "Escape" });
+  expect([layer(), frameOf() !== null]).toEqual([null, true]);
+  // Asked from the palette before the ports are known: pointed at once they are.
+  act(() => useHive.setState({ scripts: {} }));
+  act(() => askToPoint(login.path));
+  expect(layer()).toBeNull();
+  act(() => useHive.setState({ scripts: known }));
+  expect(layer()).toBeTruthy();
+  expect(useHive.getState().pointAsked).toBeNull();
   list.mockRestore();
 });
 

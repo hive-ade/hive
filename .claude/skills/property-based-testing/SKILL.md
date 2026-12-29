@@ -69,9 +69,9 @@ specific property you would write, and take the answer either way.
 
 ## In Hive
 
-- Hive has no property library yet. The human approved `proptest` (Rust) as a
-  dev-dependency on 2026-11-27: add it with `cargo add -p <crate> --dev proptest` in the
-  first task that writes a property test, never by editing `Cargo.toml`. A frontend
+- `hive` has `proptest` as a dev-dependency (approved 2026-11-27, first used in
+  `crates/hive/src/quote/tests.rs`, 38.10): in another crate add it with
+  `cargo add -p <crate> --dev proptest`, never by editing `Cargo.toml`. A frontend
   library (`fast-check`) is not approved: ask first (`bun add -d` only after a yes).
 - The natural first candidate is the `hive-protocol` encode/decode pair (roundtrip).
 - Keep runs deterministic for the gates: pin the case count, and set a fixed seed or

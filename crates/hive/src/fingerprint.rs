@@ -144,7 +144,7 @@ mod tests {
         assert_eq!(format!("{a:?}"), "Key(RandomState { .. })");
     }
 
-    /// A small deterministic generator for the property tests (no `proptest` in the workspace).
+    /// A small deterministic generator for the property tests.
     struct Rng(u64);
 
     impl Rng {

@@ -246,9 +246,41 @@ test("a failed run re-runs all or its failed jobs and shows its failed job's log
   fireEvent.click(copyButton() as HTMLElement);
   expect(writeText).toHaveBeenCalledWith(MOCK_LOG);
   writeText.mockRestore();
+  // Sent to an agent of the worktree on its branch (38.10), as shown.
+  const send = () =>
+    within(body).queryByRole<HTMLButtonElement>("button", { name: "Send to agent" });
+  // Never sent, so that no wait for its answer outlives the test.
+  const ask = spyOn(transport, "quoteForAgent").mockRejectedValue("not connected");
+  expect([send()?.disabled, send()?.title]).toEqual([true, "No agent in this worktree"]);
+  const worktree = failed.worktree;
+  act(() =>
+    useHive.setState({
+      tabs: [{ id: 1, cwd: login.path }],
+      agents: { a: { id: "a", terminal: 1, project: shop.id, worktree, cwd: login.path } },
+    }),
+  );
+  fireEvent.click(send() as HTMLElement);
+  const { number, branch, event } = failed;
+  const of = { workflow: "CI", run: number, branch, event };
+  const quote = { kind: "job_log", job: "test", ...of, log: MOCK_LOG };
+  expect(ask.mock.calls).toEqual([
+    [expect.any(Number), expect.objectContaining(quote), 1],
+  ] as never);
+  ask.mockRestore();
+  // Not a teammate's to send; nor a run's whose branch no worktree is on.
+  const you = { name: "bob", role: "collaborator" } as never;
+  const alice = { state: "connected", since: 0, owner: "alice", shared: true, you } as const;
+  act(() => useHive.setState({ host: "alice", links: { alice } }));
+  expect(send()).toBeNull();
+  act(() => useHive.setState({ host: null, links: {} }));
+  const elsewhere = detail({ ...failed, worktree: null });
+  const run = { type: "run", project: shop.id, run: failed.id, error: null } as const;
+  act(() => apply({ ...run, detail: elsewhere }));
+  expect([send()?.disabled, send()?.title]).toEqual([true, "No worktree is on its branch"]);
   act(() => apply({ type: "job_log", project: shop.id, job: 12, log: null, error: "HTTP 410" }));
   expect(within(body).getByRole("alert").textContent).toBe("HTTP 410");
   expect(copyButton()).toBeNull();
+  expect(send()).toBeNull();
   fireEvent.click(within(body).getByRole("button", { name: "Hide the log" }));
   expect(useHive.getState().jobLog).toBeNull();
   // No jobs at all.

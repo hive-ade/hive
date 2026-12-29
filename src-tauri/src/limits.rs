@@ -9,7 +9,7 @@
 //!   unknown one is dropped.
 //! - **Lists:** at most [`PROJECTS`] projects, [`SESSIONS`] sessions, [`COMMITS`] commits,
 //!   [`COMMENTS`] review comments, [`DIAGNOSTICS`] diagnostics of a file, [`SILENCES`] silenced
-//!   spaces, [`HUNKS`] hunks of a file, [`MOVED`] lines in all of a diff's moved blocks, [`USED`]
+//!   spaces, [`HUNKS`] hunks of a file, [`THREADS`] review threads and comments of theirs, [`MOVED`] lines in all of a diff's moved blocks, [`USED`]
 //!   worktrees of a usage history and [`MODELS`] models of each, [`CONFLICTS`] others a worktree
 //!   conflicts with, or files of one, [`UNCHECKED`] reasons for not comparing it (37.11), and
 //!   [`LIST`] items in any other list of a message.
@@ -111,6 +111,9 @@ pub(crate) const MOVED: u64 = 100_000;
 /// The most hunks a remote's `file_hunks` lists (37.15: its service tells at most 1000 staged
 /// and 1000 not), so drawing their buttons never stalls the window.
 pub(crate) const HUNKS: usize = 2000;
+/// The most threads and comments of theirs together in a remote's `pull_threads` (38.10: its
+/// service sends 100 threads of 20 comments), so drawing them never stalls the window.
+pub(crate) const THREADS: usize = 2100;
 /// The most items of any other list in a remote's message (its service lists at most 50,000
 /// files).
 pub(crate) const LIST: usize = 50_000;
@@ -234,6 +237,8 @@ const PATHS: &[(&str, &str)] = &[
     ("terminals", "worktree"),
     ("terminal_paths", "worktree"),
     ("terminal_paths", "path"),
+    // A review thread's file (38.10).
+    ("pull_threads", "path"),
     // A reference's file and a definition's (30.3).
     ("references", "path"),
     ("definition", "path"),
@@ -575,6 +580,16 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
             "sent {processes} processes of {} terminals, over the {PROCESSES} of {TERMINALS} the \
              app takes",
             open.len()
+        ));
+    }
+    let threads = message["threads"].as_array().map(Vec::as_slice);
+    let threads = threads.unwrap_or_default().iter();
+    let threads: usize = threads
+        .map(|thread| 1 + thread["comments"].as_array().map_or(0, Vec::len))
+        .sum();
+    if kind == "pull_threads" && threads > THREADS {
+        return Err(format!(
+            "sent {threads} review threads and comments, over the {THREADS} the app takes"
         ));
     }
     // References (30.3): every file's matches counted together.

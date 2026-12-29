@@ -50,3 +50,8 @@ windows-core = "0.62.2"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 tauri-plugin-single-instance = "2.5.5"
+
+# The preview, asked in a real WKWebView (38.14): it needs the main thread, which libtest keeps.
+[[test]]
+name = "element_picker"
+harness = false

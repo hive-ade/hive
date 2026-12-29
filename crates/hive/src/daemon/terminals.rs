@@ -5,10 +5,11 @@ use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
 use hive_protocol::multiplayer::SharedTerminal;
-use hive_protocol::{AccountDir, Control, KeptTerminal, SpaceEnv};
+use hive_protocol::{AccountDir, Control, KeptTerminal, Quote, SpaceEnv};
 use tokio::io::AsyncReadExt;
 
 use super::{Session, State};
+use crate::procs::Scan as _;
 use crate::terminal::{self, Child, Input};
 use crate::{osc, procs, projects, watch};
 
@@ -578,6 +579,45 @@ impl State {
         (mine || !theirs).then_some(terminal)
     }
 
+    /// Answers `quote_for_agent` `id` (38.10) for the terminal on `channel`: `quote`'s text, or no
+    /// text when no `claude` runs there. The agent of one that crashed stays while its terminal
+    /// lives, and so does what it asked the terminal for (bracketed pastes); a shell that takes
+    /// none (macOS's bash 3.2) would run each line of the text as it comes.
+    pub(super) async fn quote_for_agent(
+        &self,
+        session: &Session,
+        channel: u32,
+        id: u64,
+        quote: Quote,
+    ) {
+        // First: git may take a while, and what runs there is to be known at the end.
+        let text = self.quoted(quote);
+        let terminal = self.terminal_for(session, channel);
+        let shell = {
+            let terminals = self.terminals.lock().await;
+            terminal
+                .and_then(|id| terminals.get(&id))
+                .map(|t| t.session)
+        };
+        let runs = shell.is_some_and(|shell| {
+            let list = || procs::SystemScan::default().in_sessions(&HashSet::from([shell]));
+            !watch::claude_sessions(&tokio::task::block_in_place(list)).is_empty()
+        });
+        let (paste, error) = match runs {
+            true => (text, None),
+            false => (String::new(), Some(NO_CLAUDE.to_owned())),
+        };
+        self.reply(session, 0, &Control::Quoted { id, paste, error });
+    }
+
+    /// `quote`'s text, with what a page says of an element checked (38.14). Blocks on git.
+    pub(super) fn quoted(&self, quote: Quote) -> String {
+        tokio::task::block_in_place(|| {
+            let quote = crate::element::checked(&self.projects, &self.ports, quote);
+            crate::quote::for_agent(&quote)
+        })
+    }
+
     /// Ends the processes of the terminals `ids` (the service's), each exit reported by
     /// [`pump`].
     pub(super) async fn end_terminals(&self, ids: &[u32]) {
@@ -684,6 +724,9 @@ pub(super) async fn watch_terminals(
         state.send_usage().await;
     }
 }
+
+/// Why a quoted text is not to be pasted into a terminal (38.10).
+const NO_CLAUDE: &str = "Claude Code is not running in its terminal";
 
 /// Time the output still gets once the shell exited while another process keeps the PTY
 /// open (9.15).
