@@ -4,7 +4,7 @@ import { detachAfterAll } from "../../test/transport";
 import type { Project, ReviewComment } from "../protocol";
 import { apply } from "../reduce";
 import { type HiveState, initialState, useHive } from "../store";
-import { closeTerminal, mountTerminals, openTerminal, terminal } from "../terminals";
+import { closeTerminal, dismissClosed, mountTerminals, openTerminal, terminal } from "../terminals";
 import { transport } from "../transport";
 import {
   CommentButton,
@@ -33,6 +33,8 @@ beforeAll(async () => {
 
 afterEach(() => {
   for (const tab of useHive.getState().tabs) closeTerminal(tab.id);
+  // Nor kept for their Undo: a later test's tab of the same id has no xterm.
+  dismissClosed();
   cleanup();
   useHive.setState(initialState, true);
 });
