@@ -168,6 +168,18 @@ test("by keyboard: the palette acts on the command the user is at", async ({ pag
   });
   await palette(page, "Open the command's output");
   await expect(dialog(page)).toContainText("first");
+  // The dialog scrolls its text to the end as it opens, and a menu closes on a scroll outside it:
+  // a frame drawn since then has told the page of that scroll.
+  const text = dialog(page).locator(".cm-scroller");
+  await expect
+    .poll(() =>
+      text.evaluate(async (el) => {
+        const scrolled = el.scrollTop > 0;
+        await new Promise(requestAnimationFrame);
+        return scrolled && el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+      }),
+    )
+    .toBe(true);
   // Several agents: the button lists them.
   const paste = dialog(page).getByRole("button", { name: "Paste into agent" });
   await paste.focus();
