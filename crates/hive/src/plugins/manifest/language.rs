@@ -23,6 +23,8 @@ pub const EXISTING_LIMIT: usize = 8;
 /// The most characters of a marker, and of a server's licence.
 const MARKER_TEXT_LIMIT: usize = 64;
 const LICENSE_LIMIT: usize = 128;
+/// The most characters of `server.setup`.
+const SETUP_LIMIT: usize = 256;
 /// The most bytes of `server.init`, as JSON.
 pub const INIT_LIMIT: usize = 4096;
 /// The most bytes of a path of `server.project`, `existing[].project` and `get`'s `program`, as
@@ -41,7 +43,7 @@ const RUNS_COMMANDS: &str = "runExternalCode";
 pub(super) const LANGUAGE_KEYS: &[&str] = &["id", "name", "files", "markers", "server"];
 pub(super) const SERVER_KEYS: &[&str] = &[
     "name", "version", "license", "home", "team", "args", "access", "needs", "existing", "project",
-    "init", "get",
+    "init", "setup", "get",
 ];
 pub(super) const NEED_KEYS: &[&str] = &["program", "name", "url"];
 const EXISTING_KEYS: &[&str] = &["program", "args", "project", "check"];
@@ -95,6 +97,9 @@ pub struct LanguageServer {
     /// to start (rust-analyzer's `cargo.buildScripts.overrideCommand`), which no `process`
     /// grant would show.
     pub init: Option<Map<String, Json>>,
+    /// The command that installs it, where Hive downloads none: shown to copy, never run, and
+    /// only in Hive's own manifests, since a user would paste it into a terminal.
+    pub setup: Option<String>,
     /// Where it is downloaded from, by platform.
     pub get: BTreeMap<Platform, Get>,
 }
@@ -305,6 +310,14 @@ impl Reader {
         let init = map
             .get("init")
             .and_then(|value| self.init(at, value, origin));
+        let setup = map
+            .get("setup")
+            .map(|value| self.required_line(&format!("{at}.setup"), Some(value), SETUP_LIMIT));
+        if setup.is_some() && origin != Origin::Shipped {
+            self.problem(format!(
+                "{at}.setup: only a server that comes with Hive may show a command to run"
+            ));
+        }
         if existing.is_empty() && project.is_none() && get.is_empty() {
             self.problem(format!(
                 "{at} needs a program: \"get\", \"existing\" or \"project\""
@@ -322,6 +335,7 @@ impl Reader {
             existing,
             project,
             init,
+            setup,
             get,
         };
         if origin != Origin::Shipped {

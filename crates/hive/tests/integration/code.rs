@@ -123,13 +123,18 @@ async fn a_file_opened_in_an_allowed_project_gets_its_server_which_ends_with_the
             path: Some("a.fk".into()),
             language: Some("fake".into()),
             state: CodeState::Ask,
-            message: Some("Code intelligence runs this project's build tools".into()),
+            message: Some(format!(
+                "fake's server can run this project's code and any program, as you. Allow it in {}?",
+                repo.root.file_name().unwrap().to_string_lossy()
+            )),
             progress: None,
+            help: None,
         }
     );
     // An unfollowed project's answer is refused.
     let trust = |project: &str, allowed| Control::TrustProject {
         project: project.into(),
+        language: Some("fake".into()),
         allowed,
     };
     app.send(0, trust("/nowhere", true)).await;
@@ -144,7 +149,8 @@ async fn a_file_opened_in_an_allowed_project_gets_its_server_which_ends_with_the
     else {
         panic!("no settings");
     };
-    assert_eq!(saved.projects[&root].code, Some(true));
+    assert_eq!(saved.projects[&root].code, None);
+    assert_eq!(saved.projects[&root].answer("fake"), Some(true));
     reaches(&mut app, CodeState::Indexing).await;
     reaches(&mut app, CodeState::Ready).await;
     let opened = wait_logged(&log, "textDocument/didOpen", 1);
@@ -367,7 +373,7 @@ async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
     let languages = hive::code::languages::Languages::default();
     let Some(installed) = installed else {
         // Not installed: no server is found in a project without it either.
-        let found = languages.find(&settings.code, "typescript", &root, empty);
+        let found = languages.look(&settings.code, ("typescript", &root), empty, true);
         assert_eq!(found, None);
         eprintln!("TypeScript 7 is not installed: its server was not started");
         return;
@@ -383,7 +389,7 @@ async fn typescript_7s_own_server_answers_on_a_temp_project_when_installed() {
     .unwrap();
     let text = "export function hello() {}\nhello();\nhello();\n";
     std::fs::write(root.join("a.ts"), text).unwrap();
-    let found = languages.find(&settings.code, "typescript", &root, empty);
+    let found = languages.look(&settings.code, ("typescript", &root), empty, true);
     assert!(found.is_some_and(|f| f.args == ["--lsp", "--stdio"]));
     let (tx, mut statuses) = tokio::sync::mpsc::unbounded_channel();
     let (manager, driver) = hive::code::Manager::system(tx);

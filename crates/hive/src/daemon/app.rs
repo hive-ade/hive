@@ -1469,9 +1469,17 @@ pub(super) async fn app_frame(
         Ok(Control::RestartCodeServer { worktree, language }) => {
             state.code_restart(session, worktree, language);
         }
-        Ok(Control::TrustProject { project, allowed }) => {
-            state.trust_project(session, project, allowed).await;
+        Ok(Control::TrustProject {
+            project,
+            language,
+            allowed,
+        }) => {
+            state
+                .trust_project(session, (project, language), allowed)
+                .await;
         }
+        Ok(Control::DismissCodeOffer { language }) => state.code.dismiss_offer(&language),
+        Ok(Control::ListCodeLanguages) => state.list_code_languages(session),
         Ok(Control::GetCodeLog { worktree, language }) => {
             state.reply(session, 0, &state.code.log(&worktree, &language));
         }

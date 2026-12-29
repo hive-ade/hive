@@ -344,13 +344,39 @@ impl Store {
         Ok(saved)
     }
 
-    /// Keeps whether the followed project `project`'s language servers may run (30.2a, Q4); the
-    /// settings then in use.
-    pub fn trust(&self, project: &str, allowed: bool) -> Result<Settings, String> {
+    /// Keeps whether `language`'s server may run in the followed project `project` (30.2a, Q4;
+    /// 38.21d), or without one whether the project is refused as a whole; the settings then in
+    /// use. Allowing one language where all are refused allows that one alone: the `others`
+    /// stay refused.
+    pub fn trust(
+        &self,
+        project: &str,
+        language: Option<&str>,
+        others: &[String],
+        allowed: bool,
+    ) -> Result<Settings, String> {
         let mut current = self.current();
         let mut settings = current.0.clone();
         let entry = settings.projects.entry(project.to_owned()).or_default();
-        entry.code = Some(allowed);
+        let refused = entry.code == Some(false);
+        if allowed && refused {
+            entry.code = None;
+        }
+        match language {
+            Some(language) => {
+                if allowed && refused {
+                    for answer in entry.code_languages.values_mut() {
+                        *answer = false.into();
+                    }
+                    let others = others.iter().map(|other| (other.clone(), false.into()));
+                    entry.code_languages.extend(others);
+                }
+                (entry.code_languages).insert(language.to_owned(), allowed.into());
+            }
+            None if !allowed => entry.code = Some(false),
+            None => {}
+        }
+        check(&settings)?;
         self.save_in(&mut current, settings)
     }
 
@@ -979,6 +1005,13 @@ pub fn check(settings: &Settings) -> Result<(), String> {
         text("worktrees.default_base", base)?;
     }
     for (id, project) in &settings.projects {
+        let at = format!("projects.{id}.code_languages");
+        if project.code_languages.len() > CODE_LANGUAGES {
+            return Err(format!("{at} must name at most {CODE_LANGUAGES} languages"));
+        }
+        for id in project.code_languages.keys() {
+            language(&at, id)?;
+        }
         let scripts = &project.scripts;
         let name = |what: &str| format!("projects.{id}.scripts.{what}");
         let optional = [("setup", &scripts.setup), ("archive", &scripts.archive)];
@@ -1047,6 +1080,9 @@ const CODE_FILES: usize = 32;
 const CODE_ARGS: usize = 64;
 /// The longest program or argument of a server.
 const CODE_TEXT: usize = 4096;
+
+/// The most languages a project has an answer for (38.21d).
+const CODE_LANGUAGES: usize = 256;
 
 /// Code intelligence's settings (30.2a): the limits in their ranges, language ids of letters,
 /// digits, `-` and `_`, and servers with a program, file patterns and arguments within their
@@ -1702,13 +1738,76 @@ mod tests {
             ..Default::default()
         };
         store.set(with_scripts(scripts.clone())).unwrap();
-        let settings = store.trust("/r", true).unwrap();
-        assert_eq!(settings.projects["/r"].code, Some(true));
+        let settings = store.trust("/r", Some("rust"), &[], true).unwrap();
+        assert_eq!(settings.projects["/r"].code, None);
+        assert_eq!(settings.projects["/r"].answer("rust"), Some(true));
+        assert_eq!(settings.projects["/r"].answer("go"), None);
         assert_eq!(settings.projects["/r"].scripts, scripts);
-        let settings = store.trust("/other", false).unwrap();
+        let settings = store.trust("/other", None, &[], false).unwrap();
         assert_eq!(settings.projects["/other"].code, Some(false));
         let file = tmp.path().join("hive/settings.json");
         assert_eq!(Store::load(file).get().0, settings);
+    }
+
+    #[test]
+    fn a_projects_refusal_of_every_language_is_lifted_for_the_one_allowed() {
+        let (_tmp, store) = store();
+        let others = ["rust".to_owned(), "go".to_owned()];
+        store.trust("/r", Some("python"), &others, true).unwrap();
+        // One more refused under it, which is kept.
+        store.trust("/r", None, &others, false).unwrap();
+        let settings = store.trust("/r", Some("go"), &others, false).unwrap();
+        assert_eq!(settings.projects["/r"].code, Some(false));
+        let project = &store
+            .trust("/r", Some("rust"), &others, true)
+            .unwrap()
+            .projects["/r"];
+        assert_eq!(project.code, None);
+        let answers = ["rust", "go", "python", "vue"].map(|language| project.answer(language));
+        assert_eq!(answers, [Some(true), Some(false), Some(false), None]);
+        // Taken back as a whole: each language has its own answer again.
+        store.trust("/r", None, &others, false).unwrap();
+        let project = &store.trust("/r", None, &others, true).unwrap().projects["/r"];
+        assert_eq!((project.code, project.answer("rust")), (None, Some(true)));
+    }
+
+    #[test]
+    fn an_old_answer_for_every_language_stays_beside_the_new_ones() {
+        let (tmp, store) = store();
+        let file = tmp.path().join("hive/settings.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        // Also what a newer Hive may write for a language.
+        let newer = r#"{"projects":{"/r":{"code":true,"code_languages":{"go":{"until":3}}}}}"#;
+        std::fs::write(&file, newer).unwrap();
+        drop(store);
+        let store = Store::load(file.clone());
+        assert_eq!(store.get().1, None);
+        store.trust("/r", Some("rust"), &[], false).unwrap();
+        store.trust("/r", None, &[], true).unwrap();
+        let written: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let project = &written["projects"]["/r"];
+        assert_eq!(project["code"], true);
+        let languages = serde_json::json!({"go": {"until": 3}, "rust": false});
+        assert_eq!(project["code_languages"], languages);
+    }
+
+    #[test]
+    fn a_projects_languages_are_ids_and_not_without_end() {
+        let (_tmp, store) = store();
+        let why = store.trust("/r", Some("a b"), &[], true).unwrap_err();
+        assert!(why.starts_with("projects./r.code_languages"), "{why}");
+        for n in 0..CODE_LANGUAGES {
+            store.current().0.projects.entry("/r".into()).or_default();
+            let project = &mut store.current().0;
+            let project = project.projects.get_mut("/r").unwrap();
+            (project.code_languages).insert(format!("l{n}"), false.into());
+        }
+        store.trust("/r", Some("l1"), &[], true).unwrap();
+        assert_eq!(
+            store.trust("/r", Some("more"), &[], true).unwrap_err(),
+            "projects./r.code_languages must name at most 256 languages"
+        );
     }
 
     #[test]
@@ -2149,7 +2248,7 @@ mod tests {
         let mut settings = Settings::default();
         let project = ProjectSettings {
             scripts,
-            code: None,
+            ..Default::default()
         };
         settings.projects.insert("/r".into(), project);
         settings

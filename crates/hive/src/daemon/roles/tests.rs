@@ -784,10 +784,18 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
         (
             Control::TrustProject {
                 project: "/r".into(),
+                language: Some("rust".into()),
                 allowed: true,
             },
             Owner,
         ),
+        (
+            Control::DismissCodeOffer {
+                language: "rust".into(),
+            },
+            Owner,
+        ),
+        (Control::ListCodeLanguages, Owner),
         (
             Control::GetCodeLog {
                 worktree: "/r".into(),
@@ -878,6 +886,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "CodeStatus",
     "CodeLog",
     "CodeServers",
+    "CodeLanguages",
     "Occurrences",
     "CodeDiagnostics",
     "HoverInfo",

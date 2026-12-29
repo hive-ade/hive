@@ -147,13 +147,14 @@ pub fn own<'s>(settings: &'s CodeSettings, language: &str) -> Option<&'s CodeSer
 
 impl Languages {
     /// The server for `language` in the worktree `root`, looked for in the project and on
-    /// `path` (the login `PATH`); `None` when none is there.
-    pub fn find(
+    /// `path` (the login `PATH`); `None` when none is there. Unless the project is `allowed`,
+    /// no program inside it runs, not even to be checked (38.21d).
+    pub fn look(
         &self,
         settings: &CodeSettings,
-        language: &str,
-        root: &Path,
+        (language, root): (&str, &Path),
         path: &OsStr,
+        allowed: bool,
     ) -> Option<Server> {
         if let Some(own) = own(settings, language) {
             let program = absolute(&own.program, path)?;
@@ -166,9 +167,11 @@ impl Languages {
             let in_project = candidate
                 .project
                 .map(|rel| root.join(rel.replace(PLATFORM, &platform())));
+            let inside = in_project.filter(|p| executable(p));
+            let runs = allowed || inside.is_none();
             let on_path = || which(candidate.program, path).filter(|_| candidate.on_path);
-            let program = (in_project.filter(|p| executable(p))).or_else(on_path)?;
-            if candidate.check && version(&program).is_none() {
+            let program = inside.or_else(on_path)?;
+            if candidate.check && runs && version(&program).is_none() {
                 return None;
             }
             Some(Server {
@@ -393,7 +396,7 @@ fn name(language: &str) -> String {
 #[cfg(test)]
 #[cfg(unix)]
 fn find(settings: &CodeSettings, language: &str, root: &Path, path: &OsStr) -> Option<Server> {
-    Languages::default().find(settings, language, root, path)
+    Languages::default().look(settings, (language, root), path, true)
 }
 
 #[cfg(test)]
