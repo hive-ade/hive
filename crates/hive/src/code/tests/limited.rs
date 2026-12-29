@@ -356,6 +356,17 @@ async fn never_asked_where_nothing_limits_a_server_it_waits_for_the_answer() {
     fixture.nothing_started().await;
 }
 
+/// Until the service says what it has, there is no copy to start.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_host_there_is_no_copy() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.settings.code.servers.clear();
+    fixture.allow(Some(true));
+    fixture.language(Access::Read, &[]);
+    assert_eq!(state_of(&fixture.open("a.fk", "x")), CodeState::Missing);
+    fixture.nothing_started().await;
+}
+
 /// Never asked, and only the user's own program or the project's: asks, for neither is Hive's.
 #[tokio::test(flavor = "multi_thread")]
 async fn never_asked_only_hives_own_copy_starts() {
