@@ -12,7 +12,7 @@ import {
 import { fileKey } from "./tabs";
 import { transport } from "./transport";
 import { isFor } from "./viewer/buffer";
-import { isPage } from "./viewer/MediaView";
+import { asMedia } from "./viewer/MediaView";
 
 // Staging a file change by change from its diff (37.15): the service finds the hunks and changes
 // the index; here they are kept, drawn (`viewer/hunkBar.ts`) and asked for.
@@ -65,7 +65,7 @@ export function hunksOff(s: HiveState): "none" | "base" | "since" | null {
   if (!openFile || !file || !isFor(file, openFile) || !mayOwn(s)) return "none";
   if (s.editing || renderedShown(s) || tableShown(s)) return "none";
   if (file.error || file.binary || file.too_large) return "none";
-  if (file.media && !isPage(file.media)) return "none";
+  if (asMedia(file)) return "none";
   const changes = s.changes[openFile.worktree];
   if (!changes?.files.find((f) => f.path === openFile.path)?.staged) return "none";
   if (baseKey(changes.base) !== "head") return "base";
