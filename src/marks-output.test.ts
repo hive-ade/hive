@@ -731,6 +731,20 @@ test("Clear while a command runs keeps no older text for it", async () => {
   term.dispose();
 });
 
+test("an output written over is told apart, even past one whose lines were deleted", async () => {
+  const { term, marks } = open({ rows: 12, cols: 40 });
+  const bar = document.createElement("div");
+  const drawn = spyOn(term, "registerDecoration");
+  drawn.mockReturnValueOnce({ onRender: (draw: (el: HTMLElement) => void) => draw(bar) } as never);
+  await write(term, `${ran("one\r\ntwo\r\nthree\r\n")}${ran("x\r\n")}`);
+  expect(marks.output(marks.at(bar))).toMatchObject({ text: "one\ntwo\nthree" });
+  // The row all ends at goes, then the second one's, and a command writes over the first one's end.
+  await write(term, `${A}$ evil\r\n${C}\x1b[8;1H\x1b[12M\x1b[6;1H\x1b[12M\x1b[3;1H${D()}`);
+  await write(term, `${A}$ mine\r\n${C}SECRET`);
+  expect(marks.output(marks.at(bar))).toBe("gone");
+  term.dispose();
+});
+
 /** The markers xterm keeps for `term`. */
 const markers = (term: Terminal) => term.markers.length;
 

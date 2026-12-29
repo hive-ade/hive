@@ -378,9 +378,10 @@ export class Marks {
       if (!b.end || b.end.lost) continue;
       const end = this.where(b.end);
       // They are in order: the ones before end before too.
-      if (!end || !before(from, end)) return;
+      if (end && !before(from, end)) return;
       const start = this.startOf(b);
-      if (!start || before(start, to)) this.forget(b);
+      // One whose own end is gone, with lines deleted, tells nothing of the ones before.
+      if (!end || !start || before(start, to)) this.forget(b);
     }
   }
 
@@ -520,7 +521,8 @@ export class Marks {
   private shifting(row: number): void {
     if (!this.cursor() || !this.floor) return;
     const from = { row: this.screen + row, col: 0 };
-    const floor = placeOf(this.term.buffer.normal, this.floor);
+    // Moved before, the floor may be anywhere on the screen.
+    const floor = this.moved ? null : placeOf(this.term.buffer.normal, this.floor);
     // All that is there is the running command's own.
     if (floor === "dropped" || (floor && before(floor, from))) return;
     if (this.running) this.forget(this.running);
