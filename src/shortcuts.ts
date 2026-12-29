@@ -1,5 +1,6 @@
 import { agentIn, putHere } from "./agentPlaces";
 import { undoClose } from "./closed";
+import { copyOutput, openOutput, pasteOutput } from "./commandOutput";
 import { agentHost } from "./hosts";
 import { currentAgent, enterSpace, goBack, jumped, jumpsFrom } from "./jumps";
 import {
@@ -235,6 +236,8 @@ const NEEDS: Partial<Record<string, (s: HiveState) => boolean>> = {
   // So what it did (37.8).
   timeline: (s) => cardAgent(s) !== null,
   "next-unseen-file": unseenAhead,
+  // The owner's agents take the owner's words only (38.10, D29.4).
+  "paste-output": mayOwn,
   // The owner's processes, never a teammate's to see (37.7).
   resources: mayOwn,
 };
@@ -248,6 +251,9 @@ function showCard(): void {
   const shown = useHive.getState().activeTab;
   if (toggleCard() === "closed" && shown !== null) endSearch(shown);
 }
+
+/** The terminal shown: a `terminal` command runs only over one. */
+const shownTerminal = () => useHive.getState().activeTab as number;
 
 /** What each command of `COMMAND_TABLE` does, by id. */
 const RUNS: Record<string, () => void> = {
@@ -283,6 +289,9 @@ const RUNS: Record<string, () => void> = {
     if (agent) openTimeline(agent.id);
   },
   "next-unseen-file": goToUnseen,
+  "copy-output": () => copyOutput(shownTerminal()),
+  "open-output": () => openOutput(shownTerminal()),
+  "paste-output": () => pasteOutput(shownTerminal()),
   resources: () => openResources(useHive.getState().host),
   "toggle-markdown": () => setRendered(!renderedShown(useHive.getState())),
   "close-tab": closeActiveTab,

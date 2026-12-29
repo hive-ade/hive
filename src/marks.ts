@@ -1,5 +1,5 @@
-import type { IDecoration, IMarker, Terminal } from "@xterm/xterm";
-import { lastRow, outputEnd, type Place, Spot, textBetween } from "./bufferText";
+import type { IDecoration, Terminal } from "@xterm/xterm";
+import { lastRow, outputEnd, type Place, Spot, textBetween, wholeResizes } from "./bufferText";
 import { plainText } from "./plainText";
 
 // Prompt marks (17.25): where a shell's prompts are in a terminal's scrollback, from its
@@ -91,8 +91,8 @@ type Start = { spot: Spot; below: boolean } | "top";
 
 /** A prompt and the command run at it. */
 export type Block = {
-  /** Its prompt's line; null for a command whose prompt was erased or never marked. */
-  marker: IMarker | null;
+  /** Its prompt; null for a command whose prompt was erased or never marked. */
+  prompt: Spot | null;
   decoration?: IDecoration;
   /** How its command ended; undefined until it did. */
   status?: Status;
@@ -106,8 +106,8 @@ export type Block = {
   cleared: boolean;
 };
 
-const block = (marker: IMarker | null): Block => ({
-  marker,
+const block = (prompt: Spot | null): Block => ({
+  prompt,
   exit: null,
   command: null,
   ran: false,
@@ -116,8 +116,13 @@ const block = (marker: IMarker | null): Block => ({
   cleared: false,
 });
 
+/** The line of `b`'s prompt; null once it is gone, or for one that never was. */
+const promptLine = (b: Block) => b.prompt?.line ?? null;
 /** Whether anything of `b` is still in the buffer. */
-const alive = (b: Block) => b.marker?.isDisposed === false || b.end?.place() != null;
+const alive = (b: Block) => promptLine(b) !== null || b.end?.place() != null;
+/** The places `b` keeps. */
+const spots = (b: Block): Spot[] =>
+  [b.prompt, b.start === "top" ? null : b.start?.spot, b.end].filter((s) => s instanceof Spot);
 
 /** A terminal's prompts, in order, the jumps between them, and what their commands printed. */
 export class Marks {
@@ -142,18 +147,20 @@ export class Marks {
       this.reset();
       return false;
     });
+    wholeResizes(term);
   }
 
   /** The prompts still in the buffer. */
-  private get prompts(): (Block & { marker: IMarker })[] {
-    return this.blocks.filter(
-      (b): b is Block & { marker: IMarker } => b.marker?.isDisposed === false,
-    );
+  private get prompts(): { line: number; status?: Status }[] {
+    return this.blocks.flatMap((b) => {
+      const line = promptLine(b);
+      return line === null ? [] : [{ line, status: b.status }];
+    });
   }
 
   /** Each prompt's line and its command's status (undefined until it ended). */
   list(): { line: number; status?: Status }[] {
-    return this.prompts.map((b) => ({ line: b.marker.line, status: b.status }));
+    return this.prompts;
   }
 
   private mark(mark: Mark): void {
@@ -161,14 +168,9 @@ export class Marks {
       // A shell that does not mark the end: its next prompt is it, with no status.
       if (this.running) this.ended(this.running);
       this.running = null;
-      const marker = this.term.registerMarker(0);
-      const prompt = block(marker);
-      this.add(prompt);
-      // Gone from the scrollback, or erased (`clear`'s `\x1b[2J`, 21.1): gone from the list, unless
-      // it had a command, whose output outlives it and is never taken for another's.
-      marker.onDispose(() => {
-        if (!prompt.ran) this.blocks = this.blocks.filter((b) => b !== prompt);
-      });
+      // In a full-screen program's screen, which keeps nothing, there is none.
+      const at = this.cursor();
+      this.add(block(at && new Spot(this.term, at)));
     } else if (mark?.kind === "start") {
       const last = this.blocks.at(-1);
       const run = last && !last.ran ? last : this.add(block(null));
@@ -184,24 +186,30 @@ export class Marks {
       this.ended(run);
       const status: Status = mark.exit === null ? null : mark.exit === 0 ? "ok" : "failed";
       run.status = status;
-      if (run.marker?.isDisposed !== false) return;
-      const decoration = this.term.registerDecoration({ marker: run.marker, width: 1 });
-      decoration?.onRender((el) => {
-        renderMark(el, status);
-        this.bars.set(el, run);
-      });
-      run.decoration = decoration;
+      if (run.prompt && promptLine(run) !== null) this.decorate(run, run.prompt);
     }
   }
 
-  /** Adds `b` as the last one, forgetting the oldest over the limit. */
+  /** Draws the bar of `run` at its prompt. */
+  private decorate(run: Block, prompt: Spot): void {
+    const decoration = this.term.registerDecoration({ marker: prompt.marker, width: 1 });
+    decoration?.onRender((el) => {
+      renderMark(el, run.status ?? null);
+      this.bars.set(el, run);
+    });
+    run.decoration = decoration;
+  }
+
+  /**
+   * Adds `b` as the last one, forgetting the oldest over the limit, and the prompts that are gone
+   * but for the ones a command was run at: its output outlives them and is never taken for
+   * another's.
+   */
   private add(b: Block): Block {
-    this.blocks.push(b);
+    this.blocks = [...this.blocks.filter((old) => old.ran || promptLine(old) !== null), b];
     if (this.blocks.length > MAX_PROMPTS) {
       const [old] = this.blocks.splice(0, 1) as [Block];
-      old.marker?.dispose();
-      old.end?.dispose();
-      if (old.start && old.start !== "top") old.start.spot.dispose();
+      for (const spot of spots(old)) spot.dispose();
     }
     return b;
   }
@@ -240,7 +248,7 @@ export class Marks {
       return { row: lastRow(buffer, at.row) + 1, col: 0, missing: cleared };
     if (at) return { ...at, missing: cleared };
     if (this.blocks.slice(0, this.blocks.indexOf(run)).some(alive)) return null;
-    if (run.marker?.isDisposed === false) return null;
+    if (promptLine(run) !== null) return null;
     // On the first row since it cleared the screen, unless the scrollback filled up after that.
     const full = buffer.length >= this.term.rows + (this.term.options.scrollback ?? 0);
     const missing = cleared && !run.end && !full ? cleared : "dropped";
@@ -275,11 +283,7 @@ export class Marks {
   /** The terminal is about to be reset (`ESC c`): xterm starts a new buffer, with none of this. */
   private reset(): void {
     const { running } = this;
-    for (const b of this.blocks) {
-      b.marker?.dispose();
-      b.end?.dispose();
-      if (b.start && b.start !== "top") b.start.spot.dispose();
-    }
+    for (const spot of this.blocks.flatMap(spots)) spot.dispose();
     if (!running) return;
     running.start = "top";
     running.cleared = true;
@@ -297,8 +301,7 @@ export class Marks {
   inView(): Block | null {
     const buffer = this.term.buffer.active;
     if (buffer.viewportY === buffer.baseY) return this.blocks.filter((b) => b.ran).at(-1) ?? null;
-    const line = (b: Block) =>
-      b.marker?.isDisposed === false ? b.marker.line : b.end?.place() ? this.startOf(b)?.row : null;
+    const line = (b: Block) => promptLine(b) ?? (b.end?.place() ? this.startOf(b)?.row : null);
     const placed = this.blocks.filter((b) => line(b) != null);
     const above = placed.filter((b) => (line(b) as number) <= buffer.viewportY);
     const found = above.at(-1) ?? placed[0];
@@ -332,7 +335,7 @@ export class Marks {
    */
   clear(): void {
     const buffer = this.term.buffer.active;
-    const line = this.running ? undefined : this.prompts.at(-1)?.marker.line;
+    const line = this.running ? undefined : this.prompts.at(-1)?.line;
     const row = line === undefined ? -1 : line - buffer.baseY;
     if (buffer.type !== "normal" || row < 0 || row > buffer.cursorY) this.term.clear();
     // Scrolled up by its row (the lines above it are dropped, not kept), the cursor with it.
@@ -347,7 +350,7 @@ export class Marks {
   jump(direction: -1 | 1): boolean {
     const buffer = this.term.buffer.active;
     const from = buffer.viewportY;
-    const lines = this.prompts.map((p) => p.marker.line);
+    const lines = this.prompts.map((p) => p.line);
     const target =
       direction < 0 ? lines.filter((l) => l < from).pop() : lines.find((l) => l > from);
     if (target === undefined && direction < 0) return false;

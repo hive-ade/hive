@@ -5,7 +5,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { type ITerminalOptions, type ITheme, Terminal } from "@xterm/xterm";
 import LIGATURES from "./assets/fonts/ligatures.json";
 import { forgetTerminals, offerUndo, rememberTerminal } from "./closed";
-import { Marks } from "./marks";
+import { type Block, Marks } from "./marks";
 import type { AccountDir, HostMessage, SharedTerminal } from "./protocol";
 import { openLink, safeUrl } from "./shell/Markdown";
 import {
@@ -1097,6 +1097,17 @@ export function terminalAt(target: EventTarget | null): { id: number; selection:
   const id = Number(pane?.dataset.terminal);
   const term = terminal(id);
   return term ? { id, selection: term.hasSelection() } : null;
+}
+
+/** Terminal `id`'s prompts and commands. */
+export const marksOf = (id: number): Marks | undefined => entries.get(id)?.marks;
+
+/** The command whose bar (17.25) holds `target`, and its terminal; null anywhere else. */
+export function commandAt(target: EventTarget | null): { id: number; block: Block } | null {
+  const bar = target instanceof Element ? target.closest(".shell-mark") : null;
+  const id = Number(bar?.closest<HTMLElement>(".terminal-pane")?.dataset.terminal);
+  const block = bar && marksOf(id)?.at(bar);
+  return block ? { id, block } : null;
 }
 
 /** Whether `c` is a C0 or C1 control character or DEL (Rust's `char::is_control`). */

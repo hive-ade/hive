@@ -4,10 +4,10 @@ import type { Agent } from "../protocol";
 import { STATE_LABEL, StateCell } from "../shell/StateCell";
 import { ContextMenu } from "../shell/WorktreeMenu";
 import { useHive } from "../store";
-import { agentLabel, agentsIn, NO_AGENT, savedPick, savePick } from "./target";
+import { agentLabel, agentsIn, NO_AGENT, pickOrder, savePick } from "./target";
 
 /** One agent of the picker: its state's cell, its tab's title, its state and activity. */
-function AgentItem({ agent, onPick }: { agent: Agent; onPick: () => void }) {
+export function AgentItem({ agent, onPick }: { agent: Agent; onPick: () => void }) {
   const label = useHive((s) => agentLabel(s, agent));
   const status = useHive((s) => s.agentStates[agent.id]);
   const state = status?.state ?? "idle";
@@ -47,10 +47,7 @@ export function SendButton(props: {
     const [only] = agents;
     if (!several && only) return onSend(only.terminal);
     const box = (button as HTMLButtonElement).getBoundingClientRect();
-    const picked = savedPick(worktree);
-    const first = agents.filter((a) => a.id === picked);
-    const listed = [...first, ...agents.filter((a) => a.id !== picked)];
-    setMenu({ x: box.left, y: box.bottom + 4, agents: listed });
+    setMenu({ x: box.left, y: box.bottom + 4, agents: pickOrder(agents, worktree) });
   };
   const pick = (agent: Agent) => () => {
     close();

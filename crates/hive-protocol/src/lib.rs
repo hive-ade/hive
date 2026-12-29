@@ -3381,6 +3381,16 @@ pub enum Quote {
     },
     /// A review thread of the pull request `pull`.
     ReviewThread { pull: u64, thread: PullThread },
+    /// What a command run in a terminal printed (38.12), as its screen shows it. `command` and
+    /// `exit` as its shell told them, if it did.
+    CommandOutput {
+        command: Option<String>,
+        exit: Option<i32>,
+        output: String,
+        /// The beginning of `output` is not there: the terminal no longer had it, or it was too
+        /// long to send.
+        cut: bool,
+    },
 }
 
 /// A workflow run as the Actions view lists it (9.32).
@@ -8422,6 +8432,15 @@ mod tests {
                     run: 36,
                     url: String::new(),
                     log: "x".into(),
+                },
+            },
+            Control::QuoteForAgent {
+                id: 4,
+                quote: Quote::CommandOutput {
+                    command: Some("ls".into()),
+                    exit: Some(-1),
+                    output: "x".into(),
+                    cut: true,
                 },
             },
             Control::Quoted {

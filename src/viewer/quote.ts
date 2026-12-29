@@ -7,15 +7,22 @@ import { nextQueryId } from "./codeSync";
 import { showAgentTerminal } from "./reference";
 import { terminalIn } from "./target";
 
-// 38.10: someone else's words (a failed job's log, a review thread) pasted into an agent's
-// terminal, the one the user picks (28.21), without Enter. The service alone makes the text
+// 38.10: someone else's words (a failed job's log, a review thread, a command's output, 38.12)
+// pasted into an agent's terminal, the one the user picks (28.21), without Enter. The service alone makes the text
 // (`hive::quote`): marked as quoted, bounded, with nothing in it that a terminal or Claude Code
 // acts on. A new kind of outside text is a new `Quote`, here and in `hive_protocol`.
 
 /** Mirrors `hive_protocol::Quote`. */
 export type Quote =
   | { kind: "job_log"; job: string; workflow: string; run: number; url: string; log: string }
-  | { kind: "review_thread"; pull: number; thread: PullThread };
+  | { kind: "review_thread"; pull: number; thread: PullThread }
+  | {
+      kind: "command_output";
+      command: string | null;
+      exit: number | null;
+      output: string;
+      cut: boolean;
+    };
 
 /** How long an answer is waited for (ms): a later one would take the user by surprise. */
 const LATE = 5000;

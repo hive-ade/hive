@@ -589,6 +589,25 @@ export const COMMAND_TABLE: readonly Bindable[] = [
     context: "terminal",
     defaults: { windows: none, mac: none },
   },
+  // 38.12: no default on either platform.
+  {
+    id: "copy-output",
+    label: "Copy the command's output",
+    context: "terminal",
+    defaults: { windows: none, mac: none },
+  },
+  {
+    id: "open-output",
+    label: "Open the command's output",
+    context: "terminal",
+    defaults: { windows: none, mac: none },
+  },
+  {
+    id: "paste-output",
+    label: "Paste the command's output into an agent",
+    context: "terminal",
+    defaults: { windows: none, mac: none },
+  },
   {
     // 37.14: no default on either platform, as `pin-tab`.
     id: "next-unseen-file",

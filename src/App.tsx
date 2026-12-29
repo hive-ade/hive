@@ -3,6 +3,7 @@ import { useShownViews } from "./pluginViews";
 import { AddProjectDialog } from "./shell/AddProjectDialog";
 import { AgentMenu } from "./shell/AgentMenu";
 import { CloseAppDialog, confirmClose } from "./shell/CloseAppDialog";
+import { OutputDialog } from "./shell/CommandOutput";
 import { ConfirmDialog } from "./shell/ConfirmDialog";
 import { ConflictsDialog } from "./shell/Conflicts";
 import { ConnectionBlock } from "./shell/ConnectionBlock";
@@ -87,6 +88,7 @@ export function App() {
         {modal === "restore" && !blocked && <RestoreDialog />}
         {modal === "usage" && !blocked && <UsageDialog />}
         {modal === "timeline" && !blocked && <TimelineDialog />}
+        {modal === "command-output" && !blocked && <OutputDialog />}
         {under === "resources" && !blocked && <ResourcesDialog />}
         {modal === "review-worktree" && !blocked && <ReviewWorktreeDialog />}
         {modal === "bring-back" && !blocked && <BringBackDialog />}

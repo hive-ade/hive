@@ -43,6 +43,28 @@ function used(buffer: IBuffer, row: number): number {
 }
 
 /**
+ * Makes `term` resize without losing its place: xterm 6, when the scrollback overflows as a narrower
+ * terminal wraps its lines, writes the rows that do not fit over the last ones, and leaves its
+ * markers beside other lines. So its scrollback is given the room first, then trimmed to its limit,
+ * from the oldest row, which xterm does right.
+ */
+export function wholeResizes(term: Terminal): void {
+  const resize = term.resize.bind(term);
+  term.resize = (cols, rows) => {
+    const { scrollback } = term.options;
+    const narrower = cols < term.cols && scrollback;
+    // A row takes at most this many, one more for the wide characters that do not fit at an end.
+    const most = Math.ceil(term.cols / Math.max(1, cols - 1));
+    if (narrower) term.options.scrollback = (term.buffer.normal.length + 1) * most;
+    try {
+      resize(cols, rows);
+    } finally {
+      if (narrower) term.options.scrollback = scrollback;
+    }
+  };
+}
+
+/**
  * A place that stays at its text while the terminal scrolls and is resized. xterm moves a marker
  * with its row, but drops the ones of the rows a wider terminal joins, so a place is kept from the
  * first row of its line; and by its own row too, for a line whose first rows the scrollback has
@@ -51,22 +73,37 @@ function used(buffer: IBuffer, row: number): number {
 export class Spot {
   private readonly head: IMarker;
   private readonly own: IMarker;
+  private readonly cols: number;
   /** Its cell, counted from the start of its line. */
   private readonly offset: number;
 
   constructor(
     private readonly term: Terminal,
     private readonly at: Place,
-    private readonly cols = term.cols,
   ) {
     const buffer = term.buffer.normal;
-    const mark = (row: number) => term.registerMarker(row - buffer.baseY - buffer.cursorY);
     const first = firstRow(buffer, at.row);
-    this.head = mark(first);
-    this.own = first === at.row ? this.head : mark(at.row);
+    this.head = this.mark(first);
+    this.own = first === at.row ? this.head : this.mark(at.row);
+    this.cols = term.cols;
     let offset = at.col;
     for (let row = first; row < at.row; row++) offset += used(buffer, row);
     this.offset = offset;
+  }
+
+  private mark(row: number): IMarker {
+    const { baseY, cursorY } = this.term.buffer.normal;
+    return this.term.registerMarker(row - baseY - cursorY);
+  }
+
+  /** The marker of its line's first row, for a decoration. */
+  get marker(): IMarker {
+    return this.head;
+  }
+
+  /** The first row of its line; null once that row is gone. */
+  get line(): number | null {
+    return this.head.isDisposed ? null : this.head.line;
   }
 
   /** Where it is now; null once its row is gone (dropped, erased). */
@@ -86,6 +123,12 @@ export class Spot {
     this.head.dispose();
     this.own.dispose();
   }
+}
+
+/** The last `limit` UTF-16 units of `text`, never from the middle of a character. */
+export function endOf(text: string, limit: number): { text: string; cut: boolean } {
+  if (text.length <= limit) return { text, cut: false };
+  return { text: text.slice(-limit).replace(/^[\udc00-\udfff]/, ""), cut: true };
 }
 
 /** The text from `from` to `to` in `buffer`, and whether only its end is given (`TEXT_LIMIT`). */
@@ -109,10 +152,7 @@ export function textBetween(
     rows.push(text);
     size += text.length;
   }
-  const text = rows.reverse().join("");
-  if (size <= limit) return { text, cut: false };
-  // Never from the middle of a character.
-  return { text: text.slice(-limit).replace(/^[\udc00-\udfff]/, ""), cut: true };
+  return endOf(rows.reverse().join(""), limit);
 }
 
 /**

@@ -6,6 +6,12 @@ function parts(quote: Quote): [string, string[], string] {
     const facts = [`Job: ${quote.job}`, `Run: ${quote.workflow} #${quote.run}`];
     return ["A failed GitHub Actions job and the end of its log", facts, quote.log];
   }
+  if (quote.kind === "command_output") {
+    const facts = quote.command ? [`Command: ${quote.command}`] : [];
+    if (quote.exit !== null) facts.push(`Exit status: ${quote.exit}`);
+    if (quote.cut) facts.push("Missing: the beginning of its output");
+    return ["A command run in a terminal and what it printed", facts, quote.output];
+  }
   const { path, lines, comments } = quote.thread;
   const facts = [`Pull request: #${quote.pull}`, `File: ${path}`];
   if (lines) facts.push(`Lines: ${lines.from}-${lines.to}`);

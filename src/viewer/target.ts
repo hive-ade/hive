@@ -76,6 +76,12 @@ export function agentTarget(
   return { agents, agent: agents.find((a) => a.id === picked) ?? first };
 }
 
+/** `agents` as a menu lists them: the one last picked in `worktree` first. */
+export function pickOrder(agents: Agent[], worktree: string): Agent[] {
+  const picked = savedPick(worktree);
+  return [...agents.filter((a) => a.id === picked), ...agents.filter((a) => a.id !== picked)];
+}
+
 /**
  * The terminal a send to `worktree` writes into: `chosen` (a terminal picked in the menu) while
  * its agent lives there, else the target agent's; or why it cannot.

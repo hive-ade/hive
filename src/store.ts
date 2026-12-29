@@ -4,6 +4,7 @@ import type { ClosedTab } from "./closed";
 import type { GitState, PushTarget, Workflows } from "./git";
 import type { KeptHunks } from "./hunks";
 import { DEFAULT_LAYOUT, type Layout } from "./layout";
+import type { Output } from "./marks";
 import {
   clampWidth,
   type HostPlaces,
@@ -489,6 +490,8 @@ export const NO_PLUGINS: PluginsState = {
   waiting: null,
 };
 
+/** A command's output as it was when it was opened (38.12), and the worktree of its terminal. */
+export type ShownOutput = { worktree: string; output: Output };
 export type Modal =
   | "plugin-install"
   | "new-worktree"
@@ -506,6 +509,7 @@ export type Modal =
   | "turn-history"
   | "restore"
   | "timeline"
+  | "command-output"
   | "resources"
   | "review-worktree"
   | "bring-back"
@@ -1026,6 +1030,8 @@ export type HiveState = {
   settingsSection: string | null;
   /** The worktree a dialog opened for (its row's menu). */
   modalWorktree: string | null;
+  /** What the "command-output" modal shows (38.12). */
+  commandOutput: ShownOutput | null;
   worktreeDialog: WorktreeDialog;
   terminals: Record<number, Terminal>;
   agents: Record<string, Agent>;
@@ -1293,6 +1299,7 @@ export const initialState: HiveState = {
   modalProject: null,
   settingsSection: null,
   modalWorktree: null,
+  commandOutput: null,
   worktreeDialog: {
     branches: null,
     nameChecks: {},
@@ -2050,6 +2057,7 @@ export const openModal = (
     silencing: null,
     worktreeDialog: initialState.worktreeDialog,
     timeline: null,
+    commandOutput: null,
   });
 /** The timeline of the agent keyed `agent` (37.8), its newest turn first. */
 export function openTimeline(agent: string): void {

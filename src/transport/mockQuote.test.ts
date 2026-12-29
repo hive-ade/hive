@@ -23,6 +23,13 @@ test("the fake service quotes a log and a thread as the service does", () => {
   expect(mockPaste({ kind: "review_thread", pull: 7, thread })).toBe(
     `${what}> Lines: 3-4\n>\n> bob wrote:\n> > Why?\n> > Say.\n`,
   );
+  const ran = "A command run in a terminal and what it printed, ";
+  const command = { kind: "command_output", command: "bun test", exit: 1, cut: true } as const;
+  expect(mockPaste({ ...command, output: "1 fail" })).toBe(
+    `${ran}${SAYS}> Command: bun test\n> Exit status: 1\n> Missing: the beginning of its output\n>\n> 1 fail\n`,
+  );
+  const bare = { ...command, command: null, exit: null, cut: false };
+  expect(mockPaste({ ...bare, output: "x" })).toBe(`${ran}${SAYS}>\n> x\n`);
   const file = { ...thread, lines: null };
   expect(mockPaste({ kind: "review_thread", pull: 7, thread: file })).toBe(
     `${what}>\n> bob wrote:\n> > Why?\n> > Say.\n`,

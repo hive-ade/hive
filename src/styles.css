@@ -1023,8 +1023,33 @@ button.presence-chip:focus-visible {
    its command ended; in the pane's margin, clear of the prompt's first letter (34.2). */
 .shell-mark {
   margin-left: calc(-1 * var(--space-3));
-  pointer-events: none;
   border-left: var(--border-w-thick) solid var(--text-4);
+  cursor: pointer;
+}
+
+/* The bar opens its command's menu (38.12): the room beside the text takes the click, never a
+   character of it. */
+.xterm-decoration.shell-mark {
+  width: var(--space-3) !important;
+}
+
+.shell-mark::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 calc(-1 * var(--space-3));
+}
+
+.shell-mark:hover {
+  background: var(--hover);
+  box-shadow: calc(-1 * var(--border-w-thick)) 0 0 var(--text-4);
+}
+
+.shell-mark[data-status="ok"]:hover {
+  box-shadow: calc(-1 * var(--border-w-thick)) 0 0 var(--git-added);
+}
+
+.shell-mark[data-status="failed"]:hover {
+  box-shadow: calc(-1 * var(--border-w-thick)) 0 0 var(--git-deleted);
 }
 
 .shell-mark[data-status="ok"] {
@@ -9800,6 +9825,27 @@ input[type].stage-box {
 
 button.plugin-status:hover {
   background: var(--hover);
+}
+
+/* A command's output (38.12): Hive's editor, as tall as the window lets it be. */
+.dialog.command-output {
+  width: 860px;
+}
+
+.dialog.command-output[open] > .dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.output-text {
+  height: 60vh;
+  min-height: 120px;
+  flex: 0 1 auto;
+  border: var(--border-w) solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  overflow: hidden;
 }
 
 /* An agent's timeline (37.8). Each bar holds its start and end (`--bar-start`, `--bar-end`) and the chart its

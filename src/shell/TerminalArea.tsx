@@ -72,6 +72,7 @@ import {
 } from "../tabs";
 import {
   closeTerminal,
+  commandAt,
   inTerminal,
   mountTerminals,
   openTerminal,
@@ -85,6 +86,7 @@ import { runsWith } from "../usage";
 import { isDirty, isFor } from "../viewer/buffer";
 import { isMac } from "../window";
 import { RemindItems } from "./AgentMenu";
+import { type OutputAt, OutputMenu } from "./CommandOutput";
 import { HostOverlay } from "./Hosts";
 import { AddFolderIcon, CloseIcon, FileIcon, ICON, PlusIcon, TerminalIcon } from "./icons";
 import { PluginView } from "./PluginView";
@@ -691,6 +693,8 @@ function TerminalHost(props: { hidden: boolean; half?: "left" | "right" }) {
   const [drop, setDrop] = useState<"left" | "right" | null>(null);
   const [menu, setMenu] = useState<PaneMenu | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
+  const [output, setOutput] = useState<OutputAt | null>(null);
+  const closeOutput = useCallback(() => setOutput(null), []);
   useEffect(() => {
     const host = ref.current as HTMLDivElement;
     const body = host.parentElement as HTMLElement;
@@ -700,6 +704,16 @@ function TerminalHost(props: { hidden: boolean; half?: "left" | "right" }) {
       if (!at) return;
       event.preventDefault();
       setMenu({ tab: at.id, selection: at.selection, x: event.clientX, y: event.clientY });
+    };
+    // A prompt's bar (38.12): its press selects nothing and leaves the focus where it is.
+    const onPress = (event: globalThis.MouseEvent) => {
+      if (event.button !== 0 || !commandAt(event.target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const onClick = (event: globalThis.MouseEvent) => {
+      const at = commandAt(event.target);
+      if (at) setOutput({ ...at, x: event.clientX, y: event.clientY });
     };
     const side = (event: DragEvent) => {
       const box = body.getBoundingClientRect();
@@ -731,11 +745,15 @@ function TerminalHost(props: { hidden: boolean; half?: "left" | "right" }) {
     };
     const drops = { dragover: onOver, dragleave: onLeave, drop: onDrop };
     host.addEventListener("contextmenu", onMenu);
+    host.addEventListener("mousedown", onPress, true);
+    host.addEventListener("click", onClick);
     for (const [type, on] of Object.entries(drops))
       body.addEventListener(type, on as EventListener, true);
     const unmount = mountTerminals(host);
     return () => {
       host.removeEventListener("contextmenu", onMenu);
+      host.removeEventListener("mousedown", onPress, true);
+      host.removeEventListener("click", onClick);
       for (const [type, on] of Object.entries(drops))
         body.removeEventListener(type, on as EventListener, true);
       unmount();
@@ -768,6 +786,7 @@ function TerminalHost(props: { hidden: boolean; half?: "left" | "right" }) {
       <ResumeStrips />
       {/* Out of the terminal's body, whose own layers are under the side panel's. */}
       {menu && createPortal(<TerminalPaneMenu menu={menu} onClose={closeMenu} />, document.body)}
+      {output && createPortal(<OutputMenu at={output} onClose={closeOutput} />, document.body)}
     </>
   );
 }

@@ -89,6 +89,61 @@ test("an output is the same after the terminal is resized", async () => {
   term.dispose();
 });
 
+/** Pseudo-random numbers in [0, n), the same every run. */
+function numbers(seed: number) {
+  let x = seed;
+  return (n: number) => {
+    x = (x * 1103515245 + 12345) % 2 ** 31;
+    return Math.floor((x / 2 ** 31) * n);
+  };
+}
+
+test("whatever the sizes, an output is its own: whole, or its end when the scrollback is full", async () => {
+  let dropped = 0;
+  for (let seed = 1; seed <= 60; seed++) {
+    const next = numbers(seed);
+    const { term, marks } = open({ rows: 6, cols: 40, scrollback: 20 + next(60) });
+    const printed: string[] = [];
+    const blocks: ReturnType<Marks["inView"]>[] = [];
+    for (let n = 0; n < 6; n++) {
+      const lines = Array.from(
+        { length: 1 + next(8) },
+        (_, i) => `${n}.${i}${["漢字", "ab ", "e\u0301"][next(3)]?.repeat(next(30))}|`,
+      );
+      printed.push(lines.join("\n"));
+      await write(term, ran(`${lines.join("\r\n")}\r\n`));
+      blocks.push(marks.inView());
+    }
+    await write(term, `${A}$ `);
+    // Half of them with a full-screen program over it.
+    const full = next(2) === 1;
+    if (full) await write(term, "\r\n\x1b[?1049h");
+    for (let n = 0; n < 5; n++) term.resize(5 + next(60), 3 + next(12));
+    if (full) await write(term, "\x1b[?1049l");
+    blocks.forEach((block, n) => {
+      const output = marks.output(block);
+      if (output === "gone") return;
+      const { text, missing } = output as Output;
+      if (missing === null) expect(text).toBe(printed[n] as string);
+      else {
+        dropped++;
+        expect(missing).toBe("dropped");
+        expect(printed[n]).toEndWith(text);
+      }
+    });
+    // The last one's end is always there, with the prompt after it and the limit as it was; and
+    // each bar is still at its prompt.
+    expect(term.options.scrollback).toBeLessThan(80);
+    expect(marks.list().length).toBeGreaterThan(0);
+    expect(marks.output(blocks.at(-1) ?? null)).toMatchObject({ exit: 0 });
+    const buffer = term.buffer.normal;
+    for (const { line } of marks.list())
+      expect(buffer.getLine(line)?.translateToString(true)).toStartWith("$");
+    term.dispose();
+  }
+  expect(dropped).toBeGreaterThan(10);
+});
+
 test("what the scrollback dropped is said, and never another command's text", async () => {
   const { term, marks } = open({ rows: 4, scrollback: 6 });
   const lines = Array.from({ length: 30 }, (_, i) => `line ${i}\r\n`).join("");
@@ -251,6 +306,31 @@ test("the mark zsh leaves after an output with no end of line is not part of it"
   await write(term, `${ran(`${" ".repeat(24)}\r`)}${A}$ `);
   expect(text(marks)).toBe(" ".repeat(20));
   term.dispose();
+});
+
+test("what fish 4 and Hive's zsh hooks really send around a command", async () => {
+  // Captured from fish 4 and zsh 5.9 in a terminal of 20 columns: `printf 'ab'`, `echo hi`.
+  const nl = `\x1b[?25h\x1b[2m⏎\x1b[m${" ".repeat(19)}\r⏎ \r\x1b[K`;
+  const fishRan = (url: string, printed: string) =>
+    `\x1b]133;A;click_events=1\x1b\\~> \x1b]133;B\x1b\\\r\n\x1b[K\x1b[A~> \x1b]133;B\x1b\\cmd\r\n\x1b[m\x1b]133;C;cmdline_url=${url}\x1b\\\x1b]0;cmd ~\x1b\\\x1b[m\r${printed}\x1b]133;D;0\x1b\\${nl}`;
+  const sp = `\x1b[1m\x1b[7m%\x1b[27m\x1b[1m\x1b[0m${" ".repeat(19)}\r \r`;
+  const zshRan = (_: string, printed: string) =>
+    `\r\x1b[0m\x1b[27m\x1b[24m\x1b[Jmac% \x1b[K\x1b[?2004hcmd\x1b[?2004l\r\r\n${C}${printed}${sp}${D()}`;
+  for (const shell of [fishRan, zshRan]) {
+    const { term, marks } = open({ rows: 8 });
+    const first = `printf%20%27ab%27`;
+    await write(term, shell(first, "ab"));
+    const output = marks.inView();
+    await write(term, `${shell("echo%20hi", "hi\r\n")}${shell("true", "").slice(0, 40)}`);
+    const command = shell === fishRan ? ["printf 'ab'", "echo hi"] : [null, null];
+    for (let i = 0; i < 2; i++) {
+      expect(marks.output(output)).toMatchObject({ text: "ab", command: command[0] });
+      expect(marks.output(marks.inView())).toMatchObject({ text: "hi", command: command[1] });
+      term.resize(9, 8);
+      await write(term, "");
+    }
+    term.dispose();
+  }
 });
 
 test("a shell that marks no end: the next prompt is it", async () => {

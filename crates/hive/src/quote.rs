@@ -1,5 +1,5 @@
-//! Someone else's words for an agent's prompt (38.10): a failed job's log or a review thread the
-//! user picked, as the text the app pastes into the agent's terminal. The user presses Enter;
+//! Someone else's words for an agent's prompt (38.10): a failed job's log, a review thread or a
+//! command's output (38.12) the user picked, as the text the app pastes into the agent's terminal. The user presses Enter;
 //! nothing here reaches an agent by itself (#52).
 //!
 //! The words are untrusted, so [`quoted`], the one way to make such a text, leaves nothing in it
@@ -56,6 +56,28 @@ pub fn for_agent(quote: &Quote) -> String {
             )
         }
         Quote::ReviewThread { pull, thread } => review_thread(*pull, thread),
+        Quote::CommandOutput {
+            command,
+            exit,
+            output,
+            cut,
+        } => {
+            let exit = exit.map(|code| code.to_string()).unwrap_or_default();
+            let facts = [
+                ("Command", command.as_deref().unwrap_or_default()),
+                ("Exit status", &exit),
+                (
+                    "Missing",
+                    if *cut {
+                        "the beginning of its output"
+                    } else {
+                        ""
+                    },
+                ),
+            ];
+            let what = "A command run in a terminal and what it printed";
+            quoted(what, &facts, output, Keep::End)
+        }
     }
 }
 

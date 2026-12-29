@@ -112,6 +112,45 @@ fn a_review_thread_is_quoted_by_file_line_and_author() {
 }
 
 #[test]
+fn a_commands_output_is_quoted_with_its_end_and_what_is_missing() {
+    let quote = |command: Option<&str>, exit, output: &str, cut| {
+        for_agent(&Quote::CommandOutput {
+            command: command.map(Into::into),
+            exit,
+            output: output.into(),
+            cut,
+        })
+    };
+    let what = "A command run in a terminal and what it printed";
+    assert_eq!(
+        quote(Some("bun test"), Some(1), "one\n\n  1 fail\n", true),
+        format!(
+            "{what}{SAYS}\
+             > Command: bun test\n\
+             > Exit status: 1\n\
+             > Missing: the beginning of its output\n\
+             >\n\
+             > one\n\
+             >\n\
+             >   1 fail\n"
+        )
+    );
+    // What the shell did not tell is left out.
+    assert_eq!(
+        quote(None, None, "done", false),
+        format!("{what}{SAYS}>\n> done\n")
+    );
+    // Too long: its end stays, where what went wrong is.
+    let long = quote(
+        None,
+        Some(0),
+        &format!("{}last", "line\n".repeat(9000)),
+        false,
+    );
+    assert!(long.contains(CUT) && long.ends_with("> last\n"), "{long}");
+}
+
+#[test]
 fn an_at_that_would_name_a_file_does_not() {
     for (line, expected) in [
         ("@src/a.ts", "@ src/a.ts"),
@@ -263,6 +302,12 @@ proptest! {
         thread.comments[1].author = author;
         thread.comments[1].body = body;
         harmless(&for_agent(&Quote::ReviewThread { pull: 7, thread }))?;
+    }
+
+    #[test]
+    fn a_quoted_output_is_harmless(command in hostile(), output in hostile(), exit: i32, cut: bool) {
+        let command = Some(command);
+        harmless(&for_agent(&Quote::CommandOutput { command, exit: Some(exit), output, cut }))?;
     }
 
     /// Harmless text comes out as it was, but for its marks.
