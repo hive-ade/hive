@@ -61,6 +61,9 @@ const shown = (page: Page, count: number, processes = 4) =>
       const { useHive } = await import(/* @vite-ignore */ store);
       const { transport } = await import(/* @vite-ignore */ from);
       await transport.unwatchResources(null);
+      // The mock's last sample may be on its way (a timer of 0 ms, 4 at most as browsers clamp
+      // it): it would put the mock's own terminals back, none here, under a click.
+      await new Promise((resolve) => setTimeout(resolve, 10));
       const terminals = Array.from({ length: count }, (_, i) => ({
         id: 100 + i,
         cwd: "/home/user/projects/shop",
