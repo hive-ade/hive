@@ -160,19 +160,29 @@ test("sending pastes the comments without Enter, shows the terminal and keeps th
   const plain = await act(() => openTerminal(wt));
   await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
   useHive.setState({ fileShown: true, agents: { a: agent("a", id) }, activeTab: plain });
-  // Its program asked for no bracketed paste: each line could be an Enter (38.15). Nothing is
-  // sent, one line or several, and it says why; no comment is lost.
+  // Its program asked for no bracketed paste: each line could be an Enter (38.15). It says
+  // why, no comment is lost, and the user stays where they were.
   const refused = () => {
     const said = notice();
     act(() => useHive.setState({ notices: [] }));
     return said;
   };
-  for (const comments of [[a, b], [a]]) {
+  // One line of another person's is outside text (38.10): refused too.
+  const mine = comment({ can_edit: true });
+  const several = comment({ can_edit: true, body: "one\ntwo" });
+  for (const comments of [[mine, mine], [several], [a]]) {
     sendComments(wt, comments);
+    expect(useHive.getState()).toMatchObject({ fileShown: true, activeTab: plain });
     expect(refused()).toBe(
       "Cannot send to the agent: Hive has not seen the program in its terminal ask for pasted text, without which each line could run on its own",
     );
   }
+  // The user's own of one line runs nothing.
+  sendComments(wt, [mine]);
+  expect(refused()).toBeNull();
+  expect(write.mock.calls).toEqual([[id, reviewText([mine])]]);
+  write.mockClear();
+  useHive.setState({ activeTab: plain, fileShown: true });
   await asksForPaste(id);
   // Another person's comment may hold what ends the paste, then an Enter.
   sendComments(wt, [a, comment({ id: 9, body: "x\x1b[201~\nrm -rf ." })]);
