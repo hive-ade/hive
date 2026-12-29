@@ -1,5 +1,7 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import { notice } from "../../test/notice";
 import { type HiveState, initialState, useHive } from "../store";
+import { closeTerminal, mountTerminals, openTerminal, terminal } from "../terminals";
 import { transport } from "../transport";
 import { noSelection, reference, referenceTarget, sendReference } from "./reference";
 import { savePick } from "./target";
@@ -60,12 +62,39 @@ test("without selected lines or an agent in that worktree, it says why", () => {
   expect(target({}, 2)).toEqual({ why: "That agent has ended" });
 });
 
-test("sending writes the reference as input, without Enter, and shows the agent's tab", () => {
+test("sending pastes the reference without Enter and shows the agent's tab, or says why not", async () => {
   const write = spyOn(transport, "writeTerminal").mockImplementation(async () => {});
   sendReference();
   expect(write).not.toHaveBeenCalled();
-  useHive.setState({ ...ready, fileShown: true });
-  sendReference();
-  expect(write).toHaveBeenCalledWith(1, text);
-  expect(useHive.getState()).toMatchObject({ fileShown: false, activeTab: 1 });
+  const host = document.body.appendChild(document.createElement("div"));
+  const unmount = mountTerminals(host);
+  const id = await openTerminal(wt);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  write.mockClear();
+  const send = (path: string) => {
+    const openFile = { worktree: wt, path };
+    const agents = { a: agent("a", id) };
+    useHive.setState({ ...ready, openFile, agents, tabs: [{ id, cwd: wt }], fileShown: true });
+    useHive.setState({ notices: [] });
+    sendReference();
+    expect(useHive.getState()).toMatchObject({ fileShown: false, activeTab: id });
+    return notice();
+  };
+  // Its program asked for no bracketed paste (38.15).
+  expect(send("src/a.ts")).toStartWith("Cannot send to the agent: Hive has not seen the program");
+  await new Promise<void>((resolve) => terminal(id)?.write("\x1b[?2004h", resolve));
+  expect(send("a\x1b[201~\n.ts")).toBe(
+    "Cannot send to the agent: it holds a control character, which the program would take for a key",
+  );
+  expect(write).not.toHaveBeenCalled();
+  expect(send("src/a.ts")).toBeNull();
+  // A line break in a file's name is part of the paste, never an Enter of its own.
+  expect(send("a\nb.ts")).toBeNull();
+  expect(write.mock.calls).toEqual([
+    [id, `\x1b[200~${text}\x1b[201~`],
+    [id, '\x1b[200~@"a\rb.ts" (lines 3–5) \x1b[201~'],
+  ]);
+  closeTerminal(id);
+  unmount();
+  host.remove();
 });

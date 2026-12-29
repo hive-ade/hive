@@ -66,6 +66,28 @@ test("a comment saved or cancelled leaves the keyboard on the lines", async ({ p
   }
 });
 
+test("comments a program would run line by line stay unsent, and it says why", async ({ page }) => {
+  await page.goto("/");
+  await tree(page).getByRole("button", { name: "fix-login" }).click();
+  await terminal(page);
+  await page.keyboard.type("claude");
+  await page.keyboard.press("Enter");
+  await expect(tree(page).locator(".tree-row.agent")).toHaveCount(1);
+  await page.evaluate(async () => {
+    const url = "/src/transport/index.ts";
+    const { transport } = await import(/* @vite-ignore */ url);
+    const worktree = "/home/user/projects/shop/.claude/worktrees/fix-login";
+    for (const line of [39, 40])
+      await transport.addComment(worktree, "src/auth/session.ts", line, line, `rename ${line}`);
+  });
+  await icon(page, "Comments").click();
+  const send = side(page).getByRole("button", { name: "Send all open (2)" });
+  await send.click();
+  await expect(page.getByText(/without which each line could run on its own/)).toBeVisible();
+  await expect(page.locator(".terminal-pane:visible .xterm-rows")).not.toContainText("rename");
+  await expect(send).toBeEnabled();
+});
+
 test("once pushed, the keyboard is back on Push…", async ({ page }) => {
   await page.goto("/");
   await tree(page).getByRole("button", { name: "feat-checkout" }).click();

@@ -8,10 +8,9 @@ import { PanelHead } from "../shell/panelParts";
 import { useKeptScroll, viewKey } from "../shell/panelPlace";
 import { Scroller } from "../shell/Scroller";
 import { type HiveState, panelWorktree, setOpenFile, useHive } from "../store";
-import { pasteToTerminal, terminal } from "../terminals";
 import { transport } from "../transport";
 import { composing } from "../window";
-import { reference, showAgentTerminal } from "./reference";
+import { pasteToAgent, reference, refuseSend } from "./reference";
 import { SendButton } from "./SendButton";
 import { terminalIn } from "./target";
 
@@ -71,13 +70,14 @@ export function openComments(s: HiveState): { worktree: string; comments: Review
 
 /**
  * Shows and focuses the agent's terminal (in front of a file's tab: xterm pastes only into a
- * terminal it has shown) and pastes `comments` of `worktree` into it. They stay until resolved.
+ * terminal it has shown) and pastes `comments` of `worktree` into it, or says why it cannot. Sent
+ * or not, they stay until resolved.
  */
 export function sendComments(worktree: string, comments: ReviewComment[], chosen?: number): void {
   const target = commentsTarget(useHive.getState(), worktree, comments, chosen);
-  if ("why" in target || !terminal(target.terminal)) return;
-  showAgentTerminal(target.terminal);
-  pasteToTerminal(target.terminal, target.text);
+  if ("why" in target) return;
+  const why = pasteToAgent(target.terminal, target.text);
+  if (why) refuseSend(why);
 }
 
 /** The palette's "Send open comments". */
