@@ -132,9 +132,12 @@ fn the_recorded_list_gives_each_pull_request_its_state_checks_and_worktree() {
             checks: Some(CheckState::Passing),
             updated_at: "2026-09-25T08:18:47Z".into(),
             worktree: Some("/r/a".into()),
+            fork: false,
         }
     );
     assert_eq!(mine[1].worktree, None);
+    // #14519's branch is in a fork: said, so the app can tell why it has no worktree.
+    assert!(review[0].fork);
     let first = &review[0];
     assert_eq!(
         (
@@ -668,6 +671,7 @@ printf '%s\036' "$PWD" >> '{dir}/gh.log'
 case "$1 $2" in
   "api graphql") case "$*" in *reviewThreads*)
       [ -f '{dir}/fail-threads' ] && {{ cat '{dir}/fail-threads' >&2; exit 1; }}
+      case "$*" in *before=*) [ -f '{dir}/fail-older' ] && {{ echo 'gh: HTTP 502' >&2; exit 1; }} ;; esac
       [ -f '{dir}/page' ] && {{ cat '{dir}/page'; exit; }}
       cat '{THREADS}'; exit ;; esac
     [ -f '{dir}/fail' ] && {{ cat '{dir}/fail' >&2; exit 1; }}; cat '{SEARCH}' ;;
@@ -1010,6 +1014,35 @@ fn threads_follow_the_details_a_few_pages_at_most() {
     for call in &calls[2..] {
         assert_eq!(cursor(call), "-f before=@older");
     }
+
+    // A later page that fails leaves the ones fetched, and the rest counted.
+    std::fs::write(dir.join("fail-older"), "").unwrap();
+    let [
+        _,
+        Control::PullThreads {
+            threads,
+            more: 248,
+            error: None,
+            ..
+        },
+    ] = &open(7)[..]
+    else {
+        panic!()
+    };
+    assert_eq!(threads.len(), 2);
+
+    // Those not fetched and those past the most shown, both counted.
+    std::fs::remove_file(dir.join("fail-older")).unwrap();
+    let mut full = page.clone();
+    let threads = "/data/repository/pullRequest/reviewThreads";
+    let node = json!({"id": "a", "path": "f", "comments": comments});
+    *full.pointer_mut(&format!("{threads}/nodes")).unwrap() = vec![node; 50].into();
+    std::fs::write(dir.join("page"), full.to_string()).unwrap();
+    let [_, Control::PullThreads { threads, more, .. }] = &open(7)[..] else {
+        panic!()
+    };
+    // 250 less the 200 fetched, and the 100 of those past the most shown.
+    assert_eq!((threads.len(), *more), (100, 50 + 100));
 
     let old = "gh: Field 'reviewThreads' doesn't exist on type 'PullRequest'";
     std::fs::write(dir.join("fail-threads"), old).unwrap();

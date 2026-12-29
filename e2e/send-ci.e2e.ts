@@ -66,7 +66,7 @@ test("a failed job's log goes to the agent as quoted text, without Enter", async
   expect(terminal).toBe(1);
   expect(text.startsWith("\x1b[200~A failed GitHub Actions job ")).toBe(true);
   expect(text).toContain("quoted by Hive");
-  expect(text).toContain("\r> Job: test\r> Run: CI #101\r");
+  expect(text).toContain("\r> Job: test\r> Run: CI #101\r> Branch: worktree-fix-login\r");
   const end = "\r> ##[error]Process completed with exit code 1.\r\x1b[201~";
   expect(text.endsWith(end)).toBe(true);
   await expect(page.locator(".terminal-pane:visible textarea")).toBeFocused();
@@ -129,6 +129,43 @@ test("no worktree, no thread, and a GitHub that has none to give each say so", a
   await panel.getByRole("button", { name: /New checkout flow/ }).click();
   await expect(panel.getByRole("alert")).toContainText("Cannot load the review threads: gh api");
   await expect(panel.getByRole("region", { name: "Files (1)" })).toBeVisible();
+});
+
+test("threads that come after the details move nothing above them", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/");
+  // The threads are held back until the details are measured.
+  await page.evaluate(async () => {
+    const url = "/src/store.ts";
+    const { useHive } = await import(/* @vite-ignore */ url);
+    const w = window as unknown as { threads: unknown; release: () => void };
+    const stop = useHive.subscribe((s: { openPull: { threads: unknown } | null }) => {
+      if (!s.openPull?.threads) return;
+      stop();
+      w.threads = s.openPull.threads;
+      const without = { ...s.openPull, threads: null };
+      useHive.setState({ openPull: without });
+      w.release = () => useHive.setState({ openPull: { ...without, threads: w.threads } });
+    });
+  });
+  await row(page).locator(".pull-badge").click();
+  const panel = page.locator(".pulls");
+  await expect(panel.locator(".pull-heading")).toBeVisible();
+  await page.waitForFunction(() => "release" in window);
+  const places = () =>
+    panel.evaluate((el) =>
+      [...el.querySelectorAll(".pulls-bar, .pull-heading, .pull-meta, .pull-actions")].map((e) => {
+        const { x, y, width, height } = e.getBoundingClientRect();
+        return [x, y, width, height];
+      }),
+    );
+  const before = await places();
+  expect(before).toHaveLength(4);
+  await page.evaluate(() => (window as unknown as { release: () => void }).release());
+  await expect(page.getByRole("region", { name: "Review threads (4)" })).toBeVisible();
+  expect(await places()).toEqual(before);
+  // Scrolled now, by the threads.
+  expect(await panel.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
 });
 
 for (const theme of ["hive-dark", "hive-light"]) {

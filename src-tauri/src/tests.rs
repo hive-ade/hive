@@ -29,6 +29,8 @@ fn failed_job() -> Quote {
         job: "test".into(),
         workflow: "CI".into(),
         run: 9,
+        branch: "main".into(),
+        event: "push".into(),
         url: "https://github.com/o/r/actions/runs/9/job/4".into(),
         log: "1 fail".into(),
     }

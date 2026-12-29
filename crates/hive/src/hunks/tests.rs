@@ -3,7 +3,7 @@ use std::process::Command;
 
 use super::*;
 
-/// A small deterministic generator for the property tests (no `proptest` in the workspace), as
+/// A small deterministic generator for the property tests, as
 /// `mentions`'.
 struct Rng(u64);
 

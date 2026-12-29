@@ -429,7 +429,8 @@ test("pull request actions call their commands", async () => {
   const calls = record();
   await tauriTransport.listPulls("/r", true);
   await tauriTransport.openPull("/r", 7);
-  const quote = { kind: "job_log", job: "t", workflow: "CI", run: 1, url: "", log: "x" } as const;
+  const run = { workflow: "CI", run: 1, branch: "b", event: "push", url: "" };
+  const quote = { kind: "job_log" as const, job: "t", ...run, log: "x" };
   await tauriTransport.quoteForAgent(3, quote);
   await tauriTransport.actOnPull("/r", 7, { kind: "close" });
   await tauriTransport.createPull("/r/w", "T", "B", "main", true, null);

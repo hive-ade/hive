@@ -27,6 +27,8 @@ export type PullSummary = {
   updated_at: string;
   /** The project's worktree on its branch, if any. */
   worktree: string | null;
+  /** Its branch is in a fork, which no worktree is looked for (38.10). */
+  fork?: boolean;
 };
 export type PullNote = {
   author: string;
@@ -56,7 +58,7 @@ export type PullDetail = {
 };
 /** The lines a review thread is on; `old`: of the file before the pull request. */
 export type ThreadLines = { from: number; to: number; old: boolean };
-export type ThreadComment = { author: string; body: string; at: string };
+export type ThreadComment = { id: string; author: string; body: string; at: string };
 /** Comments on lines of a file (38.10). */
 export type PullThread = {
   id: string;

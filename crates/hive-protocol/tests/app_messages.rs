@@ -723,6 +723,7 @@ fn samples() -> Vec<Control> {
                 outdated: false,
                 url: Some(s("https://github.com/o/r/pull/1#discussion_r1")),
                 comments: vec![ThreadComment {
+                    id: s("c"),
                     author: s("bob"),
                     body: s("Why?"),
                     at: s("2026-12-28T09:00:00Z"),

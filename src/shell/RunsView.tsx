@@ -342,9 +342,9 @@ function Job({ project, run, job }: { project: string; run: RunSummary; job: Run
                   className="ghost text"
                   title="Paste the end of the log into the agent's terminal, without Enter"
                   onSend={(chosen) => {
-                    const { workflow, number } = run;
+                    const { workflow, number, branch, event } = run;
                     const { name, url } = job;
-                    const of = { job: name, workflow, run: number, url, log: text };
+                    const of = { job: name, workflow, run: number, branch, event, url, log: text };
                     sendQuote(worktree ?? "", { kind: "job_log", ...of }, chosen);
                   }}
                 >

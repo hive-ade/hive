@@ -183,6 +183,8 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
                     job: "test".into(),
                     workflow: "CI".into(),
                     run: 1,
+                    branch: String::new(),
+                    event: String::new(),
                     url: String::new(),
                     log: "x".into(),
                 },

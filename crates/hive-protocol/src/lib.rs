@@ -3276,6 +3276,9 @@ pub struct PullSummary {
     pub updated_at: String,
     /// The id of the project's worktree on its branch (same repository only), if any.
     pub worktree: Option<String>,
+    /// Its branch is in another repository, a fork: no worktree is looked for (38.10).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fork: bool,
 }
 
 /// A pull request's details.
@@ -3358,6 +3361,8 @@ pub struct ThreadLines {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadComment {
+    /// GitHub's, one to a comment.
+    pub id: String,
     pub author: String,
     /// Markdown, untrusted, cut at 16 KiB.
     pub body: String,
@@ -3376,6 +3381,10 @@ pub enum Quote {
         job: String,
         workflow: String,
         run: u64,
+        /// The run's branch and what started it: a fork's branch may have the name of one of the
+        /// repository's, and GitHub's answer does not say whose it is.
+        branch: String,
+        event: String,
         url: String,
         log: String,
     },
@@ -8300,6 +8309,7 @@ mod tests {
             checks: Some(CheckState::Running),
             updated_at: "2026-09-25T08:18:47Z".into(),
             worktree: None,
+            fork: false,
         };
         let pulls = Control::Pulls {
             project: "/r".into(),
@@ -8351,7 +8361,7 @@ mod tests {
             project,
             number: 7,
             pull: Some(PullDetail {
-                summary,
+                summary: summary.clone(),
                 body: "b".into(),
                 head: "abc".into(),
                 additions: 1,
@@ -8393,6 +8403,7 @@ mod tests {
             outdated: true,
             url: None,
             comments: vec![ThreadComment {
+                id: "c".into(),
                 author: "a".into(),
                 body: "b".into(),
                 at: "t".into(),
@@ -8409,7 +8420,7 @@ mod tests {
         let json = serde_json::to_string(&ask).unwrap();
         assert_eq!(
             json,
-            r#"{"type":"quote_for_agent","id":2,"quote":{"kind":"review_thread","pull":7,"thread":{"id":"t","path":"f","lines":{"from":3,"to":4,"old":false},"resolved":false,"outdated":true,"url":null,"comments":[{"author":"a","body":"b","at":"t"}],"more":1}}}"#
+            r#"{"type":"quote_for_agent","id":2,"quote":{"kind":"review_thread","pull":7,"thread":{"id":"t","path":"f","lines":{"from":3,"to":4,"old":false},"resolved":false,"outdated":true,"url":null,"comments":[{"id":"c","author":"a","body":"b","at":"t"}],"more":1}}}"#
         );
         for msg in [
             detail,
@@ -8420,6 +8431,8 @@ mod tests {
                     job: "test".into(),
                     workflow: "CI".into(),
                     run: 36,
+                    branch: "b".into(),
+                    event: "push".into(),
                     url: String::new(),
                     log: "x".into(),
                 },
@@ -8427,6 +8440,18 @@ mod tests {
             Control::Quoted {
                 id: 3,
                 paste: "p".into(),
+            },
+            Control::Pulls {
+                project: "/r".into(),
+                repo: None,
+                mine: vec![],
+                review: vec![PullSummary {
+                    fork: true,
+                    ..summary
+                }],
+                fetched_ms: 1,
+                error: None,
+                no_remote: false,
             },
             Control::PullThreads {
                 project: "/r".into(),

@@ -7991,6 +7991,9 @@ fieldset.new-account {
   flex: 1 1 0;
   min-height: 0;
   overflow: auto;
+  /* The scrollbar's room is always kept, as `.markdown-view` does (20.1): the review threads come
+     after the details (38.10), and would move what is above them. */
+  overflow-y: scroll;
   display: flex;
   flex-direction: column;
 }

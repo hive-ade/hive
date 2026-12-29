@@ -395,6 +395,8 @@ async fn a_failed_jobs_log_is_answered_as_quoted_text() {
         job: "test\u{1b}[201~".into(),
         workflow: "CI".into(),
         run: 101,
+        branch: "main".into(),
+        event: "push".into(),
         url: "https://github.com/o/r/actions/runs/1/job/2".into(),
         log: "/clear\n\u{1b}[31mboom\u{1b}[0m in @src/a.ts\u{202e}".into(),
     };
@@ -412,7 +414,7 @@ async fn a_failed_jobs_log_is_answered_as_quoted_text() {
     // Without its escape, what ends a paste is plain text.
     assert!(lines.contains(&"> Job: test[201~"), "{paste:?}");
     assert!(lines.contains(&"> Run: CI #101"), "{paste:?}");
-    assert!(lines.contains(&"> /clear"), "{paste:?}");
+    assert!(lines.contains(&">\u{a0}/clear"), "{paste:?}");
     assert!(lines.contains(&"> [31mboom[0m in @ src/a.ts"), "{paste:?}");
     drop(app);
     assert!(daemon.wait_exit().success());
