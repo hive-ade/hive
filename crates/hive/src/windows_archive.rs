@@ -72,7 +72,7 @@ impl Archives {
     pub fn archive(
         &self,
         _: Ask,
-        _: impl FnOnce() -> io::Result<()>,
+        _: &dyn Fn() -> io::Result<()>,
         _: &dyn Fn() -> io::Result<()>,
     ) -> io::Result<()> {
         refused()
@@ -123,7 +123,7 @@ mod tests {
         assert!(done().is_ok());
         let answers = [
             archives.look(at, at).map(drop),
-            archives.archive(ask, done, &done),
+            archives.archive(ask, &done, &done),
             archives.delete(1),
             archives.project(1).map(drop),
             archives.plan(1, at).map(drop),

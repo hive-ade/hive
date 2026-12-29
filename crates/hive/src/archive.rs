@@ -255,8 +255,8 @@ impl Archives {
     pub fn archive(
         &self,
         ask: Ask,
-        script: impl FnOnce() -> io::Result<()>,
-        remove: impl FnOnce() -> io::Result<()>,
+        script: &dyn Fn() -> io::Result<()>,
+        remove: &dyn Fn() -> io::Result<()>,
     ) -> io::Result<()> {
         let _entered = self.entered()?;
         let _one = self.one.lock().unwrap_or_else(PoisonError::into_inner);
@@ -303,13 +303,9 @@ impl Archives {
         std::fs::File::open(&bundle)?.sync_all()?;
         let check = Scratch::new(scratch.dir.join("check"), ask.root)?;
         check.load(ask.root, &bundle, (&saved.files, &saved.staged))?;
-        let text = |path: &Path| {
-            let text = path.to_str().map(str::to_owned);
-            text.ok_or_else(|| io::Error::other("The folder's name is not text"))
-        };
         let record = Record {
-            project: text(ask.root)?,
-            path: text(ask.path)?,
+            project: text(ask.root)?.to_owned(),
+            path: text(ask.path)?.to_owned(),
             branch: saved.branch.clone(),
             head: saved.head.clone(),
             files: saved.files.clone(),
@@ -397,6 +393,11 @@ impl Archives {
         }
         Ok(notes)
     }
+}
+
+/// A folder's name as text, which the record and git's arguments need.
+fn text(path: &Path) -> io::Result<&str> {
+    (path.to_str()).ok_or_else(|| io::Error::other("The folder's name is not text"))
 }
 
 /// Where and on what branch `record` comes back now in the project at `root`: as it was, or

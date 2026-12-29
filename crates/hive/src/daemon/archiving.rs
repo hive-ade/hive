@@ -108,7 +108,7 @@ impl State {
                             Err(err) if !force => Err(err),
                             _ => Ok(()),
                         };
-                        archiving.archives.archive(ask, script, remove)
+                        archiving.archives.archive(ask, &script, remove)
                     },
                 );
                 match gone {
@@ -329,17 +329,13 @@ mod tests {
             }
         }
 
-        /// Writes the log of the session `id` in the worktree, with `lines` after its first.
-        fn talked(&self, id: &str, lines: &[Value]) {
+        /// Writes the log of the session `id` in the worktree, which began with `content`.
+        fn talked(&self, id: &str, content: Value) {
             let logs = self.dirs.0.path().join("claude-projects");
             let logs = logs.join(sessions::normalized(&self.path));
             std::fs::create_dir_all(&logs).unwrap();
-            let first = json!({
-                "type": "user", "cwd": self.path, "message": {"content": "hi"}
-            });
-            let lines = std::iter::once(&first).chain(lines);
-            let text: String = lines.map(|line| format!("{line}\n")).collect();
-            std::fs::write(logs.join(format!("{id}.jsonl")), text).unwrap();
+            let line = json!({"type": "user", "cwd": self.path, "message": {"content": content}});
+            std::fs::write(logs.join(format!("{id}.jsonl")), format!("{line}\n")).unwrap();
         }
 
         /// The next message queued for the app, at most 20 s from now.
@@ -379,9 +375,9 @@ mod tests {
     async fn a_worktree_is_archived_listed_brought_back_and_its_archive_deleted() {
         let mut s = Setup::new();
         std::fs::write(Path::new(&s.path).join("new"), "n").unwrap();
-        s.talked("s-1", &[]);
+        s.talked("s-1", json!("hi"));
         let (token, session, error) = s.plan().await;
-        assert_eq!((session.is_string(), error), (true, Value::Null));
+        assert_eq!((&session, error), (&json!("hi"), Value::Null));
         s.archive(&token, false);
         let gone = s.answer("worktree_removed").await;
         assert_eq!(gone["path"], s.path);
@@ -436,6 +432,8 @@ mod tests {
         let (token, session, _) = s.plan().await;
         // No session was ever there.
         assert_eq!(session, Value::Null);
+        s.talked("s-1", json!([]));
+        assert_eq!(s.plan().await.1, UNTITLED);
         // What is lost is not what the user saw.
         std::fs::write(Path::new(&s.path).join(".gitignore"), "new").unwrap();
         std::fs::write(Path::new(&s.path).join("new"), "n").unwrap();
@@ -493,7 +491,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn the_linked_worktrees_are_measured_until_nobody_asks() {
         let mut s = Setup::new();
-        s.talked("s-1", &[]);
+        s.talked("s-1", json!("hi"));
         std::fs::write(Path::new(&s.path).join("big"), vec![1; 300_000]).unwrap();
         s.state
             .measure_worktrees(&s.session, "/not/followed".into());

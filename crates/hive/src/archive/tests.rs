@@ -134,7 +134,7 @@ impl Setup {
     fn archive(&self) -> io::Result<u64> {
         let token = self.token();
         self.archives
-            .archive(self.ask(&token), || Ok(()), || self.remove())?;
+            .archive(self.ask(&token), &|| Ok(()), &|| self.remove())?;
         assert!(!self.path.exists());
         Ok(self.archives.list().0[0].id)
     }
@@ -165,7 +165,7 @@ impl Setup {
         let err = self.archives.look(&self.root, &self.path).unwrap_err();
         assert!(err.to_string().contains(why), "{err}");
         let ask = self.ask("t");
-        let err = (self.archives).archive(ask, || Ok(()), || self.remove());
+        let err = (self.archives).archive(ask, &|| Ok(()), &|| self.remove());
         assert!(err.unwrap_err().to_string().contains(why));
         assert_eq!(state(&self.path), before);
         assert_eq!(self.left(), [""; 0]);
@@ -196,7 +196,7 @@ fn a_worktree_comes_back_as_it_was() {
         session: Some(&session),
         ..s.ask(&token)
     };
-    let archived = s.archives.archive(ask, || Ok(()), || s.remove());
+    let archived = s.archives.archive(ask, &|| Ok(()), &|| s.remove());
     archived.unwrap();
     assert!(!s.path.exists());
     assert_eq!(s.left(), ["1000"]);
@@ -320,7 +320,7 @@ fn a_branch_checked_out_elsewhere_and_a_path_taken_are_left_alone() {
         session: Some(&session),
         ..s.ask(&token)
     };
-    let archived = s.archives.archive(ask, || Ok(()), || s.remove());
+    let archived = s.archives.archive(ask, &|| Ok(()), &|| s.remove());
     archived.unwrap();
     let other = s.root.join("other");
     let at = other.to_str().unwrap();
@@ -407,7 +407,7 @@ fn what_is_not_kept_is_named_and_confirmed() {
     assert_eq!(s.token(), look.token);
     std::fs::write(s.path.join("b.log"), "x").unwrap();
     assert_ne!(s.token(), look.token);
-    let refused = (s.archives).archive(s.ask(&look.token), || Ok(()), || s.remove());
+    let refused = (s.archives).archive(s.ask(&look.token), &|| Ok(()), &|| s.remove());
     assert_eq!(refused.unwrap_err().to_string(), CHANGED);
     assert!(s.path.join("b.log").exists());
     assert_eq!(s.left(), [""; 0]);
@@ -619,6 +619,19 @@ fn a_file_is_deleted_with_the_folders_it_leaves_empty_and_never_through_a_link()
 }
 
 #[test]
+fn a_name_that_is_not_text_and_no_object_are_refused() {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::OsStr::from_bytes(b"w\xff");
+    let err = text(Path::new(name)).unwrap_err();
+    assert_eq!(err.to_string(), "The folder's name is not text");
+    assert_eq!(text(Path::new("w")).unwrap(), "w");
+    let err = save::id(b"warning: x\n").unwrap_err();
+    assert_eq!(err.to_string(), "git named no object");
+    let id = "a".repeat(40);
+    assert_eq!(save::id(format!("{id}\n").as_bytes()).unwrap(), id);
+}
+
+#[test]
 fn the_files_named_at_once_fit_a_command_line() {
     let sizes = |files: Vec<std::ffi::OsString>| {
         let groups = save::groups(&files);
@@ -649,7 +662,7 @@ fn a_worktree_changed_meanwhile_stays_and_so_does_its_archive() {
         [&|| edit("edited"), &|| edit("brand new"), &add, &bisect];
     for (n, script) in scripts.into_iter().enumerate() {
         let token = s.token();
-        let failed = (s.archives).archive(s.ask(&token), script, || s.remove());
+        let failed = (s.archives).archive(s.ask(&token), &script, &|| s.remove());
         let failed = failed.unwrap_err().to_string();
         assert!(failed.starts_with(MEANWHILE), "{failed}");
         assert!(
@@ -663,7 +676,7 @@ fn a_worktree_changed_meanwhile_stays_and_so_does_its_archive() {
     // A script that cleans up is what it is for.
     let token = s.token();
     let clean = || std::fs::remove_file(s.path.join("own"));
-    let archived = s.archives.archive(s.ask(&token), clean, || s.remove());
+    let archived = s.archives.archive(s.ask(&token), &clean, &|| s.remove());
     archived.unwrap();
     let id = s.archives.list().0[0].id;
     assert_eq!(id, 1004);
@@ -679,9 +692,9 @@ fn a_failed_script_or_removal_leaves_everything_as_it_was() {
     let token = s.token();
     let no = || Err(io::Error::other("no"));
     let never = || panic!("removed without its script");
-    let failed = s.archives.archive(s.ask(&token), no, never).unwrap_err();
+    let failed = s.archives.archive(s.ask(&token), &no, &never).unwrap_err();
     assert_eq!(failed.to_string(), "no");
-    let failed = s.archives.archive(s.ask(&token), || Ok(()), no);
+    let failed = s.archives.archive(s.ask(&token), &|| Ok(()), &no);
     assert_eq!(failed.unwrap_err().to_string(), "no");
     assert_eq!(state(&s.path), before);
     assert_eq!(s.left(), [""; 0]);
@@ -690,7 +703,7 @@ fn a_failed_script_or_removal_leaves_everything_as_it_was() {
         std::fs::remove_file(s.path.join("own"))?;
         no()
     };
-    let failed = s.archives.archive(s.ask(&token), || Ok(()), half);
+    let failed = s.archives.archive(s.ask(&token), &|| Ok(()), &half);
     let failed = failed.unwrap_err().to_string();
     assert_eq!(
         failed,
@@ -731,7 +744,9 @@ fn whichever_step_of_an_archive_fails_nothing_is_lost() {
     let mut failures = 0;
     for n in (1..200).step_by(STRIDE) {
         let (fake, asked) = failing(tmp.path(), n);
-        let archived = s.archives.archive(s.ask(&token), || Ok(()), || s.remove());
+        let archived = s
+            .archives
+            .archive(s.ask(&token), &|| Ok(()), &|| s.remove());
         let asked = asked();
         drop(fake);
         if archived.is_ok() {
@@ -800,7 +815,9 @@ fn a_damaged_archive_is_neither_made_nor_restored() {
     {
         // Git says it wrote the bundle, and it is cut short.
         let _fake = fake::before("unbundle", "for f; do :; done; : > \"$f\"");
-        let failed = s.archives.archive(s.ask(&token), || Ok(()), || s.remove());
+        let failed = s
+            .archives
+            .archive(s.ask(&token), &|| Ok(()), &|| s.remove());
         failed.unwrap_err();
     }
     assert_eq!(state(&s.path), before);
@@ -866,7 +883,7 @@ fn there_are_so_many_at_most() {
     for id in 0..MOST {
         std::fs::create_dir_all(s.archives.dir(1000 + id as u64)).unwrap();
     }
-    let refused = s.archives.archive(s.ask("t"), || Ok(()), || s.remove());
+    let refused = s.archives.archive(s.ask("t"), &|| Ok(()), &|| s.remove());
     let refused = refused.unwrap_err().to_string();
     assert_eq!(
         refused,

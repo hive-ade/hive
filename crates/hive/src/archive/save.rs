@@ -86,7 +86,7 @@ fn said(mut command: Command, args: &[&OsStr], input: &[u8]) -> io::Result<Vec<u
 }
 
 /// The object id git printed.
-fn id(out: &[u8]) -> io::Result<String> {
+pub(super) fn id(out: &[u8]) -> io::Result<String> {
     let id = String::from_utf8_lossy(out.trim_ascii()).into_owned();
     let is = object_id(&id).then_some(id);
     is.ok_or_else(|| io::Error::other("git named no object"))
@@ -423,8 +423,7 @@ impl Scratch {
             self.own(None, &["update-ref", name, commit], &[])?;
         }
         let bases = self.bases(root, saved.branch.as_deref())?;
-        let to = to.to_str();
-        let to = to.ok_or_else(|| io::Error::other("Hive's folder has a name that is not text"))?;
+        let to = super::text(to)?;
         let mut args = vec!["bundle", "create", "--quiet", to, FILES, STAGED];
         args.extend(bases.iter().map(String::as_str));
         self.own(None, &args, &[]).map(drop)
