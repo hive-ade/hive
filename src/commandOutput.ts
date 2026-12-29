@@ -18,7 +18,7 @@ export const WHY: Record<NoOutput, string> = {
   unmarked: "No command has run here yet, or this shell does not mark its commands",
   none: "No command was run at this prompt",
   running: "The command is still running",
-  gone: "It is no longer in the terminal",
+  gone: "It is no longer in the terminal, or cannot be told from other text there",
   empty: "The command left no text",
 };
 

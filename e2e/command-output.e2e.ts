@@ -206,8 +206,15 @@ test("resized, the output is still whole", async ({ page }) => {
   const seen = await record(page);
   const long = "0123456789".repeat(40);
   await print(page, 1, ran("cat", `${long}\r\nend\r\n`));
+  const cols = () =>
+    page.evaluate(async () => {
+      const url = "/src/terminals.ts";
+      const { terminal } = await import(/* @vite-ignore */ url);
+      return terminal(1).cols as number;
+    });
+  const before = await cols();
   await page.setViewportSize({ width: 900, height: 600 });
-  await page.waitForTimeout(300);
+  await expect.poll(cols).toBeLessThan(before);
   await palette(page, "Copy the command's output");
   await expect.poll(seen.copied).toEqual([`${long}\nend`]);
 });

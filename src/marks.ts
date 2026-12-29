@@ -1,6 +1,15 @@
 import type { Terminal } from "@xterm/xterm";
-import { lastRow, outputEnd, type Place, Spot, textBetween, wholeResizes } from "./bufferText";
-import { plainText } from "./plainText";
+import {
+  before,
+  lastText,
+  outputEnd,
+  type Place,
+  Places,
+  placeOf,
+  type Spot,
+  textBetween,
+} from "./bufferText";
+import { visibleText } from "./plainText";
 
 // Prompt marks (17.25): where a shell's prompts are in a terminal's scrollback, from its
 // OSC 133 marks (fish 4 emits them; iTerm2's and Ghostty's shell integrations too). Pure view:
@@ -29,7 +38,7 @@ function commandLine(data: string): string | undefined {
   const [, url] = /;cmdline_url=([^;]*)/.exec(data.slice(0, MAX_COMMAND + MAX_MARK)) ?? [];
   if (!url || url.length > MAX_COMMAND) return undefined;
   try {
-    return plainText(decodeURIComponent(url).replace(/\s+/g, " ")).trim() || undefined;
+    return visibleText(decodeURIComponent(url).replace(/\s+/g, " ")).trim() || undefined;
   } catch {
     return undefined;
   }
@@ -61,6 +70,7 @@ export type Status = "ok" | "failed" | null;
 export function renderMark(el: HTMLElement, status: Status): void {
   el.classList.add("shell-mark");
   if (status) el.dataset.status = status;
+  else delete el.dataset.status;
   el.setAttribute("role", "button");
   el.setAttribute("aria-haspopup", "menu");
   const how = status === "ok" ? ": succeeded" : status === "failed" ? ": failed" : "";
@@ -86,8 +96,11 @@ export type Output = {
 /** Why there is no output to give. */
 export type NoOutput = "unmarked" | "none" | "running" | "gone" | "empty";
 
-/** Where an output starts: at `spot`, or on the line after it (`below`); or on the first row. */
-type Start = { spot: Spot; below: boolean } | "top";
+/**
+ * Where an output starts: at a spot; on the buffer's first row since the command cleared the screen
+ * (`top`) or the scrollback dropped its start (`dropped`); null when that cannot be told.
+ */
+type Start = Spot | "top" | "dropped" | null;
 
 /** A prompt and the command run at it. */
 export type Block = {
@@ -99,10 +112,12 @@ export type Block = {
   command: string | null;
   /** A command was run at it. */
   ran: boolean;
-  start: Start | null;
+  start: Start;
   end: Spot | null;
   /** The command cleared the screen after it had printed something. */
   cleared: boolean;
+  /** Its prompt has its bar. */
+  barred: boolean;
 };
 
 const block = (prompt: Spot | null): Block => ({
@@ -113,40 +128,89 @@ const block = (prompt: Spot | null): Block => ({
   start: null,
   end: null,
   cleared: false,
+  barred: false,
 });
 
-/** The line of `b`'s prompt; null once it is gone, or for one that never was. */
-const promptLine = (b: Block) => b.prompt?.line ?? null;
-/** Whether anything of `b` is still in the buffer. */
-const alive = (b: Block) => promptLine(b) !== null || b.end?.place() != null;
-/** The places `b` keeps. */
-const spots = (b: Block): Spot[] =>
-  [b.prompt, b.start === "top" ? null : b.start?.spot, b.end].filter((s) => s instanceof Spot);
+const isSpot = (start: Start | undefined): start is Spot => typeof start === "object" && !!start;
+/** The spots of what `b`'s command printed. */
+const printed = (b: Block): Spot[] => [b.start, b.end].filter(isSpot);
+/** After every place. */
+const END: Place = { row: Number.POSITIVE_INFINITY, col: 0 };
 
-/** A terminal's prompts, in order, the jumps between them, and what their commands printed. */
+/**
+ * A terminal's prompts, in order, the jumps between them, and what their commands printed.
+ *
+ * Anything on the screen can send these marks, move the cursor over older text and move that text
+ * (38.12). So a command's output only starts past the `floor`: the furthest place the text of the
+ * commands before it can be, kept even for the ones forgotten. When where that is cannot be told,
+ * there is no output to give, rather than another command's.
+ */
 export class Marks {
   /** The prompts and their commands, oldest first; at most `MAX_PROMPTS`. */
   private blocks: Block[] = [];
   /** The one whose command started and has not ended. */
   private running: Block | null = null;
+  /** The shell itself ended: nothing ends what still runs. */
+  private closed = false;
   /** The blocks by their bars. */
   private readonly bars = new WeakMap<Element, Block>();
+  private readonly places: Places;
+  private floor: Spot | null = null;
+  /** Rows at the floor moved and it did not: until the next mark, it is the screen's end. */
+  private moved = false;
+  /** The rows of the screen that scroll (`CSI r`), when they are not all of it. */
+  private region: { top: number } | null = null;
 
   constructor(private readonly term: Terminal) {
     term.parser.registerOscHandler(133, (data) => {
       this.mark(parseMark(data));
       return true;
     });
-    // Both before xterm's own, which still runs (false).
-    term.parser.registerCsiHandler({ final: "J" }, ([what]) => {
-      this.erasing(what);
-      return false;
+    // Each before xterm's own, which still runs (false). What moves or erases rows, first told to
+    // the places on them: xterm drops the markers of the rows it erases, and moves rows without
+    // their markers where only a part of the screen scrolls, or `ESC M` scrolls it down.
+    const hook = (id: { prefix?: string; intermediates?: string; final: string }) => ({
+      csi: (act: (params: (number | number[])[]) => void) =>
+        term.parser.registerCsiHandler(id, (params) => {
+          act(params);
+          return false;
+        }),
+      esc: (act: () => void) =>
+        term.parser.registerEscHandler(id, () => {
+          act();
+          return false;
+        }),
     });
-    term.parser.registerEscHandler({ final: "c" }, () => {
-      this.reset();
-      return false;
+    hook({ final: "J" }).csi(([what]) => this.erasing(what));
+    hook({ prefix: "?", final: "J" }).csi(() => this.shifting(0));
+    hook({ final: "S" }).csi(([rows]) => this.scrolling(Number(rows) || 1));
+    hook({ final: "T" }).csi(() => this.shifting(0));
+    hook({ final: "L" }).csi(() => this.shifting(this.term.buffer.active.cursorY));
+    hook({ final: "M" }).csi(() => this.shifting(this.term.buffer.active.cursorY));
+    hook({ final: "M" }).esc(() => {
+      if (this.term.buffer.active.cursorY === 0 || this.region) this.shifting(0);
     });
-    wholeResizes(term);
+    hook({ final: "r" }).csi(([top, bottom]) => this.regioned(Number(top), Number(bottom)));
+    hook({ intermediates: "!", final: "p" }).csi(() => this.regioned(1, 0));
+    hook({ final: "c" }).esc(() => this.reset());
+    term.onResize(() => {
+      this.region = null;
+    });
+    this.places = new Places(term, () => [
+      ...this.blocks.flatMap(printed),
+      ...(this.floor ? [this.floor] : []),
+    ]);
+  }
+
+  /** Where `spot` is, when it still is somewhere and that can be told. */
+  private where(spot: Spot | null): Place | null {
+    const at = spot && placeOf(this.term.buffer.normal, spot);
+    return at === "dropped" ? null : at;
+  }
+
+  /** The line of `b`'s prompt; null once it is gone, or for one that never was. */
+  private promptLine(b: Block): number | null {
+    return this.where(b.prompt)?.row ?? null;
   }
 
   /**
@@ -155,55 +219,76 @@ export class Marks {
    */
   list(): { line: number; status?: Status }[] {
     return this.blocks.flatMap((b) => {
-      const line = promptLine(b);
+      const line = this.promptLine(b);
       return line === null ? [] : [{ line, status: b.status }];
     });
   }
 
   private mark(mark: Mark): void {
+    const at = this.cursor();
+    const last = this.blocks.at(-1);
     if (mark?.kind === "prompt") {
       // A shell that does not mark the end: its next prompt is it, with no status.
       if (this.running) this.ended(this.running);
+      // The same prompt drawn again is no other one.
+      else if (at && last && !last.ran && this.isAt(last.prompt, at)) return;
       this.running = null;
+      if (at) this.overwritten(at);
       // In a full-screen program's screen, which keeps nothing, there is none.
-      const at = this.cursor();
-      this.add(block(at && new Spot(this.term, at)));
+      this.add(block(at && this.places.keep(at)));
     } else if (mark?.kind === "start") {
-      const last = this.blocks.at(-1);
+      if (this.running) this.forget(this.running);
       const run = last && !last.ran ? last : this.add(block(null));
       run.ran = true;
       run.command = mark.command ?? null;
-      const at = this.cursor();
-      run.start = at && { spot: new Spot(this.term, at), below: false };
+      run.start = at && this.startAt(at);
       this.running = run;
-    } else if (mark?.kind === "end" && this.running) {
-      const run = this.running;
+    } else if (mark?.kind === "end") {
+      // One with nothing to end, before any new prompt: a program marked its own end, and the
+      // shell's comes now. What is between them is its output too.
+      const run = this.running ?? (last?.ran ? last : null);
+      if (!run) return;
+      if (run === this.running) this.ended(run);
+      else this.extended(run);
       this.running = null;
       run.exit = mark.exit;
-      this.ended(run);
-      const status: Status = mark.exit === null ? null : mark.exit === 0 ? "ok" : "failed";
-      run.status = status;
-      if (!run.prompt || run.prompt.line === null) return;
-      const decoration = this.term.registerDecoration({ marker: run.prompt.marker, width: 1 });
-      decoration?.onRender((el) => {
-        renderMark(el, status);
-        this.bars.set(el, run);
-      });
+      run.status = mark.exit === null ? null : mark.exit === 0 ? "ok" : "failed";
+      this.bar(run);
     }
   }
 
-  /**
-   * Adds `b` as the last one, forgetting the oldest over the limit, and the prompts that are gone
-   * but for the ones a command was run at: its output outlives them and is never taken for
-   * another's.
-   */
+  private isAt(spot: Spot | null, place: Place): boolean {
+    const at = this.where(spot);
+    return at !== null && at.row === place.row && at.col === place.col;
+  }
+
+  /** Draws the bar of `run` at its prompt, once. */
+  private bar(run: Block): void {
+    if (run.barred || !run.prompt || this.promptLine(run) === null) return;
+    run.barred = true;
+    const { marker } = run.prompt.row;
+    this.term.registerDecoration({ marker, width: 1 })?.onRender((el) => {
+      renderMark(el, run.status ?? null);
+      this.bars.set(el, run);
+    });
+  }
+
+  /** Adds `b` as the last one, forgetting the oldest over the limit; the floor stays past it. */
   private add(b: Block): Block {
-    this.blocks = [...this.blocks.filter((old) => old.ran || promptLine(old) !== null), b];
-    if (this.blocks.length > MAX_PROMPTS) {
-      const [old] = this.blocks.splice(0, 1) as [Block];
-      for (const spot of spots(old)) spot.dispose();
+    this.blocks.push(b);
+    const old = this.blocks.length > MAX_PROMPTS && this.blocks.shift();
+    if (old) {
+      this.forget(old);
+      if (old.prompt) this.places.drop(old.prompt);
     }
     return b;
+  }
+
+  /** What `b`'s command printed is not to be told any more. */
+  private forget(b: Block): void {
+    for (const spot of printed(b)) this.places.drop(spot);
+    b.start = null;
+    b.end = null;
   }
 
   /** The cursor's place; null in a full-screen program's screen, which keeps nothing. */
@@ -213,72 +298,213 @@ export class Marks {
     return { row: active.baseY + active.cursorY, col: active.cursorX };
   }
 
+  /** The screen's first row; after a full-screen program too, whose rows are not this buffer's. */
+  private get screen(): number {
+    return this.term.buffer.normal.baseY;
+  }
+
+  private setFloor(floor: Spot | null): void {
+    if (this.floor) this.places.drop(this.floor);
+    this.floor = floor;
+  }
+
+  /** The floor as a mark finds it; null when none of the text before is left. */
+  private bound(): Place | null {
+    if (!this.moved && !this.region?.top) {
+      const floor = this.floor && placeOf(this.term.buffer.normal, this.floor);
+      if (floor === "dropped" || !this.floor) return null;
+      if (floor) return floor;
+    }
+    const last = { row: this.screen + this.term.rows - 1, col: this.term.cols };
+    this.setFloor(this.places.keep(last));
+    this.moved = false;
+    return last;
+  }
+
+  /** The text of what ran so far goes up to `at`, or already further. */
+  private raise(at: Place): void {
+    const now = this.bound();
+    if (!now || before(now, at)) this.setFloor(this.places.keep(at));
+  }
+
+  /** The start of a command marked at `at`; null over older text, whoever wrote it. */
+  private startAt(at: Place): Start {
+    const end = this.endAt(at, true);
+    if (before(at, end)) this.raise(end);
+    const bound = this.bound();
+    if (bound && before(at, bound)) {
+      this.overwritten(at);
+      return null;
+    }
+    const start = this.places.keep(at);
+    this.raise(at);
+    return start;
+  }
+
+  /** What comes next is written from `at` on: over the outputs that end after it. */
+  private overwritten(at: Place): void {
+    this.wiped(at, END);
+  }
+
+  /** The outputs with text between `from` and `to` are not whole any more. */
+  private wiped(from: Place, to: Place): void {
+    for (let i = this.blocks.length - 1; i >= 0; i--) {
+      const b = this.blocks[i] as Block;
+      if (!b.end || b.end.lost) continue;
+      const end = this.where(b.end);
+      // They are in order: the ones before end before too.
+      if (!end || !before(from, end)) return;
+      const start = this.startOf(b);
+      if (!start || before(start, to)) this.forget(b);
+    }
+  }
+
   /** Keeps where `run`'s output starts and ends, both found now: the cursor is at its end. */
   private ended(run: Block): void {
     const at = this.cursor();
     const from = at && this.startOf(run);
+    const old = printed(run);
     run.start = null;
-    if (!at || !from) return;
-    run.start = { spot: new Spot(this.term, from), below: false };
-    run.cleared = from.missing === "cleared";
-    // Its first row is what is left of it, from here on too.
-    if (from.missing === "dropped") run.start.spot.dispose();
-    run.end = new Spot(this.term, outputEnd(this.term.buffer.normal, at));
+    // In a region that scrolls, its rows would move under what is kept of them.
+    if (at && from && !before(at, from) && !this.region?.top) {
+      run.start = from.missing === "dropped" ? "dropped" : this.places.keep(from);
+      run.cleared = from.missing === "cleared";
+      run.end = this.places.keep(this.endAt(at));
+    }
+    for (const spot of old) this.places.drop(spot);
+    if (at) this.raise(this.endAt(at, true));
+  }
+
+  /** `run`, whose end was marked before, ends at the cursor; or it is not known where. */
+  private extended(run: Block): void {
+    const at = this.cursor();
+    const end = this.where(run.end);
+    if (!at || !end || before(at, end) || this.region?.top) this.forget(run);
+    else {
+      const old = run.end as Spot;
+      run.end = this.places.keep(this.endAt(at));
+      this.places.drop(old);
+    }
+    if (at) this.raise(this.endAt(at, true));
   }
 
   /**
-   * Where `run`'s output starts now, and whether its beginning is missing; null when that cannot
-   * be told: its start was erased, not dropped by the scrollback, which drops the oldest first.
+   * The end of the text of a command that ended with the cursor at `at`: there, or further down
+   * when it had moved up; `whole` with the mark zsh leaves after it.
    */
-  private startOf(run: Block): (Place & { missing: Missing | null }) | null {
-    const { start } = run;
-    if (!start) return null;
+  private endAt(at: Place, whole = false): Place {
     const buffer = this.term.buffer.normal;
-    const at = start === "top" ? null : start.spot.place();
-    const cleared = run.cleared ? "cleared" : null;
-    if (at && start !== "top" && start.below)
-      return { row: lastRow(buffer, at.row) + 1, col: 0, missing: cleared };
-    if (at) return { ...at, missing: cleared };
-    if (this.blocks.slice(0, this.blocks.indexOf(run)).some(alive)) return null;
-    if (promptLine(run) !== null) return null;
+    const row = lastText(buffer, at.row);
+    if (row > at.row || buffer.getLine(row)?.translateToString(true, at.col).trim())
+      return { row, col: this.term.cols };
+    return whole ? at : outputEnd(buffer, at);
+  }
+
+  /** Where `b`'s output starts now, and whether its beginning is missing; null when not known. */
+  private startOf(b: Block): (Place & { missing: Missing | null }) | null {
+    const { start } = b;
+    if (!start) return null;
+    const cleared = b.cleared ? "cleared" : null;
+    if (isSpot(start)) {
+      const at = placeOf(this.term.buffer.normal, start);
+      if (!at) return null;
+      if (at !== "dropped") return { ...at, missing: cleared };
+    }
     // On the first row since it cleared the screen, unless the scrollback filled up after that.
-    const full = buffer.length >= this.term.rows + (this.term.options.scrollback ?? 0);
-    const missing = cleared && !run.end && !full ? cleared : "dropped";
+    const full =
+      this.term.buffer.normal.length >= this.term.rows + (this.term.options.scrollback ?? 0);
+    const missing = cleared && b === this.running && !full ? cleared : "dropped";
     return { row: 0, col: 0, missing };
   }
 
-  /**
-   * The screen is about to be erased (`CSI J`): xterm drops the markers there. A running command
-   * that erases what it printed starts anew: at the cursor, or with the whole screen (2) on the
-   * screen's first row, after the last one of the scrollback.
-   */
+  /** The screen is about to be erased (`CSI J`): below the cursor, above it, or all of it. */
   private erasing(what: number | number[] | undefined): void {
-    const { running } = this;
-    const cursor = this.cursor();
-    const from = running && this.startOf(running);
-    const top = this.term.buffer.normal.baseY;
-    // What is above the screen stays.
-    if (!cursor || !from || from.row < top) return;
-    if (what === 2) {
-      const above = top > 0 && { row: top - 1, col: 0 };
-      running.start = above ? { spot: new Spot(this.term, above), below: true } : "top";
-      running.cleared = true;
-    } else if (
-      !what &&
-      (cursor.row < from.row || (cursor.row === from.row && cursor.col < from.col))
-    ) {
-      running.start = { spot: new Spot(this.term, cursor), below: false };
-      running.cleared = true;
+    const at = this.cursor();
+    if (!at) return;
+    if (!what) this.erase(at, END, at);
+    else if (what === 1) this.erase({ row: this.screen, col: 0 }, { ...at, col: at.col + 1 }, at);
+    else if (what === 2) this.erase({ row: this.screen, col: 0 }, END, "top");
+  }
+
+  /**
+   * What is between `from` and `to` goes, with its markers. A running command that erases its own
+   * start starts anew at `then`, or on the screen's first row, and so does the floor.
+   */
+  private erase(from: Place, to: Place, then: Place | "top"): void {
+    const inside = (place: Place | null) => !!place && !before(place, from) && before(place, to);
+    this.wiped(from, to);
+    const run = this.running;
+    const start = run && this.startOf(run);
+    const anew = then === "top" || (start && before(then, start)) || to !== END;
+    const old = run && isSpot(run.start) ? run.start : null;
+    if (run && inside(start) && anew) {
+      run.start = then === "top" ? this.top() : this.places.keep(then);
+      run.cleared = true;
+      if (old) this.places.drop(old);
     }
+    // With nothing left after it, what had moved there is gone too.
+    const all = this.moved && to === END;
+    if (!all && !inside(this.where(this.floor))) return;
+    this.moved = this.moved && !all;
+    const top = then === "top" ? this.top() : this.places.keep(then);
+    this.setFloor(top === "top" ? null : top);
+  }
+
+  /** The screen's first row as it stays when its rows go: after the scrollback's last one. */
+  private top(): Spot | "top" {
+    return this.screen > 0 ? this.places.keep({ row: this.screen - 1, col: 0 }, true) : "top";
+  }
+
+  /** The screen is about to scroll up by `rows` (`CSI S`): they go, and not to the scrollback. */
+  private scrolling(rows: number): void {
+    if (!this.cursor()) return;
+    const from = { row: this.screen, col: 0 };
+    if (this.region) this.shifting(0);
+    else this.erase(from, { row: this.screen + Math.min(rows, this.term.rows), col: 0 }, "top");
+  }
+
+  /** The screen's rows from `row` on are about to move, or go, without all their markers. */
+  private shifting(row: number): void {
+    if (!this.cursor() || !this.floor) return;
+    const from = { row: this.screen + row, col: 0 };
+    const floor = placeOf(this.term.buffer.normal, this.floor);
+    // All that is there is the running command's own.
+    if (floor === "dropped" || (floor && before(floor, from))) return;
+    if (this.running) this.forget(this.running);
+    this.wiped(from, END);
+    this.moved = true;
+  }
+
+  /** The rows that scroll are about to be `top` to `bottom`; 0 or none is the screen's end. */
+  private regioned(top: number, bottom: number): void {
+    if (!this.cursor()) return;
+    const { rows } = this.term;
+    const first = top || 1;
+    const last = !bottom || bottom > rows ? rows : bottom;
+    if (last <= first) return;
+    this.region = first === 1 && last === rows ? null : { top: first - 1 };
+    // xterm does not say when such a region scrolls.
+    if (first > 1) this.shifting(0);
   }
 
   /** The terminal is about to be reset (`ESC c`): xterm starts a new buffer, with none of this. */
   private reset(): void {
-    const { running } = this;
-    for (const spot of this.blocks.flatMap(spots)) spot.dispose();
-    if (!running) return;
-    running.start = "top";
-    running.cleared = true;
+    for (const b of this.blocks) {
+      this.forget(b);
+      if (b.prompt) this.places.drop(b.prompt);
+      b.prompt = null;
+    }
+    this.setFloor(null);
+    this.moved = false;
+    this.region = null;
+    if (!this.running) return;
+    this.running.start = "top";
+    this.running.cleared = true;
+  }
+
+  /** The terminal's program ended: a command left open ends with what is there. */
+  exited(): void {
+    this.closed = true;
   }
 
   /** The block whose bar `target` is, or null. */
@@ -293,25 +519,35 @@ export class Marks {
   inView(): Block | null {
     const buffer = this.term.buffer.active;
     if (buffer.viewportY === buffer.baseY) return this.blocks.filter((b) => b.ran).at(-1) ?? null;
-    const line = (b: Block) =>
-      promptLine(b) ?? (b === this.running || b.end?.place() ? this.startOf(b)?.row : null);
-    const placed = this.blocks.filter((b) => line(b) != null);
-    const above = placed.filter((b) => (line(b) as number) <= buffer.viewportY);
-    const found = above.at(-1) ?? placed[0];
-    return found?.ran ? found : null;
+    const line = (b: Block) => {
+      const prompt = this.promptLine(b);
+      const there = b === this.running || this.where(b.end);
+      return prompt ?? (there ? (this.startOf(b)?.row ?? null) : null);
+    };
+    const placed = this.blocks.flatMap((b) => {
+      const at = line(b);
+      return at === null ? [] : [{ b, at }];
+    });
+    const found = placed.filter(({ at }) => at <= buffer.viewportY).at(-1) ?? placed[0];
+    return found?.b.ran ? found.b : null;
   }
 
   /** What `b`'s command printed, or why it cannot be given. */
   output(b: Block | null): Output | NoOutput {
     if (!b) return this.blocks.length === 0 ? "unmarked" : "none";
-    if (b === this.running) return "running";
+    const open = b === this.running;
+    if (open && !this.closed) return "running";
+    const buffer = this.term.buffer.normal;
     const from = this.startOf(b);
-    const to = b.end?.place();
-    if (!from || !to) return "gone";
-    const { text, cut } = textBetween(this.term.buffer.normal, from, to);
-    // The end of the last line is not part of it, as in a shell's `$(…)`; nor are the rows a
-    // cleared screen left blank above it.
-    const lines = text.replace(/\n$/, "");
+    const to = open ? this.cursor() : this.where(b.end);
+    // A terminal made shorter drops the rows below its cursor.
+    if (!from || !to || before(to, from) || to.row >= buffer.length) return "gone";
+    const { text, cut } = textBetween(buffer, from, to);
+    // No end of line at its end, as in a shell's `$(…)`: pasted into one, it would run it. Nor the
+    // rows a cleared screen left blank above it.
+    let end = text.length;
+    while (text[end - 1] === "\n") end--;
+    const lines = text.slice(0, end);
     const shown = from.missing === "cleared" ? lines.replace(/^\n+/, "") : lines;
     const { command, exit } = b;
     const missing = cut ? "long" : from.missing;
@@ -330,7 +566,13 @@ export class Marks {
     const buffer = this.term.buffer.active;
     const line = this.running ? undefined : this.list().at(-1)?.line;
     const row = line === undefined ? -1 : line - buffer.baseY;
-    if (buffer.type !== "normal" || row < 0 || row > buffer.cursorY) this.term.clear();
+    if (buffer.type !== "normal" || row < 0 || row > buffer.cursorY) {
+      // The cursor's line stays, with no marker: older text, when a program went up to it.
+      const start = this.running && this.startOf(this.running);
+      if (this.running && start?.col && start.row === this.cursor()?.row) this.forget(this.running);
+      this.shifting(buffer.cursorY + 1);
+      this.term.clear();
+    }
     // Scrolled up by its row (the lines above it are dropped, not kept), the cursor with it.
     else this.term.write(`${row ? `\x1b[${row}S\x1b[${row}A` : ""}\x1b[3J`);
   }

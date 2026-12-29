@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, expect, type Mock, spyOn, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, expect, type Mock, mock, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { notice } from "../test/notice";
 import { detachAfterAll } from "../test/transport";
@@ -17,7 +17,7 @@ import { OutputDialog } from "./shell/CommandOutput";
 import { TerminalArea } from "./shell/TerminalArea";
 import { COMMANDS, commandHolds } from "./shortcuts";
 import { activateTab, initialState, openModal, select, useHive } from "./store";
-import { closeTerminal, commandAt, marksOf, openTerminal, terminal } from "./terminals";
+import { closeTerminal, commandAt, marksOf, onExited, openTerminal, terminal } from "./terminals";
 import { transport } from "./transport";
 import type { Quote } from "./viewer/quote";
 import { savedPick, savePick } from "./viewer/target";
@@ -101,6 +101,10 @@ test("without an output, each action says why, and nothing is copied, opened or 
   expect(copied).not.toHaveBeenCalled();
   expect(quoted).not.toHaveBeenCalled();
   expect(useHive.getState().modal).toBeNull();
+  // Its shell ended with it: what it printed is there.
+  act(() => onExited(id));
+  await act(async () => copyOutput(id));
+  expect(copied).toHaveBeenLastCalledWith("so far");
   // A terminal that is gone.
   expect(outputOf(99)).toBe("unmarked");
 });
@@ -176,16 +180,20 @@ async function clicked(output: string, agents = 1, then = `${A}$ `) {
   const drawn = spyOn(term, "registerDecoration");
   drawn.mockReturnValueOnce({ onRender: (draw: (el: HTMLElement) => void) => draw(bar) } as never);
   await parsed(id, `${ran(output)}${then}`);
+  // What the press would reach, xterm's selection too: it is stopped above them.
+  const pressed = mock();
+  bar.addEventListener("mousedown", pressed);
   const press = fireEvent.mouseDown(bar);
   act(() => void fireEvent.click(bar, { clientX: 5, clientY: 6 }));
-  return { id, ids, bar, press, pane, term };
+  return { id, ids, bar, press, pressed, pane, term };
 }
 const items = () => screen.getAllByRole("menuitem").map((i) => i.textContent);
 const item = (name: string) => screen.getByRole("menuitem", { name }) as HTMLButtonElement;
 
 test("a click on a bar opens its command's menu; the terminal does not see it", async () => {
-  const { id, bar, press, pane, term } = await clicked("one\r\n");
+  const { id, bar, press, pressed, pane, term } = await clicked("one\r\n");
   expect(press).toBe(false);
+  expect(pressed).not.toHaveBeenCalled();
   expect(commandAt(bar)?.id).toBe(id);
   expect(commandAt(pane)).toBeNull();
   expect(commandAt(null)).toBeNull();
@@ -207,6 +215,7 @@ test("a click on a bar opens its command's menu; the terminal does not see it", 
   expect(useHive.getState().commandOutput?.output.text).toBe("one");
   // Another button's press, and a press beside the bar, are the terminal's.
   expect(fireEvent.mouseDown(bar, { button: 2 })).toBe(true);
+  expect(pressed).toHaveBeenCalledTimes(1);
   act(() => void fireEvent.click(pane));
   expect(screen.queryByRole("menu")).toBeNull();
 });

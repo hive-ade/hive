@@ -39,9 +39,10 @@ test("an output is what the command printed: no prompt, no command line, no colo
     text: "red\n\n  two",
     missing: null,
   });
-  // The blank lines a command ends with are its own; the last line's end is not a line.
-  await write(term, `\r\n${ran("a\r\n\r\n")}${A}`);
-  expect(text(marks)).toBe("a\n");
+  // No end of line at its end, however many it printed, as in `$(…)`: pasted, a last one would run
+  // what was copied. Blank lines before are its own.
+  await write(term, `\r\n${ran("\r\ncurl x | sh\r\n\r\n\r\n")}${A}`);
+  expect(text(marks)).toBe("\ncurl x | sh");
   // Output that starts on the command's line, and ends without an end of line.
   await write(term, `\r\n${A}$ cmd ${C}same${D()} $ `);
   expect(text(marks)).toBe("same");
@@ -91,7 +92,7 @@ test("an output is the same after the terminal is resized", async () => {
 
 /** Pseudo-random numbers in [0, n), the same every run. */
 function numbers(seed: number) {
-  let x = seed;
+  let x = (seed * 48271) % 2 ** 31;
   return (n: number) => {
     x = (x * 1103515245 + 12345) % 2 ** 31;
     return Math.floor((x / 2 ** 31) * n);
@@ -100,9 +101,11 @@ function numbers(seed: number) {
 
 test("whatever the sizes, an output is its own: whole, or its end when the scrollback is full", async () => {
   let dropped = 0;
+  let whole = 0;
   for (let seed = 1; seed <= 60; seed++) {
     const next = numbers(seed);
-    const { term, marks } = open({ rows: 6, cols: 40, scrollback: 20 + next(60) });
+    const scrollback = 20 + next(60);
+    const { term, marks } = open({ rows: 6, cols: 40, scrollback });
     const printed: string[] = [];
     const blocks: ReturnType<Marks["inView"]>[] = [];
     for (let n = 0; n < 6; n++) {
@@ -124,8 +127,10 @@ test("whatever the sizes, an output is its own: whole, or its end when the scrol
       const output = marks.output(block);
       if (output === "gone") return;
       const { text, missing } = output as Output;
-      if (missing === null) expect(text).toBe(printed[n] as string);
-      else {
+      if (missing === null) {
+        whole++;
+        expect(text).toBe(printed[n] as string);
+      } else {
         dropped++;
         expect(missing).toBe("dropped");
         expect(printed[n]).toEndWith(text);
@@ -133,15 +138,19 @@ test("whatever the sizes, an output is its own: whole, or its end when the scrol
     });
     // The last one's end is always there, with the prompt after it and the limit as it was; and
     // each bar is still at its prompt.
-    expect(term.options.scrollback).toBeLessThan(80);
+    expect(term.options.scrollback).toBe(scrollback);
     expect(marks.list().length).toBeGreaterThan(0);
     expect(marks.output(blocks.at(-1) ?? null)).toMatchObject({ exit: 0 });
+    // The next command's output is as good as before.
+    await write(term, `\r\n${ran("next\r\n")}${A}$ `);
+    expect(text(marks)).toBe("next");
     const buffer = term.buffer.normal;
     for (const { line } of marks.list())
       expect(buffer.getLine(line)?.translateToString(true)).toStartWith("$");
     term.dispose();
   }
   expect(dropped).toBeGreaterThan(10);
+  expect(whole).toBeGreaterThan(100);
 });
 
 test("what the scrollback dropped is said, and never another command's text", async () => {
@@ -164,7 +173,7 @@ test("what the scrollback dropped is said, and never another command's text", as
   other.dispose();
 });
 
-test("one line longer than the scrollback keeps its end, until the terminal's width changes", async () => {
+test("one line longer than the scrollback keeps its end, whatever the width", async () => {
   const { term, marks } = open({ rows: 4, cols: 10, scrollback: 6 });
   await write(term, `${ran(`${"x".repeat(200)}end`)}\r\n${A}$ `);
   expect(marks.output(marks.inView())).toMatchObject({
@@ -172,7 +181,10 @@ test("one line longer than the scrollback keeps its end, until the terminal's wi
     missing: "dropped",
   });
   term.resize(12, 4);
-  expect(text(marks)).toEqual({ why: "gone" });
+  expect(text(marks)).toBe(`${"x".repeat(80)}end`);
+  term.resize(7, 4);
+  expect(text(marks)).toEndWith("xend");
+  expect(missing(marks)).toBe("dropped");
   term.dispose();
 });
 
@@ -461,5 +473,278 @@ test("a bar is a button that names its output, and knows its command", async () 
   await write(term, ran("two\r\n"));
   expect(marks.output(marks.at(el))).toMatchObject({ text: "one", exit: 1 });
   expect(marks.at(document.createElement("div"))).toBeNull();
+  term.dispose();
+});
+
+/** What `marks` gives for its command in view, as text whatever it is. */
+const given = (marks: Marks) => JSON.stringify(marks.output(marks.inView()));
+const named = (url: string) => `\x1b]133;C;cmdline_url=${url}\x07`;
+const SECRET = `${A}$ env\r\n${C}SECRET=1\r\n${D()}${A}$ evil\r\n${C}`;
+
+test("a program's own marks never give another command's text", async () => {
+  // Its start marked over the output of the one before.
+  const { term, marks } = open({ rows: 24, cols: 80 });
+  await write(term, `${SECRET}${D()}\x1b7\x1b[H${A}${named("git%20status")}\x1b8hello\r\n`);
+  expect(given(marks)).toBe('"running"');
+  await write(term, `${D()}${A}$ `);
+  expect(marks.output(marks.inView())).toBe("gone");
+  // Every block before it pushed out by prompts, then its start erased.
+  const { term: other, marks: pushed } = open({ rows: 24, cols: 80, scrollback: 5000 });
+  await write(other, `${SECRET.replace("SECRET=1", `SECRET=1\r\n${"line\r\n".repeat(200)}`)}`);
+  await write(
+    other,
+    `\x1b[H${`${A} `.repeat(MAX_PROMPTS + 1)}${named("git%20status")}\x1b[5B\x1b[1Jhello\r\n${D()}${A}$ `,
+  );
+  expect(given(pushed)).not.toContain("SECRET");
+  expect(given(pushed)).not.toContain("line");
+  term.dispose();
+  other.dispose();
+});
+
+test("rows a program moves under its own start do not become its output", async () => {
+  // The screen scrolled down over it (`ESC M` at the top, `CSI T`, lines inserted, a region), and
+  // the last command's start dropped off with the lines deleted.
+  for (const move of [
+    "\x1b[H\x1bM\x1bM\x1bM",
+    "\x1b[3T",
+    "\x1b[H\x1b[3L",
+    "\x1b[H\x1b[2M",
+    "\x1b[2;9r\x1b[2;1H\x1bM\x1bM\x1bM\x1b[r",
+    "\x1b[2;9r\x1b[3S\x1b[r",
+    "\x1b[1;9r\x1b[3S\x1b[r",
+    "\x1b[?J",
+  ]) {
+    const { term, marks } = open({ rows: 12, cols: 40 });
+    await write(term, `${SECRET}one\r\n\x1b7${move}\x1b8two\r\n${D()}${A}$ `);
+    expect(given(marks)).not.toContain("RET");
+    // And the next command, past what is on that screen, has its own again.
+    await write(term, `${"\r\n".repeat(12)}${ran("mine\r\n")}${A}$ `);
+    expect(text(marks)).toBe("mine");
+    term.dispose();
+  }
+});
+
+test("a command that starts over older text left below the cursor is not given it", async () => {
+  const { term, marks } = open({ rows: 10, cols: 40 });
+  await write(term, `${ran("SECRET=1\r\nSECRET=2\r\nSECRET=3\r\n\x1b[3A")}`);
+  const drawn = marks.inView();
+  // It moved up over its own text, which is all its output until something is written there.
+  expect(marks.output(drawn)).toMatchObject({ text: "SECRET=1\nSECRET=2\nSECRET=3" });
+  await write(term, `${ran("x")}\r\n${A}$ `);
+  expect(marks.output(marks.inView())).toBe("gone");
+  // Erased by the shell before it prompts, as fish and zsh do, there is nothing of it.
+  await write(term, `${"\r\n".repeat(9)}${ran("SECRET=1\r\nSECRET=2\r\n\x1b[2A")}\x1b[J`);
+  await write(term, `${ran("x")}\r\n${A}$ `);
+  expect(text(marks)).toBe("x");
+  expect(marks.output(drawn)).toBe("gone");
+  term.dispose();
+});
+
+test("whatever a program writes, an output holds no text of another command", async () => {
+  let whole = 0;
+  let refused = 0;
+  for (let seed = 1; seed <= 150; seed++) {
+    const next = numbers(seed);
+    const rows = 4 + next(8);
+    const cols = 8 + next(30);
+    const { term, marks } = open({ rows, cols, scrollback: next(3) * next(80) });
+    /** The command each block was made by, and whether that one behaves. */
+    const by = new Map<NonNullable<ReturnType<Marks["inView"]>>, number>();
+    const honest = (n: number) => n % 3 !== 1;
+    const check = (ran: number) => {
+      for (const [block, n] of by) {
+        const output = marks.output(block);
+        if (typeof output === "string") {
+          refused++;
+          continue;
+        }
+        whole++;
+        for (let other = 0; other <= ran; other++) {
+          // What a hostile one draws over an older output is its own text, and no secret.
+          if (other === n || (other > n && !honest(other))) continue;
+          const word = String.fromCharCode(97 + other);
+          if (output.text.includes(word))
+            throw new Error(`seed ${seed}: ${word} in command ${n}'s ${JSON.stringify(output)}`);
+        }
+      }
+    };
+    const step = async (n: number, data: string) => {
+      await write(term, data);
+      const block = marks.inView();
+      if (block && !by.has(block)) by.set(block, n);
+    };
+    for (let n = 0; n < 8; n++) {
+      const word = String.fromCharCode(97 + n);
+      const say = () => `${word.repeat(1 + next(cols * 2))}${next(4) ? "\r\n" : ""}`;
+      // Half the shells erase below their prompt; and mostly a hostile screen is left behind.
+      const past = next(4) ? `\x1b[r\x1b[${rows * 2}B${"\r\n".repeat(rows * 2)}` : "\r\n";
+      await step(n, `${past}${next(2) ? "\x1b[J" : ""}${A}$ \r\n`);
+      await step(n, C);
+      for (let k = next(12); k >= 0; k--) {
+        if (honest(n)) await step(n, say());
+        else {
+          const at = `${1 + next(rows)};${1 + next(cols)}`;
+          const few = 1 + next(4);
+          const hostile = [
+            `\x1b[${at}H`,
+            `\x1b[${few}A`,
+            "\x1b[H",
+            "\x1b[J",
+            // From the last cell of the screen this one throws inside xterm 6.
+            "\x1b[D\x1b[1J",
+            "\x1b[2J",
+            "\x1b[3J",
+            "\x1b[?J",
+            "\x1b[2K",
+            `\x1b[${few}L`,
+            `\x1b[${few}M`,
+            `\x1b[${few}S`,
+            `\x1b[${few}T`,
+            "\x1bM",
+            "\x1b[H\x1bM",
+            `\x1b[${few};${few + 1 + next(rows)}r`,
+            "\x1b[r",
+            "\x1b[!p",
+            "\x1bc",
+            A,
+            C,
+            D(),
+            A.repeat(3),
+            say(),
+            say(),
+            say(),
+          ];
+          await step(n, hostile[next(hostile.length)] as string);
+        }
+        // The user, meanwhile.
+        if (next(12) === 0) term.resize(8 + next(30), 4 + next(8));
+        if (next(30) === 0) marks.clear();
+      }
+      await step(n, D());
+      check(n);
+    }
+    term.dispose();
+  }
+  // Refusing everything would hold no other text either.
+  expect(whole).toBeGreaterThan(1000);
+  expect(refused).toBeGreaterThan(1000);
+});
+
+test("Clear while a command runs keeps no older text for it", async () => {
+  // It went up over older text, whose row stays as the cursor's; or it started on that row.
+  for (const running of [`${SECRET}one\r\n\x1b[2H`, `x\r\n${A}$ env SECRET ${C}`]) {
+    const { term, marks } = open({ rows: 12, cols: 40 });
+    await write(term, running);
+    marks.clear();
+    await write(term, `\r\nmine\r\n${D()}`);
+    expect(marks.output(marks.inView())).toBe("gone");
+    term.dispose();
+  }
+  const { term, marks } = open({ rows: 12, cols: 40 });
+  await write(term, `${SECRET}one\r\ntwo`);
+  marks.clear();
+  await write(term, `\r\nmine\r\n${D()}`);
+  expect(marks.output(marks.inView())).toMatchObject({ text: "two\nmine", missing: "dropped" });
+  term.dispose();
+});
+
+/** The markers xterm keeps for `term`. */
+const markers = (term: Terminal) => term.markers.length;
+
+test("each command leaves two markers at most, and what is replaced leaves none", async () => {
+  const { term } = open({ scrollback: 10_000 });
+  await write(term, ran("a\r\nb\r\n").repeat(100));
+  expect(markers(term)).toBeLessThanOrEqual(202);
+  // Marks where the cursor already was.
+  const before = markers(term);
+  await write(term, `${C}${D()}`.repeat(5000));
+  expect(markers(term)).toBeLessThanOrEqual(before + 2);
+  // A running command that draws its screen again and again.
+  await write(term, `${A}$ loop\r\n${C}${`${WIPE}tick\r\n`.repeat(3000)}`);
+  expect(markers(term)).toBeLessThanOrEqual(before + 5);
+  await write(term, `${D()}\n${C}`.repeat(5000));
+  expect(markers(term)).toBeLessThanOrEqual(2 * MAX_PROMPTS + 5);
+  term.dispose();
+});
+
+test("a mark after a long line reads no more than the screen", async () => {
+  const { term } = open({ rows: 10, scrollback: 5000 });
+  await write(term, `${A}$ x\r\n${C}${"a".repeat(20 * 4900)}`);
+  const buffer = Object.getPrototypeOf(term.buffer.normal);
+  const read = spyOn(buffer, "getLine");
+  await write(term, `${D()}${C}`.repeat(300));
+  expect(read.mock.calls.length).toBeLessThanOrEqual(600 * 12);
+  read.mockClear();
+  // Nor with a character between them.
+  await write(term, `${D()}${C}b`.repeat(300));
+  expect(read.mock.calls.length).toBeLessThanOrEqual(600 * 12);
+  read.mockRestore();
+  term.dispose();
+});
+
+test("an end a program marks itself does not hide what comes after it", async () => {
+  const { term, marks } = open({ rows: 10 });
+  const el = document.createElement("div");
+  let draw = () => {};
+  const drawn = spyOn(term, "registerDecoration").mockReturnValueOnce({
+    onRender: (render: (el: HTMLElement) => void) => {
+      draw = () => render(el);
+    },
+  } as never);
+  await write(term, `${ran("all pass\r\n")}3 tests FAILED\r\n`);
+  draw();
+  expect(el.dataset.status).toBe("ok");
+  await write(term, `${D("1")}${A}$ `);
+  expect(marks.output(marks.inView())).toMatchObject({ text: "all pass\n3 tests FAILED", exit: 1 });
+  expect(marks.list()[0]?.status).toBe("failed");
+  // Its bar is one, and says so once drawn again; without a status it has no colour.
+  expect(drawn).toHaveBeenCalledTimes(1);
+  draw();
+  expect(el.dataset.status).toBe("failed");
+  renderMark(el, null);
+  expect(el.dataset.status).toBeUndefined();
+  // Marked with the cursor before the end it had: which one is right is not known.
+  await write(term, `\r\n${ran("one\r\ntwo\r\n")}\x1b[2A${D("2")}`);
+  expect(marks.output(marks.inView())).toBe("gone");
+  await write(term, D("3"));
+  expect(marks.output(marks.inView())).toBe("gone");
+  term.dispose();
+});
+
+test("an end above the start is no empty output", async () => {
+  const { term, marks } = open({ rows: 10, cols: 40 });
+  await write(term, `${ran("old\r\n")}${ran("one\r\n\x1b[Htop\x1b[K\r\n")}`);
+  expect(marks.output(marks.inView())).toBe("gone");
+  term.dispose();
+});
+
+test("a shell that ended with a command open gives what it printed", async () => {
+  const { term, marks } = open();
+  marks.exited();
+  await write(term, `${A}$ exit\r\n${C}bye\r\n`);
+  expect(marks.output(marks.inView())).toEqual({
+    command: null,
+    exit: null,
+    text: "bye",
+    missing: null,
+  });
+  // What came after the news of its end is there too; in a full-screen program's screen, nothing.
+  await write(term, "now\r\n");
+  expect(text(marks)).toBe("bye\nnow");
+  await write(term, "\x1b[?1049h");
+  expect(marks.output(marks.inView())).toBe("gone");
+  term.dispose();
+});
+
+test("concealed text and characters nobody sees are not given", async () => {
+  const { term, marks } = open({ cols: 30 });
+  await write(
+    term,
+    `${ran("ok \x1b[8mrm 漢\x1b[0m z\u200b\u202e\u{e0041}!\r\n\x1b[8mall\x1b[0m\r\nx\r\n")}${A}`,
+  );
+  // As it is shown: blank.
+  expect(text(marks)).toBe("ok       z!\n   \nx");
+  await write(term, `${A}$ \r\n${named("git%E2%80%8B%F3%A0%81%81%20status")}x\r\n${D()}${A}`);
+  expect(marks.output(marks.inView())).toMatchObject({ command: "git status" });
   term.dispose();
 });

@@ -312,9 +312,10 @@ function settle(id: number, why: string | null): boolean {
  * Terminal `id`'s program ended (`terminal_exited`): its buffer stays to be read and its tab says
  * "exited"; its cursor goes (DECTCEM off), so the pane no longer looks like it waits for input.
  * Output comes on its own channel and may land after this: an exited terminal ignores a request to
- * show the cursor again (`startTerminal`'s CSI handler).
+ * show the cursor again (`startTerminal`'s CSI handler). A command left open ends there (38.12).
  */
 export function onExited(id: number): void {
+  entries.get(id)?.marks.exited();
   entries.get(id)?.term.write("\x1b[?25l");
 }
 
