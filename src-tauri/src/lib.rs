@@ -21,10 +21,10 @@ use hive_protocol::multiplayer::ViewAt;
 use hive_protocol::plugin::view::ShownView;
 use hive_protocol::plugin::{PluginFrom, PluginPermission};
 use hive_protocol::{
-    AccountDir, AgentMark, AgentState, CodeChange, Control, DiffBase, Frame, FrameCodec,
-    FrameError, FrameType, GhAccount, HunkAsk, LineSide, NoteTarget, PullAction, PullForm, PushAt,
-    Quote, RestoreFrom, Resume, Role, RunAction, SessionTarget, Settings, Silence, SpaceEnv,
-    TableEdit, WorkflowValue, MAX_PAYLOAD, PROTOCOL_VERSION, READ_LIMIT,
+    AccountDir, AgentMark, AgentState, ArchiveRisk, CodeChange, Control, DiffBase, Frame,
+    FrameCodec, FrameError, FrameType, GhAccount, HunkAsk, LineSide, NoteTarget, PullAction,
+    PullForm, PushAt, Quote, RestoreFrom, Resume, Role, RunAction, SessionTarget, Settings,
+    Silence, SpaceEnv, TableEdit, WorkflowValue, MAX_PAYLOAD, PROTOCOL_VERSION, READ_LIMIT,
 };
 use serde_json::{json, Value};
 use tauri::http::Response;
@@ -1455,6 +1455,7 @@ impl Host {
         let Resume {
             id,
             fork,
+            typed,
             account,
             cwd,
             cols,
@@ -1465,6 +1466,7 @@ impl Host {
             id,
             fork,
             account,
+            typed,
             cols,
             rows,
         };
@@ -2563,6 +2565,65 @@ impl Host {
     /// Puts back what a restore replaced (37.13). The answer arrives as `restored`.
     pub fn undo_restore(&self, path: String, save: u64) -> Result<(), String> {
         self.link().send(0, &Control::UndoRestore { path, save })
+    }
+
+    /// What archiving a worktree keeps and does not (38.13). The answer arrives as `archive_plan`.
+    pub fn plan_archive(&self, path: String) -> Result<(), String> {
+        self.link().send(0, &Control::PlanArchive { path })
+    }
+
+    /// Archives a worktree as the plan with `token` said (38.13). The answer arrives as
+    /// `worktree_removed` or `archive_worktree_failed`, then `archives`.
+    pub fn archive_worktree(
+        &self,
+        path: String,
+        token: String,
+        accepted: Vec<ArchiveRisk>,
+    ) -> Result<(), String> {
+        let archive = Control::ArchiveWorktree {
+            path,
+            token,
+            accepted,
+        };
+        self.link().send(0, &archive)
+    }
+
+    /// The archived worktrees (38.13). The answer arrives as `archives`.
+    pub fn list_archives(&self) -> Result<(), String> {
+        self.link().send(0, &Control::ListArchives)
+    }
+
+    /// How an archived worktree would come back (38.13). The answer arrives as
+    /// `archive_restore_plan`.
+    pub fn plan_archive_restore(&self, id: u64) -> Result<(), String> {
+        self.link().send(0, &Control::PlanArchiveRestore { id })
+    }
+
+    /// Makes an archived worktree again as its plan said (38.13). The answer arrives as
+    /// `worktree_created` or `archive_failed`, then `archives`.
+    pub fn restore_archive(
+        &self,
+        id: u64,
+        path: String,
+        branch: Option<String>,
+    ) -> Result<(), String> {
+        self.link()
+            .send(0, &Control::RestoreArchive { id, path, branch })
+    }
+
+    /// Deletes an archive for good (38.13). The answer arrives as `archives` or `archive_failed`.
+    pub fn delete_archive(&self, id: u64) -> Result<(), String> {
+        self.link().send(0, &Control::DeleteArchive { id })
+    }
+
+    /// Measures a project's linked worktrees (38.13). The answers arrive as `worktree_use`.
+    pub fn measure_worktrees(&self, project: String) -> Result<(), String> {
+        self.link().send(0, &Control::MeasureWorktrees { project })
+    }
+
+    /// No more `worktree_use` (38.13).
+    pub fn stop_measuring(&self) -> Result<(), String> {
+        self.link().send(0, &Control::StopMeasuring)
     }
 
     /// Marks files seen in the diff, or not (27.1), at the version `shown` if given (37.12); the answer arrives as `changes`.
@@ -3911,6 +3972,13 @@ const REMOTE_TO_UI: &[&str] = &[
     "turns",
     "restore_plan",
     "restored",
+    // The host's own archived worktrees, and what the others take on its disk (38.13), the same.
+    "archive_plan",
+    "archives",
+    "archive_restore_plan",
+    "archive_failed",
+    "archive_worktree_failed",
+    "worktree_use",
     // What the host's owner used there (37.10), the same.
     "usage_history",
     // What its agents did, and when (37.8), the owner's alone too.
@@ -4939,6 +5007,75 @@ pub mod commands {
         save: u64,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.undo_restore(path, save)
+    }
+
+    #[tauri::command]
+    pub fn plan_archive(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        path: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.plan_archive(path)
+    }
+
+    #[tauri::command]
+    pub fn archive_worktree(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        path: String,
+        token: String,
+        accepted: Vec<ArchiveRisk>,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?
+            .archive_worktree(path, token, accepted)
+    }
+
+    #[tauri::command]
+    pub fn list_archives(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
+        hive.on(host.as_deref())?.list_archives()
+    }
+
+    #[tauri::command]
+    pub fn plan_archive_restore(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: u64,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.plan_archive_restore(id)
+    }
+
+    #[tauri::command]
+    pub fn restore_archive(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: u64,
+        path: String,
+        branch: Option<String>,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.restore_archive(id, path, branch)
+    }
+
+    #[tauri::command]
+    pub fn delete_archive(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: u64,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.delete_archive(id)
+    }
+
+    #[tauri::command]
+    pub fn measure_worktrees(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        project: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.measure_worktrees(project)
+    }
+
+    #[tauri::command]
+    pub fn stop_measuring(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
+        hive.on(host.as_deref())?.stop_measuring()
     }
 
     #[tauri::command]

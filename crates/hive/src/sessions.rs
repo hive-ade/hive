@@ -483,7 +483,37 @@ impl Sessions {
         projects: &[Project],
         running: &HashSet<String>,
     ) -> (Vec<Session>, bool, Option<String>) {
-        let prefixes: Vec<String> = projects.iter().map(|p| normalized(&p.path)).collect();
+        let paths: Vec<&str> = projects.iter().map(|p| p.path.as_str()).collect();
+        let (logs, error) = self.logs(&paths);
+        let mut sessions: Vec<_> = logs
+            .into_iter()
+            .filter_map(|log| self.session(projects, log))
+            .take(LIST_LIMIT + 1)
+            .collect();
+        let truncated = sessions.len() > LIST_LIMIT;
+        sessions.truncate(LIST_LIMIT);
+        for (session, end) in &mut sessions {
+            session.running = running.contains(&session.id);
+            session.state = state(*end, session.running);
+        }
+        let sessions = sessions.into_iter().map(|(session, _)| session).collect();
+        (sessions, truncated, error)
+    }
+
+    /// The most recent session in the worktree `path` of one of `projects`, however many others
+    /// there are (38.13).
+    pub fn last(&self, projects: &[Project], path: &str) -> Option<Session> {
+        let mut logs = self.logs(&[path]).0.into_iter();
+        logs.find_map(|log| {
+            let (session, _) = self.session(projects, log)?;
+            (session.worktree == path).then_some(session)
+        })
+    }
+
+    /// The log of every session in the folders `paths` or under them, the most recent first, none
+    /// of them read, and why the first projects folder that could not be read was skipped.
+    fn logs(&self, paths: &[&str]) -> (Vec<Found>, Option<String>) {
+        let prefixes: Vec<String> = paths.iter().map(|path| normalized(path)).collect();
         let mut logs = Vec::new();
         let mut error = None;
         for (config_dir, root) in &self.roots {
@@ -513,19 +543,7 @@ impl Sessions {
         // One row per session: a log of it in two accounts' folders shows the newer (21.10).
         let mut ids = HashSet::new();
         logs.retain(|log| ids.insert(log.id.clone()));
-        let mut sessions: Vec<_> = logs
-            .into_iter()
-            .filter_map(|log| self.session(projects, log))
-            .take(LIST_LIMIT + 1)
-            .collect();
-        let truncated = sessions.len() > LIST_LIMIT;
-        sessions.truncate(LIST_LIMIT);
-        for (session, end) in &mut sessions {
-            session.running = running.contains(&session.id);
-            session.state = state(*end, session.running);
-        }
-        let sessions = sessions.into_iter().map(|(session, _)| session).collect();
-        (sessions, truncated, error)
+        (logs, error)
     }
 
     /// The name of the session `id` that runs in `cwd` (the user's, else Claude's, else its
@@ -1884,6 +1902,44 @@ not json
         }
         let (list, truncated, _) = sessions.list(&[project(repo)], &HashSet::new());
         assert_eq!((list.len(), truncated), (LIST_LIMIT, false));
+    }
+
+    #[test]
+    fn a_worktrees_last_session_is_found_past_the_others() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("projects");
+        let repo = tmp.path().join("r");
+        let repo = repo.to_str().unwrap();
+        let [w, beside] = ["w", "w-2"].map(|name| format!("{repo}/{name}"));
+        let inside = format!("{w}/src");
+        let mut followed = project(repo);
+        for path in [&w, &beside] {
+            let mut worktree = followed.worktrees[1].clone();
+            (worktree.id, worktree.path) = (path.clone(), path.clone());
+            followed.worktrees.push(worktree);
+        }
+        for folder in [&inside, &beside] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let at = |cwd: &str, name: &str, secs| {
+            touched(&log(&root.join(normalized(cwd)), name, cwd), secs);
+        };
+        at(&w, "old.jsonl", 1);
+        at(&inside, "last.jsonl", 2);
+        // Later, elsewhere: more than are ever listed.
+        at(&beside, "beside.jsonl", 3);
+        for i in 0..LIST_LIMIT as u64 + 1 {
+            at(repo, &format!("s{i:03}.jsonl"), 10 + i);
+        }
+        let sessions = Sessions::new(Some(root));
+        let projects = [followed];
+        let (listed, ..) = sessions.list(&projects, &HashSet::new());
+        assert_eq!(listed.len(), LIST_LIMIT);
+        assert!(listed.iter().all(|s| s.worktree == repo));
+        let last = |path: &str| sessions.last(&projects, path).map(|s| s.id);
+        assert_eq!(last(&w).as_deref(), Some("last"));
+        assert_eq!(last(&beside).as_deref(), Some("beside"));
+        assert_eq!(last(&format!("{repo}/none")), None);
     }
 
     #[cfg(unix)]

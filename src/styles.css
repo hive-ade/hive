@@ -3677,7 +3677,81 @@ button.chevron:hover {
 
 .merged-item label {
   flex: 1;
+  flex-wrap: wrap;
   min-width: 0;
+}
+
+.merged-item .label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Why one is archived, not removed (38.13), under its name. */
+.merged-why {
+  display: flex;
+  flex-basis: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.merged-idle {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.merged-idle h3 {
+  margin: 0;
+  font-size: var(--fs-small);
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+/* The archived worktrees (38.13): a row each, a hairline between them. */
+.archive-list {
+  max-height: min(420px, 50vh);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.archive-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-2) var(--space-4) 0;
+}
+
+.archive-row + .archive-row {
+  border-top: var(--border-w) solid var(--border);
+}
+
+.archive-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.archive-main .label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The service's words, a line each. */
+.archive-alert {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.archive-note {
+  overflow-wrap: anywhere;
 }
 
 /* Agent rows: state cell, then the title over the state's name. */

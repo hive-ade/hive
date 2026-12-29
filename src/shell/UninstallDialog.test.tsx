@@ -96,6 +96,19 @@ test("without account folders Hive made there is no box for them", () => {
   expect(screen.queryByRole("checkbox", { name: /account folders/ })).toBeNull();
 });
 
+test("the archived worktrees are said to go too, when there are some (38.13)", () => {
+  open();
+  const warning = "Your archived worktrees go too: restore first the ones you still need.";
+  listed(true, false);
+  expect(dialog().textContent).not.toContain(warning);
+  const { items, ...rest } = mockUninstall(false, false);
+  const without = items.filter((i) => !i.path.endsWith("/archives"));
+  act(() => apply({ type: "uninstall_list", ...rest, items: without }));
+  expect(dialog().textContent).not.toContain(warning);
+  listed(false, false);
+  expect(dialog().textContent).toContain(warning);
+});
+
 test("nothing left to remove cannot be confirmed", () => {
   open();
   act(() => apply({ type: "uninstall_list", ...mockUninstall(false, false), items: [] }));

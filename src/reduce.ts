@@ -1,4 +1,14 @@
 import { ofRules } from "./alertRules";
+import {
+  archivedNow,
+  archiveFailed,
+  archivePlanned,
+  archivesListed,
+  archivingUnanswered,
+  backPlanned,
+  measured,
+  notArchived,
+} from "./archiveAnswers";
 import { installEnded } from "./codeInstall";
 import { agentHost } from "./hosts";
 import { discardsUnanswered, hunksTold } from "./hunks";
@@ -255,6 +265,7 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
         ...discardsUnanswered(s, m.host ?? null),
         ...restoresUnanswered(s, m.host ?? null),
         ...restoreUnanswered(s),
+        ...archivingUnanswered(s),
       };
     case "app_mode":
       // First on every connect (12.5.4): a new connection is on its way, once there is a mode.
@@ -700,10 +711,17 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
       const next = reduce(s, { type: "projects", projects: list });
       const renamed = m.type === "worktree_renamed" && s.selection === m.from;
       const dialogs =
-        m.type === "worktree_removed" ? ["remove-worktree", "discard-review"] : ["rename-worktree"];
+        m.type === "worktree_removed"
+          ? ["remove-worktree", "discard-review", "archive-worktree"]
+          : ["rename-worktree"];
       const gone = m.type === "worktree_removed" ? m.path : m.from;
+      const archived = archivedNow(s, gone);
       return {
         ...next,
+        ...(archived !== null && {
+          archiving: { ...s.archiving, asked: null },
+          ...withNotice(s, "info", `Archived ${archived}`, "“Archived worktrees…” brings it back."),
+        }),
         selection: renamed ? m.path : next.selection,
         // Only the dialog opened for that worktree has done its job.
         modal: dialogs.includes(s.modal ?? "") && s.modalWorktree === gone ? null : s.modal,
@@ -812,6 +830,25 @@ function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
     }
     case "restored":
       return restored(s, m);
+    // The archived worktrees (38.13).
+    case "archive_plan": {
+      const { type: _, ...plan } = m;
+      return archivePlanned(s, plan);
+    }
+    case "archives":
+      return archivesListed(s, { archives: m.archives, error: m.error });
+    case "archive_restore_plan": {
+      const { type: _, ...plan } = m;
+      return backPlanned(s, plan);
+    }
+    case "archive_worktree_failed":
+      return notArchived(s, m.path, m.message, m.risk);
+    case "archive_failed":
+      return archiveFailed(s, m.id, m.message);
+    case "worktree_use": {
+      const { type: _, ...use } = m;
+      return measured(s, use);
+    }
     // For the open dialog's agent only (37.8): one that comes late is of no one's.
     case "timeline": {
       const { timeline } = s;
@@ -1531,6 +1568,7 @@ function hostLinked(
       silences: {},
       spaceAsked: [],
       ...restoreUnanswered(view),
+      ...archivingUnanswered(view),
     }));
     const mentions = withoutHost(s.mentions, host);
     const undo = {

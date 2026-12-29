@@ -495,6 +495,28 @@ test("Actions run actions call their commands", async () => {
   ]);
 });
 
+test("the archived worktrees' requests call their commands (38.13)", async () => {
+  const calls = record();
+  await tauriTransport.planArchive("/w");
+  await tauriTransport.archiveWorktree("/w", "t", ["script"]);
+  await tauriTransport.listArchives();
+  await tauriTransport.planArchiveRestore(7);
+  await tauriTransport.restoreArchive(7, "/w", null);
+  await tauriTransport.deleteArchive(7);
+  await tauriTransport.measureWorktrees("/r");
+  await tauriTransport.stopMeasuring();
+  expect(calls).toEqual([
+    ["plan_archive", { path: "/w" }],
+    ["archive_worktree", { path: "/w", token: "t", accepted: ["script"] }],
+    ["list_archives", {}],
+    ["plan_archive_restore", { id: 7 }],
+    ["restore_archive", { id: 7, path: "/w", branch: null }],
+    ["delete_archive", { id: 7 }],
+    ["measure_worktrees", { project: "/r" }],
+    ["stop_measuring", {}],
+  ]);
+});
+
 test("a command that fails shows why as an error toast, and rejects already handled (9.21)", async () => {
   mockIPC(() => {
     throw "the hive link is down";

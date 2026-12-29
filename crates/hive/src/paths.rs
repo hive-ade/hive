@@ -190,6 +190,11 @@ impl Paths {
         self.data.join("radar")
     }
 
+    /// Where the archived worktrees are kept (38.13).
+    pub fn archives(&self) -> PathBuf {
+        self.data.join("archives")
+    }
+
     /// What Hive can make again: the caches of the language servers in the sandbox, and the
     /// sandbox's own files (38.21b2).
     pub fn cache(&self) -> PathBuf {

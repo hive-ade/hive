@@ -475,6 +475,54 @@ impl PlainFiles {
         self.root
     }
 
+    /// Deletes the file `rel` (normal parts only) of `root`, and the folders this leaves empty,
+    /// each through its own folder's descriptor: no link leads it out of `root` (38.13). One that
+    /// is not there, or is only reached through a link or is a folder, is no file to delete.
+    pub(crate) fn remove(&mut self, rel: &Path) -> io::Result<()> {
+        use nix::errno::Errno;
+        use nix::fcntl::{AtFlags, openat};
+        use nix::sys::stat::{Mode, SFlag, fstatat};
+        use nix::unistd::{UnlinkatFlags, unlinkat};
+        let names = plain_names(rel).unwrap_or_default();
+        let Some((name, folders)) = names.split_last() else {
+            return Err(io::Error::other("not a relative path inside the worktree"));
+        };
+        let absent = |err| matches!(err, Errno::ENOENT | Errno::ENOTDIR | Errno::ELOOP);
+        let found = |err: Errno| if absent(err) { Ok(()) } else { Err(err.into()) };
+        let mut open: Vec<std::os::fd::OwnedFd> = Vec::new();
+        for folder in folders {
+            match openat(
+                open.last().unwrap_or(&self.root),
+                *folder,
+                FOLDER,
+                Mode::empty(),
+            ) {
+                Ok(fd) => open.push(fd),
+                Err(err) => return found(err),
+            }
+        }
+        let over = open.last().unwrap_or(&self.root);
+        let meta = match fstatat(over, *name, AtFlags::AT_SYMLINK_NOFOLLOW) {
+            Ok(meta) => meta,
+            Err(err) => return found(err),
+        };
+        if SFlag::from_bits_truncate(meta.st_mode) & SFlag::S_IFMT == SFlag::S_IFDIR {
+            return Ok(());
+        }
+        unlinkat(over, *name, UnlinkatFlags::NoRemoveDir)?;
+        // Its folders, the deepest first: one that still holds something stays, and so do those
+        // over it.
+        for (at, folder) in folders.iter().enumerate().rev() {
+            let over = open[..at].last().unwrap_or(&self.root);
+            if unlinkat(over, *folder, UnlinkatFlags::RemoveDir).is_err() {
+                break;
+            }
+        }
+        // None of them is taken for one still there by the next file opened.
+        self.open.clear();
+        Ok(())
+    }
+
     /// `folders` from `root`, the ones the last file shares kept, and `name` in the last, all
     /// without following a link. `O_NONBLOCK`: a FIFO opens at once, without waiting for a
     /// writer.
@@ -1594,6 +1642,48 @@ mod tests {
     use serde_json::json;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_is_removed_with_the_folders_it_leaves_empty_and_never_through_a_link() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let base = crate::paths::canonical(tmp.path()).unwrap();
+        let (at, victim) = (base.join("w"), base.join("victim"));
+        std::fs::create_dir_all(at.join("a/b/c")).unwrap();
+        std::fs::create_dir(at.join("empty")).unwrap();
+        for name in ["a/b/c/x", "a/y", "z"] {
+            std::fs::write(at.join(name), "").unwrap();
+        }
+        std::fs::write(&victim, "").unwrap();
+        symlink("a", at.join("link")).unwrap();
+        symlink(&victim, at.join("to victim")).unwrap();
+        let mut files = PlainFiles::new(&at).unwrap();
+        files.open(Path::new("a/b/c/x")).unwrap();
+        let mut remove = |name: &str| files.remove(Path::new(name));
+        remove("a/b/c/x").unwrap();
+        assert!(!at.join("a/b").exists() && at.join("a/y").exists());
+        // Not there, there only through a link or under a file, or a folder.
+        for name in ["a/none", "none/x", "link/y", "z/x", "empty"] {
+            remove(name).unwrap();
+        }
+        assert!(at.join("a/y").exists() && at.join("empty").exists());
+        // A link itself goes, not what it names.
+        remove("to victim").unwrap();
+        remove("z").unwrap();
+        assert!(!at.join("to victim").is_symlink() && !at.join("z").exists());
+        for name in ["../victim", victim.to_str().unwrap(), "a/../../victim", ""] {
+            let refused = remove(name).unwrap_err().to_string();
+            assert_eq!(refused, "not a relative path inside the worktree", "{name}");
+        }
+        assert!(victim.exists());
+        // A folder that cannot be looked into is said, not taken for one with nothing.
+        let mode = |mode| std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(at.join("a"), mode(0o000)).unwrap();
+        let told = [remove("a/y").is_err(), nix::unistd::geteuid().is_root()];
+        std::fs::set_permissions(at.join("a"), mode(0o700)).unwrap();
+        assert!(told[0] || told[1]);
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

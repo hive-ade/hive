@@ -479,6 +479,7 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
                 id: "s".into(),
                 fork: false,
                 account: None,
+                typed: true,
                 cols: 80,
                 rows: 24,
             },
@@ -524,6 +525,34 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             Owner,
         ),
         (Control::UndoRestore { path: w(), save: 1 }, Owner),
+        // The owner's archived worktrees, and what removes one with its changes (38.13).
+        (Control::PlanArchive { path: w() }, Owner),
+        (
+            Control::ArchiveWorktree {
+                path: w(),
+                token: "t".into(),
+                accepted: Vec::new(),
+            },
+            Owner,
+        ),
+        (Control::ListArchives, Owner),
+        (Control::PlanArchiveRestore { id: 1 }, Owner),
+        (
+            Control::RestoreArchive {
+                id: 1,
+                path: w(),
+                branch: None,
+            },
+            Owner,
+        ),
+        (Control::DeleteArchive { id: 1 }, Owner),
+        (
+            Control::MeasureWorktrees {
+                project: "/r".into(),
+            },
+            Owner,
+        ),
+        (Control::StopMeasuring, Owner),
         (
             Control::GetUsageHistory {
                 days: vec![0, 1],
@@ -1026,6 +1055,12 @@ const SERVICE_MESSAGES: &[&str] = &[
     "Turns",
     "RestorePlan",
     "Restored",
+    "ArchivePlan",
+    "Archives",
+    "ArchiveRestorePlan",
+    "ArchiveFailed",
+    "ArchiveWorktreeFailed",
+    "WorktreeUse",
     "Moved",
     "UsageHistory",
     "Timeline",

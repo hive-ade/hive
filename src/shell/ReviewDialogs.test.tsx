@@ -96,6 +96,7 @@ test("the menu offers a review of a worktree on a branch, and a review's own act
     "Note…",
     "Review in a new worktree…",
     "Rename…",
+    "Archive…",
     "Delete…",
   ]);
   fireEvent.click(item("Review in a new worktree…"));

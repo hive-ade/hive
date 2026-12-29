@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { isPlaceCommand, placeCommands, placeOf, recentAgents, whereabouts } from "../agentPlaces";
+import { openArchive, openArchives } from "../archives";
 import { undoable } from "../closed";
 import { installLanguage, megabytes } from "../codeInstall";
 import { follow } from "../following";
@@ -133,6 +134,8 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
       run: () => openModal("remove-merged", project),
     });
   }
+  // Those of every project (38.13), whichever is shown.
+  if (own) extra.push({ label: "Archived worktrees…", run: openArchives });
   if (project && !parent && own) {
     extra.push({
       label: group && !folder ? "Remove group…" : "Remove project…",
@@ -149,6 +152,14 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
         label: `Run ${script.name}`,
         detail: worktree.name,
         run: () => showOpenFailure(runScript(worktree.path, script)),
+      });
+    }
+    // Saved, then its folder removed (38.13).
+    if (own && !place.project.folder && !worktree.main && !worktree.review_of) {
+      extra.push({
+        label: "Archive worktree…",
+        detail: worktree.name,
+        run: () => openArchive(worktree.path),
       });
     }
     // An element of its page, to show an agent (38.14): its dev server is this Mac's.

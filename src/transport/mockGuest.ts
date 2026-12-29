@@ -138,6 +138,14 @@ const OWNERS = [
   "planRestore",
   "restore",
   "undoRestore",
+  // Their archived worktrees, and what the others take on disk (38.13).
+  "planArchive",
+  "archiveWorktree",
+  "listArchives",
+  "planArchiveRestore",
+  "restoreArchive",
+  "deleteArchive",
+  "measureWorktrees",
   // What their agents did (37.8).
   "watchTimeline",
   "unwatchTimeline",

@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { diskText, filesText, openArchive, openArchives } from "../archives";
 import { openPush } from "../git";
 import { useShortcut } from "../keymap";
 import type { AgentState, Worktree } from "../protocol";
@@ -312,6 +313,7 @@ function WorktreeChanges({
   worktree: Worktree;
   act: (action: () => void) => () => void;
 }) {
+  const own = useHive(mayOwn);
   const renameWhy = w.main
     ? "The main worktree cannot be renamed"
     : !w.claude
@@ -357,6 +359,18 @@ function WorktreeChanges({
       >
         Rename…
       </button>
+      {/* 38.13: the owner's alone; a review is brought back or discarded. */}
+      {own && !w.review_of && (
+        <button
+          type="button"
+          role="menuitem"
+          disabled={w.main}
+          title={w.main ? "The main worktree cannot be archived" : undefined}
+          onClick={act(() => openArchive(w.path))}
+        >
+          Archive…
+        </button>
+      )}
       <button
         type="button"
         role="menuitem"
@@ -421,6 +435,18 @@ export function ProjectMenu() {
           <button type="button" role="menuitem" onClick={dialog("remove-merged")}>
             Remove merged worktrees…
           </button>
+          {own && !folder && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                closeProjectMenu();
+                openArchives();
+              }}
+            >
+              Archived worktrees…
+            </button>
+          )}
         </>
       )}
       {!project?.parent && own && (
@@ -443,28 +469,130 @@ export function ProjectMenu() {
 }
 
 /** A linked worktree the service reports merged into the main worktree's branch, with no changes. */
-const removable = (w: Worktree) => !w.main && w.status?.merged && w.status.changes === 0;
+const removable = (w: Worktree) => !w.main && !!w.status?.merged && w.status.changes === 0;
+
+/**
+ * Why an idle worktree that is not merged is archived, not removed: what removing it would lose
+ * (its branch, when it has one, keeps its commits).
+ */
+function losing(w: Worktree): string | null {
+  if (!w.status) return "Git could not tell its changes";
+  const { changes } = w.status;
+  if (changes > 0) return `${filesText(changes)} not committed`;
+  return w.branch ? null : "Its commits are on no branch";
+}
+
+/** One worktree of the removal's list: a box to choose it, what it takes, and its result. */
+function RemovalRow(props: {
+  worktree: Worktree;
+  checked: boolean;
+  /** Being removed, or done: what came of it. */
+  result: { text: string; failed: boolean } | null;
+  use: string;
+  /** Why it is not removed here; Archive is offered. */
+  why?: string | null;
+  onToggle: () => void;
+}) {
+  const { worktree: w, result, why } = props;
+  const facts = `last commit ${ago(w.status?.last_commit_ms ?? 0)}${props.use && ` · ${props.use}`}`;
+  return (
+    <li className="merged-item">
+      <label>
+        <input
+          type="checkbox"
+          checked={props.checked}
+          disabled={result !== null || !!why}
+          onChange={props.onToggle}
+        />
+        <span className="label" title={w.name}>
+          {w.name}
+        </span>
+        <span className="field-help">{facts}</span>
+      </label>
+      {why && !result && (
+        <span className="merged-why">
+          <span className="field-help">{why}</span>
+          <button
+            type="button"
+            className="secondary"
+            aria-label={`Archive ${w.name}…`}
+            onClick={() => openArchive(w.path)}
+          >
+            Archive…
+          </button>
+        </span>
+      )}
+      {result && (
+        <span className={result.failed ? "field-error" : "field-help"} role="status">
+          {result.text}
+        </span>
+      )}
+    </li>
+  );
+}
 
 /**
  * Removing a project's merged, clean worktrees at once: each checked one gets a plain
- * `remove_worktree` (never `--force`), and its own result. Nothing is ever merged (#12).
+ * `remove_worktree` (never `--force`), and its own result. Nothing is ever merged (#12). Those the
+ * service measures as idle are listed too (38.13): none is chosen but by the user, and one that
+ * would lose something is only archived.
  */
 export function RemoveMergedDialog() {
-  const project = useHive((s) => s.projects?.[s.modalProject ?? ""]);
+  const id = useHive((s) => s.modalProject);
+  const project = useHive((s) => s.projects?.[id ?? ""]);
   const failures = useHive((s) => s.worktreeDialog.removeFailures);
+  const uses = useHive((s) => s.archiving.uses);
+  const own = useHive(mayOwn);
   // As listed when the dialog opened: a removed worktree stays, with its result.
-  const [listed] = useState(() => project?.worktrees.filter(removable) ?? []);
-  const [unchecked, setUnchecked] = useState<Set<string>>(new Set());
+  const [all] = useState(() => project?.worktrees.filter((w) => !w.main) ?? []);
+  const merged = all.filter(removable);
+  const [toggled, setToggled] = useState<Set<string>>(new Set());
   const [sent, setSent] = useState<Set<string>>(new Set());
+  // Measured only while the dialog is open: it reads every file's size (38.13).
+  useEffect(() => {
+    if (!own || !id) return;
+    useHive.setState((s) => ({ archiving: { ...s.archiving, uses: {} } }));
+    void transport.measureWorktrees(id);
+    return () => void transport.stopMeasuring();
+  }, [own, id]);
+  const idle = own ? all.filter((w) => !removable(w) && uses[w.path]?.idle) : [];
   const present = new Set(project?.worktrees.map((w) => w.path));
-  const chosen = listed.filter((w) => !unchecked.has(w.path) && !sent.has(w.path));
+  // The merged ones are chosen from the start, the others by hand.
+  const checked = (w: Worktree) => removable(w) !== toggled.has(w.path);
+  const chosen = [...merged, ...idle.filter((w) => !losing(w))].filter(
+    (w) => checked(w) && !sent.has(w.path),
+  );
   const toggle = (path: string) =>
-    setUnchecked((was) => {
+    setToggled((was) => {
       const next = new Set(was);
       if (!next.delete(path)) next.add(path);
       return next;
     });
-  const result = (path: string) => failures[path] ?? (present.has(path) ? "Removing…" : "Removed");
+  const result = (path: string) => {
+    if (!sent.has(path)) return null;
+    const failure = failures[path];
+    const text = failure ?? (present.has(path) ? "Removing…" : "Removed");
+    return { text, failed: failure !== undefined };
+  };
+  const rows = (worktrees: Worktree[], why?: (w: Worktree) => string | null) => (
+    <ul className="merged-list">
+      {worktrees.map((w) => {
+        const use = uses[w.path];
+        return (
+          <RemovalRow
+            key={w.path}
+            worktree={w}
+            checked={checked(w)}
+            result={result(w.path)}
+            use={use ? diskText(use) : own ? "measuring…" : ""}
+            why={why?.(w)}
+            onToggle={() => toggle(w.path)}
+          />
+        );
+      })}
+    </ul>
+  );
+  const measuring = own && all.some((w) => !uses[w.path]);
   return (
     // Destructive: Close has the focus, so Enter removes nothing (R32.4.1).
     <Dialog
@@ -481,7 +609,7 @@ export function RemoveMergedDialog() {
     >
       <Dialog.Header subject={project?.name}>Remove merged worktrees</Dialog.Header>
       <Dialog.Body>
-        {listed.length === 0 ? (
+        {merged.length === 0 ? (
           <p>No merged worktrees without changes.</p>
         ) : (
           <>
@@ -489,31 +617,19 @@ export function RemoveMergedDialog() {
               Every commit of these is on the main worktree's branch and they have no changes. Their
               branches are kept.
             </p>
-            <ul className="merged-list">
-              {listed.map((w) => (
-                <li key={w.path} className="merged-item">
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={!unchecked.has(w.path)}
-                      disabled={sent.has(w.path)}
-                      onChange={() => toggle(w.path)}
-                    />
-                    <span className="label">{w.name}</span>
-                    <span className="field-help">
-                      last commit {ago(w.status?.last_commit_ms ?? 0)}
-                    </span>
-                  </label>
-                  {sent.has(w.path) && (
-                    <span className={failures[w.path] ? "field-error" : "field-help"} role="status">
-                      {result(w.path)}
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
+            {rows(merged)}
           </>
         )}
+        {idle.length > 0 && (
+          <section className="merged-idle" aria-label="Not used for a week, not merged">
+            <h3>Not used for a week, not merged</h3>
+            <p className="field-help">
+              Removing one keeps its branch, with its commits. Files git ignores are lost.
+            </p>
+            {rows(idle, losing)}
+          </section>
+        )}
+        {measuring && <p className="field-help">Looking for those not used for a week…</p>}
       </Dialog.Body>
       <Dialog.Footer>
         <Dialog.Cancel>Close</Dialog.Cancel>

@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 
-use hive_protocol::{Control, Project, ProjectError, SpaceEnv, Worktree};
+use hive_protocol::{ArchiveRisk, Control, Project, ProjectError, SpaceEnv, Worktree};
 use serde::de::DeserializeOwned;
 
 use crate::paths::canonical;
@@ -686,9 +686,7 @@ impl Projects {
         name: &str,
         head: worktree::Head,
     ) -> io::Result<(Project, worktree::Created)> {
-        let created = worktree::create_on(&self.root(id)?, name, head);
-        self.forget();
-        Ok((self.project(id), created?))
+        self.with_worktree(id, |root| worktree::create_on(root, name, head))
     }
 
     /// Removes the linked worktree `path` of a followed project, with `--force` when `force`;
@@ -715,6 +713,55 @@ impl Projects {
         self.forget();
         removed?;
         Ok(self.project(&owner.id))
+    }
+
+    /// The main worktree's path of the followed project holding the worktree `path`, when that one
+    /// may be archived (38.13).
+    pub fn archivable(&self, path: &str) -> io::Result<String> {
+        match self.linked(path)? {
+            (_, wt) if wt.review_of.is_some() => Err(io::Error::other(
+                "This is a review: bring back its changes or discard it",
+            )),
+            (owner, _) => Ok(owner.id),
+        }
+    }
+
+    /// Removes the worktree `path` of a followed project once `archive` saved it (38.13): given
+    /// the project's id and what removes the folder, it calls that last. Unless the user accepted
+    /// it (`busy`), never while a process (as `proc` lists them) works in it, looked at again right
+    /// before: a [`risky`] refusal.
+    pub fn archive_worktree(
+        &self,
+        path: &str,
+        busy: bool,
+        proc: procs::Source,
+        archive: impl FnOnce(&str, &dyn Fn() -> io::Result<()>) -> io::Result<()>,
+    ) -> io::Result<Project> {
+        let root = self.archivable(path)?;
+        let at = Path::new(path);
+        let free = || match busy {
+            true => Ok(()),
+            false => unused(proc, at).map_err(|err| risky(ArchiveRisk::Running, err)),
+        };
+        free()?;
+        // Its changes are saved: git need not keep it for them.
+        let remove = || free().and_then(|()| worktree::remove_path(Path::new(&root), at, true));
+        let archived = archive(&root, &remove);
+        self.forget();
+        archived?;
+        Ok(self.project(&root))
+    }
+
+    /// The followed project `id` once `make` made a worktree of it, given its main worktree, and
+    /// what that answered.
+    pub fn with_worktree<T>(
+        &self,
+        id: &str,
+        make: impl FnOnce(&Path) -> io::Result<T>,
+    ) -> io::Result<(Project, T)> {
+        let made = make(&self.root(id)?);
+        self.forget();
+        Ok((self.project(id), made?))
     }
 
     /// Renames the Claude worktree `path` of a followed project to `name`, never while a
@@ -942,6 +989,31 @@ pub fn held(projects: &[Project], folder: &Path, proc: procs::Source) -> io::Res
         )));
     }
     unused(proc, folder)
+}
+
+/// Why an archive was refused, when the user may go past that ([`risky`]).
+#[derive(Debug)]
+struct Risky {
+    risk: ArchiveRisk,
+    why: io::Error,
+}
+
+impl std::fmt::Display for Risky {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.why.fmt(f)
+    }
+}
+
+impl std::error::Error for Risky {}
+
+/// `why`, for `risk`: the user may go past it once told (38.13).
+pub fn risky(risk: ArchiveRisk, why: io::Error) -> io::Error {
+    io::Error::new(why.kind(), Risky { risk, why })
+}
+
+/// The risk `err` is for, if it is [`risky`].
+pub fn risk(err: &io::Error) -> Option<ArchiveRisk> {
+    Some(err.get_ref()?.downcast_ref::<Risky>()?.risk)
 }
 
 /// Refuses a worktree that some process (e.g. a terminal or an agent) works in.

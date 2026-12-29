@@ -9,6 +9,9 @@ mod accounts;
 mod agents;
 #[cfg(unix)]
 #[cfg(test)]
+mod archives;
+#[cfg(unix)]
+#[cfg(test)]
 mod bridge;
 #[cfg(unix)]
 #[cfg(test)]

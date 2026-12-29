@@ -249,6 +249,37 @@ impl Snapshots {
     }
 }
 
+impl Repo {
+    /// Refuses while git is in the middle of something in the worktree at `dir`,
+    /// this one's: a restore would confuse its files, and an archive (38.13) cannot keep it.
+    pub(crate) fn settled(&self, dir: &Path) -> io::Result<()> {
+        let going = [
+            ("MERGE_HEAD", "A merge"),
+            ("rebase-merge", "A rebase"),
+            ("rebase-apply", "A rebase"),
+            ("CHERRY_PICK_HEAD", "A cherry-pick"),
+            ("REVERT_HEAD", "A revert"),
+            // Between two of its commits, neither of those is there.
+            ("sequencer", "A cherry-pick or a revert of several commits"),
+        ];
+        for (name, what) in going {
+            // Beside the worktree's own index.
+            if self.index.with_file_name(name).exists() {
+                return Err(io::Error::other(format!(
+                    "{what} is in progress in this worktree: finish it first"
+                )));
+            }
+        }
+        let unmerged = git::output(dir, &["ls-files", "--unmerged", "-z"], &[0])?;
+        if !unmerged.is_empty() {
+            return Err(io::Error::other(
+                "Some files have conflicts to resolve in this worktree: resolve them first",
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl Held<'_> {
     fn plan(&self, from: &RestoreFrom, file: Option<&str>) -> io::Result<Plan> {
         self.settled()?;
@@ -291,30 +322,9 @@ impl Held<'_> {
         })
     }
 
-    /// Refuses while git is in the middle of something whose files a restore would confuse.
+    /// [`Repo::settled`] of the worktree this is of.
     fn settled(&self) -> io::Result<()> {
-        let going = [
-            ("MERGE_HEAD", "A merge"),
-            ("rebase-merge", "A rebase"),
-            ("rebase-apply", "A rebase"),
-            ("CHERRY_PICK_HEAD", "A cherry-pick"),
-            ("REVERT_HEAD", "A revert"),
-        ];
-        for (name, what) in going {
-            // Beside the worktree's own index.
-            if self.repo.index.with_file_name(name).exists() {
-                return Err(io::Error::other(format!(
-                    "{what} is in progress in this worktree: finish it first"
-                )));
-            }
-        }
-        let unmerged = git::output(self.at.dir, &["ls-files", "--unmerged", "-z"], &[0])?;
-        if !unmerged.is_empty() {
-            return Err(io::Error::other(
-                "Some files have conflicts to resolve in this worktree: resolve them first",
-            ));
-        }
-        Ok(())
+        self.repo.settled(self.at.dir)
     }
 
     /// The files that are not as they were when turn `n` of `session` started (its last one

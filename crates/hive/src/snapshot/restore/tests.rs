@@ -697,6 +697,7 @@ fn nothing_is_restored_while_git_is_in_the_middle_of_something() {
         ("rebase-apply", "A rebase"),
         ("CHERRY_PICK_HEAD", "A cherry-pick"),
         ("REVERT_HEAD", "A revert"),
+        ("sequencer", "A cherry-pick or a revert of several commits"),
     ];
     for (name, what) in states {
         std::fs::write(git.join(name), "").unwrap();

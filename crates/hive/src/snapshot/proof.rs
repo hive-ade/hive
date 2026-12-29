@@ -342,7 +342,7 @@ impl Store {
     /// [`Store::exact`], for ids as long as `tree`: it reads no configuration of the
     /// repository's, and its attributes come from the empty tree (`--attr-source`, git 2.41; an
     /// older git fails, and nothing is proven).
-    fn as_hives(&self, worktree: &Path, id: &str, tree: &str) -> io::Result<Command> {
+    pub fn as_hives(&self, worktree: &Path, id: &str, tree: &str) -> io::Result<Command> {
         let mut command = self.command(worktree)?;
         // As git names it in this repository's kind of ids.
         let empty = if tree.len() == 40 {

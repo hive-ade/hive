@@ -116,6 +116,14 @@ sort! {
         | PlanRestore
         | Restore
         | UndoRestore
+        | PlanArchive
+        | ArchiveWorktree
+        | ListArchives
+        | PlanArchiveRestore
+        | RestoreArchive
+        | DeleteArchive
+        | MeasureWorktrees
+        | StopMeasuring
         | GetUsageHistory
         | WatchTimeline
         | UnwatchTimeline
@@ -289,6 +297,12 @@ sort! {
         | Turns
         | RestorePlan
         | Restored
+        | ArchivePlan
+        | Archives
+        | ArchiveRestorePlan
+        | ArchiveFailed
+        | ArchiveWorktreeFailed
+        | WorktreeUse
         | Timeline
         | Resources
         | ProcessEnded
@@ -1277,6 +1291,59 @@ fn samples() -> Vec<Control> {
             }],
         },
         NoteFailed { message: s("m") },
+        ArchivePlan {
+            path: s("/r"),
+            changed: 3,
+            branch: Some(s("b")),
+            session: Some(s("t")),
+            not_kept: vec![KeptFile {
+                path: s("target/"),
+                why: s("w"),
+            }],
+            more: 1,
+            notes: vec![s("n")],
+            token: s("t"),
+            error: Some(s("e")),
+        },
+        Archives {
+            archives: vec![Archive {
+                id: 7,
+                project: s("/r"),
+                path: s("/r/w"),
+                name: s("w"),
+                branch: Some(s("b")),
+                session: Some(s("t")),
+                changed: 3,
+                archived_ms: 7,
+                restored_ms: Some(8),
+                bytes: 9,
+            }],
+            error: Some(s("e")),
+        },
+        ArchiveRestorePlan {
+            id: 7,
+            path: s("/r/w"),
+            branch: Some(s("b")),
+            resume: Some(s("s")),
+            notes: vec![s("n")],
+            error: Some(s("e")),
+        },
+        ArchiveFailed {
+            id: 7,
+            message: s("m"),
+        },
+        ArchiveWorktreeFailed {
+            path: s("/r/w"),
+            message: s("m"),
+            risk: Some(hive_protocol::ArchiveRisk::Script),
+        },
+        WorktreeUse {
+            path: s("/r/w"),
+            bytes: 9,
+            partial: true,
+            last_use_ms: 8,
+            idle: true,
+        },
         Turns {
             path: s("/r"),
             turns: vec![PastTurn {

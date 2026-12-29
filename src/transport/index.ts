@@ -6,6 +6,7 @@ import type {
   AccountDir,
   AgentMark,
   AppMode,
+  ArchiveRisk,
   CodeChange,
   DiffBase,
   GhAccount,
@@ -35,7 +36,14 @@ import { tauriTransport } from "./tauri";
  * account asked ("Continue in", the launch's restore; left out: the service picks it), and the
  * folder its tab shows the terminal in (its `cwd`).
  */
-export type SessionResume = { id: string; fork: boolean; account?: AccountDir; cwd: string };
+export type SessionResume = {
+  id: string;
+  fork: boolean;
+  /** Only typed: the user presses Enter (38.13). */
+  typed?: boolean;
+  account?: AccountDir;
+  cwd: string;
+};
 
 /**
  * How the UI talks to the service. Control messages (service → UI) all arrive in the
@@ -367,6 +375,34 @@ export interface Transport {
    * Mac's), unless it changed since (37.13); answered by `restored`. The owner's only.
    */
   undoRestore(path: string, save: number, host: string | null): Promise<void>;
+  /**
+   * What archiving the worktree at `path` keeps and what is lost (38.13): nothing changes;
+   * answered by `archive_plan`. This and the archives' other requests are the owner's only.
+   */
+  planArchive(path: string): Promise<void>;
+  /**
+   * Archives the worktree at `path` as the plan with `token` said: saved, then its folder removed;
+   * `accepted`: the `risk`s of earlier refusals the user goes past. Answered by
+   * `worktree_removed` or `archive_worktree_failed`, then `archives`.
+   */
+  archiveWorktree(path: string, token: string, accepted: ArchiveRisk[]): Promise<void>;
+  /** The archived worktrees (38.13); answered by `archives`. */
+  listArchives(): Promise<void>;
+  /** How the archive `id` comes back now (38.13); answered by `archive_restore_plan`. */
+  planArchiveRestore(id: number): Promise<void>;
+  /**
+   * Makes the archived worktree `id` again at `path` on `branch`, as its plan said (38.13); it
+   * stays archived too. Answered by `worktree_created` or `archive_failed`, then `archives`.
+   */
+  restoreArchive(id: number, path: string, branch: string | null): Promise<void>;
+  /** Deletes the archive `id` for good (38.13); answered by `archives` or `archive_failed`. */
+  deleteArchive(id: number): Promise<void>;
+  /**
+   * Measures the linked worktrees of `project` one after the other (38.13), each answered by a
+   * `worktree_use`, until `stopMeasuring`.
+   */
+  measureWorktrees(project: string): Promise<void>;
+  stopMeasuring(): Promise<void>;
   /**
    * Marks `files` of the worktree at `path` as seen in its diff against `base`, or not (27.1);
    * answered by `changes`, or `error` when the marks cannot be kept.

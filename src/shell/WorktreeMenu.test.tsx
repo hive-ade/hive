@@ -1,10 +1,10 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { asMac } from "../../test/mac";
 import { notice, noticeKind } from "../../test/notice";
 import { LINK_DOWN, unsent } from "../../test/unsent";
 import { App } from "../App";
-import type { Project, Session } from "../protocol";
+import type { Project, Session, Worktree } from "../protocol";
 import { apply } from "../reduce";
 import { DEFAULT_SETTINGS, initialState, NO_SCRIPTS, openModal, select, useHive } from "../store";
 import { transport } from "../transport";
@@ -52,6 +52,7 @@ test("a worktree's right click opens its menu at the pointer; main and foreign o
     ["Note…", false],
     ["Review in a new worktree…", false],
     ["Rename…", false],
+    ["Archive…", false],
     ["Delete…", false],
   ]);
   // Words alone, under what was clicked and where it is (R's menus, 36.1), which it is read with.
@@ -70,6 +71,8 @@ test("a worktree's right click opens its menu at the pointer; main and foreign o
   expect(item("Rename…").title).toBe("The main worktree cannot be renamed");
   expect(item("Delete…").disabled).toBe(true);
   expect(item("Delete…").title).toBe("The main worktree cannot be deleted");
+  expect(item("Archive…").disabled).toBe(true);
+  expect(item("Archive…").title).toBe("The main worktree cannot be archived");
 
   rightClick("out");
   expect(item("Rename…").title).toBe("Only worktrees under .claude/worktrees can be renamed");
@@ -411,6 +414,7 @@ test("the project menu removes merged worktrees without changes, each with its r
   expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
     "New worktree… Ctrl+Shift+N",
     "Remove merged worktrees…",
+    "Archived worktrees…",
     "Remove project…",
   ]);
   fireEvent.keyDown(screen.getByRole("menu", { name: "Project" }), { key: "Escape" });
@@ -488,6 +492,119 @@ test("a removal that cannot be sent is shown as an error toast; its row is no lo
   expect(within(dialog).getByRole("button", { name: "Remove (1)" })).toBeDefined();
 });
 
+test("a worktree is archived, and the archives listed, from the menus; a review is neither (38.13)", () => {
+  spyOn(transport, "planArchive").mockResolvedValue();
+  spyOn(transport, "listArchives").mockResolvedValue();
+  render(<App />);
+  const review = { ...outside, review_of: login.path };
+  act(() => apply({ type: "projects", projects: [{ ...shop, worktrees: [main, login, review] }] }));
+  rightClick("out");
+  expect(screen.queryByRole("menuitem", { name: "Archive…" })).toBeNull();
+  rightClick("fix-login");
+  fireEvent.click(item("Archive…"));
+  expect(menu()).toBeNull();
+  expect(screen.getByRole("dialog", { name: "Archive worktree" })).toBeDefined();
+  act(() => openModal(null));
+  rightClick("shop");
+  fireEvent.click(item("Archived worktrees…"));
+  expect(menu()).toBeNull();
+  expect(screen.getByRole("dialog", { name: "Archived worktrees" })).toBeDefined();
+  mock.restore();
+});
+
+test("each worktree's size and last use come as they are measured, and idle ones are chosen by hand (38.13)", () => {
+  const measure = spyOn(transport, "measureWorktrees").mockResolvedValue();
+  const stop = spyOn(transport, "stopMeasuring").mockResolvedValue();
+  const remove = spyOn(transport, "removeWorktree").mockResolvedValue();
+  const status = (changes: number, merged: boolean) => ({
+    changes,
+    added: 0,
+    removed: 0,
+    ahead: merged ? 0 : 1,
+    behind: 0,
+    merged,
+    last_commit_ms: 0,
+  });
+  const wt = (name: string, over: Partial<Worktree>): Worktree => ({
+    ...login,
+    id: `/w/${name}`,
+    path: `/w/${name}`,
+    name,
+    ...over,
+  });
+  const worktrees = [
+    main,
+    wt("done", { status: status(0, true) }),
+    wt("clean", { status: status(0, false) }),
+    wt("dirty", { status: status(2, false) }),
+    wt("loose", { status: status(0, false), branch: null }),
+    wt("unknown", { status: null }),
+    wt("busy", { status: status(0, false) }),
+  ];
+  render(<App />);
+  act(() => apply({ type: "projects", projects: [{ ...shop, worktrees }] }));
+  // Nothing is measured until the dialog opens.
+  expect(measure).not.toHaveBeenCalled();
+  act(() => openModal("remove-merged", shop.id));
+  expect(measure.mock.calls).toEqual([[shop.id]]);
+  const dialog = screen.getByRole("dialog", { name: "Remove merged worktrees" });
+  const rows = () => within(dialog).getAllByRole("listitem");
+  expect(rows().map((r) => r.textContent)).toEqual(["donelast commit Jan 1, 1970 · measuring…"]);
+  expect(dialog.textContent).toContain("Looking for those not used for a week…");
+  const now = Date.now();
+  const use = (name: string, idle: boolean, partial = false) =>
+    act(() =>
+      apply({
+        type: "worktree_use",
+        path: `/w/${name}`,
+        bytes: 1536 * 1024 * 1024,
+        partial,
+        last_use_ms: now - 9 * 86_400_000,
+        idle,
+      }),
+    );
+  use("done", true);
+  expect(rows()[0]?.textContent).toBe("donelast commit Jan 1, 1970 · 1.5 GB · used 9d ago");
+  use("clean", true, true);
+  for (const name of ["dirty", "loose", "unknown"]) use(name, true);
+  use("busy", false);
+  expect(dialog.textContent).not.toContain("Looking for those");
+  const idle = screen.getByRole("region", { name: "Not used for a week, not merged" });
+  const box = (name: string) =>
+    within(idle).getByRole("checkbox", { name: new RegExp(`^${name}`) }) as HTMLInputElement;
+  const rest = within(idle).getAllByRole("listitem");
+  expect(rest.map((r) => r.querySelector(".merged-why .field-help")?.textContent ?? null)).toEqual([
+    null,
+    "2 files not committed",
+    "Its commits are on no branch",
+    "Git could not tell its changes",
+  ]);
+  expect(rest[0]?.textContent).toContain("at least 1.5 GB");
+  // None of them is chosen, and one that would lose something cannot be.
+  const names = ["clean", "dirty", "loose", "unknown"];
+  expect(names.map((n) => [box(n).checked, box(n).disabled])).toEqual([
+    [false, false],
+    [false, true],
+    [false, true],
+    [false, true],
+  ]);
+  const submit = () => within(dialog).getByRole("button", { name: /^Remove/ });
+  expect(submit().textContent).toContain("Remove (1)");
+  fireEvent.click(box("clean"));
+  expect(submit().textContent).toContain("Remove (2)");
+  fireEvent.click(submit());
+  expect(remove.mock.calls).toEqual([
+    ["/w/done", false],
+    ["/w/clean", false],
+  ]);
+  expect(stop).not.toHaveBeenCalled();
+  fireEvent.click(within(idle).getByRole("button", { name: "Archive dirty…" }));
+  expect(useHive.getState().modal).toBe("archive-worktree");
+  expect(useHive.getState().archiving.asked?.path).toBe("/w/dirty");
+  expect(stop).toHaveBeenCalledTimes(1);
+  mock.restore();
+});
+
 test("with no merged worktree the dialog says so", () => {
   show();
   act(() => openModal("remove-merged", shop.id));
@@ -507,6 +624,7 @@ test("a group's menu only removes it, with its projects; its projects' menus can
   expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
     "New worktree… Ctrl+Shift+N",
     "Remove merged worktrees…",
+    "Archived worktrees…",
   ]);
   fireEvent.keyDown(screen.getByRole("menu", { name: "Project" }), { key: "Escape" });
   fireEvent.contextMenu(row("work"), { clientX: 10, clientY: 20 });

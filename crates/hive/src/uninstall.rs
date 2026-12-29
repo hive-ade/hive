@@ -33,7 +33,7 @@ const PROGRAM: [&str; 3] = ["bin", "shell", "hive-hooks.json"];
 /// A file whose name is one of these, a `.` and more is that one's own (`spaces.json.corrupt`), and
 /// so is what a write that was stopped left (`spaces.tmp`, `wrapper::write_atomic`). The
 /// integration tests fail on a file of the service's that is not here (`common::Env`).
-const DATA: [&str; 28] = [
+const DATA: [&str; 29] = [
     "settings.json",
     // A new install's, before it has its name (`settings::write_new_install`).
     "settings.new",
@@ -59,6 +59,8 @@ const DATA: [&str; 28] = [
     "snapshots",
     "provenance",
     "radar",
+    // The archived worktrees (38.13): the user's work, listed by name before it goes.
+    "archives",
     // The empty repository plain folders are listed with.
     "plain.git",
     "shared",
@@ -313,6 +315,10 @@ pub fn remove(plan: &Plan, paths: &Paths, how: &dyn Remove) -> Vec<UninstallFail
         let path = Path::new(&item.path);
         if std::fs::symlink_metadata(path).is_err() {
             continue;
+        }
+        // The refs that kept the project's commits for each of them go too (38.13).
+        if path == paths.archives() {
+            crate::archive::Archives::new(path.to_owned()).release_all();
         }
         if let Err(err) = how.remove(path) {
             let (path, error) = (item.path.clone(), err.to_string());
@@ -657,6 +663,7 @@ mod tests {
             "settings.new",
         ];
         let folders = [
+            "archives",
             "plain.git",
             "plugins-data",
             "provenance",
@@ -701,6 +708,42 @@ mod tests {
             let caches: Vec<_> = caches.cloned().collect();
             assert_eq!(caches, owned(&[("~/.hive/cache", Cache)]));
         }
+    }
+
+    #[test]
+    fn the_refs_of_the_archives_go_with_them_and_stay_when_they_do() {
+        use crate::health::tests::{commit, run};
+        let s = Setup::new(true);
+        let root = crate::paths::canonical(s.tmp.path()).unwrap().join("repo");
+        std::fs::create_dir(&root).unwrap();
+        run(&root, &["init", "-q", "-b", "main"]);
+        commit(&root, "a");
+        let path = root.join("w");
+        let at = path.to_str().unwrap();
+        run(&root, &["worktree", "add", "-q", "-b", "w", at]);
+        let archives = crate::archive::Archives::new(s.places.paths.archives());
+        let token = archives.look(&root, &path).unwrap().token;
+        let ask = crate::archive::Ask {
+            root: &root,
+            path: &path,
+            token: &token,
+            session: None,
+            now_ms: 7,
+        };
+        let remove_it = || crate::worktree::remove_path(&root, &path, true);
+        archives.archive(ask, &|| Ok(()), &remove_it).unwrap();
+        let held = || crate::git::output(&root, &["for-each-ref", "refs/hive"], &[0]).unwrap();
+        let removed = |choice: &Choice| {
+            let plan = plan(&s.places, choice);
+            assert!(remove(&plan, &s.places.paths, &Recorder::default()).is_empty());
+        };
+        removed(&Choice {
+            keep_data: true,
+            ..Choice::default()
+        });
+        assert!(!held().is_empty());
+        removed(&Choice::default());
+        assert_eq!(held(), b"");
     }
 
     #[test]

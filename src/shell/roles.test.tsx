@@ -15,6 +15,7 @@ import { COMMANDS, commandHolds } from "../shortcuts";
 import {
   initialState,
   openFileMenu,
+  openModal,
   openSessionMenu,
   select,
   setPanelView,
@@ -154,6 +155,14 @@ test("a Collaborator changes worktrees and opens chats, but pushes and removes n
   const labels = paletteCommands(s).map((c) => c.label);
   expect(labels).toContain("Remove merged worktrees…");
   expect(labels).not.toContain("Remove project…");
+  expect(labels).not.toContain("Archived worktrees…");
+  // Nothing is measured on the owner's disk, nor said to be (38.13).
+  const measure = spyOn(transport, "measureWorktrees").mockResolvedValue();
+  act(() => openModal("remove-merged", shop.id));
+  expect(measure).not.toHaveBeenCalled();
+  const dialog = screen.getByRole("dialog", { name: "Remove merged worktrees" });
+  expect(dialog.textContent).not.toMatch(/measuring|week/);
+  measure.mockRestore();
 });
 
 test("a teammate edits no space, a Viewer opens no tab, touches no file, resumes no session", () => {

@@ -1137,14 +1137,7 @@ pub(super) async fn app_frame(
                 let archive = |root: &str| archiving.archive(root, &path);
                 match projects.remove_worktree(&path, force, procs::Source::System, archive) {
                     Ok(project) => {
-                        let now = crate::hook::now_ms();
-                        archiving
-                            .provenance
-                            .worktree_removed(&project.id, &path, now);
-                        archiving.forget_seen(std::slice::from_ref(&path));
-                        archiving.forget_comments(std::slice::from_ref(&path));
-                        archiving.forget_notes(std::slice::from_ref(&path));
-                        archiving.snapshots.forget(std::slice::from_ref(&path));
+                        archiving.worktree_gone(&project.id, &path);
                         Control::WorktreeRemoved { project, path }
                     }
                     Err(err) => Control::RemoveWorktreeFailed {
@@ -1153,6 +1146,22 @@ pub(super) async fn app_frame(
                     },
                 }
             })
+        }
+        Ok(Control::PlanArchive { path }) => state.plan_archive(session, path),
+        Ok(Control::ArchiveWorktree {
+            path,
+            token,
+            accepted,
+        }) => state.archive_worktree(session, path, token, accepted),
+        Ok(Control::ListArchives) => state.list_archives(session),
+        Ok(Control::PlanArchiveRestore { id }) => state.plan_archive_restore(session, id),
+        Ok(Control::RestoreArchive { id, path, branch }) => {
+            state.restore_archive(session, id, (path, branch));
+        }
+        Ok(Control::DeleteArchive { id }) => state.delete_archive(session, id),
+        Ok(Control::MeasureWorktrees { project }) => state.measure_worktrees(session, project),
+        Ok(Control::StopMeasuring) => {
+            session.measures.next();
         }
         Ok(Control::RenameWorktree { path, name }) => {
             let (of, to) = (path.clone(), name.clone());
@@ -1436,6 +1445,7 @@ pub(super) async fn app_frame(
             id,
             fork,
             account,
+            typed,
             cols,
             rows,
         }) => {
@@ -1443,6 +1453,7 @@ pub(super) async fn app_frame(
             let resume = super::Resume {
                 id,
                 fork,
+                typed,
                 account,
                 size,
             };

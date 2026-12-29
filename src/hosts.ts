@@ -75,6 +75,13 @@ export const REMOTE_TYPES = [
   "turns",
   "restore_plan",
   "restored",
+  // Its own archived worktrees, and what the others take on its disk (38.13), the same.
+  "archive_plan",
+  "archives",
+  "archive_restore_plan",
+  "archive_failed",
+  "archive_worktree_failed",
+  "worktree_use",
   "timeline",
   // What its terminals take of it (37.7), the owner's alone too.
   "resources",

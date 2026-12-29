@@ -1281,6 +1281,73 @@
     "message": "m"
   },
   {
+    "type": "archive_plan",
+    "path": "/r",
+    "changed": 3,
+    "branch": "b",
+    "session": "t",
+    "not_kept": [
+      {
+        "path": "target/",
+        "why": "w"
+      }
+    ],
+    "more": 1,
+    "notes": [
+      "n"
+    ],
+    "token": "t",
+    "error": "e"
+  },
+  {
+    "type": "archives",
+    "archives": [
+      {
+        "id": 7,
+        "project": "/r",
+        "path": "/r/w",
+        "name": "w",
+        "branch": "b",
+        "session": "t",
+        "changed": 3,
+        "archived_ms": 7,
+        "restored_ms": 8,
+        "bytes": 9
+      }
+    ],
+    "error": "e"
+  },
+  {
+    "type": "archive_restore_plan",
+    "id": 7,
+    "path": "/r/w",
+    "branch": "b",
+    "resume": "s",
+    "notes": [
+      "n"
+    ],
+    "error": "e"
+  },
+  {
+    "type": "archive_failed",
+    "id": 7,
+    "message": "m"
+  },
+  {
+    "type": "archive_worktree_failed",
+    "path": "/r/w",
+    "message": "m",
+    "risk": "script"
+  },
+  {
+    "type": "worktree_use",
+    "path": "/r/w",
+    "bytes": 9,
+    "partial": true,
+    "last_use_ms": 8,
+    "idle": true
+  },
+  {
     "type": "turns",
     "path": "/r",
     "turns": [

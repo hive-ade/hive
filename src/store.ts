@@ -43,6 +43,10 @@ import type {
   AgentStatus,
   AgentUsage,
   AppMode,
+  ArchivePlan,
+  ArchiveRestorePlan,
+  ArchiveRisk,
+  Archives,
   Branches,
   BringBackPlan,
   Changes,
@@ -113,6 +117,7 @@ import type {
   WorktreeConflicts,
   WorktreeFiles,
   WorktreeScripts,
+  WorktreeUse,
 } from "./protocol";
 import type { OpenPull, PullBusy, PullError, PullState, Pulls } from "./pulls";
 import { type FileOrder, startsFolded } from "./reading";
@@ -509,6 +514,9 @@ export type Modal =
   | "note"
   | "turn-history"
   | "restore"
+  | "archive-worktree"
+  | "archives"
+  | "restore-archive"
   | "timeline"
   | "command-output"
   | "resources"
@@ -563,6 +571,23 @@ export type UndoRestore = {
   counts?: string;
   /** What was offered before it and not undone: offered again once this one is. */
   earlier?: UndoRestore;
+};
+/**
+ * What an archive's dialog asks the service (38.13): its `plan`, null while the service looks;
+ * `busy` while it does it; why it last `refused`, nothing done, the plan then asked for again.
+ */
+type Planned<P> = { plan: P | null; busy: boolean; refused: string | null };
+/** The archived worktrees (38.13), as far as the service answered. */
+export type Archiving = {
+  list: Archives | null;
+  /** The worktree being archived, and what the service said the user may go past (`risks`). */
+  asked: (Planned<ArchivePlan> & { path: string; name: string; risks: ArchiveRisk[] }) | null;
+  /** The archive being restored. */
+  back: (Planned<ArchiveRestorePlan> & { id: number; name: string }) | null;
+  /** Why the last delete did nothing. */
+  failure: string | null;
+  /** By path: what the measured worktrees take. */
+  uses: Record<string, WorktreeUse>;
 };
 /** What the note dialog edits (36.12). */
 export type NoteDialog = { target: NoteTarget; host: string | null; name: string };
@@ -1064,6 +1089,8 @@ export type HiveState = {
   turns: Record<string, Turns>;
   /** The restore the dialog asks about (37.13). */
   restoreAsked: RestoreAsked | null;
+  /** The archived worktrees (38.13), and what their dialogs ask. */
+  archiving: Archiving;
   /** The last restore, while its notice offers its Undo (37.13). */
   undoRestore: UndoRestore | null;
   /**
@@ -1336,6 +1363,7 @@ export const initialState: HiveState = {
   commits: {},
   turns: {},
   restoreAsked: null,
+  archiving: { list: null, asked: null, back: null, failure: null, uses: {} },
   undoRestore: null,
   conflicts: {},
   scripts: {},
@@ -1440,6 +1468,7 @@ export const HOST_FIELDS = [
   "commits",
   "turns",
   "restoreAsked",
+  "archiving",
   "conflicts",
   "scripts",
   "file",
