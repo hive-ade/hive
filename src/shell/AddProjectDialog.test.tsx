@@ -539,5 +539,8 @@ test("New project's name takes the focus, its parent being filled in already", a
   expect(document.querySelector(".field-error")?.textContent).toBe(
     "The connection was lost meanwhile: if it was added, it is in the sidebar",
   );
+  // It goes once what was asked is edited, as a refusal does.
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "blog2" } });
+  expect(document.querySelector(".field-error")).toBeNull();
   make.mockRestore();
 });

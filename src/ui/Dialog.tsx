@@ -134,7 +134,9 @@ export function useWaiting(refusal: (s: HiveState) => unknown) {
     setState({ waiting: true, lost: false });
     send().catch(() => stop.current === mine && end(false));
   };
-  return { ...state, wait };
+  /** What was lost was read: the user edits what was asked. */
+  const edited = () => setState((now) => (now.lost ? { ...now, lost: false } : now));
+  return { ...state, wait, edited };
 }
 
 type Common = {

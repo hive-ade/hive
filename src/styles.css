@@ -3469,6 +3469,7 @@ div.media-view {
 
 :is(.primary, .secondary):is(:disabled, [aria-disabled="true"]) {
   opacity: 1;
+  cursor: default;
   border-color: var(--border);
   color: color-mix(in srgb, var(--text-3) 75%, transparent);
 }
@@ -9636,11 +9637,6 @@ input[type].stage-box {
   grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto auto;
   gap: var(--space-3);
   align-items: center;
-}
-
-.code-answer button[aria-disabled="true"] {
-  opacity: 0.5;
-  cursor: default;
 }
 
 .code-project-name {

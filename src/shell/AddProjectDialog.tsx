@@ -80,7 +80,12 @@ export function AddProjectDialog() {
   const typed = folder || listing?.path || "";
   const target = listing?.path === typed ? listing.linux_path : null;
   // From the submit to the answer: a project closes the dialog, a refusal is `error`.
-  const { waiting, lost, wait } = useWaiting((s) => s.addProjectError);
+  const { waiting, lost, wait, edited } = useWaiting((s) => s.addProjectError);
+  /** An answer is about what was asked: it goes once that is edited. */
+  const forget = () => {
+    clearAddProjectError();
+    edited();
+  };
   // "New project" shows a name to fill in: it takes the focus.
   const nameField = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -152,7 +157,7 @@ export function AddProjectDialog() {
                 aria-pressed={mode === m}
                 onClick={() => {
                   setMode(m);
-                  clearAddProjectError();
+                  forget();
                 }}
               >
                 {m === "add" ? "Existing folder" : "New project"}
@@ -169,7 +174,7 @@ export function AddProjectDialog() {
                 value={parent}
                 onChange={(to) => {
                   setParent(to);
-                  clearAddProjectError();
+                  forget();
                 }}
                 {...sideProps}
                 home
@@ -185,7 +190,7 @@ export function AddProjectDialog() {
                 value={name}
                 onChange={(e) => {
                   setName(e.target.value);
-                  clearAddProjectError();
+                  forget();
                 }}
                 placeholder="e.g. shop"
                 spellCheck={false}
@@ -203,7 +208,7 @@ export function AddProjectDialog() {
               value={path}
               onChange={(to) => {
                 setPath(to);
-                clearAddProjectError();
+                forget();
               }}
               {...sideProps}
               home

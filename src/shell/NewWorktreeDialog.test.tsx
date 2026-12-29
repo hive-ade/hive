@@ -442,3 +442,25 @@ test("the field Start from shows takes the focus", () => {
   fireEvent.click(screen.getByRole("button", { name: "New branch" }));
   expect(document.activeElement).toBe(nameField());
 });
+
+test("a lost answer is said until what was asked is edited (38.15)", async () => {
+  const createWorktree = spyOn(transport, "createWorktree").mockResolvedValue();
+  open();
+  const lost = () => screen.queryByText(/^The connection was lost meanwhile: if it was created/);
+  const edits = [
+    () => type("other"),
+    () => fireEvent.click(screen.getByRole("button", { name: "From issue" })),
+  ];
+  for (const edit of edits) {
+    type("slow");
+    await waitFor(() => expect(create().disabled).toBe(false));
+    fireEvent.click(create());
+    // The shown host's link ends.
+    act(() => useHive.setState({ host: "box" }));
+    expect(lost()).not.toBeNull();
+    edit();
+    expect(lost()).toBeNull();
+    act(() => useHive.setState({ host: null }));
+  }
+  createWorktree.mockRestore();
+});

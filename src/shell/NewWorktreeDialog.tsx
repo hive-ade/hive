@@ -43,7 +43,7 @@ export function NewWorktreeDialog() {
   const [openTerminal, setOpenTerminal] = useState(true);
   const [startClaude, setStartClaude] = useState(true);
 
-  const { waiting, lost, wait } = useWaiting((s) => s.worktreeDialog.createFailure);
+  const { waiting, lost, wait, edited } = useWaiting((s) => s.worktreeDialog.createFailure);
   // The field "Start from" shows takes the focus: it is what is filled in next.
   const field = useRef<HTMLInputElement>(null);
   const shownFor = useRef(fromIssue);
@@ -179,7 +179,10 @@ export function NewWorktreeDialog() {
                   type="button"
                   key={String(issueMode)}
                   aria-pressed={fromIssue === issueMode}
-                  onClick={() => setFromIssue(issueMode)}
+                  onClick={() => {
+                    setFromIssue(issueMode);
+                    edited();
+                  }}
                 >
                   {issueMode ? "From issue" : "New branch"}
                 </button>
@@ -194,6 +197,7 @@ export function NewWorktreeDialog() {
               options={projects.map((p) => ({ value: p.id, label: p.name }))}
               onChange={(value) => {
                 setProject(value);
+                edited();
                 setPicked(null);
                 setQuery("");
               }}
@@ -208,7 +212,10 @@ export function NewWorktreeDialog() {
                   ref={field}
                   name="issue"
                   value={issue}
-                  onChange={(e) => setIssue(e.target.value)}
+                  onChange={(e) => {
+                    setIssue(e.target.value);
+                    edited();
+                  }}
                   placeholder="e.g. 42"
                   inputMode="numeric"
                   spellCheck={false}
@@ -224,7 +231,10 @@ export function NewWorktreeDialog() {
                   ref={field}
                   name="name"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    edited();
+                  }}
                   placeholder="e.g. fix-cart"
                   spellCheck={false}
                   autoComplete="off"
