@@ -542,6 +542,31 @@ fn copied(from: &std::fs::File, to: &std::fs::File, what: libc::copyfile_flags_t
     let _ = unsafe { libc::fcopyfile(from, to, std::ptr::null_mut(), what) };
 }
 
+/// For `delete`: takes the flags (`uchg` keeps a file as it is) and the access control list off the
+/// file or folder `path`, or off a link itself. One that is refused stops nothing.
+pub fn unlock(path: &Path) {
+    unsafe extern "C" {
+        fn acl_init(entries: c_int) -> *mut std::ffi::c_void;
+        fn acl_set_link_np(path: *const c_char, kind: c_int, acl: *mut std::ffi::c_void) -> c_int;
+        fn acl_free(acl: *mut std::ffi::c_void) -> c_int;
+    }
+    /// `<sys/acl.h>`.
+    const ACL_TYPE_EXTENDED: c_int = 0x100;
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+        return;
+    };
+    // SAFETY: `path` is a NUL-terminated string that lives until each call returns; the list is
+    // made here (null when it could not be, which is refused) and freed once.
+    unsafe {
+        libc::lchflags(path.as_ptr(), 0);
+        let none = acl_init(1);
+        if !none.is_null() {
+            acl_set_link_np(path.as_ptr(), ACL_TYPE_EXTENDED, none);
+            acl_free(none);
+        }
+    }
+}
+
 /// What `statfs` says of a folder's volume: its mount flags and its file system type.
 pub type Volume = (u32, String);
 

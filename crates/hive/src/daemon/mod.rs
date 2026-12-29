@@ -234,8 +234,6 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
         crate::sharing::root(|key| std::env::var_os(key)),
         remote && cfg!(target_os = "linux"),
     );
-    #[cfg(windows)]
-    let _ = remote;
     let state = Arc::new(State {
         warning,
         places,
@@ -251,6 +249,7 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
     if state.plugins_dir.is_some() {
         state.server_store.sweep();
     }
+    (state.code).set_host(code::host(&state, paths.cache(), remote));
     serve(listener, hold, terminated, state).await
 }
 
@@ -1638,6 +1637,8 @@ impl State {
         *self.plugin_servers_held() = servers;
         self.code.set_languages(languages);
         self.code_settings();
+        // And their caches, at the service's start too (38.21b2).
+        self.keep_code_caches().await;
         if themed {
             self.reload_themes().await;
         }
@@ -2603,6 +2604,7 @@ impl State {
         tokio::task::block_in_place(|| self.forget_comments(&worktrees));
         tokio::task::block_in_place(|| self.forget_notes(&worktrees));
         tokio::task::block_in_place(|| self.snapshots.forget(&worktrees));
+        self.keep_code_caches().await;
         for id in inside.into_iter().chain([id]) {
             let reply = match tokio::task::block_in_place(|| self.settings.forget(&id)) {
                 Ok(settings) => settings.map(|settings| self.settings.message(settings)),

@@ -1,0 +1,23 @@
+(version 1)
+(deny default)
+; Itself: its program, its threads, its own signals.
+(allow process-exec (literal (param "PROGRAM")))
+(allow signal (target self))
+(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "kern.os") (sysctl-name "kern.hostname" "kern.version"))
+; What it may read: the worktree, its own files, its cache.
+(allow file-read*
+  (subpath (param "WORKTREE"))
+  (subpath (param "SERVER"))
+  (subpath (param "CACHE")))
+; What macOS needs to start any program.
+(allow file-read*
+  (literal "/")
+  (subpath "/usr/lib")
+  (subpath "/System/Library")
+  (subpath "/System/Volumes/Preboot/Cryptexes/OS")
+  (literal "/dev/null") (literal "/dev/urandom"))
+(allow file-map-executable (subpath "/usr/lib") (subpath "/System/Library") (subpath (param "SERVER")))
+; Names only, of the folders above the three: to resolve a path, not to list or read.
+(allow file-read-metadata (path-ancestors (param "WORKTREE")) (path-ancestors (param "SERVER")) (path-ancestors (param "CACHE")))
+; What it may write: its cache.
+(allow file-write* (subpath (param "CACHE")) (literal "/dev/null"))

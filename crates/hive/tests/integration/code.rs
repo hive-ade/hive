@@ -240,6 +240,90 @@ async fn a_file_opened_in_an_allowed_project_gets_its_server_which_ends_with_the
     wait_until(|| repo.env.processes().is_empty());
 }
 
+/// A server in a project the user allowed starts and is told as ever: Hive watches files only for
+/// one in the sandbox (38.21b2), so this one goes on watching for itself, whatever it registers.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_outside_the_sandbox_watches_for_itself() {
+    let repo = Repo::new();
+    let root = repo.root.to_string_lossy().into_owned();
+    let fake = fake_server(&repo.env);
+    let (log, register) = (repo.env.path("lsp.log"), repo.env.path("register.json"));
+    let registration = json!({
+        "id": "r", "method": "workspace/didChangeWatchedFiles",
+        "registerOptions": {"watchers": [{"globPattern": "**/*.fk"}]},
+    });
+    let message = json!({
+        "jsonrpc": "2.0", "id": 9, "method": "client/registerCapability",
+        "params": {"registrations": [registration]},
+    });
+    std::fs::write(&register, message.to_string()).unwrap();
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.app().await;
+    follow(&mut app, &root).await;
+    let mut settings = hive::settings::new_install();
+    settings.code.servers = vec![CodeServerSetting {
+        language: "fake".into(),
+        files: vec!["*.fk".into()],
+        program: fake.to_string_lossy().into_owned(),
+        args: vec![
+            format!("send={}", register.display()),
+            format!("log={}", log.display()),
+        ],
+    }];
+    let allowed = ProjectSettings {
+        code: Some(true),
+        ..Default::default()
+    };
+    settings.projects.insert(root.clone(), allowed);
+    app.send(0, Control::SetSettings { settings }).await;
+    app.send(0, open(&root, "a.fk", "x")).await;
+    reaches(&mut app, CodeState::Ready).await;
+    let asked = wait_logged(&log, "initialize", 1);
+    assert_eq!(
+        asked[0]["capabilities"]["workspace"],
+        json!({"configuration": true, "workspaceFolders": true})
+    );
+    // Its registration is answered, and that is all.
+    wait_until(|| logged(&log).iter().any(|l| l["id"] == 9));
+    repo.write("b.fk", "x");
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    let changed = "workspace/didChangeWatchedFiles";
+    assert!(!logged(&log).iter().any(|l| l["method"] == changed));
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
+/// The caches of the servers in the sandbox (38.21b2, macOS) go when the service starts without
+/// their project, and with a project removed.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_servers_cache_goes_with_its_project() {
+    let repo = Repo::new();
+    let root = repo.root.to_string_lossy().into_owned();
+    let dir = repo.env.path("data/hive/cache/servers");
+    let caches = hive::code::sandbox::caches::Caches::new(dir);
+    let plugin = hive::code::languages::Languages::default();
+    let plugin = plugin.iter().next().unwrap().plugin.clone();
+    let stale = caches.open("/not/followed", &plugin, "x").unwrap();
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.app().await;
+    wait_until(|| !stale.exists());
+    follow(&mut app, &root).await;
+    let own = caches.open(&root, &plugin, "x").unwrap();
+    let left = caches.open("/not/followed", &plugin, "x").unwrap();
+    // The service started again keeps a followed project's.
+    drop(app);
+    assert!(daemon.wait_exit().success());
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(hive_protocol::Role::App).await;
+    wait_until(|| !left.exists());
+    assert!(own.is_dir());
+    app.send(0, Control::RemoveProject { id: root }).await;
+    wait_until(|| !own.exists());
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_apps_files_are_closed_at_their_server_when_it_drops() {
     let repo = Repo::new();

@@ -43,6 +43,9 @@ pub const MAX_DELAY: Duration = Duration::from_secs(1);
 
 /// Events waiting to be seen; more are dropped, as a burst is already pending.
 const EVENT_QUEUE: usize = 4096;
+/// The most paths kept of the events since [`Watcher::touched`] was last asked; past them, every
+/// file may have changed.
+const MAX_TOUCHED: usize = 4096;
 /// How long FSEvents gathers a burst's events into one delivery (18.28): its default, zero,
 /// wakes the watcher per written file, while a re-list waits for [`QUIET`] anyway. The first
 /// event after a quiet spell still comes at once (notify sets `NoDefer`).
@@ -78,12 +81,10 @@ struct Room {
 }
 
 impl Room {
-    /// A whole list of at most `entries` entries.
+    /// A whole list of at most `entries` entries, for the app.
     fn full(entries: usize) -> Room {
-        Room {
-            entries,
-            bytes: LIST_BUDGET,
-        }
+        let bytes = LIST_BUDGET;
+        Room { entries, bytes }
     }
 
     /// The first of `names` while they fit; true when one was left out.
@@ -120,14 +121,13 @@ fn paths(out: &[u8]) -> Vec<&str> {
 /// cut off, so its last path is partial. Names that are not UTF-8 are skipped, and so are
 /// nested repositories (`dir/`); a path listed twice (a conflict's stages) is kept once.
 pub fn parse(out: &[u8], cut: bool) -> Listing {
-    parse_capped(out, cut, MAX_FILES)
+    parse_capped(out, cut, Room::full(MAX_FILES))
 }
 
-/// [`parse`] with at most `most` entries.
-fn parse_capped(out: &[u8], cut: bool, most: usize) -> Listing {
+/// [`parse`] with what `room` has.
+fn parse_capped(out: &[u8], cut: bool, mut room: Room) -> Listing {
     let mut files = paths(out);
     files.retain(|p| !p.ends_with('/'));
-    let mut room = Room::full(most);
     let (files, left_out) = room.fill(files);
     Listing {
         files,
@@ -320,16 +320,39 @@ struct Filter {
     /// case-insensitive, and an NFD name is the NFC one git lists): `dirs` and `trees` are kept
     /// in ASCII lowercase ([`Filter::key`]), and a name that is not ASCII always counts.
     folded: bool,
+    /// Every change in the worktree counts: nothing is listed yet ([`Watcher::whole`]).
+    every: bool,
+    /// An event that counts did not fit in the queue since [`Watcher::touched`] was last asked.
+    dropped: bool,
+}
+
+/// `name` as names are compared: in ASCII lowercase when `folded` ([`Filter`]).
+pub fn key(name: &str, folded: bool) -> String {
+    if folded {
+        name.to_ascii_lowercase()
+    } else {
+        name.to_owned()
+    }
+}
+
+/// Whether this system's file names may differ from git's ([`Filter`]'s `folded`).
+pub const FOLDED: bool = cfg!(target_os = "macos");
+
+/// What the events of a worktree named since [`Watcher::touched`] was last asked (38.21b2).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Touched {
+    /// Files and folders (relative, `/`-separated) that may have changed, come or gone.
+    pub paths: BTreeSet<String>,
+    /// `HEAD` or `index` changed: what is listed may have.
+    pub git: bool,
+    /// Events were lost, or too many: any file may have changed.
+    pub any: bool,
 }
 
 impl Filter {
     /// How `name` (relative, `/`-separated) is compared: ASCII lowercase when `folded`.
     fn key(&self, name: &str) -> String {
-        if self.folded {
-            name.to_ascii_lowercase()
-        } else {
-            name.to_owned()
-        }
+        key(name, self.folded)
     }
 
     /// Whether `event` may change what git lists. A watcher error, an event without a path (an
@@ -349,13 +372,11 @@ impl Filter {
         if let Some(git_dir) = git_dir.filter(|git_dir| path.starts_with(git_dir)) {
             return path.parent() == Some(git_dir) && git_state(path.file_name());
         }
-        // Kept with git's `/` (Windows: `\`).
-        let rel = path.strip_prefix(&self.root).ok().and_then(Path::to_str);
-        let Some(rel) = rel.map(|rel| rel.replace(MAIN_SEPARATOR, "/")) else {
+        let Some(rel) = self.relative(path) else {
             return false;
         };
         // Its normalization may not be git's: a re-list is safe.
-        if self.folded && !rel.is_ascii() {
+        if self.every || (self.folded && !rel.is_ascii()) {
             return true;
         }
         let rel = self.key(&rel);
@@ -373,6 +394,35 @@ impl Filter {
         }
         false
     }
+
+    /// `path` in the worktree, with git's `/` (Windows: `\`); `None` outside it.
+    fn relative(&self, path: &Path) -> Option<String> {
+        let rel = path.strip_prefix(&self.root).ok().and_then(Path::to_str);
+        rel.map(|rel| rel.replace(MAIN_SEPARATOR, "/"))
+    }
+
+    /// Adds what `event`, one that [`Filter::wants`], names to `touched`.
+    fn touch(&self, event: &notify::Result<Event>, touched: &mut Touched) {
+        let paths: &[PathBuf] = match event {
+            Ok(event) if !event.need_rescan() => &event.paths,
+            _ => &[],
+        };
+        touched.any |= paths.is_empty();
+        for path in paths.iter().filter(|path| self.counts(path)) {
+            let in_git = |dir: &PathBuf| path.starts_with(dir);
+            let rel = self.relative(path);
+            match rel.filter(|_| !self.git_dir.as_ref().is_some_and(in_git)) {
+                None => touched.git = true,
+                // Its normalization may not be git's.
+                Some(rel) if self.folded && !rel.is_ascii() => touched.any = true,
+                Some(rel) => drop(touched.paths.insert(rel)),
+            }
+        }
+        touched.any |= touched.paths.len() > MAX_TOUCHED;
+        if touched.any {
+            touched.paths.clear();
+        }
+    }
 }
 
 /// Queues `event` for [`Watcher::changed`] when it may count; runs on the watcher's thread.
@@ -385,7 +435,9 @@ fn forward(
     let read = matches!(&event, Ok(event) if event.kind.is_access());
     if !read && !folders_own(&event) && lock(filter).wants(&event) {
         // Full: a burst is already waiting to be seen.
-        let _ = tx.try_send(event);
+        if tx.try_send(event).is_err() {
+            lock(filter).dropped = true;
+        }
     }
 }
 
@@ -429,11 +481,16 @@ pub struct Watcher {
     own: BTreeSet<String>,
     /// The ignored folders the app opened, relative to `root`.
     open: BTreeSet<String>,
+    /// What the events seen named, once [`Watcher::touched`] was asked.
+    touched: Option<Touched>,
     /// Called with each open ignored folder right before it is read and right before it is
     /// watched: tests swap the folder there.
     hook: fn(Step, &Path, &str),
-    /// Most entries in one list: `MAX_FILES` (tests lower it, so a full list stays small).
-    max_files: usize,
+    /// What one list holds at most: what the app is sent (tests lower it, so a full list stays
+    /// small), unless [`Watcher::whole`].
+    most: Room,
+    /// Most folders that count: `MAX_WATCHES`.
+    max_folders: usize,
 }
 
 /// Where [`Watcher::list`] is with an open ignored folder when it calls its hook.
@@ -469,7 +526,9 @@ impl Watcher {
             git_dir: None,
             dirs: BTreeSet::new(),
             trees: BTreeSet::new(),
-            folded: cfg!(target_os = "macos"),
+            folded: FOLDED,
+            every: false,
+            dropped: false,
         }));
         let (tx, events) = mpsc::channel(EVENT_QUEUE);
         let shared = filter.clone();
@@ -498,9 +557,26 @@ impl Watcher {
             dirs: BTreeSet::new(),
             own: BTreeSet::new(),
             open: BTreeSet::new(),
+            touched: None,
             hook: |_, _, _| {},
-            max_files: MAX_FILES,
+            most: Room::full(MAX_FILES),
+            max_folders: MAX_WATCHES,
         })
+    }
+
+    /// Lists every file git names, past what the app is sent, for whoever compares two lists
+    /// (38.21b2): only git's output is bounded still, and, where each folder is a watch of its own,
+    /// the folders. Until the first list every change in the worktree counts.
+    pub fn whole(&mut self) {
+        // A name is a byte of git's output at least.
+        let entries = usize::try_from(GIT_LIMIT).unwrap_or(usize::MAX);
+        let bytes = usize::MAX;
+        self.most = Room { entries, bytes };
+        self.max_folders = match self.strategy {
+            Strategy::Root => entries,
+            Strategy::Folders => MAX_WATCHES,
+        };
+        lock(&self.filter).every = true;
     }
 
     /// The ignored folders the app has open (`/`-separated, relative, no trailing `/`), at
@@ -508,6 +584,21 @@ impl Watcher {
     /// folder that listing holds, so a folder inside one counts only while that one is open.
     pub fn open(&mut self, folders: impl IntoIterator<Item = String>) {
         self.open = folders.into_iter().take(MAX_WATCHES).collect();
+    }
+
+    /// The worktree, resolved.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// What the events named since this was last asked; kept from the first time on (the files
+    /// panel, which lists everything again, never asks).
+    pub fn touched(&mut self) -> Touched {
+        let mut touched = self.touched.replace(Touched::default()).unwrap_or_default();
+        if std::mem::take(&mut lock(&self.filter).dropped) {
+            touched.any = true;
+        }
+        touched
     }
 
     /// Lists the worktree and moves the watches to the directories it lists. Blocks on git.
@@ -520,7 +611,7 @@ impl Watcher {
             "-z",
         ];
         let (out, cut) = git(&self.root, self.plain.as_deref(), &ls, GIT_LIMIT)?;
-        let mut listing = parse_capped(&out, cut, self.max_files);
+        let mut listing = parse_capped(&out, cut, self.most);
         let ls = [
             "ls-files",
             "--others",
@@ -536,7 +627,7 @@ impl Watcher {
         let mut opened = Vec::new();
         for folder in &self.open {
             // Enough to fill the list: whatever comes next would be left out.
-            if listing.files.len() + ignored.len() > self.max_files {
+            if listing.files.len() + ignored.len() > self.most.entries {
                 break;
             }
             if !ignored.contains(&format!("{folder}/")) {
@@ -546,13 +637,13 @@ impl Watcher {
             // Git names a folder only when it tracks nothing in it, so nothing here is listed.
             // Not read, not watched either: the watch would follow the same path.
             (self.hook)(Step::Read, &self.root, folder);
-            let Some((level, id)) = level(&self.root, folder, self.max_files + 1) else {
+            let Some((level, id)) = level(&self.root, folder, self.most.entries + 1) else {
                 continue;
             };
             ignored.extend(level);
             opened.push((folder.as_str(), id));
         }
-        let mut room = Room::full(self.max_files);
+        let mut room = self.most;
         room.fill(listing.files.iter().map(String::as_str));
         let (kept, left_out) = room.fill(ignored.iter().map(String::as_str));
         listing.ignored = kept;
@@ -569,14 +660,15 @@ impl Watcher {
             "-z",
         ];
         let (untracked, _) = git(&self.root, self.plain.as_deref(), &ls, GIT_LIMIT)?;
-        let untracked: Vec<&str> = parse_dirs(&untracked).take(MAX_WATCHES).collect();
+        let untracked: Vec<&str> = parse_dirs(&untracked).take(self.max_folders).collect();
         let files = listing.files.iter().map(String::as_str);
         let mut wanted = dirs(files.chain(untracked.iter().copied()));
         wanted.extend(opened.iter().map(|(folder, _)| *folder));
-        let wanted: BTreeSet<&str> = wanted.into_iter().take(MAX_WATCHES).collect();
+        let wanted: BTreeSet<&str> = wanted.into_iter().take(self.max_folders).collect();
         // Counted from now on, before any watch moves, so no change in a new folder is lost.
         {
             let mut filter = lock(&self.filter);
+            filter.every = false;
             filter.git_dir.clone_from(&self.git_dir);
             filter.dirs = wanted.iter().map(|dir| filter.key(dir)).collect();
             let trees = untracked.iter().filter_map(|dir| dir.strip_suffix('/'));
@@ -710,7 +802,12 @@ impl Watcher {
             }
         }
         // A folder's own change was dropped before it was queued ([`folders_own`]).
-        lock(&self.filter).wants(&event)
+        let filter = lock(&self.filter);
+        let wants = filter.wants(&event);
+        if let Some(touched) = self.touched.as_mut().filter(|_| wants) {
+            filter.touch(&event, touched);
+        }
+        wants
     }
 }
 
@@ -1389,10 +1486,10 @@ pub(crate) mod tests {
         // Ignored without a `.gitignore`: nothing else is listed.
         std::fs::write(root.join(".git/info/exclude"), "huge/\n").unwrap();
         let mut watcher = Watcher::new(&root).unwrap();
-        assert_eq!(watcher.max_files, MAX_FILES);
+        assert_eq!(watcher.most.entries, MAX_FILES);
         // A small cap, so the test writes a few files rather than `MAX_FILES`.
         let cap = 40;
-        watcher.max_files = cap;
+        watcher.most = Room::full(cap);
         let huge = root.join("huge");
         std::fs::create_dir_all(huge.join("a")).unwrap();
         std::fs::write(huge.join("a/x"), "").unwrap();
@@ -1572,6 +1669,8 @@ pub(crate) mod tests {
             dirs: BTreeSet::from(["".to_owned(), "src".to_owned(), "a/b".to_owned()]),
             trees: BTreeSet::from(["new".to_owned()]),
             folded: false,
+            every: false,
+            dropped: false,
         };
         let counts = |path: &str| filter.counts(&root.join(path));
         // Names as git lists them: another case or a name that is not ASCII is another folder.
@@ -1653,6 +1752,131 @@ pub(crate) mod tests {
         forward(event(create, "/w/a"), &filter, &tx);
         let got = rx.try_recv().unwrap().unwrap();
         assert_eq!(got.paths, [PathBuf::from("/w/a")]);
+    }
+
+    #[test]
+    fn what_an_event_names_is_told_apart() {
+        let mut filter = Filter {
+            root: PathBuf::from("/w"),
+            git_dir: Some(PathBuf::from("/w/.git")),
+            dirs: BTreeSet::from(["".to_owned(), "src".to_owned()]),
+            ..Filter::default()
+        };
+        let event = |paths: &[&str]| {
+            let event = Event::new(EventKind::Any);
+            Ok(paths.iter().fold(event, |e, p| e.add_path(p.into())))
+        };
+        let named = |paths: &[&str], git, any| Touched {
+            paths: paths.iter().map(|&p| p.to_owned()).collect(),
+            git,
+            any,
+        };
+        let mut touched = Touched::default();
+        // Those that count alone.
+        filter.touch(&event(&["/w/a", "/w/src/b", "/w/target/x"]), &mut touched);
+        assert_eq!(touched, named(&["a", "src/b"], false, false));
+        filter.touch(&event(&["/w/.git/index", "/w/caf\u{e9}"]), &mut touched);
+        assert_eq!(touched, named(&["a", "caf\u{e9}", "src/b"], true, false));
+        // A name git may spell otherwise, a lost event, a rescan: any file.
+        filter.folded = true;
+        for lost in [
+            event(&["/w/caf\u{e9}"]),
+            event(&[]),
+            Err(notify::Error::generic("lost")),
+            event(&["/w/a"]).map(|e: Event| e.set_flag(notify::event::Flag::Rescan)),
+        ] {
+            let mut touched = named(&["a"], false, false);
+            filter.touch(&lost, &mut touched);
+            assert_eq!(touched, named(&[], false, true), "{lost:?}");
+        }
+        // As many as are kept, and one more.
+        let names: Vec<String> = (0..=MAX_TOUCHED).map(|n| format!("/w/{n}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut touched = Touched::default();
+        filter.touch(&event(&names[1..]), &mut touched);
+        assert_eq!((touched.paths.len(), touched.any), (MAX_TOUCHED, false));
+        filter.touch(&event(&names[..1]), &mut touched);
+        assert_eq!(touched, named(&[], false, true));
+    }
+
+    #[test]
+    fn an_event_that_does_not_fit_is_known_to_be_lost() {
+        let filter = Mutex::new(Filter {
+            root: PathBuf::from("/w"),
+            dirs: BTreeSet::from(["".to_owned()]),
+            ..Filter::default()
+        });
+        let (tx, _rx) = mpsc::channel(1);
+        let create = EventKind::Create(notify::event::CreateKind::File);
+        let send = || forward(Ok(Event::new(create).add_path("/w/a".into())), &filter, &tx);
+        send();
+        assert!(!lock(&filter).dropped);
+        send();
+        assert!(lock(&filter).dropped);
+    }
+
+    /// What the app is sent is capped; what two lists are compared by is not, nor, under one watch,
+    /// the folders whose changes count.
+    #[tokio::test]
+    async fn a_whole_list_goes_past_what_the_app_is_sent() {
+        for (strategy, folders) in [
+            (Strategy::Root, 33_554_432),
+            (Strategy::Folders, MAX_WATCHES),
+        ] {
+            let (_dir, root) = repo();
+            for file in ["a", "b", "x/c", "y/d"] {
+                write(&root, file);
+            }
+            let mut watcher = Watcher::with(&root, strategy, None).unwrap();
+            assert_eq!(watcher.max_folders, MAX_WATCHES);
+            (watcher.most, watcher.max_folders) = (Room::full(2), 1);
+            assert!(!lock(&watcher.filter).counts(&root.join("z/new")));
+            let listing = watcher.list().unwrap();
+            assert_eq!((names(&listing), listing.truncated), (vec!["a", "b"], true));
+            assert_eq!(watcher.dirs.len(), 1);
+            watcher.whole();
+            assert_eq!(watcher.max_folders, folders);
+            // Before it lists, whatever changes in the worktree counts; after, as ever.
+            let counts = |path: &str| lock(&watcher.filter).counts(&root.join(path));
+            assert!(counts("z/new") && !counts(".git/config") && !counts("/z"));
+            let listing = watcher.list().unwrap();
+            assert_eq!(names(&listing), ["a", "b", "x/c", "y/d"]);
+            assert!(!listing.truncated);
+            assert_eq!(watched(&watcher), ["", "x", "y"]);
+            assert!(!lock(&watcher.filter).counts(&root.join("z/new")));
+        }
+        // The names' bytes neither: as many as the app is sent hold no more than this.
+        let long = "n".repeat(1000);
+        let names: Vec<String> = (0..4000).map(|n| format!("{long}{n}")).collect();
+        let fill = |mut room: Room| room.fill(names.iter().map(String::as_str)).1;
+        let (entries, bytes) = (MAX_FILES, usize::MAX);
+        assert!(fill(Room::full(MAX_FILES)) && !fill(Room { entries, bytes }));
+    }
+
+    #[tokio::test]
+    async fn what_changed_is_kept_from_the_first_time_it_is_asked() {
+        let (_dir, root) = repo();
+        write(&root, "src/a.rs");
+        let mut watcher = Watcher::new(&root).unwrap();
+        assert_eq!(watcher.root(), root);
+        watcher.list().unwrap();
+        // What came before is not kept: the files panel never asks.
+        changes(&mut watcher, NEVER).await;
+        write(&root, "src/b.rs");
+        assert!(changes(&mut watcher, SOON).await);
+        assert_eq!(watcher.touched(), Touched::default());
+        changes(&mut watcher, NEVER).await;
+        watcher.touched();
+        write(&root, "src/c.rs");
+        assert!(changes(&mut watcher, SOON).await);
+        let touched = watcher.touched();
+        assert!(touched.paths.contains("src/c.rs"), "{touched:?}");
+        assert!(!touched.any);
+        assert_eq!(watcher.touched(), Touched::default());
+        // An event lost since: any file, once.
+        lock(&watcher.filter).dropped = true;
+        assert!(watcher.touched().any);
+        assert!(!watcher.touched().any);
     }
 
     #[test]
