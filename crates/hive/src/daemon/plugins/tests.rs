@@ -16,6 +16,8 @@ use crate::daemon::{test_app, test_state};
 use crate::plugins::host::{Code, Config, Failure};
 
 /// A plugin `dusk` with code in `dir`'s plugins folder, installed and `on` or not.
+// Its `plugins.json` says the settings were changed (38.21e), as every fixture here does: that is
+// recorded in the background, over a file a test writes by hand.
 fn install(dir: &Path, on: bool) {
     let folder = dir.join("plugins").join("dusk");
     std::fs::create_dir_all(&folder).unwrap();
@@ -26,7 +28,7 @@ fn install(dir: &Path, on: bool) {
     std::fs::write(folder.join("hive-plugin.json"), manifest.to_string()).unwrap();
     std::fs::write(folder.join("plugin.wasm"), b"\0asm").unwrap();
     let entry = json!({"enabled": on, "source": {"kind": "folder", "path": "/src/dusk"}});
-    let installed = json!({"plugins": {"dusk": entry}});
+    let installed = json!({"languages_changed": true, "plugins": {"dusk": entry}});
     std::fs::write(dir.join("plugins.json"), installed.to_string()).unwrap();
 }
 
@@ -228,7 +230,8 @@ fn install_two(dir: &Path, dawn: bool) {
     std::fs::write(folder.join("hive-plugin.json"), manifest.to_string()).unwrap();
     std::fs::write(folder.join("plugin.wasm"), b"\0asm").unwrap();
     let entry = |on| json!({"enabled": on, "source": {"kind": "folder", "path": "/src/p"}});
-    let installed = json!({"plugins": {"dusk": entry(true), "dawn": entry(dawn)}});
+    let plugins = json!({"dusk": entry(true), "dawn": entry(dawn)});
+    let installed = json!({"languages_changed": true, "plugins": plugins});
     std::fs::write(dir.join("plugins.json"), installed.to_string()).unwrap();
 }
 
@@ -490,7 +493,7 @@ fn install_listeners(dir: &Path) {
             "granted": granted});
         entries.insert(id.to_owned(), entry);
     }
-    let installed = json!({"plugins": entries});
+    let installed = json!({"languages_changed": true, "plugins": entries});
     std::fs::write(dir.join("plugins.json"), installed.to_string()).unwrap();
 }
 
@@ -949,7 +952,7 @@ fn install_with_secrets(dir: &Path, ids: &[&str]) {
         let entry = json!({"enabled": true, "source": {"kind": "folder", "path": "/src/fog"}});
         installed.insert(id.to_string(), entry);
     }
-    let installed = json!({ "plugins": installed });
+    let installed = json!({"languages_changed": true, "plugins": installed});
     std::fs::write(dir.join("plugins.json"), installed.to_string()).unwrap();
 }
 
