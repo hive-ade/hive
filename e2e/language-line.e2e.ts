@@ -27,6 +27,12 @@ async function rustFile(page: Page, name = "main.rs"): Promise<Locator> {
 const select = (page: Page, name = "fix-login") =>
   page.getByRole("navigation", { name: "Projects" }).getByRole("button", { name }).click();
 
+/** Gives the file the room it has at the smallest window: the side panel's view hidden. */
+async function hidePanel(page: Page) {
+  await page.keyboard.press(`${mod}+Shift+B`);
+  await expect(page.getByRole("region", { name: "Files" })).toBeHidden();
+}
+
 /** Shows `message` as the service sends it. */
 const say = (page: Page, message: Record<string, unknown>) =>
   page.evaluate(async (message) => {
@@ -44,6 +50,7 @@ for (const theme of ["one-dark", "one-light"]) {
     await pickTheme(page, theme);
     await select(page);
     const view = await rustFile(page);
+    await hidePanel(page);
     const line = view.locator(".code-status");
     const status = line.getByRole("status");
     await expect(status).toHaveText(OFFER);
@@ -78,6 +85,7 @@ for (const theme of ["one-dark", "one-light"]) {
     await pickTheme(page, theme);
     await select(page);
     const line = (await rustFile(page)).locator(".code-status");
+    await hidePanel(page);
     await expect(line.getByRole("status")).toHaveText(OFFER);
     const server = { kind: "server", plugin: "rust", size: 14_628_291, report: true };
     const long = "a-project-with-a-name-as-long-as-the-service-ever-shows-one-64-ch…";
@@ -87,6 +95,12 @@ for (const theme of ["one-dark", "one-light"]) {
         `Nothing limits Python's server on this Mac: it can read your files and run programs there, as you. Allow it in ${long}?`,
         null,
         ["Allow", "Don't allow"],
+      ],
+      [
+        "ask",
+        `macOS could not limit Python's server. Allow it in ${long}?`,
+        { kind: "unconfined" },
+        ["Allow", "Don't allow", "Restart", "Show log"],
       ],
       [
         "failed",
@@ -142,7 +156,7 @@ test("Not now ends the offer for good; Cancel stops a download; the palette inst
   await expect(other).toBeHidden();
 
   // From the palette, over a terminal: a toast says it started, and how it ended.
-  await page.keyboard.press(`${mod}+k`);
+  await page.keyboard.press(`${mod}+Shift+P`);
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox").fill("install language support");
   await page.getByRole("option", { name: /Install language support: Rust/ }).click();
@@ -153,14 +167,13 @@ test("Not now ends the offer for good; Cancel stops a download; the palette inst
   await expect(other).toBeHidden();
 
   await page.getByRole("button", { name: "Close file lib.rs", exact: true }).click();
-  await page.getByRole("button", { name: "Close file main.rs", exact: true }).click();
-  await page.keyboard.press(`${mod}+k`);
+  await page.keyboard.press(`${mod}+Shift+P`);
   await palette.getByRole("combobox").fill("install language support");
   await page.getByRole("option", { name: /Install language support: Rust/ }).click();
   await expect(page.locator(".toasts")).toContainText("Installing Rust, 14.6 MB");
   await expect(page.locator(".toasts")).toContainText("Installed rust-analyzer 2026-12-21");
   // Installed: no longer in the palette.
-  await page.keyboard.press(`${mod}+k`);
+  await page.keyboard.press(`${mod}+Shift+P`);
   await palette.getByRole("combobox").fill("install language support");
   await expect(page.getByRole("option", { name: /Install language support/ })).toHaveCount(0);
 });
@@ -175,7 +188,7 @@ test("a remote host's file is offered nothing to install", async ({ page }) => {
     "No Rust server: rust-analyzer not found on PATH",
   );
   await expect(line.getByRole("button")).toHaveText(["Install a server"]);
-  await page.keyboard.press(`${mod}+k`);
+  await page.keyboard.press(`${mod}+Shift+P`);
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox").fill("install language support");
   await expect(page.getByRole("option", { name: /Install language support/ })).toHaveCount(0);
@@ -186,7 +199,8 @@ test("a teammate sees no line and is asked nothing", async ({ page }) => {
   await expect(page.locator(".hosts-item")).toHaveText("2 hosts");
   await page.getByRole("combobox", { name: "Space" }).click();
   await page.getByRole("option", { name: "Default · alice@gpu-box", exact: true }).click();
-  await select(page, "redesign");
+  const projects = page.getByRole("navigation", { name: "Projects" });
+  await projects.getByRole("button", { name: "redesign", exact: true }).click();
   const view = await rustFile(page);
   await view.locator(".cm-content").click();
   await expect(view.locator(".code-status")).toBeHidden();
