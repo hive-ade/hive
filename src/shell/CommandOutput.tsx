@@ -20,6 +20,7 @@ import { Dialog, Fact } from "../ui/Dialog";
 import { createViewer, editorSearchKeymap } from "../viewer/editor";
 import { AgentItem, SendButton } from "../viewer/SendButton";
 import { createSearchPanel } from "../viewer/searchPanel";
+import { guardEnter } from "../viewer/sendEnter";
 import { agentsIn, NO_AGENT, pickOrder, savePick } from "../viewer/target";
 import { ContextMenu, MenuLabel } from "./WorktreeMenu";
 
@@ -41,7 +42,8 @@ export function OutputMenu({ at, onClose }: { at: OutputAt; onClose: () => void 
   const command = block.command;
   const run = (act: (output: Output) => void) => () => {
     onClose();
-    // The bar takes no focus: the keyboard goes back to its terminal.
+    // The bar takes no focus: the keyboard goes back to its terminal, but not the Enter that chose.
+    guardEnter();
     terminal(id)?.focus();
     act(output as Output);
   };
