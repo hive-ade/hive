@@ -391,16 +391,16 @@ const TEXT_KEYS: &[&str] = &["key", "type", "label", "default"];
 const CHOICE_KEYS: &[&str] = &["key", "type", "label", "default", "choices"];
 const SECRET_KEYS: &[&str] = &["key", "type", "label"];
 
-/// Every key a manifest may hold, by where (`permissions.network`, `views[].icon`): what
-/// `docs/plugins.md` must name.
-pub const KEYS: [(&str, &[&str]); 20] = [
+/// Every key a plugin's manifest may hold, by where (`permissions.network`, `views[].icon`):
+/// what `docs/plugins.md` must name. Not the keys of `existing`'s objects, which only Hive's own
+/// manifests may write (38.21b, `docs/architecture.md`).
+pub const KEYS: [(&str, &[&str]); 19] = [
     ("", TOP_KEYS),
     ("permissions.", PERMISSION_KEYS),
     ("servers[].", SERVER_KEYS),
     ("languages[].", language::LANGUAGE_KEYS),
     ("languages[].server.", language::SERVER_KEYS),
     ("languages[].server.needs[].", language::NEED_KEYS),
-    ("languages[].server.existing[].", language::EXISTING_KEYS),
     ("languages[].server.get.", language::PLATFORM_KEYS),
     ("languages[].server.get.*.", language::GET_KEYS),
     ("commands[].", COMMAND_KEYS),

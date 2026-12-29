@@ -365,3 +365,159 @@ fn servers_are_looked_for_on_the_login_path_once_known() {
     assert_eq!(search_path(Some(OsString::new())), service);
     assert_eq!(search_path(None), service);
 }
+
+/// A server of the table before 38.21b: its program, its path in the project, whether it is
+/// looked for on the `PATH`, its arguments, and whether its `--version` must succeed.
+type Before = (
+    &'static str,
+    Option<&'static str>,
+    bool,
+    &'static [&'static str],
+    bool,
+);
+
+/// The table of languages before 38.21b (`LANGUAGES`), word for word: id, name, endings and
+/// servers, in order.
+const BEFORE: &[(&str, &str, &[&str], &[Before])] = &[
+    (
+        "typescript",
+        "TypeScript",
+        &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
+        &[
+            (
+                "tsc",
+                Some("node_modules/@typescript/typescript-{platform}/lib/tsc"),
+                false,
+                &["--lsp", "--stdio"],
+                false,
+            ),
+            (
+                "typescript-language-server",
+                None,
+                true,
+                &["--stdio"],
+                false,
+            ),
+            ("vtsls", None, true, &["--stdio"], false),
+        ],
+    ),
+    (
+        "rust",
+        "Rust",
+        &["rs"],
+        &[("rust-analyzer", None, true, &[], true)],
+    ),
+    (
+        "python",
+        "Python",
+        &["py", "pyi"],
+        &[
+            (
+                "basedpyright-langserver",
+                Some(".venv/bin/basedpyright-langserver"),
+                true,
+                &["--stdio"],
+                false,
+            ),
+            (
+                "pyright-langserver",
+                Some(".venv/bin/pyright-langserver"),
+                true,
+                &["--stdio"],
+                false,
+            ),
+        ],
+    ),
+    ("go", "Go", &["go"], &[("gopls", None, true, &[], false)]),
+];
+
+#[test]
+fn hives_own_servers_start_as_the_table_before_them_said() {
+    let languages = Languages::default();
+    let languages: Vec<&Language> = languages.iter().map(|l| &l.language).collect();
+    assert_eq!(languages.len(), BEFORE.len());
+    for (language, (id, name, extensions, servers)) in languages.iter().zip(BEFORE) {
+        assert_eq!((&*language.id, &*language.name), (*id, *name));
+        let files: Vec<String> = extensions.iter().map(|ext| format!("*.{ext}")).collect();
+        assert_eq!(language.files, files, "{id}");
+        assert!(language.markers.is_empty() && language.server.init.is_none());
+        let now: Vec<_> = candidates(&language.server)
+            .map(|c| {
+                let args: Vec<&str> = c.args.iter().map(String::as_str).collect();
+                (c.program, c.project, c.on_path, args, c.check)
+            })
+            .collect();
+        let before: Vec<_> = (servers.iter())
+            .map(|&(program, project, on_path, args, check)| {
+                (program, project, on_path, args.to_vec(), check)
+            })
+            .collect();
+        assert_eq!(now, before, "{id}");
+    }
+}
+
+#[test]
+fn a_language_of_hives_with_markers_turned_off_takes_no_file_from_a_plugin() {
+    let hive = |markers: &[&str]| {
+        let manifest = serde_json::json!({
+            "schema": 1, "api": "1.1", "id": "deno", "name": "Deno", "version": "1.0.0",
+            "languages": [{
+                "id": "deno", "name": "Deno", "files": ["*.ts"], "markers": markers,
+                "server": {"name": "Deno", "access": "project", "existing": ["deno"]},
+            }],
+        });
+        let bytes = manifest.to_string();
+        let origin = crate::plugins::manifest::Origin::Shipped;
+        let (manifest, problems) = crate::plugins::manifest::parse_from(bytes.as_bytes(), origin);
+        assert_eq!(problems, Vec::<String>::new());
+        manifest.unwrap().languages
+    };
+    let off = |id: &str| CodeSettings {
+        off: vec![id.into()],
+        ..CodeSettings::default()
+    };
+    let files = ["*.ts".to_owned()];
+    // TypeScript may be on: Deno off says nothing about `*.ts`.
+    assert!(!takes_off(
+        hive(&["deno.json"]).iter(),
+        &off("deno"),
+        &files
+    ));
+    assert!(takes_off(hive(&[]).iter(), &off("deno"), &files));
+    assert!(!takes_off(hive(&[]).iter(), &off("rust"), &files));
+    assert!(!takes_off(
+        hive(&[]).iter(),
+        &off("deno"),
+        &["*.rs".to_owned()]
+    ));
+}
+
+#[test]
+fn a_listing_runs_the_version_of_one_program_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (bin, log) = (dir.path().join("bin"), dir.path().join("log"));
+    std::fs::create_dir_all(&bin).unwrap();
+    let counted = format!("#!/bin/sh\necho x >> '{}'\necho one 1\n", log.display());
+    crate::program::write_program(&bin.join("one"), counted);
+    script(&bin, "two", "two 2", 0);
+    let by_path = bin.join("one").to_string_lossy().into_owned();
+    let settings = CodeSettings {
+        servers: vec![own("a", &["*.a"], "one"), own("b", &["*.b"], &by_path)],
+        ..CodeSettings::default()
+    };
+    let plugins = [
+        plugin("c", "C", own("c", &["*.c"], "one")),
+        plugin("d", "D", own("d", &["*.d"], "two")),
+    ];
+    let listed = || {
+        let list = list(&settings, &plugins, bin.as_os_str());
+        let versions = list.into_iter().take(4).map(|s| s.version.unwrap());
+        versions.collect::<Vec<_>>()
+    };
+    assert_eq!(listed(), ["one 1", "one 1", "one 1", "two 2"]);
+    let runs = || std::fs::read_to_string(&log).unwrap().lines().count();
+    assert_eq!(runs(), 1);
+    // Another listing asks again: it may have been updated.
+    listed();
+    assert_eq!(runs(), 2);
+}

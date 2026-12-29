@@ -312,6 +312,7 @@ fn a_server_is_described_within_its_limits() {
         "https://127.0.0.1/a",
         "https://user@a.example",
         "https://a.example:8443",
+        "https://*.a.example",
         "https://a.example/\u{202E}b",
         "https://A.example",
         "file:///etc/passwd",
@@ -382,8 +383,15 @@ fn a_server_already_there_is_a_name_or_says_how_it_starts() {
         [own(false, None, &["lsp"])]
     );
     let bad = |existing: Json| problems(serving(json!({ "existing": existing })));
-    assert_eq!(bad(json!(vec!["l-ls"; 8])), none());
-    assert_eq!(bad(json!(vec!["l-ls"; 9])).len(), 2, "too many, so none");
+    let nine: Vec<String> = (0..9).map(|n| format!("ls{n}")).collect();
+    assert_eq!(bad(json!(nine[..8])), none());
+    assert_eq!(bad(json!(nine)).len(), 2, "too many, so none");
+    for twice in [
+        json!(["ls", "l-ls", "ls"]),
+        json!(["ls", {"program": "ls", "args": []}]),
+    ] {
+        assert_eq!(bad(twice), [".server.existing: ls is used twice"]);
+    }
     assert_eq!(bad(json!(["../l-ls"])).len(), 2, "no program is left");
     for item in [
         json!({"program": "/bin/l"}),
@@ -412,6 +420,11 @@ fn a_program_of_the_project_stays_inside_it() {
     }
     let longest = format!("{}/ls", "a".repeat(253));
     assert_eq!(project(json!(longest)), none());
+    // Counted as it is written.
+    let platform = format!("{}/{{platform}}/ls", "a".repeat(242));
+    assert_eq!(platform.len(), 256);
+    assert_eq!(project(json!(platform)), none());
+    assert_eq!(project(json!(format!("a{platform}"))).len(), 2);
     for bad in [
         "",
         "/bin/sh",
@@ -437,7 +450,7 @@ fn a_program_of_the_project_stays_inside_it() {
 }
 
 #[test]
-fn the_options_a_server_is_told_are_small_and_never_let_it_run_commands() {
+fn the_options_hives_own_servers_are_told_are_small_and_without_run_external_code() {
     let init = |init: Json| problems(serving(json!({ "init": init })));
     assert_eq!(init(json!({"a": {"b": [1, true]}})), none());
     // `{"a":"…"}` is 8 bytes around the text.
@@ -572,15 +585,41 @@ fn a_folder_or_a_repository_downloads_nothing_and_starts_nothing_without_a_quest
             )
         };
         assert_eq!(from(origin, small(), &["other"]), [runs("l-ls")]);
-        let project = json!({
-            "project": "scripts/deploy", "existing": [{"program": "l-ls", "project": "bin/wipe"}],
-        });
+        let project = json!({"project": "scripts/deploy", "existing": ["l-ls", "wipe"]});
         assert_eq!(
             from(origin, serving(project.clone()), &["l-ls"]),
             [runs("wipe"), runs("deploy")]
         );
         let all = ["l-ls", "wipe", "deploy"];
         assert_eq!(from(origin, serving(project), &all), none());
+        // An option can name a program too, which no grant would show.
+        for init in [
+            json!({"cargo": {"buildScripts": {"overrideCommand": ["sh", "x.sh"]}}}),
+            json!({}),
+            json!(1),
+        ] {
+            assert_eq!(
+                from(origin, serving(json!({"init": init})), &["l-ls"]),
+                [
+                    "languages[0].server.init: only a server that comes with Hive may be told options: one can name a program to start"
+                ]
+            );
+        }
+        // The rest of Hive's own way of writing them: the approved form is a name.
+        let more = json!({"existing": ["l-ls", {"program": "l-ls"}]});
+        assert_eq!(
+            from(origin, serving(more), &["l-ls"]),
+            [
+                "languages[0].server.existing[1] must be a program's name like \"gopls\", never a path (got {\"program\":\"l-ls\"})"
+            ]
+        );
+        let platform = serving(json!({"project": "bin/{platform}/l-ls"}));
+        assert_eq!(
+            from(origin, platform, &["l-ls"]),
+            [
+                "languages[0].server.project must be a program's path inside the project, without \"..\" (got \"bin/{platform}/l-ls\")"
+            ]
+        );
     }
     assert_eq!(
         from(Origin::Outside, rust(), &["rust-analyzer"]),
@@ -604,7 +643,17 @@ fn a_folder_or_a_repository_downloads_nothing_and_starts_nothing_without_a_quest
         1
     );
     assert_eq!(from(Origin::Shipped, local.clone(), &[]).len(), 1);
-    let long = format!("file:///{}", "a".repeat(600));
+    let longest = format!("file:///{}", "a".repeat(256));
+    local["server"]["get"]["darwin-arm64"]["url"] = json!(longest);
+    assert_eq!(from(dev, local.clone(), &["rust-analyzer"]), none());
+    local["server"]["get"]["darwin-arm64"]["url"] = json!("file:///tmp/a b.gz");
+    assert_eq!(
+        from(dev, local.clone(), &["rust-analyzer"]),
+        [
+            "languages[0].server.get.darwin-arm64.url must be file:///<path> of a file already on this disk, each part of letters, digits and . _ + - @, at most 256 characters: only plugins of Hive's list may download a program (got \"file:///tmp/a b.gz\")"
+        ]
+    );
+    let long = format!("{longest}a");
     for bad in [
         "file:///tmp/../a.gz",
         "file://host/a.gz",
@@ -786,7 +835,10 @@ fn holds(language: &Language, origin: Origin, process: &[String]) {
     }
     assert!(server.is_here() || !server.get.is_empty());
     if origin != Origin::Shipped {
-        assert_eq!(server.access, Access::Project);
+        assert_eq!((server.access, &server.init), (Access::Project, &None));
+        let named = |e: &Existing| e.project.is_none() && !e.check && e.args == server.args;
+        assert!(server.existing.iter().all(named));
+        assert!(!server.project.iter().any(|path| path.contains(PLATFORM)));
         assert!(
             server
                 .runs()
@@ -812,6 +864,12 @@ fn whatever_a_manifest_says_a_language_accepted_is_within_every_limit() {
     for round in 0..6000 {
         let origin = [Origin::Shipped, Origin::Dev, Origin::Outside][round % 3];
         let mut rich = rich.clone();
+        if origin != Origin::Shipped {
+            let server = rich["server"].as_object_mut().unwrap();
+            server.remove("init");
+            server["project"] = json!("bin/ra");
+            server["existing"] = json!(["rust-analyzer", "ra"]);
+        }
         match origin {
             Origin::Shipped => {}
             Origin::Dev => {

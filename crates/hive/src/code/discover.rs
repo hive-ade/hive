@@ -4,6 +4,8 @@
 //! service's login `PATH`; nothing is installed or downloaded here. Programs and arguments stay
 //! separate, never a shell string.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -12,7 +14,7 @@ use std::time::Duration;
 use hive_protocol::{CodeServerInfo, CodeServerSetting, CodeSettings};
 
 use super::languages::Languages;
-use crate::plugins::manifest::language::{LanguageServer, PLATFORM, program_of};
+use crate::plugins::manifest::language::{Language, LanguageServer, PLATFORM, program_of};
 
 /// A server to look for: in the project at `project` (relative; [`PLATFORM`] in it is this
 /// machine's, as npm names it: `darwin-arm64`), else `program` on the `PATH` (when `on_path`),
@@ -91,21 +93,30 @@ pub fn view(settings: &CodeSettings, plugins: &[PluginServer]) -> CodeSettings {
 /// Whether one of a plugin's patterns `files` takes files of a language of Hive's that is off
 /// (`code.off`): a plugin never turns on a language the user turned off. A pattern takes them
 /// when it matches as an ending (`*.rs`, `*rs`, `*x` for `.tsx`) or names a whole file of that
-/// extension (`build.rs`). A language with markers shares its files with another one, which
-/// may be on: it is not looked at.
+/// extension (`build.rs`).
 pub(super) fn turned_off(settings: &CodeSettings, files: &[String]) -> bool {
+    let hive = Languages::default();
+    takes_off(hive.iter().map(|l| &l.language), settings, files)
+}
+
+/// [`turned_off`], `hive` the languages of Hive's. One with markers shares its files with
+/// another, which may be on: it is not looked at.
+fn takes_off<'l>(
+    mut hive: impl Iterator<Item = &'l Language>,
+    settings: &CodeSettings,
+    files: &[String],
+) -> bool {
     let takes = |pattern: &str, extension: &str| {
         let named = pattern
             .rsplit_once('.')
             .is_some_and(|(_, ext)| ext == extension);
         named || matches(pattern, &format!("a.{extension}"))
     };
-    let hive = Languages::default();
-    let mut off = (hive.iter().map(|l| &l.language))
-        .filter(|l| l.markers.is_empty() && settings.off.contains(&l.id));
-    off.any(|l| {
+    hive.any(|l| {
         let mut extensions = l.files.iter().filter_map(|f| f.strip_prefix("*."));
-        extensions.any(|ext| files.iter().any(|p| takes(p, ext)))
+        l.markers.is_empty()
+            && settings.off.contains(&l.id)
+            && extensions.any(|ext| files.iter().any(|p| takes(p, ext)))
     })
 }
 
@@ -132,12 +143,6 @@ pub fn language_id(language: &str, path: &str) -> String {
 /// The settings' entry serving `language`, the first (the user's own before the plugins').
 pub fn own<'s>(settings: &'s CodeSettings, language: &str) -> Option<&'s CodeServerSetting> {
     settings.servers.iter().find(|s| s.language == language)
-}
-
-/// The server for `language` with no plugin but those that come with Hive
-/// ([`Languages::find`]).
-pub fn find(settings: &CodeSettings, language: &str, root: &Path, path: &OsStr) -> Option<Server> {
-    Languages::default().find(settings, language, root, path)
 }
 
 impl Languages {
@@ -189,16 +194,31 @@ impl Languages {
     }
 
     /// Every server Settings shows: the settings' own, then the plugins' (31.2c; 38.21b's
-    /// languages after them), then Hive's, each found on `path` or not.
+    /// languages after them), then Hive's, each found on `path` or not. One program's
+    /// `--version` runs once, however many list it.
     pub fn list(
         &self,
         settings: &CodeSettings,
         plugins: &[PluginServer],
         path: &OsStr,
     ) -> Vec<CodeServerInfo> {
+        let versions = RefCell::new(HashMap::new());
+        let version_of = |program: &PathBuf| {
+            let mut known = versions.borrow_mut();
+            let version = known
+                .entry(program.clone())
+                .or_insert_with(|| version(program));
+            version.clone()
+        };
         let row = |language: &str, program: &str, on_path: bool, note: Option<String>| {
             let found = absolute(program, path).filter(|_| on_path);
-            info((language, self.name(language)), program, found, note)
+            let version = found.as_ref().and_then(version_of);
+            info(
+                (language, self.name(language)),
+                program,
+                (found, version),
+                note,
+            )
         };
         let own = settings.servers.iter();
         let own = own.map(|own| row(&own.language, &own.program, true, None));
@@ -327,14 +347,13 @@ pub fn version(program: &Path) -> Option<String> {
     status.success().then_some(line)
 }
 
-/// The row of `program` of the language `(id, name)`, `found` or not.
+/// The row of `program` of the language `(id, name)`, found or not, with its version.
 fn info(
     (language, name): (&str, String),
     program: &str,
-    found: Option<PathBuf>,
+    (found, version): (Option<PathBuf>, Option<String>),
     note: Option<String>,
 ) -> CodeServerInfo {
-    let version = found.as_deref().and_then(version);
     let note = note.or_else(|| match (&found, &version) {
         (None, _) => Some("Not found on PATH".to_owned()),
         (Some(_), None) => Some("Its --version failed".to_owned()),
@@ -369,6 +388,12 @@ fn language(settings: &CodeSettings, path: &str) -> Option<String> {
 #[cfg(unix)]
 fn name(language: &str) -> String {
     Languages::default().name(language)
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+fn find(settings: &CodeSettings, language: &str, root: &Path, path: &OsStr) -> Option<Server> {
+    Languages::default().find(settings, language, root, path)
 }
 
 #[cfg(test)]
