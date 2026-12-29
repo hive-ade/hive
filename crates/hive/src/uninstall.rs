@@ -297,7 +297,7 @@ impl Remove for System {
 #[cfg(not(target_os = "macos"))]
 fn delete(path: &Path) -> io::Result<()> {
     if std::fs::symlink_metadata(path)?.is_dir() {
-        std::fs::remove_dir_all(path)
+        crate::delete::folder(path)
     } else {
         std::fs::remove_file(path)
     }

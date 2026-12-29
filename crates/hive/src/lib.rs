@@ -19,6 +19,7 @@ pub mod conflicts;
 pub mod contrast;
 pub mod cow;
 pub mod daemon;
+pub mod delete;
 pub mod dirs;
 pub mod fanout;
 #[cfg(unix)]

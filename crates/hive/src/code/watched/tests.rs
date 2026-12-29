@@ -1,6 +1,8 @@
 use super::super::tests::{Fixture, log_lines, wait_for};
 use super::disk::Kind::{Changed, Created, Deleted};
 use super::*;
+use crate::code::server::Event;
+use crate::plugins::manifest::language::Access;
 use hive_protocol::CodeState;
 
 /// A server's registration of every `*.fk` file.
@@ -17,7 +19,8 @@ fn registration(id: &str, watchers: Value) -> Value {
 fn wanted(watchers: Value, changes: &[Change]) -> Vec<String> {
     let mut watches = Watches::default();
     assert_eq!(watches.register(&registration("a", watchers)), Ok(true));
-    let wanted = watches.wanted((Path::new("/l/w"), Path::new("/r/w")), changes);
+    let root = (Path::new("/l/w"), Path::new("/r/w"));
+    let wanted = watches.wanted(root, changes, &Steps::new(MATCHING));
     wanted.into_iter().map(|(name, _)| name.clone()).collect()
 }
 
@@ -82,15 +85,20 @@ fn registrations_add_up_and_go_by_their_id() {
     assert!(!watches.is_empty());
     let both = created(&["x.a", "x.b"]);
     let root = (Path::new("/w"), Path::new("/w"));
-    assert_eq!(watches.wanted(root, &both).len(), 2);
+    let wanted = |watches: &Watches| {
+        let wanted = watches.wanted(root, &both, &Steps::new(MATCHING));
+        let names = wanted.into_iter().map(|(name, _)| name.clone());
+        names.collect::<Vec<_>>()
+    };
+    assert_eq!(wanted(&watches), ["x.a", "x.b"]);
     let gone = |id: &str| json!({"unregisterations": [{"id": id, "method": METHOD}, {}]});
     assert!(watches.unregister(&gone("1")));
-    assert_eq!(watches.wanted(root, &both), [&both[1]]);
+    assert_eq!(wanted(&watches), ["x.b"]);
     assert!(!watches.unregister(&gone("1")));
     assert!(!watches.unregister(&json!({})));
     // The same id again takes its place.
     assert_eq!(watches.register(&registration("2", one)), Ok(true));
-    assert_eq!(watches.wanted(root, &both), [&both[0]]);
+    assert_eq!(wanted(&watches), ["x.a"]);
     // No pattern is nothing to watch.
     assert_eq!(watches.register(&registration("2", json!([]))), Ok(true));
     assert!(watches.is_empty());
@@ -137,6 +145,81 @@ fn what_a_server_registers_is_bounded_and_refused_whole() {
     let some = json!({"registrations": empty[1..]});
     assert_eq!(watches.register(&some), Ok(true));
     assert_eq!(watches.register(&json!({"registrations": empty})), too_many);
+    // Counted before any is looked at, whatever they are of, as are one's patterns.
+    let other = vec![json!({"method": "x"}); PATTERNS + 1];
+    assert_eq!(watches.register(&json!({"registrations": other})), too_many);
+    let none = json!(vec![json!({}); PATTERNS + 1]);
+    assert_eq!(watches.register(&registration("a", none)), too_many);
+}
+
+/// What a pattern's folder is called counts as its text does, and what it keeps is given back when
+/// the same id registers again.
+#[test]
+fn a_patterns_folder_is_bounded_and_counted_too() {
+    let from = |n: usize| {
+        let uri = format!("file:///{}", "a".repeat(n - "file:///".len()));
+        json!({"globPattern": {"baseUri": uri, "pattern": "*"}})
+    };
+    let mut watches = Watches::default();
+    let one = |watches: &mut Watches, n| watches.register(&registration("a", json!([from(n)])));
+    let too_long = Err("a pattern of files is too long");
+    assert_eq!(one(&mut watches, PATTERN_TEXT + 1), too_long);
+    let folder = json!([{"globPattern": {"baseUri": {"uri": "a".repeat(5000)}, "pattern": "*"}}]);
+    assert_eq!(watches.register(&registration("a", folder)), too_long);
+    assert_eq!(one(&mut watches, PATTERN_TEXT), Ok(true));
+    let many = |n: usize| registration("a", json!(vec![from(PATTERN_TEXT); n]));
+    let too_many = Err("too many files to watch");
+    // Each its folder's name and three more; the id and one more.
+    for _ in 0..3 {
+        assert_eq!(watches.register(&many(16)), Ok(true));
+    }
+    assert_eq!(watches.register(&many(17)), too_many);
+    let size = watches.0.iter().map(Watches::weight).sum::<usize>();
+    assert_eq!(size, 2 + 16 * (PATTERN_TEXT - "file://".len() + 3));
+    // Beside another's, there is no room for as much.
+    let two = registration("b", json!([from(PATTERN_TEXT)]));
+    assert_eq!(watches.register(&two), too_many);
+}
+
+/// Four patterns of 4 KB made 400 MB of text before any limit was looked at, and one message held
+/// 2,048 of them: whatever is asked, reading stops at the first limit it passes.
+#[test]
+fn a_request_past_the_limits_is_refused_before_it_costs_anything() {
+    let start = std::time::Instant::now();
+    let choices = format!("{}{}", "{,}".repeat(9), "a".repeat(4000));
+    let open = format!("{}{}", "{,}".repeat(9), "{".repeat(4000));
+    let single = "{a}".repeat(1000);
+    for pattern in [choices, open, single] {
+        let mut watches = Watches::default();
+        let watchers = json!(vec![json!({ "globPattern": pattern }); PATTERNS]);
+        let refused = watches.register(&registration("a", watchers));
+        assert_eq!(refused, Err("too many files to watch"));
+        assert!(watches.is_empty());
+    }
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+/// Past its steps a server is told of every change left, whatever it registered.
+#[test]
+fn a_burst_that_takes_too_long_to_match_is_told_whole() {
+    let mut watches = Watches::default();
+    let costly = format!("{}b", "*a".repeat(500));
+    let watchers = json!(vec![json!({ "globPattern": costly }); 60]);
+    assert_eq!(watches.register(&registration("a", watchers)), Ok(true));
+    let names: Vec<String> = (0..2000)
+        .map(|n| format!("{}{n}", "a".repeat(200)))
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let changes = created(&names);
+    let root = (Path::new("/w"), Path::new("/w"));
+    let start = std::time::Instant::now();
+    let steps = Steps::new(1_000_000);
+    let wanted = watches.wanted(root, &changes, &steps);
+    assert!(steps.none() && start.elapsed() < Duration::from_secs(5));
+    // The first were matched, and are none of its own.
+    assert!(!wanted.is_empty() && wanted.len() < changes.len());
+    let last = &changes[changes.len() - wanted.len()..];
+    assert!(wanted.iter().copied().eq(last));
 }
 
 /// The files told of in the log, by their names in `w`, in order.
@@ -153,16 +236,22 @@ fn told(fixture: &Fixture) -> Vec<(String, u64)> {
     changes.collect()
 }
 
-/// A fixture whose worktree `w` is a repository, and whose server registers [`REGISTER`]'s.
+/// A fixture whose worktree `w` is a repository, and whose server, in the sandbox, registers
+/// [`REGISTER`]'s.
 fn fixture(modes: &[&str]) -> Fixture {
-    let mut fixture = Fixture::new(modes);
-    let w = PathBuf::from(fixture.worktree("w"));
-    disk::tests::repo(&w);
+    let fixture = Fixture::plugged(Access::Read, &[]);
+    let send = registers(&fixture);
+    fixture.language(Access::Read, &[&[&*send], modes].concat());
+    fixture
+}
+
+/// Makes `fixture`'s worktree `w` a repository; the argument that has a server register
+/// [`REGISTER`]'s.
+fn registers(fixture: &Fixture) -> String {
+    disk::tests::repo(Path::new(&fixture.worktree("w")));
     let register = fixture.dir.path().join("register.json");
     std::fs::write(&register, REGISTER).unwrap();
-    let send = format!("send={}", register.display());
-    fixture.settings.code.servers[0].args.push(send);
-    fixture
+    format!("send={}", register.display())
 }
 
 fn watching(fixture: &Fixture) -> usize {
@@ -206,9 +295,54 @@ async fn a_server_that_registers_files_is_told_of_their_changes() {
     wait_for(|| watching(&fixture) == 1).await;
 }
 
+/// A server outside the sandbox watches for itself, as before there was one: it is offered nothing
+/// of this, so none stops watching because of it, and what it registers all the same does nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_outside_the_sandbox_is_offered_nothing_and_told_nothing() {
+    let mut fixture = Fixture::new(&[]);
+    let send = registers(&fixture);
+    fixture.settings.code.servers[0].args.push(send);
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    let asked = fixture.logged("initialize", 1).await;
+    assert_eq!(
+        asked[0]["capabilities"]["workspace"],
+        json!({"configuration": true, "workspaceFolders": true})
+    );
+    assert_eq!(asked[0]["processId"], json!(std::process::id()));
+    // Its registration was answered.
+    let answered = || log_lines(&fixture.log()).iter().any(|l| l["id"] == 9);
+    wait_for(answered).await;
+    std::fs::write(PathBuf::from(fixture.worktree("w")).join("b.fk"), "x").unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(watching(&fixture), 0);
+    assert!(told(&fixture).is_empty());
+}
+
+/// What a server stopped meanwhile registered is another's: nothing is watched for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_an_earlier_server_registered_is_dropped() {
+    let mut fixture = Fixture::plugged(Access::Read, &[]);
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    let key = (fixture.worktree("w"), "fake".to_owned());
+    let now = fixture.manager.state().servers[&key].generation;
+    let mut watches = Watches::default();
+    let any = json!([{"globPattern": "**"}]);
+    assert_eq!(watches.register(&registration("a", any)), Ok(true));
+    for (generation, watched) in [(now - 1, 0), (now, 1)] {
+        fixture.manager.handle(Event::Watches {
+            key: key.clone(),
+            generation,
+            watches: Arc::new(watches.clone()),
+        });
+        assert_eq!(watching(&fixture), watched);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_that_registers_nothing_is_told_nothing() {
-    let mut fixture = Fixture::new(&["asks"]);
+    let mut fixture = Fixture::plugged(Access::Read, &["asks"]);
     let w = PathBuf::from(fixture.worktree("w"));
     disk::tests::repo(&w);
     fixture.open("a.fk", "x");
@@ -220,10 +354,10 @@ async fn a_server_that_registers_nothing_is_told_nothing() {
     // Nor one beside another that did, nor in another worktree.
     fixture
         .manager
-        .tell(&fixture.worktree("w"), &w, &created(&["b.fk"]));
+        .tell(&fixture.worktree("w"), &w, &created(&["b.fk"]), 1);
     fixture
         .manager
-        .tell(&fixture.worktree("v"), &w, &created(&["b.fk"]));
+        .tell(&fixture.worktree("v"), &w, &created(&["b.fk"]), 1);
     fixture.logged("initialize", 1).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(told(&fixture).is_empty());
@@ -238,26 +372,45 @@ async fn many_changes_go_in_messages_of_a_thousand() {
     let w = fixture.worktree("w");
     let names: Vec<String> = (0..2001).map(|n| format!("{n}.fk")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    fixture.manager.tell(&w, Path::new(&w), &created(&names));
-    let told = fixture.logged(METHOD, 3).await;
-    let counts = told.iter().map(|p| p["changes"].as_array().unwrap().len());
+    let tell = |names: &[&str], steps| {
+        (fixture.manager).tell(&w, Path::new(&w), &created(names), steps);
+    };
+    tell(&names, MATCHING);
+    let messages = fixture.logged(METHOD, 3).await;
+    let counts = messages
+        .iter()
+        .map(|p| p["changes"].as_array().unwrap().len());
     assert_eq!(counts.collect::<Vec<_>>(), [1000, 1000, 1]);
+    // Not one it registered: told of only where no step is left to say so.
+    tell(&["a.txt"], MATCHING);
+    tell(&["b.txt"], 1);
+    fixture.logged(METHOD, 4).await;
+    let all = told(&fixture);
+    assert_eq!((all.len(), &*all[2001].0), (2002, "b.txt"));
 }
 
-/// A worktree that cannot be watched (no repository) is not: the server runs on.
+/// A worktree that cannot be watched is tried again until it can, its server running on, and what
+/// was written meanwhile is told of.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_worktree_that_cannot_be_watched_is_left() {
+async fn a_worktree_that_cannot_be_watched_is_tried_again() {
     let mut fixture = fixture(&[]);
-    std::fs::remove_dir_all(PathBuf::from(fixture.worktree("w")).join(".git")).unwrap();
+    let tries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = tries.clone();
+    let try_again = move || count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let file = PathBuf::from(fixture.worktree("w")).join("b.fk");
+    fixture.host(|host| {
+        host.tree = Box::new(move |worktree| {
+            if try_again() < 3 {
+                return Err(std::io::ErrorKind::NotFound.into());
+            }
+            std::fs::write(&file, "x")?;
+            Ok((worktree.into(), None))
+        });
+    });
     fixture.open("a.fk", "x");
     fixture.status(CodeState::Ready).await;
-    let ended = |fixture: &Fixture| {
-        let state = fixture.manager.state();
-        state
-            .watching
-            .values()
-            .any(|watching| watching.0.is_finished())
-    };
-    wait_for(|| ended(&fixture)).await;
+    wait_for(|| told(&fixture).contains(&("b.fk".into(), 2))).await;
+    assert_eq!(tries.load(std::sync::atomic::Ordering::SeqCst), 3);
+    assert_eq!(watching(&fixture), 1);
     assert_eq!(fixture.logged("textDocument/didOpen", 1).await.len(), 1);
 }

@@ -17,6 +17,11 @@ fn settled(dir: &Path) {
     assert!(!leaving(), "never deleted");
 }
 
+/// How many entries `folder` holds.
+fn held(folder: &Path) -> usize {
+    fs::read_dir(folder).unwrap().count()
+}
+
 fn set(names: &[&str]) -> BTreeSet<String> {
     names.iter().map(|&name| name.to_owned()).collect()
 }
@@ -75,7 +80,7 @@ fn what_a_server_puts_in_place_of_its_cache_is_no_cache() {
     symlink(&secret, &cache).unwrap();
     assert_eq!(caches.open("/dev/shop", "python", "python").unwrap(), cache);
     assert!(cache.symlink_metadata().unwrap().is_dir());
-    assert_eq!(entries(&cache).count(), 0);
+    assert_eq!(held(&cache), 0);
     // A file too.
     fs::remove_dir(&cache).unwrap();
     fs::write(&cache, "x").unwrap();
@@ -103,7 +108,7 @@ fn a_cache_past_its_limit_is_made_anew_and_a_link_in_it_counts_as_itself() {
     fs::write(cache.join("sub/b"), "").unwrap();
     assert!(caches.over(&cache));
     caches.open("/dev/shop", "python", "python").unwrap();
-    assert_eq!(entries(&cache).count(), 0);
+    assert_eq!(held(&cache), 0);
     // One file larger than a block.
     fs::write(cache.join("a"), vec![0; 3 * 4096]).unwrap();
     assert!(!caches.over(&cache));
@@ -137,5 +142,93 @@ fn caches_go_with_their_project_and_their_plugin() {
     assert!(shop[0].is_dir() && !site.exists());
     keep(&[], &["python"]);
     settled(&dir.path().join("servers"));
-    assert_eq!(entries(&dir.path().join("servers")).count(), 0);
+    assert_eq!(held(&dir.path().join("servers")), 0);
+}
+
+/// Nothing a server does to its cache keeps it from being counted or deleted: what cannot be
+/// counted is past the limit, and what is deleted is what the cache holds, never what a link in it
+/// or in its place names.
+#[test]
+fn a_cache_that_cannot_be_counted_is_past_its_limit_and_still_goes() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, caches) = caches(LIMIT);
+    let shut = |path: &Path| fs::set_permissions(path, fs::Permissions::from_mode(0)).unwrap();
+    let open = || caches.open("/dev/shop", "python", "python").unwrap();
+    let cache = open();
+    fs::create_dir_all(cache.join("a/b")).unwrap();
+    fs::write(cache.join("a/b/c"), "x").unwrap();
+    assert!(!caches.over(&cache));
+    // A folder in it, then itself.
+    shut(&cache.join("a/b"));
+    assert!(caches.over(&cache));
+    assert_eq!(held(&open()), 0);
+    shut(&cache);
+    assert!(caches.over(&cache));
+    assert_eq!(held(&open()), 0);
+    // A link in its place, to a folder that would be within the limit.
+    let other = dir.path().join("other");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("key"), "k").unwrap();
+    fs::remove_dir(&cache).unwrap();
+    symlink(&other, &cache).unwrap();
+    assert!(caches.over(&cache));
+    caches.clear(&cache);
+    assert!(cache.symlink_metadata().is_err());
+    // None is within it.
+    assert!(!caches.over(&cache));
+    // Thousands of folders in one another, further than a path reaches.
+    let cache = open();
+    crate::delete::tests::deep(&cache, 13_000);
+    assert!(caches.over(&cache));
+    open();
+    settled(&dir.path().join("servers"));
+    assert_eq!(fs::read(other.join("key")).unwrap(), b"k");
+}
+
+/// A flag of macOS's keeps a folder where it is, and what is in it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_cache_its_server_made_unchangeable_goes_too() {
+    let (dir, caches) = caches(LIMIT);
+    let cache = caches.open("/dev/shop", "python", "python").unwrap();
+    fs::write(cache.join("kept"), "x").unwrap();
+    for path in [cache.join("kept"), cache.clone()] {
+        let set = std::process::Command::new("/usr/bin/chflags")
+            .arg("uchg")
+            .arg(path)
+            .status();
+        assert!(set.unwrap().success());
+    }
+    caches.clear(&cache);
+    assert!(!cache.exists());
+    settled(&dir.path().join("servers"));
+}
+
+#[test]
+fn a_cache_that_cannot_be_deleted_is_not_used_and_the_next_one_goes() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, caches) = caches(LIMIT);
+    let cache = caches.open("/dev/shop", "python", "python").unwrap();
+    fs::remove_dir(&cache).unwrap();
+    fs::write(&cache, "x").unwrap();
+    let above = cache.parent().unwrap();
+    let mode = |mode| fs::set_permissions(above, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o500);
+    let refused = caches.open("/dev/shop", "python", "python").unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+    caches.clear(&cache);
+    mode(0o700);
+    assert!(cache.is_file());
+    // The one that deletes goes on past what it cannot, or is asked twice, and ends.
+    let next = dir.path().join("next");
+    fs::create_dir(&next).unwrap();
+    let folders = [cache.clone(), next.clone(), next.clone()].into();
+    let leaving = Mutex::new(Leaving {
+        folders,
+        runs: true,
+    });
+    work(&leaving);
+    assert!(cache.is_file() && !next.exists());
+    let leaving = lock(&leaving);
+    assert!(!leaving.runs && leaving.folders.is_empty());
 }

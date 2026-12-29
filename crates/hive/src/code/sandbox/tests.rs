@@ -15,7 +15,10 @@ impl Setup {
         for folder in ["w", "srv", "home"] {
             std::fs::create_dir(dir.path().join(folder)).unwrap();
         }
-        std::fs::copy(fake_server(), dir.path().join("srv/ls")).unwrap();
+        write_program(
+            &dir.path().join("srv/ls"),
+            std::fs::read(fake_server()).unwrap(),
+        );
         let sandbox = Sandbox::new(
             exec.into(),
             dir.path().join("hive/cache"),
@@ -59,20 +62,14 @@ fn a_server_is_limited_only_on_a_mac_and_never_on_a_remote_host() {
     assert_eq!(mac.exec, Path::new("/usr/bin/sandbox-exec"));
     // Whose folders a project never holds: Hive's, and the user's home.
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let apart: Vec<PathBuf> = [Some(dir()), home].into_iter().flatten().collect();
-    assert_eq!(mac.apart, apart);
+    assert_eq!((mac.dir, mac.home), (dir(), home));
 }
 
-/// The profile is the spike's, word for word: a change there is a change of a decision.
+/// The profile is the one the human approved with the spike (§6.4), kept whole in `approved.sb`: a
+/// change is a change of that decision, and is made in both files.
 #[test]
 fn the_profile_is_the_approved_one() {
-    let spike = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/spike/plugins-languages.md"
-    ));
-    let text = spike.split("```scheme\n").nth(1);
-    let text = text.and_then(|rest| rest.split("```").next());
-    assert_eq!(text, Some(PROFILE));
+    assert_eq!(PROFILE, include_str!("approved.sb"));
 }
 
 #[test]
@@ -155,6 +152,17 @@ fn what_the_limits_stand_on_is_checked_before_anything_starts() {
     assert_eq!(setup.refused(&home, "srv/ls"), holds(&home));
     let hive = setup.at("hive");
     assert_eq!(setup.refused(&hive, "srv/ls"), holds(&hive));
+    // The home folder not known, or not there to tell what holds it.
+    for (home, why) in [
+        (None, "your home folder is not known"),
+        (Some(setup.at("no-home")), "No such file or directory"),
+    ] {
+        let sandbox = Sandbox::new("/bin/sh".into(), setup.at("hive/cache"), home);
+        let place = ("/dev/shop", "python", "python");
+        let refused = sandbox.confine(setup.stored("srv/ls"), &w, place);
+        let refused = refused.unwrap_err().to_string();
+        assert!(refused.starts_with(why), "{refused}");
+    }
     // A program that is not among the server's files, or is a link out of them, or gone.
     std::fs::write(setup.at("other"), "").unwrap();
     std::os::unix::fs::symlink(setup.at("other"), setup.at("srv/out")).unwrap();
@@ -193,11 +201,17 @@ mod tried {
 
     /// The program that tries each thing itself (`tests/fixtures/sandbox_probe.c`), at `path`.
     fn probe(path: &Path) {
+        built(path, &[]);
+    }
+
+    /// The probe, built by the C compiler with `args`.
+    fn built(path: &Path, args: &[&str]) {
         let source = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/sandbox_probe.c"
         );
         let cc = std::process::Command::new("cc")
+            .args(args)
             .arg("-o")
             .arg(path)
             .arg(source)
@@ -349,8 +363,13 @@ mod tried {
         // One in the project, or that it wrote to its cache.
         for folder in [tried.root.clone(), tried.confined.cache.clone()] {
             let program = folder.join("tool");
-            std::fs::copy(tried.setup.at("srv/probe"), &program).unwrap();
+            write_program(
+                &program,
+                std::fs::read(tried.setup.at("srv/probe")).unwrap(),
+            );
             tried.refused(&["spawn", text(&program)]);
+            // Nor becomes it: that makes no process, so it is another line that refuses it.
+            tried.refused(&["exec", text(&program)]);
         }
         let mut other = std::process::Command::new(fake_server())
             .arg("noread")
@@ -364,6 +383,35 @@ mod tried {
         other.kill().unwrap();
         other.wait().unwrap();
         assert_eq!(got, ["refused", "ok"]);
+    }
+
+    /// What macOS and a server need to run at all, and nothing beside it.
+    #[test]
+    fn what_a_program_needs_to_run_is_left_open() {
+        let tried = Tried::new("w");
+        let at = |path: &str| tried.setup.at(path);
+        tried.allowed(&["self"]);
+        for name in ["hw.ncpu", "kern.osversion", "kern.hostname", "kern.version"] {
+            tried.allowed(&["sysctl", name]);
+        }
+        tried.refused(&["sysctl", "kern.boottime"]);
+        // The folders above its own are there, but not listed.
+        for folder in [
+            tried.setup.dir.path(),
+            &at("hive/cache"),
+            Path::new("/Users"),
+        ] {
+            let known = match folder {
+                folder if at("w").starts_with(folder) || folder == at("hive/cache") => "ok",
+                _ => "refused",
+            };
+            assert_eq!(tried.inside(&["stat", text(folder)]), known, "{folder:?}");
+            tried.refused(&["list", text(folder)]);
+        }
+        tried.allowed(&["read", "/dev/urandom"]);
+        tried.allowed(&["write", "/dev/null"]);
+        tried.refused(&["read", "/dev/zero"]);
+        tried.refused(&["write", "/dev/zero"]);
     }
 
     #[test]
@@ -431,6 +479,21 @@ mod tried {
         other.wait().unwrap();
         for got in got {
             assert!(got.contains("HIVE_TEST_MARK=seen-from-outside"), "{got}");
+        }
+    }
+
+    /// Nor does the profile keep a server from loading code from the project or its cache, whose
+    /// files it may read: its line on `file-map-executable` lists where code is loaded from, but
+    /// macOS refuses the rest only when a profile denies it by name, which `(deny default)` is not.
+    /// What is loaded runs inside the same limits. When macOS refuses it, this says so.
+    #[test]
+    fn code_is_loaded_from_wherever_it_is_read() {
+        let tried = Tried::new("w");
+        let cache = tried.confined.cache.clone();
+        for folder in [tried.setup.at("srv"), tried.root.clone(), cache] {
+            let library = folder.join("library");
+            built(&library, &["-dynamiclib"]);
+            tried.allowed(&["load", text(&library)]);
         }
     }
 

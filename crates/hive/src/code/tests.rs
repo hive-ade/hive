@@ -107,6 +107,7 @@ fn config() -> Config {
         query_time: Duration::from_secs(10),
         tick: Duration::from_millis(10),
         pull_after: Duration::from_millis(20),
+        watch_again: Duration::from_millis(50),
         ..Config::default()
     }
 }
@@ -147,7 +148,13 @@ impl Fixture {
             tx,
             config,
             Box::new(clock.clone()),
-            Box::new(move |_| read.load(Ordering::SeqCst)),
+            Box::new(move |_| {
+                // At this one, reading it takes as long as a test keeps it there (20 s at most).
+                for _ in (0..2000).take_while(|_| read.load(Ordering::SeqCst) == u64::MAX) {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                read.load(Ordering::SeqCst)
+            }),
         );
         let running = manager.clone();
         let driver = tokio::spawn(async move { running.run(driver).await });
@@ -721,6 +728,48 @@ async fn an_edit_counts_as_a_use_for_the_least_recently_used() {
             break;
         }
     }
+}
+
+/// Hive asks for diagnostics by itself (30.4b), as often as files change: no use of the user's.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_hive_asks_by_itself_is_no_use_for_the_least_recently_used() {
+    let mut fixture = Fixture::new(&["pull=1"]);
+    fixture.settings.code.max_servers = 2;
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    fixture.clock.advance(Duration::from_secs(1));
+    fixture.open_in("v", "b.fk", Some("y"));
+    fixture.status(CodeState::Ready).await;
+    let asked = "textDocument/diagnostic";
+    let before = fixture.logged(asked, 2).await.len();
+    fixture.clock.advance(Duration::from_secs(1));
+    let key = (fixture.worktree("w"), "fake".to_owned());
+    fixture.manager.repull(&mut fixture.manager.state(), &key);
+    fixture.logged(asked, before + 1).await;
+    let state = fixture.manager.state();
+    let used = |worktree: &str| {
+        let key = (fixture.worktree(worktree), "fake".to_owned());
+        state.servers[&key].last_used
+    };
+    assert!(used("w") < used("v"));
+}
+
+/// A look at the servers' memory and caches may take long: their events are not kept waiting.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_look_at_the_servers_holds_up_nothing() {
+    let mut fixture = Fixture::new(&[]);
+    fixture.open("a.fk", "x");
+    fixture.status(CodeState::Ready).await;
+    fixture.memory.store(u64::MAX, Ordering::SeqCst);
+    fixture.clock.advance(Duration::from_secs(11));
+    // The look began, and is not over.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    fixture.open_in("v", "b.fk", Some("y"));
+    fixture.status(CodeState::Ready).await;
+    assert_eq!(fixture.memory.load(Ordering::SeqCst), u64::MAX);
+    // What it finds counts once it is over.
+    fixture.memory.store(4 << 30, Ordering::SeqCst);
+    fixture.status(CodeState::Stopped).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

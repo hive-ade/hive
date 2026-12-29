@@ -4,12 +4,12 @@
 //! projects never share one. Each is at most [`LIMIT`] bytes: past it, it is deleted. They go with
 //! their project and their plugin ([`Caches::keep`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::anchor::{FNV_OFFSET, fnv};
 use crate::paths::canonical;
@@ -31,6 +31,20 @@ pub struct Caches {
     limit: u64,
     /// One makes or deletes at a time.
     turn: Mutex<()>,
+    leaving: Arc<Mutex<Leaving>>,
+}
+
+/// What was taken away and is being deleted, one folder after the other, by one thread that ends
+/// when there is none left.
+#[derive(Default)]
+struct Leaving {
+    folders: VecDeque<PathBuf>,
+    /// Whether the thread runs.
+    runs: bool,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Caches {
@@ -44,11 +58,8 @@ impl Caches {
             dir,
             limit,
             turn: Mutex::default(),
+            leaving: Arc::default(),
         }
-    }
-
-    fn turn(&self) -> MutexGuard<'_, ()> {
-        self.turn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The cache of `language`'s server of `plugin` in `project`, made (0700) when it is not
@@ -56,13 +67,12 @@ impl Caches {
     /// have put a link in its place: that is no cache, and the path given is the folder's own,
     /// whatever takes its place later (the folders above it no server may write to).
     pub fn open(&self, project: &str, plugin: &str, language: &str) -> io::Result<PathBuf> {
-        let _turn = self.turn();
+        let _turn = lock(&self.turn);
         let own = self.dir.join(folder(project));
         let above = own.join(plugin);
         let cache = above.join(language);
-        let folder = cache.symlink_metadata().is_ok_and(|meta| meta.is_dir());
-        if !folder || self.over(&cache) {
-            self.discard(&cache);
+        if self.over(&cache) {
+            self.discard(&cache)?;
         }
         crate::mode::folder(fs::DirBuilder::new().recursive(true), 0o700).create(&cache)?;
         let named = own.join(PROJECT);
@@ -79,63 +89,123 @@ impl Caches {
         Ok(canonical(&above)?.join(language))
     }
 
-    /// Whether `cache` is past the limit; counted no further than that.
+    /// Whether `cache` is past the limit, counted no further than that, or is not a folder that can
+    /// be counted: the server may write to it, so it may have put a link in its place, or have
+    /// taken away what lets it be read.
     pub fn over(&self, cache: &Path) -> bool {
+        !self.within(cache).unwrap_or_default()
+    }
+
+    /// Whether `cache` is within the limit; what is gone when it is looked at counts nothing.
+    fn within(&self, cache: &Path) -> io::Result<bool> {
+        if there(cache.symlink_metadata())?.is_some_and(|meta| !meta.is_dir()) {
+            return Ok(false);
+        }
         let mut left = self.limit;
         let mut pending = vec![cache.to_owned()];
         while let Some(folder) = pending.pop() {
-            for (path, meta) in entries(&folder) {
-                let Some(rest) = left.checked_sub(meta.len().max(LEAST)) else {
-                    return true;
+            for entry in there(fs::read_dir(&folder))?.into_iter().flatten() {
+                let entry = entry?;
+                let meta = there(entry.metadata())?;
+                let size = meta.as_ref().map_or(0, |meta| meta.len().max(LEAST));
+                let Some(rest) = left.checked_sub(size) else {
+                    return Ok(false);
                 };
                 left = rest;
-                if meta.is_dir() {
-                    pending.push(path);
-                }
+                pending.extend(meta.filter(fs::Metadata::is_dir).map(|_| entry.path()));
             }
         }
-        false
+        Ok(true)
     }
 
     /// Deletes `cache`.
     pub fn clear(&self, cache: &Path) {
-        let _turn = self.turn();
-        self.discard(cache);
+        let _turn = lock(&self.turn);
+        // Said in the log; its server is stopped, and cannot start before it goes.
+        let _ = self.discard(cache);
     }
 
     /// Deletes the caches of every project not in `projects` and of every plugin not in
     /// `plugins`, and what an earlier service left half deleted.
     pub fn keep(&self, projects: &BTreeSet<String>, plugins: &BTreeSet<String>) {
-        let _turn = self.turn();
+        let _turn = lock(&self.turn);
         let projects: BTreeSet<String> = projects.iter().map(|id| folder(id)).collect();
         for own in folders(&self.dir) {
             let name = name(&own);
             if name.starts_with(LEAVING) {
-                delete(own);
+                self.delete(own);
             } else if !projects.contains(&name) {
-                self.discard(&own);
+                let _ = self.discard(&own);
             } else {
                 let plugins = folders(&own).filter(|plugin| !plugins.contains(&self::name(plugin)));
-                plugins.for_each(|plugin| self.discard(&plugin));
+                plugins.for_each(|plugin| drop(self.discard(&plugin)));
             }
         }
     }
 
     /// Takes `folder` away at once, renamed, then deletes it in the background: a server that
     /// ends meanwhile may still write to it, and what is left goes at the next [`Caches::keep`].
-    fn discard(&self, folder: &Path) {
+    fn discard(&self, folder: &Path) -> io::Result<()> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let aside = (self.dir).join(format!("{LEAVING}{}-{n}", std::process::id()));
-        if fs::rename(folder, &aside).is_ok() {
-            delete(aside);
+        let away = fs::rename(folder, &aside).or_else(|_| {
+            // Kept in its place by what its server set on it.
+            crate::delete::loosen(folder);
+            fs::rename(folder, &aside)
+        });
+        match there(away) {
+            Ok(gone) => gone.into_iter().for_each(|()| self.delete(aside.clone())),
+            Err(err) => {
+                said(folder, &err);
+                return Err(err);
+            }
+        }
+        Ok(())
+    }
+
+    /// Deletes `folder` in the background.
+    fn delete(&self, folder: PathBuf) {
+        let mut leaving = lock(&self.leaving);
+        leaving.folders.push_back(folder);
+        if !leaving.runs {
+            let queue = self.leaving.clone();
+            let thread = std::thread::Builder::new().name("hive-caches".to_owned());
+            // Without a thread it waits for the next one deleted, or the next service.
+            leaving.runs = thread.spawn(move || work(&queue)).is_ok();
         }
     }
 }
 
-/// Deletes `folder` in the background.
-fn delete(folder: PathBuf) {
-    std::thread::spawn(move || fs::remove_dir_all(folder));
+/// Deletes what is in `leaving` until nothing is.
+fn work(leaving: &Mutex<Leaving>) {
+    let next = || {
+        let mut leaving = lock(leaving);
+        let next = leaving.folders.pop_front();
+        leaving.runs = next.is_some();
+        next
+    };
+    while let Some(folder) = next() {
+        let done = crate::delete::folder(&folder);
+        // Asked for twice, it is gone.
+        let failed = done
+            .err()
+            .filter(|err| err.kind() != io::ErrorKind::NotFound);
+        failed.iter().for_each(|err| said(&folder, err));
+    }
+}
+
+/// What was `got`, or that it is not there.
+fn there<T>(got: io::Result<T>) -> io::Result<Option<T>> {
+    match got {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        got => got.map(Some),
+    }
+}
+
+/// Says that `folder` could not be deleted, for `err`.
+fn said(folder: &Path, err: &io::Error) {
+    eprintln!("hive: cannot delete the cache {}: {err}", folder.display());
 }
 
 /// The name of `project`'s folder.
@@ -148,15 +218,11 @@ fn name(path: &Path) -> String {
     name.to_string_lossy().into_owned()
 }
 
-/// What `folder` holds (a link itself, never what it names); nothing when it cannot be read.
-fn entries(folder: &Path) -> impl Iterator<Item = (PathBuf, fs::Metadata)> {
-    let read = fs::read_dir(folder).into_iter().flatten().flatten();
-    read.filter_map(|entry| Some((entry.path(), entry.metadata().ok()?)))
-}
-
-/// The folders in `folder`.
+/// The folders in `folder`, one of Hive's own (a link is none).
 fn folders(folder: &Path) -> impl Iterator<Item = PathBuf> {
-    entries(folder).filter_map(|(path, meta)| meta.is_dir().then_some(path))
+    let read = fs::read_dir(folder).into_iter().flatten().flatten();
+    let folders = read.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
+    folders.map(|entry| entry.path())
 }
 
 #[cfg(test)]

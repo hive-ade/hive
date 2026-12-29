@@ -30,8 +30,9 @@ pub struct Sandbox {
     exec: PathBuf,
     /// `~/.hive/cache`.
     dir: PathBuf,
-    /// The folders no server may read with the project: a project that holds one is asked about.
-    apart: Vec<PathBuf>,
+    /// The user's home folder, which no server may read with the project, nor `dir`: a project
+    /// that holds one is asked about.
+    home: Option<PathBuf>,
     /// One writes the profile at a time.
     making: Mutex<()>,
     caches: Caches,
@@ -65,11 +66,12 @@ impl Sandbox {
         (os == "macos" && !remote).then(|| Self::new(EXEC.into(), dir, home))
     }
 
-    /// One that limits with the program `exec`; the user's home folder is `home`.
+    /// One that limits with the program `exec`; the user's home folder is `home`: without it
+    /// nothing says what a project holds, and none is limited.
     pub fn new(exec: PathBuf, dir: PathBuf, home: Option<PathBuf>) -> Self {
         Self {
             exec,
-            apart: std::iter::once(dir.clone()).chain(home).collect(),
+            home,
             making: Mutex::default(),
             caches: Caches::new(dir.join("servers")),
             dir,
@@ -98,8 +100,11 @@ impl Sandbox {
             return refused(format!("{} is behind a link", root.display()));
         }
         let (profile, empty) = self.files()?;
-        let holds = |apart: &PathBuf| canonical(apart).is_ok_and(|apart| apart.starts_with(root));
-        if self.apart.iter().any(holds) {
+        let Some(home) = &self.home else {
+            return refused("your home folder is not known".to_owned());
+        };
+        // One that cannot be resolved may be anywhere.
+        if canonical(home)?.starts_with(root) || canonical(&self.dir)?.starts_with(root) {
             return refused(format!("{} holds your home or Hive's", root.display()));
         }
         let (program, folder) = (canonical(&stored.program)?, canonical(&stored.folder)?);

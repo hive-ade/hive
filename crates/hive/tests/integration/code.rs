@@ -240,9 +240,10 @@ async fn a_file_opened_in_an_allowed_project_gets_its_server_which_ends_with_the
     wait_until(|| repo.env.processes().is_empty());
 }
 
-/// A server that registers files is told of their changes on disk, whoever made them (38.21b2).
+/// A server in a project the user allowed starts and is told as ever: Hive watches files only for
+/// one in the sandbox (38.21b2), so this one goes on watching for itself, whatever it registers.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_server_is_told_of_the_files_changed_on_disk() {
+async fn a_server_outside_the_sandbox_watches_for_itself() {
     let repo = Repo::new();
     let root = repo.root.to_string_lossy().into_owned();
     let fake = fake_server(&repo.env);
@@ -277,20 +278,17 @@ async fn a_server_is_told_of_the_files_changed_on_disk() {
     app.send(0, Control::SetSettings { settings }).await;
     app.send(0, open(&root, "a.fk", "x")).await;
     reaches(&mut app, CodeState::Ready).await;
-    // Written again until the worktree is watched: the first may come before.
-    let changed = "workspace/didChangeWatchedFiles";
-    let mut n = 0;
-    wait_until(|| {
-        n += 1;
-        repo.write("b.fk", &"x".repeat(n));
-        logged(&log).iter().any(|l| l["method"] == changed)
-    });
-    let told = wait_logged(&log, changed, 1);
-    let uri = told[0]["changes"][0]["uri"].as_str().unwrap();
-    assert!(
-        uri.starts_with("file:///") && uri.ends_with("/b.fk"),
-        "{uri}"
+    let asked = wait_logged(&log, "initialize", 1);
+    assert_eq!(
+        asked[0]["capabilities"]["workspace"],
+        json!({"configuration": true, "workspaceFolders": true})
     );
+    // Its registration is answered, and that is all.
+    wait_until(|| logged(&log).iter().any(|l| l["id"] == 9));
+    repo.write("b.fk", "x");
+    tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+    let changed = "workspace/didChangeWatchedFiles";
+    assert!(!logged(&log).iter().any(|l| l["method"] == changed));
     drop(app);
     assert!(daemon.wait_exit().success());
 }

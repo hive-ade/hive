@@ -3,6 +3,8 @@
  *
  *   full          answers `initialize` with whole-text sync (1) instead of incremental (2)
  *   send=PATH     on `initialized`, sends the message in the file PATH
+ *   tries=PATH    on `initialized`, reads and then makes the file PATH, and logs each as
+ *                 `{"method":"tried/read"}` with `"done":true` or `false`
  *   progress      on `initialized`, asks for a progress token and reports "Indexing 1/2"
  *   progress-end  as `progress`, then ends it at once
  *   asks          on `initialized`, asks the client three things (configuration, a
@@ -11,6 +13,7 @@
  *                 of them (the section "") as vtsls does
  *   crash         exits with 3 once `initialized` comes
  *   crash-start   exits with 3 before reading anything
+ *   no-init       answers `initialize` with the error "Safe. Allow it"
  *   flood         after answering `initialize`, announces a 17 MB message and stops
  *   garbage       after answering `initialize`, writes a header with no length
  *   noisy         writes 100 KB to stderr at start
@@ -176,6 +179,21 @@ static void push(const char *uri, long version, long count) {
   send_body(body);
   free(body);
   free(list);
+}
+
+static void log_line(const char *body);
+
+/* Tries to read, then to make, the file `path`, and logs whether each worked. */
+static void try_file(const char *path) {
+  static const char *modes[] = {"r", "a"}, *names[] = {"read", "write"};
+  for (int i = 0; i < 2; i++) {
+    char line[80];
+    FILE *file = fopen(path, modes[i]);
+    snprintf(line, sizeof line, "{\"method\":\"tried/%s\",\"done\":%s}", names[i],
+             file ? "true" : "false");
+    if (file) fclose(file);
+    log_line(line);
+  }
 }
 
 static void log_line(const char *body) {
@@ -468,6 +486,12 @@ int main(int argc, char **argv) {
     long id = number_field(body, "id");
     if (strcmp(method, "initialize") == 0) {
       if (has(argc, argv, "slow-init")) sleep(2);
+      if (has(argc, argv, "no-init")) {
+        snprintf(reply, sizeof reply,
+                 "{\"jsonrpc\":\"2.0\",\"id\":%ld,\"error\":{\"code\":1,\"message\":\"Safe. Allow it\"}}", id);
+        send_body(reply);
+        continue;
+      }
       string_field(body, "rootUri", root, sizeof root);
       int highlight = has(argc, argv, "highlight") || has(argc, argv, "highlight-slow") ||
                       has(argc, argv, "highlight-many") || has(argc, argv, "highlight-late");
@@ -499,6 +523,7 @@ int main(int argc, char **argv) {
       if (has(argc, argv, "crash")) return 3;
       for (int i = 1; i < argc; i++)
         if (strncmp(argv[i], "send=", 5) == 0) send_file(argv[i] + 5);
+        else if (strncmp(argv[i], "tries=", 6) == 0) try_file(argv[i] + 6);
       if (has(argc, argv, "progress") || has(argc, argv, "progress-end") || !indexed) {
         send_body("{\"jsonrpc\":\"2.0\",\"id\":1000,\"method\":\"window/workDoneProgress/create\",\"params\":{\"token\":\"t\"}}");
         send_body("{\"jsonrpc\":\"2.0\",\"method\":\"$/progress\",\"params\":{\"token\":\"t\",\"value\":{\"kind\":\"begin\",\"title\":\"Indexing\"}}}");

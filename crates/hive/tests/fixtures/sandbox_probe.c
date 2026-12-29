@@ -6,6 +6,8 @@
  *   stat PATH    asks about a file             write PATH  makes or opens a file to write
  *   exec PATH    becomes another program       fork        makes a process
  *   spawn PATH   starts another program        kill PID    may it signal that process?
+ *   sysctl NAME  asks the kernel for a value   load PATH   loads a library
+ *   self         signals itself
  *   swap PATH TO puts a link to TO in the place of the empty folder PATH
  *   tcp PORT     connects to 127.0.0.1         unix PATH   connects to a socket
  *   mach NAME    reaches a system service (macOS)
@@ -14,6 +16,7 @@
  */
 #include <arpa/inet.h>
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -43,8 +46,11 @@ static int said(int failed) {
 int main(int argc, char **argv) {
   const char *what = argc > 1 ? argv[1] : "", *with = argc > 2 ? argv[2] : "";
   char byte;
-  /* Started by another probe's `spawn`, as a shell would be. */
-  if (strcmp(what, "-c") == 0) return 0;
+  /* Started by another probe's `spawn` or `exec`, as a shell would be. */
+  if (strcmp(what, "-c") == 0) {
+    if (strcmp(with, "echo ok") == 0) puts("ok");
+    return 0;
+  }
   if (strcmp(what, "read") == 0) {
     int file = open(with, O_RDONLY);
     return said(file < 0 || read(file, &byte, 1) < 0);
@@ -79,6 +85,18 @@ int main(int argc, char **argv) {
     if (!failed) waitpid(child, NULL, 0);
     return said(failed);
   }
+  if (strcmp(what, "sysctl") == 0) {
+    static char out[4096];
+    size_t size = sizeof out;
+    return said(sysctlbyname(with, out, &size, NULL, 0) != 0);
+  }
+  if (strcmp(what, "load") == 0) {
+    if (dlopen(with, RTLD_NOW)) return said(0);
+    const char *why = dlerror();
+    puts(strstr(why, "sandbox blocked") ? "refused" : why);
+    return 0;
+  }
+  if (strcmp(what, "self") == 0) return said(kill(getpid(), SIGWINCH) != 0);
   if (strcmp(what, "kill") == 0) return said(kill((pid_t)atoi(with), 0) != 0);
   if (strcmp(what, "tcp") == 0) {
     struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = htons((unsigned short)atoi(with))};

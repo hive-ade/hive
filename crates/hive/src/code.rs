@@ -65,6 +65,9 @@ pub type Key = (String, String);
 /// The most files open for code intelligence at once (each up to 1 MiB of text).
 pub const DOCS: usize = 256;
 
+/// The most characters kept of why a server did not start limited ([`note`]).
+const WHY_TEXT: usize = 1000;
+
 /// A query of an app's (30.2b–30.4c): its session and its own id, to cancel it.
 pub type QueryId = (u64, u64);
 
@@ -99,8 +102,18 @@ pub struct Stored {
     pub held: Box<dyn Any + Send + Sync>,
 }
 
+/// Why Hive has no copy of a server to start (38.21a's store).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoCopy {
+    NotInstalled,
+    /// Some of its files are not as they were installed.
+    Damaged,
+    /// It is not Hive's own: why.
+    Refused(String),
+}
+
 /// Hive's own copy of a plugin's server, by the plugin's id; blocks on the disk.
-pub type Copies = Box<dyn Fn(&str) -> Option<Stored> + Send + Sync>;
+pub type Copies = Box<dyn Fn(&str) -> Result<Stored, NoCopy> + Send + Sync>;
 
 /// Where a worktree's files are, and the empty repository a folder project's are listed with
 /// (`Projects::tree`).
@@ -118,7 +131,7 @@ pub struct Host {
 impl Default for Host {
     fn default() -> Self {
         Self {
-            stored: Box::new(|_| None),
+            stored: Box::new(|_| Err(NoCopy::NotInstalled)),
             sandbox: None,
             tree: Box::new(|worktree| Ok((worktree.into(), None))),
         }
@@ -145,6 +158,8 @@ pub struct Config {
     /// How long after a file opened or changed its diagnostics are pulled (30.4b), so typing
     /// pulls once it pauses.
     pub pull_after: Duration,
+    /// How long after a worktree could not be watched (38.21b2) it is tried again.
+    pub watch_again: Duration,
 }
 
 impl Default for Config {
@@ -158,6 +173,7 @@ impl Default for Config {
             crash_window: Duration::from_secs(600),
             restart_after: [Duration::from_secs(10), Duration::from_secs(60)],
             pull_after: Duration::from_millis(300),
+            watch_again: Duration::from_secs(30),
         }
     }
 }
@@ -256,8 +272,10 @@ struct State {
     memory_read: Option<Instant>,
     /// Whether this service can limit a server ([`Host::sandbox`]).
     confines: bool,
-    /// The servers that could not be limited, and why: their projects are asked about.
-    unconfined: HashMap<Key, String>,
+    /// The servers that could not be limited: their projects are asked about.
+    unconfined: HashMap<Key, Question>,
+    /// Those Hive had no copy of to limit when they were last looked for.
+    uncopied: HashMap<Key, Question>,
     /// The worktrees watched for their servers (38.21b2).
     watching: HashMap<String, Watching>,
     /// The last status every app was sent, by server.
@@ -345,6 +363,22 @@ enum May {
     Read,
 }
 
+/// What a project is asked about a server that did not start limited to it: Hive's own words
+/// alone. The user answers by them, so nothing a server or the system said is among them; that
+/// is in the log ([`Manager::log`]).
+struct Question {
+    text: String,
+    log: Arc<Mutex<Ring>>,
+}
+
+/// Why no server starts limited to its project.
+enum Unready {
+    /// Hive has no copy of it.
+    Copy(NoCopy),
+    /// The limits could not be made.
+    Limits(std::io::Error),
+}
+
 /// A server found, how it may start, and Hive's own copy when it is one.
 struct Ready {
     found: discover::Server,
@@ -357,6 +391,11 @@ type Status = (CodeState, Option<String>, Option<String>);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A server's log, empty.
+fn new_log() -> Arc<Mutex<Ring>> {
+    Arc::new(Mutex::new(Ring::new(CODE_LOG_LIMIT)))
 }
 
 /// `bytes` in GiB, one decimal ("3.1 GiB").
@@ -431,7 +470,7 @@ impl State {
             )),
             Some(true) => Ok(May::Run),
             None => match self.unconfined.get(key) {
-                Some(why) => Err(ask(Some(why))),
+                Some(question) => Err(ask(Some(question))),
                 None => Ok(May::Read),
             },
         }
@@ -444,11 +483,19 @@ impl State {
     }
 }
 
-/// The question about a project never asked, with why its server could not be limited, if so.
-fn ask(why: Option<&String>) -> Status {
-    let question = || "Code intelligence runs this project's build tools".to_owned();
-    let message = why.cloned().unwrap_or_else(question);
-    (CodeState::Ask, Some(message), None)
+/// The question about a project never asked: `question`, when its server did not start limited.
+fn ask(question: Option<&Question>) -> Status {
+    let text = question.map_or(
+        "Code intelligence runs this project's build tools",
+        |question| &question.text,
+    );
+    (CodeState::Ask, Some(text.to_owned()), None)
+}
+
+/// Keeps `why`, what a server or the system said, at the end of the server's `log`.
+fn note(log: &Mutex<Ring>, why: &str) {
+    let why = server::clipped(why, WHY_TEXT);
+    lock(log).push(format!("\nhive: {why}\n").as_bytes());
 }
 
 impl Manager {
@@ -523,6 +570,9 @@ impl Manager {
     /// [`Config::tick`], until [`Manager::shutdown`].
     pub async fn run(&self, mut driver: Driver) {
         let mut every = tokio::time::interval(self.inner.config.tick);
+        // One look at the servers' memory and caches at a time, beside their events: a cache may
+        // hold many files.
+        let mut looks = JoinSet::new();
         let ended = self.inner.ended.notified();
         tokio::pin!(ended);
         loop {
@@ -531,9 +581,11 @@ impl Manager {
                 _ = every.tick() => {
                     // Read outside the lock and off the runtime (a scan of `/proc` on Linux).
                     let (due, manager) = (self.tick(), self.clone());
-                    let read = tokio::task::spawn_blocking(move || manager.memory(due)).await;
-                    self.over_memory(read.unwrap_or_default());
+                    if looks.is_empty() && !due.is_empty() {
+                        looks.spawn_blocking(move || manager.memory(due));
+                    }
                 }
+                Some(read) = looks.join_next() => self.over_memory(read.unwrap_or_default()),
                 () = &mut ended => return,
             }
         }
@@ -682,47 +734,69 @@ impl Manager {
     }
 
     /// Hive's own copy of `language`'s server, to start with its own arguments.
-    fn stored(&self, language: &Plugged) -> Option<(discover::Server, Arc<Stored>)> {
+    fn stored(&self, language: &Plugged) -> Result<(discover::Server, Arc<Stored>), NoCopy> {
         let stored = (self.host().stored)(&language.plugin)?;
         let found = discover::Server {
             program: stored.program.clone(),
             args: language.language.server.args.clone(),
             own: None,
         };
-        Some((found, Arc::new(stored)))
+        Ok((found, Arc::new(stored)))
     }
 
-    /// Hive's own copy of `language`'s server, limited to `key`'s worktree of `project`; `None`
-    /// when there is none, and why when it cannot be limited.
-    fn confined(
-        &self,
-        key: &Key,
-        project: &str,
-        language: &Plugged,
-    ) -> std::io::Result<Option<Ready>> {
+    /// Hive's own copy of `language`'s server, limited to `key`'s worktree of `project`.
+    fn confined(&self, key: &Key, project: &str, language: &Plugged) -> Result<Ready, Unready> {
         let host = self.host();
-        let (Some(sandbox), Some((found, stored))) = (&host.sandbox, self.stored(language)) else {
-            return Ok(None);
-        };
+        // Where nothing limits a server, none may only read ([`State::may`]).
+        let none = || Unready::Limits(std::io::ErrorKind::Unsupported.into());
+        let sandbox = host.sandbox.as_ref().ok_or_else(none)?;
+        let (found, stored) = self.stored(language).map_err(Unready::Copy)?;
         let place = (project, language.plugin.as_str(), key.1.as_str());
-        let confined = sandbox.confine(stored.clone(), Path::new(&key.0), place)?;
-        Ok(Some(Ready {
+        let confined = sandbox.confine(stored.clone(), Path::new(&key.0), place);
+        let confined = confined.map_err(Unready::Limits)?;
+        Ok(Ready {
             found,
             stored: Some(stored),
             confined: Some(Arc::new(confined)),
-        }))
+        })
     }
 
-    /// `key`'s server did not start limited, for `why`: it is not started without the limits, and
-    /// its project is asked about.
-    fn unconfined(&self, state: &mut State, key: &Key, project: &str, why: &str) {
+    /// `key`'s server did not start limited, for `why` (Hive's own words; `said`, what the server
+    /// or the system said, is kept in its log): it is not started without the limits, and its
+    /// project is asked about.
+    fn unconfined(
+        &self,
+        state: &mut State,
+        (key, project): (&Key, &str),
+        why: &'static str,
+        said: &str,
+    ) {
         let name = state.languages.name(&key.1);
-        let message = format!(
+        let text = format!(
             "{name}'s server did not start limited to this project: {why}. Allowed, it runs without limits, as you"
         );
-        state.unconfined.insert(key.clone(), message);
+        let log = state.servers.get(key).map(|server| server.log.clone());
+        let log = log.unwrap_or_else(new_log);
+        note(&log, said);
+        state.unconfined.insert(key.clone(), Question { text, log });
         self.remove(state, key);
         self.publish(state, key, project);
+    }
+
+    /// Hive had no copy of `key`'s server to limit to its project, for `why`: the project is asked
+    /// about, until one is there when it is looked for again.
+    fn uncopied(&self, state: &mut State, key: &Key, why: NoCopy) {
+        let name = state.languages.name(&key.1);
+        let (copy, said) = match why {
+            NoCopy::NotInstalled => (format!("{name}'s server is not installed"), None),
+            NoCopy::Damaged => (format!("{name}'s server is damaged"), None),
+            NoCopy::Refused(why) => (format!("Hive's {name} server cannot be used"), Some(why)),
+        };
+        let text =
+            format!("{copy}. Allowed, one of yours or the project's runs without limits, as you");
+        let log = new_log();
+        said.iter().for_each(|said| note(&log, said));
+        state.uncopied.insert(key.clone(), Question { text, log });
     }
 
     /// Starts `key`'s server unless one is there: found first (outside the lock: a version
@@ -741,13 +815,13 @@ impl Manager {
         let ready = match may {
             // Answered meanwhile: told below.
             Err(_) => Ok(None),
-            Ok(May::Read) => own.map_or(Ok(None), |own| self.confined(key, project, own)),
+            Ok(May::Read) => own.map_or(Ok(None), |own| self.confined(key, project, own).map(Some)),
             Ok(May::Run) => {
                 let found = languages.find(&code, &key.1, Path::new(&key.0), &path);
                 let found = found.map(|found| (found, None));
                 let copy = || {
-                    self.stored(own?)
-                        .map(|(found, stored)| (found, Some(stored)))
+                    let stored = self.stored(own?).ok();
+                    stored.map(|(found, stored)| (found, Some(stored)))
                 };
                 let ready = |(found, stored)| Ready {
                     found,
@@ -765,9 +839,15 @@ impl Manager {
         if state.servers.contains_key(key) {
             return;
         }
+        state.uncopied.remove(key);
         let ready = match ready {
-            Err(why) if same => {
-                return self.unconfined(&mut state, key, project, &why.to_string());
+            Err(Unready::Limits(why)) if same => {
+                const WHY: &str = "macOS's sandbox could not be set up for it";
+                return self.unconfined(&mut state, (key, project), WHY, &why.to_string());
+            }
+            Err(Unready::Copy(why)) if same => {
+                self.uncopied(&mut state, key, why);
+                None
             }
             ready => ready.ok().flatten(),
         };
@@ -798,7 +878,7 @@ impl Manager {
             last_used: now,
             // Its file may have closed while it was looked for.
             idle_since: (!open_for(&state, key)).then_some(now),
-            log: Arc::new(Mutex::new(Ring::new(CODE_LOG_LIMIT))),
+            log: new_log(),
         };
         state.servers.insert(key.clone(), server);
         self.spawn(&mut state, key, now);
@@ -834,7 +914,10 @@ impl Manager {
             let (project, may) = (server.project.clone(), server.may);
             self.unsync(state, key);
             match started {
-                Err(why) if may == May::Read => self.unconfined(state, key, &project, &why),
+                Err(said) if may == May::Read => {
+                    const WHY: &str = "macOS's sandbox could not be started";
+                    self.unconfined(state, (key, &project), WHY, &said);
+                }
                 _ => self.publish(state, key, &project),
             }
         }
@@ -1204,6 +1287,7 @@ impl Manager {
             state.sent.remove(&key);
         }
         (state.unconfined).retain(|(worktree, _), _| followed.contains(worktree));
+        (state.uncopied).retain(|(worktree, _), _| followed.contains(worktree));
     }
 
     /// What `key`'s server answered `initialize` it can do, while it is up (30.2b–30.4c).
@@ -1216,8 +1300,12 @@ impl Manager {
     pub fn log(&self, worktree: &str, language: &str) -> Control {
         let key = (worktree.to_owned(), language.to_owned());
         let state = self.state();
-        let text = state.servers.get(&key).map(|s| {
-            let ring = lock(&s.log);
+        let log = state.servers.get(&key).map(|server| &server.log);
+        // Of one that did not start limited to its project, what it said last.
+        let question = || state.unconfined.get(&key).or(state.uncopied.get(&key));
+        let log = log.or_else(|| question().map(|question| &question.log));
+        let text = log.map(|log| {
+            let ring = lock(log);
             let bytes = ring.since(ring.start()).unwrap_or_default();
             String::from_utf8_lossy(&bytes).into_owned()
         });
@@ -1256,18 +1344,20 @@ impl Manager {
         id: Option<u64>,
     ) -> Result<Value, QueryError> {
         let place = (worktree, path);
-        self.ask((session, seq), place, method, (params, true), id)
+        self.ask((session, seq), place, method, (params, true, true), id)
             .await
     }
 
     /// [`Manager::request`], the file named in `params` as `textDocument` only with `named`
-    /// (31.5: `completionItem/resolve`'s parameters are the item alone).
+    /// (31.5: `completionItem/resolve`'s parameters are the item alone), and its server used by it
+    /// only with `by_user` (`code.max_servers` stops the one the user used longest ago, whatever Hive
+    /// asks by itself).
     async fn ask(
         &self,
         (session, seq): (u64, u64),
         (worktree, path): (&str, &str),
         method: &str,
-        (mut params, named): (Map<String, Value>, bool),
+        (mut params, named, by_user): (Map<String, Value>, bool, bool),
         id: Option<u64>,
     ) -> Result<Value, QueryError> {
         let id = id.map(|id| (session, id));
@@ -1290,7 +1380,9 @@ impl Manager {
                 let (state_now, _, _) = self.current(&mut state, &key, &project);
                 return Err(QueryError::NoServer(state_now));
             };
-            used(&mut state, &key, now);
+            if by_user {
+                used(&mut state, &key, now);
+            }
             // Cancelled before it started: its server never hears of it.
             let query = match id {
                 Some(id) => Some(self.query(&mut state, id).ok_or(QueryError::Cancelled)?),
@@ -1445,8 +1537,9 @@ impl Manager {
                 // In the sandbox and never up: whatever it lacks there, it may have outside.
                 if server.may == May::Read && server.phase == Phase::Starting {
                     let project = server.project.clone();
-                    let why = why.unwrap_or_else(|| "it ended".to_owned());
-                    return self.unconfined(&mut state, &key, &project, &why);
+                    let said = why.unwrap_or_else(|| "it ended".to_owned());
+                    const WHY: &str = "it ended before it was ready";
+                    return self.unconfined(&mut state, (&key, &project), WHY, &said);
                 }
                 server.running = None;
                 server.progress = None;
@@ -1589,7 +1682,7 @@ impl Manager {
         let Some(server) = state.servers.get(key) else {
             // No copy of Hive's to limit.
             if may == May::Read {
-                return ask(None);
+                return ask(state.uncopied.get(key));
             }
             let program = state.languages.program(&state.settings.code, &key.1);
             // No server known for it at all (its entry gone): as a file of no language.

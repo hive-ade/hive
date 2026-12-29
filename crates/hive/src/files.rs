@@ -81,12 +81,10 @@ struct Room {
 }
 
 impl Room {
-    /// A whole list of at most `entries` entries.
+    /// A whole list of at most `entries` entries, for the app.
     fn full(entries: usize) -> Room {
-        Room {
-            entries,
-            bytes: LIST_BUDGET,
-        }
+        let bytes = LIST_BUDGET;
+        Room { entries, bytes }
     }
 
     /// The first of `names` while they fit; true when one was left out.
@@ -123,14 +121,13 @@ fn paths(out: &[u8]) -> Vec<&str> {
 /// cut off, so its last path is partial. Names that are not UTF-8 are skipped, and so are
 /// nested repositories (`dir/`); a path listed twice (a conflict's stages) is kept once.
 pub fn parse(out: &[u8], cut: bool) -> Listing {
-    parse_capped(out, cut, MAX_FILES)
+    parse_capped(out, cut, Room::full(MAX_FILES))
 }
 
-/// [`parse`] with at most `most` entries.
-fn parse_capped(out: &[u8], cut: bool, most: usize) -> Listing {
+/// [`parse`] with what `room` has.
+fn parse_capped(out: &[u8], cut: bool, mut room: Room) -> Listing {
     let mut files = paths(out);
     files.retain(|p| !p.ends_with('/'));
-    let mut room = Room::full(most);
     let (files, left_out) = room.fill(files);
     Listing {
         files,
@@ -323,12 +320,14 @@ struct Filter {
     /// case-insensitive, and an NFD name is the NFC one git lists): `dirs` and `trees` are kept
     /// in ASCII lowercase ([`Filter::key`]), and a name that is not ASCII always counts.
     folded: bool,
+    /// Every change in the worktree counts: nothing is listed yet ([`Watcher::whole`]).
+    every: bool,
     /// An event that counts did not fit in the queue since [`Watcher::touched`] was last asked.
     dropped: bool,
 }
 
 /// `name` as names are compared: in ASCII lowercase when `folded` ([`Filter`]).
-fn key(name: &str, folded: bool) -> String {
+pub fn key(name: &str, folded: bool) -> String {
     if folded {
         name.to_ascii_lowercase()
     } else {
@@ -336,13 +335,8 @@ fn key(name: &str, folded: bool) -> String {
     }
 }
 
-/// How `name` (relative, `/`-separated) is compared with another file's on this system.
-pub fn compared(name: &str) -> String {
-    key(name, FOLDED)
-}
-
 /// Whether this system's file names may differ from git's ([`Filter`]'s `folded`).
-const FOLDED: bool = cfg!(target_os = "macos");
+pub const FOLDED: bool = cfg!(target_os = "macos");
 
 /// What the events of a worktree named since [`Watcher::touched`] was last asked (38.21b2).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -382,7 +376,7 @@ impl Filter {
             return false;
         };
         // Its normalization may not be git's: a re-list is safe.
-        if self.folded && !rel.is_ascii() {
+        if self.every || (self.folded && !rel.is_ascii()) {
             return true;
         }
         let rel = self.key(&rel);
@@ -492,8 +486,11 @@ pub struct Watcher {
     /// Called with each open ignored folder right before it is read and right before it is
     /// watched: tests swap the folder there.
     hook: fn(Step, &Path, &str),
-    /// Most entries in one list: `MAX_FILES` (tests lower it, so a full list stays small).
-    max_files: usize,
+    /// What one list holds at most: what the app is sent (tests lower it, so a full list stays
+    /// small), unless [`Watcher::whole`].
+    most: Room,
+    /// Most folders that count: `MAX_WATCHES`.
+    max_folders: usize,
 }
 
 /// Where [`Watcher::list`] is with an open ignored folder when it calls its hook.
@@ -530,6 +527,7 @@ impl Watcher {
             dirs: BTreeSet::new(),
             trees: BTreeSet::new(),
             folded: FOLDED,
+            every: false,
             dropped: false,
         }));
         let (tx, events) = mpsc::channel(EVENT_QUEUE);
@@ -561,8 +559,24 @@ impl Watcher {
             open: BTreeSet::new(),
             touched: None,
             hook: |_, _, _| {},
-            max_files: MAX_FILES,
+            most: Room::full(MAX_FILES),
+            max_folders: MAX_WATCHES,
         })
+    }
+
+    /// Lists every file git names, past what the app is sent, for whoever compares two lists
+    /// (38.21b2): only git's output is bounded still, and, where each folder is a watch of its own,
+    /// the folders. Until the first list every change in the worktree counts.
+    pub fn whole(&mut self) {
+        // A name is a byte of git's output at least.
+        let entries = usize::try_from(GIT_LIMIT).unwrap_or(usize::MAX);
+        let bytes = usize::MAX;
+        self.most = Room { entries, bytes };
+        self.max_folders = match self.strategy {
+            Strategy::Root => entries,
+            Strategy::Folders => MAX_WATCHES,
+        };
+        lock(&self.filter).every = true;
     }
 
     /// The ignored folders the app has open (`/`-separated, relative, no trailing `/`), at
@@ -597,7 +611,7 @@ impl Watcher {
             "-z",
         ];
         let (out, cut) = git(&self.root, self.plain.as_deref(), &ls, GIT_LIMIT)?;
-        let mut listing = parse_capped(&out, cut, self.max_files);
+        let mut listing = parse_capped(&out, cut, self.most);
         let ls = [
             "ls-files",
             "--others",
@@ -613,7 +627,7 @@ impl Watcher {
         let mut opened = Vec::new();
         for folder in &self.open {
             // Enough to fill the list: whatever comes next would be left out.
-            if listing.files.len() + ignored.len() > self.max_files {
+            if listing.files.len() + ignored.len() > self.most.entries {
                 break;
             }
             if !ignored.contains(&format!("{folder}/")) {
@@ -623,13 +637,13 @@ impl Watcher {
             // Git names a folder only when it tracks nothing in it, so nothing here is listed.
             // Not read, not watched either: the watch would follow the same path.
             (self.hook)(Step::Read, &self.root, folder);
-            let Some((level, id)) = level(&self.root, folder, self.max_files + 1) else {
+            let Some((level, id)) = level(&self.root, folder, self.most.entries + 1) else {
                 continue;
             };
             ignored.extend(level);
             opened.push((folder.as_str(), id));
         }
-        let mut room = Room::full(self.max_files);
+        let mut room = self.most;
         room.fill(listing.files.iter().map(String::as_str));
         let (kept, left_out) = room.fill(ignored.iter().map(String::as_str));
         listing.ignored = kept;
@@ -646,14 +660,15 @@ impl Watcher {
             "-z",
         ];
         let (untracked, _) = git(&self.root, self.plain.as_deref(), &ls, GIT_LIMIT)?;
-        let untracked: Vec<&str> = parse_dirs(&untracked).take(MAX_WATCHES).collect();
+        let untracked: Vec<&str> = parse_dirs(&untracked).take(self.max_folders).collect();
         let files = listing.files.iter().map(String::as_str);
         let mut wanted = dirs(files.chain(untracked.iter().copied()));
         wanted.extend(opened.iter().map(|(folder, _)| *folder));
-        let wanted: BTreeSet<&str> = wanted.into_iter().take(MAX_WATCHES).collect();
+        let wanted: BTreeSet<&str> = wanted.into_iter().take(self.max_folders).collect();
         // Counted from now on, before any watch moves, so no change in a new folder is lost.
         {
             let mut filter = lock(&self.filter);
+            filter.every = false;
             filter.git_dir.clone_from(&self.git_dir);
             filter.dirs = wanted.iter().map(|dir| filter.key(dir)).collect();
             let trees = untracked.iter().filter_map(|dir| dir.strip_suffix('/'));
@@ -1471,10 +1486,10 @@ pub(crate) mod tests {
         // Ignored without a `.gitignore`: nothing else is listed.
         std::fs::write(root.join(".git/info/exclude"), "huge/\n").unwrap();
         let mut watcher = Watcher::new(&root).unwrap();
-        assert_eq!(watcher.max_files, MAX_FILES);
+        assert_eq!(watcher.most.entries, MAX_FILES);
         // A small cap, so the test writes a few files rather than `MAX_FILES`.
         let cap = 40;
-        watcher.max_files = cap;
+        watcher.most = Room::full(cap);
         let huge = root.join("huge");
         std::fs::create_dir_all(huge.join("a")).unwrap();
         std::fs::write(huge.join("a/x"), "").unwrap();
@@ -1654,6 +1669,7 @@ pub(crate) mod tests {
             dirs: BTreeSet::from(["".to_owned(), "src".to_owned(), "a/b".to_owned()]),
             trees: BTreeSet::from(["new".to_owned()]),
             folded: false,
+            every: false,
             dropped: false,
         };
         let counts = |path: &str| filter.counts(&root.join(path));
@@ -1797,6 +1813,44 @@ pub(crate) mod tests {
         assert!(!lock(&filter).dropped);
         send();
         assert!(lock(&filter).dropped);
+    }
+
+    /// What the app is sent is capped; what two lists are compared by is not, nor, under one watch,
+    /// the folders whose changes count.
+    #[tokio::test]
+    async fn a_whole_list_goes_past_what_the_app_is_sent() {
+        for (strategy, folders) in [
+            (Strategy::Root, 33_554_432),
+            (Strategy::Folders, MAX_WATCHES),
+        ] {
+            let (_dir, root) = repo();
+            for file in ["a", "b", "x/c", "y/d"] {
+                write(&root, file);
+            }
+            let mut watcher = Watcher::with(&root, strategy, None).unwrap();
+            assert_eq!(watcher.max_folders, MAX_WATCHES);
+            (watcher.most, watcher.max_folders) = (Room::full(2), 1);
+            assert!(!lock(&watcher.filter).counts(&root.join("z/new")));
+            let listing = watcher.list().unwrap();
+            assert_eq!((names(&listing), listing.truncated), (vec!["a", "b"], true));
+            assert_eq!(watcher.dirs.len(), 1);
+            watcher.whole();
+            assert_eq!(watcher.max_folders, folders);
+            // Before it lists, whatever changes in the worktree counts; after, as ever.
+            let counts = |path: &str| lock(&watcher.filter).counts(&root.join(path));
+            assert!(counts("z/new") && !counts(".git/config") && !counts("/z"));
+            let listing = watcher.list().unwrap();
+            assert_eq!(names(&listing), ["a", "b", "x/c", "y/d"]);
+            assert!(!listing.truncated);
+            assert_eq!(watched(&watcher), ["", "x", "y"]);
+            assert!(!lock(&watcher.filter).counts(&root.join("z/new")));
+        }
+        // The names' bytes neither: as many as the app is sent hold no more than this.
+        let long = "n".repeat(1000);
+        let names: Vec<String> = (0..4000).map(|n| format!("{long}{n}")).collect();
+        let fill = |mut room: Room| room.fill(names.iter().map(String::as_str)).1;
+        let (entries, bytes) = (MAX_FILES, usize::MAX);
+        assert!(fill(Room::full(MAX_FILES)) && !fill(Room { entries, bytes }));
     }
 
     #[tokio::test]

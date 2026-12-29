@@ -262,7 +262,8 @@ pub fn spawn(
         root: spec.root.to_string_lossy().into_owned(),
         progress: HashMap::new(),
         reports: 0,
-        watches: Watches::default(),
+        confined: running.confined,
+        watches: Arc::default(),
     };
     let reader = tokio::spawn(reading.run(stdout, pid));
     let why = out.why.clone();
@@ -352,8 +353,10 @@ struct Reading {
     progress: HashMap<String, (String, String, u64)>,
     /// The progress reports so far.
     reports: u64,
+    /// Whether it runs in the sandbox, and so was told it may register files.
+    confined: bool,
     /// The files it registered.
-    watches: Watches,
+    watches: Arc<Watches>,
 }
 
 impl Reading {
@@ -410,14 +413,21 @@ impl Reading {
         let _ = self.events.send(Event::Watches {
             key: self.key.clone(),
             generation: self.generation,
-            watches: Arc::new(self.watches.clone()),
+            watches: self.watches.clone(),
         });
     }
 
     /// A request of the server's: answered as a client that offers nothing more.
     fn asked(&mut self, method: &str, id: Value, params: &Value) {
         let result = match method {
-            "client/registerCapability" => match self.watches.register(params) {
+            // Never offered: nothing it registers is done.
+            "client/registerCapability" | "client/unregisterCapability" if !self.confined => {
+                Some(Value::Null)
+            }
+            // Read off the runtime's workers: it is as long as the server likes, up to its limits.
+            "client/registerCapability" => match tokio::task::block_in_place(|| {
+                Arc::make_mut(&mut self.watches).register(params)
+            }) {
                 Ok(files) => {
                     files.then(|| self.watches());
                     Some(Value::Null)
@@ -430,7 +440,7 @@ impl Reading {
                 }
             },
             "client/unregisterCapability" => {
-                let files = self.watches.unregister(params);
+                let files = Arc::make_mut(&mut self.watches).unregister(params);
                 files.then(|| self.watches());
                 Some(Value::Null)
             }
@@ -566,6 +576,10 @@ impl Running {
             // The sandbox lets it look at no other process: one that looks for its client's would
             // take it for gone, and end.
             params["processId"] = Value::Null;
+            // Nor see macOS's file events: Hive tells it of the files it registers (38.21b2). Any
+            // other watches for itself; one told of this may stop, and see less.
+            params["capabilities"]["workspace"]["didChangeWatchedFiles"] =
+                json!({"dynamicRegistration": true, "relativePatternSupport": true});
         }
         let answer = self.request("initialize", params, time).await;
         match answer {
@@ -662,15 +676,7 @@ fn initialize(root: &str, options: Option<&Value>) -> Value {
         "capabilities": {
             "general": {"positionEncodings": ["utf-16"]},
             "window": {"workDoneProgress": true},
-            "workspace": {
-                "configuration": true,
-                "workspaceFolders": true,
-                // 38.21b2: told by Hive's own watcher, for a server that registers files.
-                "didChangeWatchedFiles": {
-                    "dynamicRegistration": true,
-                    "relativePatternSupport": true
-                }
-            },
+            "workspace": {"configuration": true, "workspaceFolders": true},
             "textDocument": {
                 "synchronization": {"dynamicRegistration": false, "didSave": false},
                 "documentHighlight": {},

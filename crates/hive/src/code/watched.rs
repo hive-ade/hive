@@ -1,9 +1,10 @@
-//! Changes on disk told to the language servers (38.21b2, `docs/spike/plugins-languages.md`
-//! §6.4): Hive says it can watch files, a server registers the ones it wants
-//! (`client/registerCapability`, [`Watches`]), and `workspace/didChangeWatchedFiles` tells it of
-//! them, from the files panel's own watcher ([`disk::Disk`]). A server in the sandbox cannot use
-//! macOS's file events; with this none has to. One that registers nothing is told nothing, as LSP
-//! says.
+//! Changes on disk told to the language servers in the sandbox (38.21b2,
+//! `docs/spike/plugins-languages.md` §6.4), which cannot use macOS's file events: Hive tells such a
+//! server it can watch files, it registers the ones it wants (`client/registerCapability`,
+//! [`Watches`]), and `workspace/didChangeWatchedFiles` tells it of them, from the files panel's own
+//! watcher ([`disk::Disk`]). One that registers nothing is told nothing, as LSP says. A server that
+//! runs outside the sandbox is offered none of it, and watches for itself as it always did: some
+//! stop once they are offered this, and see files Hive does not list.
 //!
 //! A worktree is watched only while a server that runs in it registered files. What git ignores
 //! (`node_modules`, `target`) is not watched, as in the files panel.
@@ -20,17 +21,22 @@ use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
 use self::disk::{Change, Disk};
-use self::glob::Glob;
+use self::glob::{Glob, Room, Steps, spend};
 use super::server::Running;
 use super::{Key, Manager, State, lsp};
 
 /// The method a server registers its files for, and is told of them by.
 const METHOD: &str = "workspace/didChangeWatchedFiles";
-/// The most patterns one server may have registered, the most bytes of one, and the most all of
-/// them keep in memory ([`Glob::size`]).
+/// The most patterns one server may have registered, and registrations in one request; the most
+/// bytes of one, and of its folder; the most all of them keep in memory ([`Watches::size`]); and the
+/// most text written to read one request's (their braces' choices).
 const PATTERNS: usize = 2048;
 const PATTERN_TEXT: usize = 4096;
 const PATTERNS_SIZE: usize = 65_536;
+const READ_TEXT: usize = 1 << 20;
+/// The most steps of matching one burst of changes may take, for all of a worktree's servers: a
+/// fraction of a second. A server whose share is spent is told of every change left.
+const MATCHING: u64 = 50_000_000;
 /// The most characters of a registration's id.
 const ID_TEXT: usize = 256;
 /// The most files one message tells of; more follow in the next.
@@ -61,32 +67,54 @@ impl Watches {
         self.0.values().all(Vec::is_empty)
     }
 
+    /// What `registration` and its patterns keep in memory.
+    fn weight(registration: (&String, &Vec<Pattern>)) -> usize {
+        let (id, patterns) = registration;
+        id.len() + 1 + patterns.iter().map(Pattern::size).sum::<usize>()
+    }
+
     /// Takes a `client/registerCapability`'s `params`; whether it registered files. Refused whole
-    /// past the limits, so the server knows it is not told of them.
+    /// past the limits, so the server knows it is not told of them, and as soon as it is past one.
     pub fn register(&mut self, params: &Value) -> Result<bool, &'static str> {
+        const MANY: &str = "too many files to watch";
+        let asked = params["registrations"].as_array();
+        let asked = asked.map_or(&[][..], Vec::as_slice);
+        if asked.len() > PATTERNS {
+            return Err(MANY);
+        }
         let mut new = self.clone();
+        let mut room = Room {
+            kept: PATTERNS_SIZE - self.0.iter().map(Self::weight).sum::<usize>(),
+            text: READ_TEXT,
+        };
         let mut any = false;
-        for registration in params["registrations"].as_array().into_iter().flatten() {
-            if registration["method"] != METHOD {
-                continue;
-            }
+        for registration in asked.iter().filter(|r| r["method"] == METHOD) {
             let id = registration["id"].as_str().unwrap_or_default();
             if id.len() > ID_TEXT {
                 return Err("the registration's id is too long");
             }
+            // The same id again takes the place, and the room, of the one before.
+            let before = new.0.remove_entry(id);
+            room.kept += before.map_or(0, |(id, patterns)| Self::weight((&id, &patterns)));
+            spend(&mut room.kept, id.len() + 1).ok_or(MANY)?;
             let watchers = registration["registerOptions"]["watchers"].as_array();
+            let watchers = watchers.map_or(&[][..], Vec::as_slice);
+            if watchers.len() > PATTERNS {
+                return Err(MANY);
+            }
             let mut patterns = Vec::new();
-            for watcher in watchers.into_iter().flatten().take(PATTERNS + 1) {
-                patterns.extend(pattern(watcher)?);
+            for watcher in watchers {
+                let read = pattern(watcher, &mut room);
+                // Nothing is left of what was spent past its end.
+                let spent = room.kept == 0 || room.text == 0;
+                patterns.extend(read.map_err(|why| if spent { MANY } else { why })?);
             }
             new.0.insert(id.to_owned(), patterns);
             any = true;
         }
-        let all = || new.0.values().flatten();
-        let size = all().map(|pattern| pattern.glob.size()).sum::<usize>();
         // An id kept with no pattern counts as one.
-        if all().count().max(new.0.len()) > PATTERNS || size > PATTERNS_SIZE {
-            return Err("too many files to watch");
+        if new.0.values().flatten().count().max(new.0.len()) > PATTERNS {
+            return Err(MANY);
         }
         *self = new;
         Ok(any)
@@ -100,8 +128,14 @@ impl Watches {
         gone.count() > 0
     }
 
-    /// Those of `changes`, in the worktree `root` (`real` once resolved), registered here.
-    fn wanted<'c>(&self, (root, real): (&Path, &Path), changes: &'c [Change]) -> Vec<&'c Change> {
+    /// Those of `changes`, in the worktree `root` (`real` once resolved), registered here; every
+    /// one left once `steps` has none.
+    fn wanted<'c>(
+        &self,
+        (root, real): (&Path, &Path),
+        changes: &'c [Change],
+        steps: &Steps,
+    ) -> Vec<&'c Change> {
         // Each pattern with where the worktree is from its folder, by either of its names; one
         // of a folder that is not above the worktree nor in it takes nothing.
         let roots = std::iter::once(root).chain((real != root).then_some(real));
@@ -119,11 +153,14 @@ impl Watches {
             .collect();
         let wants = |(name, kind): &&Change| {
             let path = names(Path::new(name));
-            patterns.iter().any(|(pattern, place)| {
+            let path: Vec<&[char]> = path.iter().map(Vec::as_slice).collect();
+            let wants = |(pattern, place): &(&Pattern, Place)| {
+                steps.take(1);
                 // Created 1, changed 2, deleted 3: bits 1, 2 and 4.
                 let bit = 1 << (*kind as u64 - 1);
-                pattern.kinds & bit != 0 && place.takes(&pattern.glob, &path)
-            })
+                pattern.kinds & bit != 0 && place.takes(&pattern.glob, &path, steps)
+            };
+            steps.none() || patterns.iter().any(wants)
         };
         changes.iter().filter(wants).collect()
     }
@@ -144,13 +181,19 @@ impl Place {
     }
 
     /// Whether `glob`, read from here, takes the file `path` of the worktree.
-    fn takes(&self, glob: &Glob, path: &[Vec<char>]) -> bool {
+    fn takes(&self, glob: &Glob, path: &[&[char]], steps: &Steps) -> bool {
+        let (Self::Above(down) | Self::In(down)) = self;
+        steps.take(down.len());
+        let down = down.iter().map(Vec::as_slice);
         match self {
-            Self::Above(down) if down.is_empty() => glob.takes(path),
-            Self::Above(down) => glob.takes(&[down, path].concat()),
-            Self::In(down) => path
-                .strip_prefix(down.as_slice())
-                .is_some_and(|path| glob.takes(path)),
+            Self::Above(_) => {
+                let path: Vec<&[char]> = down.chain(path.iter().copied()).collect();
+                glob.takes(&path, steps)
+            }
+            Self::In(_) => {
+                let (above, path) = path.split_at(path.len().min(down.len()));
+                down.eq(above.iter().copied()) && glob.takes(path, steps)
+            }
         }
     }
 }
@@ -161,10 +204,19 @@ fn names(path: &Path) -> Vec<Vec<char>> {
     names.map(|name| name.chars().collect()).collect()
 }
 
+impl Pattern {
+    /// What it keeps in memory.
+    fn size(&self) -> usize {
+        let base = self.base.as_ref().map(|base| base.as_os_str().len());
+        base.unwrap_or_default() + self.glob.size()
+    }
+}
+
 /// A `FileSystemWatcher`: its `globPattern`, a text (from the worktree, or a whole path) or
 /// `{baseUri, pattern}`, and its `kind`. `None` when it is of no file on this disk (another URI);
-/// refused past the limits.
-fn pattern(watcher: &Value) -> Result<Option<Pattern>, &'static str> {
+/// refused past the limits, or past what `room` has.
+fn pattern(watcher: &Value, room: &mut Room) -> Result<Option<Pattern>, &'static str> {
+    const LONG: &str = "a pattern of files is too long";
     let glob = &watcher["globPattern"];
     let base = &glob["baseUri"];
     // A folder's URI, or a workspace folder with it.
@@ -172,13 +224,17 @@ fn pattern(watcher: &Value) -> Result<Option<Pattern>, &'static str> {
     let Some(text) = glob.as_str().or_else(|| glob["pattern"].as_str()) else {
         return Ok(None);
     };
+    if text.len().max(base.map_or(0, str::len)) > PATTERN_TEXT {
+        return Err(LONG);
+    }
     let base = match base.map(lsp::path) {
         Some(None) => return Ok(None),
         Some(folder) => folder,
         None => text.starts_with('/').then(|| PathBuf::from("/")),
     };
-    let glob = (text.len() <= PATTERN_TEXT).then(|| Glob::read(text));
-    let glob = glob.flatten().ok_or("a pattern of files is too long")?;
+    let glob = Glob::read(text, room).ok_or(LONG)?;
+    let kept = base.as_ref().map_or(0, |base| base.as_os_str().len());
+    spend(&mut room.kept, kept).ok_or(LONG)?;
     let kinds = watcher["kind"].as_u64().unwrap_or(EVERY_KIND);
     Ok(Some(Pattern { base, glob, kinds }))
 }
@@ -213,49 +269,67 @@ impl Manager {
         }
     }
 
-    /// Tells `worktree`'s servers of its changes until it is dropped, or can no longer be
-    /// watched (it is gone, git fails at the start).
+    /// Tells `worktree`'s servers of its changes until it is dropped. While it cannot be watched
+    /// (git fails, macOS gives no events) it is tried again every [`super::Config::watch_again`],
+    /// and the files written since the first try are told of then.
     async fn watch(self, worktree: String) {
         let since = SystemTime::now() - DISK_CLOCK;
-        let started = tokio::task::block_in_place(|| {
-            let (root, plain) = (self.host().tree)(&worktree)?;
-            Disk::new(&root, plain.as_deref(), since)
-        });
-        let Ok((mut disk, late)) = started else {
-            return;
-        };
-        self.tell(&worktree, disk.root(), &late);
-        while disk.changed().await.is_ok() {
-            let changes = tokio::task::block_in_place(|| disk.changes());
-            self.tell(&worktree, disk.root(), &changes);
-            // As the files panel's: stays stoppable even if a wait returned at once every time.
-            tokio::task::yield_now().await;
+        let mut logged = false;
+        loop {
+            let started = tokio::task::block_in_place(|| {
+                let (root, plain) = (self.host().tree)(&worktree)?;
+                Disk::new(&root, plain.as_deref(), since)
+            });
+            match started {
+                Ok((mut disk, late)) => {
+                    self.tell(&worktree, disk.root(), &late, MATCHING);
+                    while disk.changed().await.is_ok() {
+                        let changes = tokio::task::block_in_place(|| disk.changes());
+                        self.tell(&worktree, disk.root(), &changes, MATCHING);
+                        // As the files panel's: stays stoppable even if a wait returned at once
+                        // every time.
+                        tokio::task::yield_now().await;
+                    }
+                }
+                Err(err) => {
+                    if !std::mem::replace(&mut logged, true) {
+                        eprintln!("hive: cannot watch {worktree} for its language servers: {err}");
+                    }
+                }
+            }
+            tokio::time::sleep(self.inner.config.watch_again).await;
         }
     }
 
-    /// Tells each of `worktree`'s servers of those of `changes` it registered, and asks those
-    /// that serve diagnostics for the open files' again: a file changed on disk may have changed
-    /// them. (`real`: the worktree, resolved.)
-    fn tell(&self, worktree: &str, real: &Path, changes: &[Change]) {
+    /// Tells each of `worktree`'s servers of those of `changes` it registered, matched in at most
+    /// `steps` steps for all of them, and asks those that serve diagnostics for the open files'
+    /// again: a file changed on disk may have changed them. (`real`: the worktree, resolved.)
+    fn tell(&self, worktree: &str, real: &Path, changes: &[Change], steps: u64) {
         let root = Path::new(worktree);
-        // Matched outside the lock: a branch switched changes thousands.
+        // Matched outside the lock, and off the runtime's workers: a branch switched changes
+        // thousands, and the patterns are the servers'.
         let servers: Vec<(Key, Arc<Running>, Arc<Watches>)> = (self.state().servers.iter())
-            .filter(|((w, _), _)| w == worktree)
+            .filter(|((w, _), s)| w == worktree && !s.watches.is_empty())
             .filter_map(|(key, s)| Some((key.clone(), s.running.clone()?, s.watches.clone())))
             .collect();
+        // One server's patterns take nothing of another's share.
+        let share = steps / servers.len().max(1) as u64;
         let mut told = BTreeSet::new();
-        for (key, running, watches) in servers {
-            for some in watches.wanted((root, real), changes).chunks(CHANGES) {
-                let some: Vec<Value> = (some.iter())
-                    .map(|(name, kind)| {
-                        let uri = lsp::uri(&root.join(name).to_string_lossy());
-                        json!({"uri": uri, "type": *kind as u64})
-                    })
-                    .collect();
-                running.notify(METHOD, json!({ "changes": some }));
-                told.insert(key.clone());
+        tokio::task::block_in_place(|| {
+            for (key, running, watches) in servers {
+                let steps = Steps::new(share);
+                for some in (watches.wanted((root, real), changes, &steps)).chunks(CHANGES) {
+                    let some: Vec<Value> = (some.iter())
+                        .map(|(name, kind)| {
+                            let uri = lsp::uri(&root.join(name).to_string_lossy());
+                            json!({"uri": uri, "type": *kind as u64})
+                        })
+                        .collect();
+                    running.notify(METHOD, json!({ "changes": some }));
+                    told.insert(key.clone());
+                }
             }
-        }
+        });
         let mut state = self.state();
         for key in told {
             self.repull(&mut state, &key);

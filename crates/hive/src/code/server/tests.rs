@@ -418,6 +418,18 @@ fn the_files_a_server_registers_are_handed_on() {
     assert_eq!(told(), None);
     assert_eq!(ask("client/unregisterCapability", gone("a")), done);
     assert_eq!(told(), Some(true));
+    // One outside the sandbox was offered none of it: answered as ever, whatever it says.
+    let (mut reading, mut events, mut written) = self::reading();
+    reading.confined = false;
+    for (method, params) in [
+        ("client/registerCapability", files("a")),
+        ("client/registerCapability", files(&"i".repeat(300))),
+        ("client/unregisterCapability", gone("a")),
+    ] {
+        reading.message(json!({"jsonrpc": "2.0", "id": 3, "method": method, "params": params}));
+        assert_eq!(reply(&mut written), done);
+        assert!(events.try_recv().is_err());
+    }
 }
 
 /// A reader fed messages by hand, and what it tells and writes.
@@ -443,7 +455,8 @@ fn reading() -> (
         root: "/w x".to_owned(),
         progress: HashMap::new(),
         reports: 0,
-        watches: Watches::default(),
+        confined: true,
+        watches: Arc::default(),
     };
     (reading, events_rx, written)
 }
