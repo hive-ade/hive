@@ -282,3 +282,52 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await expectNoAxeViolations(page, [".context-menu"]);
   });
 }
+
+test("a terminal squeezed to nothing follows its output again once it has room", async ({
+  page,
+}) => {
+  /** Whether terminal 2 shows its end, where its cursor is. */
+  const atEnd = () =>
+    page.evaluate(async () => {
+      const url = "/src/terminals.ts";
+      const { terminal } = await import(/* @vite-ignore */ url);
+      const { baseY, viewportY } = terminal(2).buffer.active;
+      return baseY - viewportY;
+    });
+  await page.goto("/");
+  await startAgents(page, 1);
+  await terminal(page);
+  // A full scrollback, and one that is not.
+  for (const lines of [50, 9000]) {
+    await print(page, 2, ran("seq", "line of text\r\n".repeat(lines)));
+    // The side panel leaves the pane two columns.
+    await page.setViewportSize({ width: 640, height: 500 });
+    await expect.poll(() => cols(page, 2)).toBe(2);
+    await palette(page, "Open the command's output");
+    await expect(dialog(page)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog(page)).toBeHidden();
+    await print(page, 2, "\r\nmore\r\n$ ");
+    await palette(page, "Show or hide the side panel's view");
+    await expect.poll(() => cols(page, 2)).toBeGreaterThan(20);
+    await expect.poll(atEnd).toBe(0);
+    await print(page, 2, ran("later", "x\r\ny\r\n"));
+    expect(await atEnd()).toBe(0);
+    await expect(bars(page).last()).toBeVisible();
+    await palette(page, "Show or hide the side panel's view");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect.poll(() => cols(page, 2)).toBeGreaterThan(60);
+    await print(page, 2, "\r\nmore\r\n$ ");
+    expect(await atEnd()).toBe(0);
+  }
+  // Scrolled up by the user, it stays where it is.
+  await page.evaluate(async () => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    terminal(2).scrollLines(-10);
+  });
+  await page.setViewportSize({ width: 1100, height: 700 });
+  await expect.poll(() => cols(page, 2)).toBeLessThan(80);
+  await print(page, 2, "more\r\n$ ");
+  expect(await atEnd()).toBeGreaterThan(5);
+});

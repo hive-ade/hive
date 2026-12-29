@@ -5,6 +5,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { type ITerminalOptions, type ITheme, Terminal } from "@xterm/xterm";
 import LIGATURES from "./assets/fonts/ligatures.json";
 import { forgetTerminals, offerUndo, rememberTerminal } from "./closed";
+import { followEnd } from "./followEnd";
 import { type Block, Marks } from "./marks";
 import type { AccountDir, HostMessage, SharedTerminal } from "./protocol";
 import { openLink, safeUrl } from "./shell/Markdown";
@@ -461,6 +462,7 @@ async function startTerminal(
   term.unicode.activeVersion = "11";
   // Before any output: the first prompt is marked too.
   const marks = new Marks(term);
+  followEnd(term);
   // 0 until the service answers (terminal channels start at 1): output can come first.
   let id = 0;
   let unacked = 0;
