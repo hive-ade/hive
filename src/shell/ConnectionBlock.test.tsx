@@ -243,3 +243,14 @@ test("after a reconnect, messages reach the same handler as at startup", async (
     ),
   );
 });
+
+test("the block gives the focus back to what had it (38.15)", () => {
+  render(<App />);
+  act(() => apply({ type: "welcome", version: "0.1.0", distro: null }));
+  const before = screen.getByRole("separator", { name: "Resize the sidebar" });
+  before.focus();
+  act(() => apply({ type: "disconnected", reason: "gone", bundled: true }));
+  expect(document.activeElement?.textContent).toContain("Reconnect");
+  act(() => apply({ type: "welcome", version: "0.1.0", distro: null }));
+  expect(document.activeElement).toBe(before);
+});
