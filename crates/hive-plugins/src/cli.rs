@@ -1,10 +1,14 @@
-//! The command line: `host <id> <plugin.wasm>`, `check <plugin.wasm>`, `--version`. The service
-//! is the only caller of `host`; `check` is what `hive plugin check` asks about a plugin's code.
+//! The command line: `host <id> <plugin.wasm>`, `check <plugin.wasm>`, `fetch <folder>
+//! <download…>`, `--version`. The service is the only caller of `host` and `fetch`; `check` is
+//! what `hive plugin check` asks about a plugin's code.
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::Path;
 
+use hive::servers::Download;
+
+use crate::fetch::Fetcher;
 use crate::runtime::Runtime;
 use crate::serve::{Link, serve};
 
@@ -16,11 +20,16 @@ pub const WASM_LIMIT: u64 = 32 << 20;
 /// linear memory that moves as it grows is mapped twice for a moment.
 pub const MEMORY_LIMIT: u64 = 1_073_741_824;
 
-const USAGE: &str = "usage: hive-plugins host <id> <plugin.wasm> | check <plugin.wasm>";
+const USAGE: &str = "usage: hive-plugins host <id> <plugin.wasm> | check <plugin.wasm> | \
+                     fetch <folder> <format> <size> <sha256> <unpacked> <program> -- <url>";
+
+/// What caps the memory of the whole process before a plugin runs in it.
+pub type Cap = fn() -> std::io::Result<()>;
 
 /// Runs the command `args` (the program's name first) with `link` as the frames' ends and
-/// `errors` as the log; the process's exit code: 0 done, 1 a problem, 2 a bad command.
-pub fn run(args: Vec<OsString>, link: Link, errors: &mut dyn Write) -> u8 {
+/// `errors` as the log, a plugin within `cap` ([`limit_memory`]; a test, whose process runs others
+/// too, gives its own); the process's exit code: 0 done, 1 a problem, 2 a bad command.
+pub fn run(args: Vec<OsString>, link: Link, errors: &mut dyn Write, cap: Cap) -> u8 {
     let args: Vec<&str> = (args.iter().skip(1))
         .map(|arg| arg.to_str().unwrap_or(""))
         .collect();
@@ -30,9 +39,16 @@ pub fn run(args: Vec<OsString>, link: Link, errors: &mut dyn Write) -> u8 {
             Ok(_) => (0, "ok".to_owned()),
             Err(why) => (1, why),
         },
-        ["host", id, wasm] => match host(Path::new(wasm), link) {
+        ["host", id, wasm] => match host(Path::new(wasm), link, cap) {
             Ok(()) => return 0,
             Err(why) => (1, format!("hive-plugins: {id}: {why}")),
+        },
+        ["fetch", into, download @ ..] => match Download::from_args(download) {
+            Ok(download) => {
+                let mut said = link.into_output();
+                return Fetcher::default().run(Path::new(into), &download, &mut said);
+            }
+            Err(why) => (2, format!("{why}\n{USAGE}")),
         },
         _ => (2, USAGE.to_owned()),
     };
@@ -41,10 +57,9 @@ pub fn run(args: Vec<OsString>, link: Link, errors: &mut dyn Write) -> u8 {
     code
 }
 
-/// The plugin at `wasm` served on `link`, within the process's memory limit.
-fn host(wasm: &Path, link: Link) -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(target_os = "linux")]
-    limit_memory()?;
+/// The plugin at `wasm` served on `link`, within `cap`: never started when it cannot be set.
+fn host(wasm: &Path, link: Link, cap: Cap) -> Result<(), Box<dyn std::error::Error>> {
+    cap()?;
     serve(&load(wasm)?, link)?;
     Ok(())
 }
@@ -66,14 +81,19 @@ fn load(wasm: &Path) -> Result<Runtime, String> {
 }
 
 /// The process's address space capped at [`MEMORY_LIMIT`] (or the lower limit it already has),
-/// and no core dump.
+/// and no core dump. On Linux only: elsewhere the service's look at its memory is the limit.
 #[cfg(target_os = "linux")]
-fn limit_memory() -> std::io::Result<()> {
+pub fn limit_memory() -> std::io::Result<()> {
     use nix::sys::resource::{Resource, getrlimit, setrlimit};
     setrlimit(Resource::RLIMIT_CORE, 0, 0)?;
     let (_, hard) = getrlimit(Resource::RLIMIT_AS)?;
     let most = MEMORY_LIMIT.min(hard);
     Ok(setrlimit(Resource::RLIMIT_AS, most, most)?)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn limit_memory() -> std::io::Result<()> {
+    Ok(())
 }
 
 #[cfg(test)]
