@@ -261,9 +261,10 @@ for (const theme of ["hive-dark", "hive-light"]) {
     // The side panel hidden, the terminal has room, and the last prompt is on its screen.
     await palette(page, "Show or hide the side panel's view");
     await expect(page.locator(".terminal-pane:visible")).toBeVisible();
-    await print(page, 2, ran("make", "short\r\n", 1));
+    await print(page, 2, ran(command.slice(0, 240), "short\r\n", 1));
     await bars(page).last().click();
     const menu = page.getByRole("menu", { name: "Command output" });
+    await expect(menu).toContainText("--a-very-long-flag-name");
     await expect(menu).toBeInViewport({ ratio: 1 });
     await expectNoAxeViolations(page, [".context-menu"]);
   });
