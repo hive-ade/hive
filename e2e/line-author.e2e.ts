@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { fontsIn } from "./ready";
 import { pickTheme } from "./theme";
 
 test("who wrote a line: a session's edit opens its row; an unknown line answers by the line (27.5)", async ({
@@ -95,6 +96,7 @@ test("who wrote a line: at the narrowest panel each file's line fits, its name a
     localStorage.setItem("hive.widths", JSON.stringify({ panelWidth: 280 })),
   );
   await page.goto("/");
+  await fontsIn(page);
   const tree = page.getByRole("navigation", { name: "Projects" });
   await tree.getByRole("button", { name: "fix-login" }).click();
   const panel = page.getByRole("complementary", { name: "Side panel" });

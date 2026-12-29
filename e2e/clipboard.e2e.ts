@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { mac, mod } from "./host";
+import { fitted, fontsIn } from "./ready";
 
 // Terminal copy and paste without WebKit's "Paste" bubble (17.8): copy on select copies on
 // mouse-up (a user gesture), and on macOS Cmd+V is the engine's own paste, not a script read.
@@ -35,12 +36,14 @@ function cell(page: Page, col: number, row: number): Promise<{ x: number; y: num
 /** Opens a terminal in fix-login and runs `echo one` in it. */
 async function echoOne(page: Page): Promise<void> {
   await page.goto("/");
+  await fontsIn(page);
   await page
     .getByRole("navigation", { name: "Projects" })
     .getByRole("button", { name: "fix-login" })
     .click();
   await page.getByTitle("New terminal or file").click();
   await page.getByRole("menuitem", { name: "Terminal" }).click();
+  await fitted(page);
   await expect.poll(() => screen(page)).toBe("mock$");
   await page.keyboard.type("echo one");
   await page.keyboard.press("Enter");

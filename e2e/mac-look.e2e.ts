@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { mod } from "./host";
+import { fontsIn } from "./ready";
 import { ONE_LIGHT, pickTheme } from "./theme";
 
 // D18.10 (a, b, d): a window that tiles, a System theme and the launch colour, and macOS' own
@@ -169,6 +170,7 @@ test.describe("the PRs view scrolled, on macOS (D20.5)", () => {
 
   test("the right panel's scrollbar is the prototype's thin thumb", async ({ page }) => {
     await page.goto("/");
+    await fontsIn(page);
     const tree = page.getByRole("navigation", { name: "Projects" });
     await tree
       .locator(".tree-row.worktree", { hasText: "fix-login" })
