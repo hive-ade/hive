@@ -2,7 +2,6 @@ use super::super::tests::{Fixture, log_lines, wait_for};
 use super::disk::Kind::{Changed, Created, Deleted};
 use super::*;
 use hive_protocol::CodeState;
-use std::time::Duration;
 
 /// A server's registration of every `*.fk` file.
 pub(crate) const REGISTER: &str = r#"{"jsonrpc":"2.0","id":9,"method":"client/registerCapability","params":{"registrations":[{"id":"r","method":"workspace/didChangeWatchedFiles","registerOptions":{"watchers":[{"globPattern":"**/*.fk"}]}}]}}"#;
@@ -189,7 +188,9 @@ async fn a_server_that_registers_files_is_told_of_their_changes() {
     std::fs::write(w.join("c.txt"), "x").unwrap();
     std::fs::write(w.join("é b.fk"), "x").unwrap();
     let b = || lsp::uri("é b.fk").rsplit('/').next().unwrap().to_owned();
-    wait_for(|| told(&fixture).contains(&(b(), 1))).await;
+    // Written while the watch started, it is one changed.
+    let came = |fixture: &Fixture| (1..=2).any(|kind| told(fixture).contains(&(b(), kind)));
+    wait_for(|| came(&fixture)).await;
     // The open files' diagnostics may be others now.
     fixture.logged("textDocument/diagnostic", pulled + 1).await;
     std::fs::remove_file(w.join("é b.fk")).unwrap();

@@ -399,6 +399,24 @@ async fn refused_while_it_was_looked_for_nothing_starts() {
     fixture.nothing_started().await;
 }
 
+/// Or between the file opened and its server looked for.
+#[tokio::test(flavor = "multi_thread")]
+async fn refused_before_it_was_looked_for_nothing_starts() {
+    let mut fixture = Fixture::plugged(Access::Read, &[]);
+    let w = fixture.worktree("w");
+    let place = (&*w, &*w, "a.fk");
+    let opening = fixture
+        .manager
+        .open(1, place, Some("x".into()), &fixture.settings);
+    fixture.answer(Some(false));
+    fixture.settings_changed();
+    let status = fixture
+        .manager
+        .start(opening.ok().unwrap(), OsString::new());
+    assert_eq!(state_of(&status), CodeState::NotTrusted);
+    fixture.nothing_started().await;
+}
+
 /// [`copy`] of the folder [`Fixture::host`] makes.
 fn copy_of(fixture: &Fixture) -> impl Fn(&str) -> Option<Stored> + Send + Sync + use<> {
     let folder = fixture.dir.path().join("srv");
@@ -514,7 +532,7 @@ async fn caches_stay_only_with_their_project_and_plugin() {
     let fixture = Fixture::plugged(Access::Read, &[]);
     let w = fixture.worktree("w");
     let cache = fixture.cache();
-    let followed = || BTreeSet::from([w.clone()]);
+    let followed = &BTreeSet::from([w.clone()]);
     fixture.manager.keep_caches(followed);
     assert!(cache.is_dir());
     fixture.manager.set_languages(Languages::default());
@@ -522,11 +540,13 @@ async fn caches_stay_only_with_their_project_and_plugin() {
     assert!(!cache.exists());
     fixture.language(Access::Read, &[]);
     let cache = fixture.cache();
-    fixture.manager.keep_caches(BTreeSet::new);
+    fixture.manager.keep_caches(&BTreeSet::new());
     assert!(!cache.exists());
-    // Where nothing is limited there are none.
+    // Where nothing is limited there are none to look at.
+    let cache = fixture.cache();
     fixture.host(|host| host.sandbox = None);
-    fixture.manager.keep_caches(|| panic!("asked"));
+    fixture.manager.keep_caches(&BTreeSet::new());
+    assert!(cache.is_dir());
 }
 
 /// From the manager to a real `sandbox-exec`: the server starts, reads the project's files (the

@@ -58,10 +58,9 @@ impl Glob {
 
     /// Whether it takes the path of these names.
     pub fn takes(&self, path: &[Vec<char>]) -> bool {
-        let one = |name: &Name, text: &Vec<char>| match name {
-            Name::Folders => false,
-            Name::Like(tokens) => wild(tokens, text, &|t| *t == Token::Many, &is),
-        };
+        let like =
+            |tokens: &[Token], text: &[char]| wild(tokens, text, &|t| *t == Token::Many, &is);
+        let one = |name: &Name, text: &Vec<char>| matches!(name, Name::Like(t) if like(t, text));
         (self.0.iter()).any(|names| wild(names, path, &|n| *n == Name::Folders, &one))
     }
 }
@@ -160,8 +159,7 @@ fn set(text: &str) -> Option<(Token, &str)> {
 fn is(token: &Token, c: &char) -> bool {
     match token {
         Token::Char(own) => own == c,
-        Token::One => true,
-        Token::Many => false,
+        Token::One | Token::Many => true,
         Token::Set { not, ranges } => {
             ranges.iter().any(|(from, to)| (from..=to).contains(&c)) != *not
         }
@@ -179,10 +177,11 @@ fn wild<P, T>(
 ) -> bool {
     let (mut at, mut from) = (0, 0);
     let mut last = None;
-    for _ in 0..=(pattern.len() + 1) * (text.len() + 1) {
+    // `None`: not known yet.
+    let mut step = || {
         let part = pattern.get(at);
         let Some(next) = text.get(from) else {
-            return pattern[at..].iter().all(many);
+            return Some(pattern[at..].iter().all(many));
         };
         if part.is_some_and(many) {
             at += 1;
@@ -193,10 +192,12 @@ fn wild<P, T>(
             (at, from) = (after, took + 1);
             last = Some((after, took + 1));
         } else {
-            return false;
+            return Some(false);
         }
-    }
-    false
+        None
+    };
+    let most = (pattern.len() + 1) * (text.len() + 1);
+    (0..=most).find_map(|_| step()).unwrap_or(false)
 }
 
 #[cfg(test)]

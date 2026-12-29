@@ -312,6 +312,14 @@ async fn a_servers_cache_goes_with_its_project() {
     wait_until(|| !stale.exists());
     follow(&mut app, &root).await;
     let own = caches.open(&root, &plugin, "x").unwrap();
+    let left = caches.open("/not/followed", &plugin, "x").unwrap();
+    // The service started again keeps a followed project's.
+    drop(app);
+    assert!(daemon.wait_exit().success());
+    let mut daemon = repo.env.daemon();
+    let mut app = repo.env.connect(hive_protocol::Role::App).await;
+    wait_until(|| !left.exists());
+    assert!(own.is_dir());
     app.send(0, Control::RemoveProject { id: root }).await;
     wait_until(|| !own.exists());
     drop(app);

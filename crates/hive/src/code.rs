@@ -511,11 +511,11 @@ impl Manager {
     }
 
     /// The servers' caches of the followed `projects` stay, for the plugins in use; every other
-    /// is deleted. Blocks on the disk; `projects` is asked only where there are caches.
-    pub fn keep_caches(&self, projects: impl Fn() -> BTreeSet<String>) {
+    /// is deleted. Blocks on the disk.
+    pub fn keep_caches(&self, projects: &BTreeSet<String>) {
         let plugins = self.languages().iter().map(|l| l.plugin.clone()).collect();
         if let Some(sandbox) = &self.host().sandbox {
-            sandbox.caches().keep(&projects(), &plugins);
+            sandbox.caches().keep(projects, &plugins);
         }
     }
 
@@ -739,7 +739,8 @@ impl Manager {
         };
         let own = language.as_deref();
         let ready = match may {
-            Err(_) => return,
+            // Answered meanwhile: told below.
+            Err(_) => Ok(None),
             Ok(May::Read) => own.map_or(Ok(None), |own| self.confined(key, project, own)),
             Ok(May::Run) => {
                 let found = languages.find(&code, &key.1, Path::new(&key.0), &path);

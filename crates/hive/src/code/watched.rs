@@ -14,7 +14,7 @@ mod glob;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
@@ -35,6 +35,9 @@ const PATTERNS_SIZE: usize = 65_536;
 const ID_TEXT: usize = 256;
 /// The most files one message tells of; more follow in the next.
 const CHANGES: usize = 1000;
+/// How far behind the clock the time a disk gives a file may be (FAT's steps are 2 s): a file told
+/// of that did not change costs nothing, one missed stays wrong.
+const DISK_CLOCK: Duration = Duration::from_secs(2);
 /// LSP's `WatchKind` when a server gives none: created, changed and deleted.
 const EVERY_KIND: u64 = 7;
 
@@ -152,13 +155,10 @@ impl Place {
     }
 }
 
-/// The names of `path`, without its root.
+/// The names of `path`, a relative one.
 fn names(path: &Path) -> Vec<Vec<char>> {
-    let names = path.components().filter_map(|part| match part {
-        std::path::Component::Normal(name) => Some(name.to_string_lossy().chars().collect()),
-        _ => None,
-    });
-    names.collect()
+    let names = path.iter().map(|name| name.to_string_lossy());
+    names.map(|name| name.chars().collect()).collect()
 }
 
 /// A `FileSystemWatcher`: its `globPattern`, a text (from the worktree, or a whole path) or
@@ -216,24 +216,20 @@ impl Manager {
     /// Tells `worktree`'s servers of its changes until it is dropped, or can no longer be
     /// watched (it is gone, git fails at the start).
     async fn watch(self, worktree: String) {
-        let since = SystemTime::now();
+        let since = SystemTime::now() - DISK_CLOCK;
         let started = tokio::task::block_in_place(|| {
             let (root, plain) = (self.host().tree)(&worktree)?;
             Disk::new(&root, plain.as_deref(), since)
         });
-        let Ok((mut disk, mut changes)) = started else {
+        let Ok((mut disk, late)) = started else {
             return;
         };
-        loop {
-            if !changes.is_empty() {
-                self.tell(&worktree, disk.root(), &changes);
-            }
+        self.tell(&worktree, disk.root(), &late);
+        while disk.changed().await.is_ok() {
+            let changes = tokio::task::block_in_place(|| disk.changes());
+            self.tell(&worktree, disk.root(), &changes);
             // As the files panel's: stays stoppable even if a wait returned at once every time.
             tokio::task::yield_now().await;
-            if disk.changed().await.is_err() {
-                return;
-            }
-            changes = tokio::task::block_in_place(|| disk.changes());
         }
     }
 

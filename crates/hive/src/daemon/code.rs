@@ -72,10 +72,10 @@ impl State {
     /// The servers' caches of the projects still followed and the plugins in use stay
     /// (38.21b2).
     pub(super) async fn keep_code_caches(&self) {
-        tokio::task::block_in_place(|| {
-            let projects = || self.projects.list().into_iter().map(|p| p.id).collect();
-            self.code.keep_caches(projects);
-        });
+        let projects = self.projects.list().into_iter().map(|p| p.id).collect();
+        let code = self.code.clone();
+        // Waited for, so two never cross; an error is only that it did not end.
+        let _ = tokio::task::spawn_blocking(move || code.keep_caches(&projects)).await;
     }
 
     /// A message of the servers': to every app, or to the session it is for while it is there.

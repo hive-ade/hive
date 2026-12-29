@@ -136,6 +136,24 @@ async fn each_file_is_told_of_once_by_what_it_is_now() {
     );
 }
 
+/// Git lists a tracked file that is gone from the disk: it is told of only once it is back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tracked_file_already_gone_is_not_told_of() {
+    let dir = real_dir();
+    let root = dir.path();
+    repo(root);
+    write(root, "gone.ts", "1");
+    git(root, &["add", "gone.ts"]);
+    std::fs::remove_file(root.join("gone.ts")).unwrap();
+    let (mut disk, late) = Disk::new(root, None, SystemTime::UNIX_EPOCH).unwrap();
+    assert_eq!(late, []);
+    let listing = disk.watcher.list().unwrap();
+    assert_eq!(listing.files, ["gone.ts"]);
+    assert_eq!(disk.look(&Touched::default(), Some(listing)), []);
+    write(root, "gone.ts", "1");
+    comes(&mut disk, &[("gone.ts", Created)]).await;
+}
+
 /// Git failing (here its folder gone for a while) loses nothing: the next answer looks at all.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_listing_that_fails_is_made_up_for() {
