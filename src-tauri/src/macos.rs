@@ -3175,7 +3175,7 @@ mod tests {
         GIVEN.store(number(3) as usize, SeqCst);
         assert_eq!(ask(Means::Quiet, World::Hive, "4"), Ok(String::new()));
         assert_eq!(ask(Means::Quiet, World::Hive, "\0"), Err(FRAME_GONE));
-        // Nor is one too long, which is not even read.
+        // Nor is one too long, which is not even read: this one cannot be.
         GIVEN.store(string(&"x".repeat(ANSWER)) as usize, SeqCst);
         let longest = ask(Means::Quiet, World::Hive, "4").unwrap();
         assert_eq!(longest.len(), ANSWER);
@@ -3185,15 +3185,11 @@ mod tests {
         extern "C" fn yes(_: Id, _: Sel, _: Id) -> Bool {
             YES
         }
-        extern "C" fn read(_: Id, _: Sel) -> *const c_char {
-            c"read".as_ptr()
-        }
         let long = instance(
             c"HiveLongText",
             &[
                 (c"isKindOfClass:", yes as *const c_void, c"c@:@"),
                 (c"length", over as *const c_void, c"Q@:"),
-                (c"UTF8String", read as *const c_void, c"*@:"),
             ],
         );
         GIVEN.store(long as usize, SeqCst);

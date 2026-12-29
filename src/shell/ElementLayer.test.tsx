@@ -42,7 +42,7 @@ const element = (picked: Picked): PickAnswer => ({
 });
 
 /** The layer over a page that gives `answer`; what it was asked, and how often it was left. */
-function layer(answer: (ask: PickAsk) => PickAnswer) {
+function layer(answer: (ask: PickAsk) => PickAnswer, frame: HTMLIFrameElement | null = null) {
   const asked: PickAsk[] = [];
   spyOn(transport, "pickElement").mockImplementation(async (_, ask) => {
     asked.push(ask);
@@ -57,7 +57,7 @@ function layer(answer: (ask: PickAsk) => PickAnswer) {
     <ElementLayer
       worktree="/w"
       port={20_001}
-      frame={{ current: null }}
+      frame={{ current: frame }}
       taken={false}
       onTaken={() => {}}
       onLeave={() => left.times++}
@@ -241,4 +241,28 @@ test("a click takes no focus; left, it goes back to what had it unless it moved 
   expect(document.activeElement).toBe(other);
   before.remove();
   other.remove();
+});
+
+test("the keys the page takes go back to the layer, then to the note", async () => {
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  frame.tabIndex = 0;
+  const { button } = layer(() => element(save), frame);
+  /** The page takes them from something that is gone since: a menu that closed. */
+  const steal = async () => {
+    const menu = document.body.appendChild(document.createElement("button"));
+    menu.focus();
+    menu.remove();
+    frame.focus();
+    expect(document.activeElement).toBe(frame);
+    fireEvent.blur(window);
+    await settled();
+    await settled();
+  };
+  await steal();
+  expect(document.activeElement).toBe(button);
+  fireEvent.click(button, { detail: 0 });
+  await settled();
+  await steal();
+  expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Note for the agent" }));
+  frame.remove();
 });
