@@ -103,7 +103,7 @@ test("a worktree is archived as its plan says, and comes back as it was", async 
   expect(s.last("archive_failed").message).toBe("This archive is no longer there");
 });
 
-test("the main worktree is refused, one in use unless forced; one with nothing to say is bare", async () => {
+test("the main worktree is refused, one in use unless accepted; one with nothing to say is bare", async () => {
   const s = service();
   const refused = await s.plan("main");
   expect(refused).toMatchObject({ error: "it is the main one", changed: 0, branch: null });

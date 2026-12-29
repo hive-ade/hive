@@ -3630,7 +3630,7 @@ fn commands_reach_the_managed_hive() {
     let restore = json!({"path": "/r", "from": {"turn": {"session": "s", "n": 1}}, "file": "a",
         "token": "t"});
     let undo_restore = json!({"path": "/r", "save": 7});
-    let archive = json!({"path": "/r", "token": "t", "force": false});
+    let archive = json!({"path": "/r", "token": "t", "accepted": ["running", "script"]});
     let archived = json!({"id": 7});
     let restore_archive = json!({"id": 7, "path": "/r", "branch": null});
     let note = json!({"target": {"kind": "session", "id": "s"}, "text": "n"});

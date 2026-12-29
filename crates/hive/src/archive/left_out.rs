@@ -59,6 +59,12 @@ fn split(name: &[u8]) -> (&[u8], &[u8]) {
     at.map_or((b"", name), |at| (&name[..at], &name[at + 1..]))
 }
 
+/// Whether the disk may take the names `a` and `b`, of the same file, for one: another name of it
+/// (a hard link) is no other spelling. Accents are not compared, so then it must have `one` name.
+fn alike(a: &[u8], b: &[u8], one: bool) -> bool {
+    a.eq_ignore_ascii_case(b) || (one && !a.is_ascii() && !b.is_ascii())
+}
+
 fn join(folder: &[u8], name: &[u8]) -> Vec<u8> {
     match folder {
         b"" => name.to_vec(),
@@ -129,11 +135,12 @@ impl Tree {
                 if !self.has(&own) {
                     let found = found.get_or_insert_with(|| self.found(at));
                     let same = found.get(&(meta.dev(), meta.ino())).into_iter().flatten();
-                    let other = |of: &&&[u8]| split(of).0 == in_tree && !here.contains(split(of).1);
-                    own = same
-                        .copied()
-                        .find(|of| other(&of))
-                        .map_or(own, <[u8]>::to_vec);
+                    let one = meta.is_dir() || meta.nlink() == 1;
+                    let other = |of: &&[u8]| {
+                        let (over, last) = split(of);
+                        over == in_tree && !here.contains(last) && alike(last, name, one)
+                    };
+                    own = same.copied().find(other).map_or(own, <[u8]>::to_vec);
                 }
                 if meta.is_dir() && self.folders.contains(&own) {
                     folders.push((path, own));

@@ -624,6 +624,27 @@ fn permissions_are_kept_and_what_is_this_worktrees_alone_is_named() {
 }
 
 #[test]
+fn a_name_the_disk_spells_otherwise_is_kept_and_another_of_the_same_file_is_named() {
+    let s = setup();
+    s.write(".gitignore", "*.log\n");
+    std::fs::create_dir_all(s.path.join("dir")).unwrap();
+    s.write("dir/in", "1");
+    s.write("name", "2");
+    run(&s.path, &["add", "-A"]);
+    run(&s.path, &["commit", "-q", "-m", "names"]);
+    // Git may go on with the old spelling, where the disk takes both for one.
+    std::fs::rename(s.path.join("name"), s.path.join("Name")).unwrap();
+    std::fs::rename(s.path.join("dir"), s.path.join("Dir")).unwrap();
+    assert_eq!(s.lost(), []);
+    // The same file under a name git ignores goes: a restore does not link it again.
+    std::fs::hard_link(s.path.join("Name"), s.path.join("x.log")).unwrap();
+    assert_eq!(
+        s.lost(),
+        [("x.log".to_owned(), "git ignores it".to_owned())]
+    );
+}
+
+#[test]
 fn a_restore_goes_through_no_link() {
     let mut s = setup();
     let (folder, elsewhere) = (
@@ -637,9 +658,16 @@ fn a_restore_goes_through_no_link() {
     let to = (s.path.to_str().unwrap(), Some("out"));
     std::fs::remove_dir_all(&folder).unwrap();
     std::fs::create_dir(&elsewhere).unwrap();
-    symlink(&elsewhere, &folder).unwrap();
     let why = " is a link, or no folder: the worktree does not come back through it";
     let refused = |err: io::Error| assert!(err.to_string().ends_with(why), "{err}");
+    // A folder that is gone is no obstacle, but a link put there while the archive is read is.
+    s.archives.plan(id, &s.root).unwrap();
+    {
+        let link = format!("ln -s '{}' '{}'", elsewhere.display(), folder.display());
+        let _fake = fake::before("unbundle", &link);
+        refused(s.archives.restore(id, &s.root, to, 2000).unwrap_err());
+    }
+    assert!(folder.is_symlink());
     refused(s.archives.plan(id, &s.root).unwrap_err());
     refused(s.archives.restore(id, &s.root, to, 2000).unwrap_err());
     assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);

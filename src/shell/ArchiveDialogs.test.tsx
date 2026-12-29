@@ -207,7 +207,7 @@ test("a restore says where and on what it comes back, then shows it with its ses
   expect(button("Restoring…").disabled).toBe(true);
   act(() => apply({ type: "archive_failed", id: 7, message: "look again" }));
   expect(alerts()).toEqual(["look again"]);
-  expect(plan).toHaveBeenCalledTimes(3);
+  expect(plan).toHaveBeenCalledTimes(2);
   back({ resume: "s-1" });
   expect(text()).toContain("A terminal opens there with claude --resume typed: press Enter");
   fireEvent.click(button("Restore"));
