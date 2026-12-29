@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { LOST } from "../archiveAnswers";
 import { diskText, filesText, openArchive, openArchives } from "../archives";
 import { openPush } from "../git";
 import { useShortcut } from "../keymap";
@@ -29,7 +30,7 @@ import {
 import { fileName } from "../tabs";
 import { openTerminal, showOpenFailure } from "../terminals";
 import { transport } from "../transport";
-import { Dialog, Fact } from "../ui/Dialog";
+import { Dialog, Fact, useWaiting } from "../ui/Dialog";
 import { openInEditor } from "../viewer/external";
 import { isMac } from "../window";
 import { askRemoveProject } from "./ConfirmDialog";
@@ -649,26 +650,40 @@ export function DeleteWorktreeDialog(props: {
   worktree: Worktree;
   title: string;
   verb: string;
+  /** The message `remove` sends, as `not_allowed` names it. */
+  request: string;
   remove: (path: string, force: boolean) => Promise<unknown>;
+  /** What to say of "anyway" once refused. */
+  instead?: string | null;
   children: ReactNode;
 }) {
   const { worktree: w, verb } = props;
   const failure = useHive((s) => s.worktreeDialog.failure);
   const failed = failure?.path === w.path && failure.name === null ? failure.message : null;
+  const { waiting, lost, wait } = useWaiting((s) => s.worktreeDialog.failure);
+  const wrong = lost ? `${LOST} if it was deleted, it is not in the sidebar` : failed;
   return (
-    <Dialog destructive refusal={failed} onSubmit={() => void props.remove(w.path, !!failed)}>
+    <Dialog
+      destructive
+      // None while it is asked again: the same one again is still a refusal.
+      refusal={waiting ? null : wrong}
+      onSubmit={() => wait(props.request, () => props.remove(w.path, !!failed))}
+    >
       <Dialog.Header>{props.title}</Dialog.Header>
       <Dialog.Body>
         {props.children}
-        {failed && (
+        {wrong && (
           <p className="field-error" role="alert">
-            {failed}
+            {wrong}
           </p>
         )}
+        {failed && props.instead && <p className="field-help">{props.instead}</p>}
       </Dialog.Body>
       <Dialog.Footer>
         <Dialog.Cancel />
-        <Dialog.Submit>{failed ? `${verb} anyway` : verb}</Dialog.Submit>
+        <Dialog.Submit waiting={waiting}>
+          {waiting ? `${verb.replace(/e$/, "")}ing…` : failed ? `${verb} anyway` : verb}
+        </Dialog.Submit>
       </Dialog.Footer>
     </Dialog>
   );
@@ -677,22 +692,29 @@ export function DeleteWorktreeDialog(props: {
 /** Deleting a worktree from its menu. The branch is always kept. */
 export function RemoveWorktreeDialog() {
   const w = useHive((s) => findWorktree(s.projects, s.modalWorktree));
+  const own = useHive(mayOwn);
   if (!w) return null;
+  const keeps = own && !w.review_of && (w.status?.changes ?? 0) > 0;
   return (
     <DeleteWorktreeDialog
       worktree={w}
       title="Delete worktree"
       verb="Delete"
+      instead={keeps ? "“Archive…” in its menu keeps the changes not committed." : null}
+      request="remove_worktree"
       remove={(path, force) => transport.removeWorktree(path, force)}
     >
       <p>
         Delete <strong>{w.name}</strong> and its folder <code>{w.path}</code>?
       </p>
-      {w.branch && (
-        <p className="field-help">
-          The branch <code>{w.branch}</code> is kept.
-        </p>
-      )}
+      <p className="field-help">
+        {w.branch && (
+          <>
+            The branch <code>{w.branch}</code> is kept.{" "}
+          </>
+        )}
+        Files git ignores are lost.
+      </p>
     </DeleteWorktreeDialog>
   );
 }

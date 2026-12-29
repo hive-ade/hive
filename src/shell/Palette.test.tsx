@@ -218,7 +218,7 @@ test("a folder project is removed from the palette as a project, with no worktre
   expect(labels.filter((l) => /^Show \w+$/.test(l))).toEqual(["Show Files", "Show Sessions"]);
 });
 
-test("a view's palette command opens the panel on it, with no shortcut (25.3)", () => {
+test("a view's palette command opens the panel on it, with no shortcut (25.3)", async () => {
   render(<App />);
   act(() => useHive.setState({ rightPanel: null, panelView: "files" }));
   const diff = paletteCommands(useHive.getState()).find((c) => c.label === "Show Diff");
@@ -226,6 +226,9 @@ test("a view's palette command opens the panel on it, with no shortcut (25.3)", 
   act(() => diff?.run());
   expect(useHive.getState().rightPanel).toBe("files");
   expect(useHive.getState().panelView).toBe("changes");
+  // And takes the keyboard there (38.15).
+  const icon = screen.getByRole("tab", { name: "Diff" });
+  await waitFor(() => expect(document.activeElement).toBe(icon));
 });
 
 test("a plugin in use lists its commands after the app's, with the chord the user gave (31.2d)", () => {

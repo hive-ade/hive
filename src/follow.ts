@@ -12,7 +12,9 @@ import {
   dropTableAsks,
   type HiveState,
   hostKey,
+  linkDown,
   type OpenFile,
+  panelOpen,
   panelWorktree,
   setSaveAfterAsks,
   setTableSentFrom,
@@ -29,7 +31,8 @@ import { saveBuffer } from "./viewer/save";
 
 /**
  * Keeps the service watching the worktree the right panel shows (`panelWorktree`), none while it
- * is closed. A new connection starts with no watch, so it is sent again. Also tells it which of
+ * is closed. A new connection starts with no watch, so it is sent again, and so does a remote
+ * host's new link (38.15: its files stayed as they were when it dropped). Also tells it which of
  * the listing's ignored folders (`dir/`) the Files tree has open (14.2), whenever that changes
  * and after every new watch (which starts with none). Returns the unsubscribe.
  */
@@ -37,12 +40,12 @@ export function followPanel(transport: Transport): () => void {
   let watched: string | null = null;
   let expanded: string[] = [];
   const sync = (s: HiveState) => {
-    const connected = s.connection.status === "connected";
-    const open = connected && s.rightPanel === "files";
+    const connected = s.connection.status === "connected" && !linkDown(s, s.host);
+    const open = connected && panelOpen(s);
     const shown = open ? (panelWorktree(s)?.worktree.path ?? null) : null;
     // A new base is watched anew: the service lists its changes against it.
     const base = shown && diffBase(s, shown);
-    const key = shown && base && `${baseKey(base)}:${shown}`;
+    const key = shown && base && `${hostKey(s.host)}:${baseKey(base)}:${shown}`;
     if (key !== watched) {
       if (shown && base) void transport.watchWorktree(shown, base);
       else if (connected) void transport.unwatchWorktree();

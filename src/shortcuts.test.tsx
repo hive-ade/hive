@@ -318,7 +318,7 @@ test("in a terminal, shortcuts run once and never reach it; other keys do", asyn
   write.mockRestore();
 });
 
-test("Ctrl+Shift+L writes the selected lines' reference into the agent and focuses it", async () => {
+test("Ctrl+Shift+L pastes the selected lines' reference into the agent and focuses it", async () => {
   const write = spyOn(transport, "writeTerminal").mockImplementation(async () => {});
   app();
   const worktree = shop.worktrees[1].path;
@@ -337,8 +337,9 @@ test("Ctrl+Shift+L writes the selected lines' reference into the agent and focus
     });
     (document.activeElement as HTMLElement | null)?.blur();
   });
+  await new Promise<void>((done) => terminal(id)?.write("\x1b[?2004h", done));
   expect(press(ctrlShift("L"))).toBe(true);
-  expect(write).toHaveBeenCalledWith(id, "@src/auth/session.ts (line 12) ");
+  expect(write).toHaveBeenCalledWith(id, "\x1b[200~@src/auth/session.ts (line 12) \x1b[201~");
   expect(document.activeElement).toBe(terminal(id)?.textarea as Element);
   write.mockRestore();
 });

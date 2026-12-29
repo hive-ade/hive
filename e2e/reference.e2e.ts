@@ -24,6 +24,12 @@ test("selected lines of the diff go to the agent as a reference", async ({ page 
   await page.keyboard.type("claude");
   await page.keyboard.press("Enter");
   await expect(tree.locator(".tree-row.agent")).toHaveCount(1);
+  // It asks for bracketed paste, as Claude Code does.
+  await page.evaluate(async () => {
+    const url = "/src/terminals.ts";
+    const { terminal } = await import(/* @vite-ignore */ url);
+    terminal(1).write("\x1b[?2004h");
+  });
 
   const panel = page.getByRole("complementary", { name: "Side panel" });
   await panel.getByRole("tablist", { name: "Panel" }).getByRole("tab", { name: "Diff" }).click();

@@ -397,7 +397,7 @@ mod tests {
             )
         );
         assert!(started.elapsed() < git::TIME_LIMIT / 2, "not stopped");
-        assert!(fake::ended(hung.pids("hung")[1]), "left running");
+        assert!(fake::ended(hung.started()[1]), "left running");
         drop(hung);
         // A process left holding git's output holds nothing.
         let held = fake::on("grep", Act::Hold);

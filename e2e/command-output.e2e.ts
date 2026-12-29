@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { expectNoAxeViolations } from "./axe";
 import { mod } from "./host";
+import { fontsIn } from "./ready";
 import { pickTheme } from "./theme";
 
 // 38.12: a command's output as one piece, from the bar of its prompt and from the palette: copied,
@@ -101,6 +102,7 @@ test("a click on a prompt's bar copies, opens and pastes its command's output", 
   page,
 }) => {
   await page.goto("/");
+  await fontsIn(page);
   await startAgents(page, 1);
   await terminal(page);
   const seen = await record(page);
@@ -153,6 +155,7 @@ test("a click on a prompt's bar copies, opens and pastes its command's output", 
 
 test("by keyboard: the palette acts on the command the user is at", async ({ page }) => {
   await page.goto("/");
+  await fontsIn(page);
   await startAgents(page, 2);
   await terminal(page);
   const seen = await record(page);
@@ -195,6 +198,7 @@ test("by keyboard: the palette acts on the command the user is at", async ({ pag
 
 test("each case without a whole output says so", async ({ page }) => {
   await page.goto("/");
+  await fontsIn(page);
   await tree(page).getByRole("button", { name: "fix-login" }).click();
   await terminal(page);
   const seen = await record(page);
@@ -221,6 +225,7 @@ test("each case without a whole output says so", async ({ page }) => {
 
 test("resized, the output is still whole", async ({ page }) => {
   await page.goto("/");
+  await fontsIn(page);
   await tree(page).getByRole("button", { name: "fix-login" }).click();
   await terminal(page);
   const seen = await record(page);
@@ -257,6 +262,7 @@ for (const theme of ["hive-dark", "hive-light"]) {
     page,
   }) => {
     await page.goto("/");
+    await fontsIn(page);
     await startAgents(page, 1);
     await terminal(page);
     await pickTheme(page, theme);
@@ -306,6 +312,7 @@ const scrolledUp = (page: Page) =>
 
 test("a terminal squeezed to nothing keeps its size and follows its output", async ({ page }) => {
   await page.goto("/");
+  await fontsIn(page);
   await startAgents(page, 1);
   await terminal(page);
   const width = () =>
@@ -342,6 +349,7 @@ test("a terminal squeezed to nothing keeps its size and follows its output", asy
 
 test("a terminal scrolled up between a resize and its drawing stays there", async ({ page }) => {
   await page.goto("/");
+  await fontsIn(page);
   await startAgents(page, 1);
   await terminal(page);
   await print(page, 2, "line of text\r\n".repeat(400));

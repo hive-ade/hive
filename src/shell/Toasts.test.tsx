@@ -1,8 +1,11 @@
-import { afterEach, expect, jest, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { initialState, showNotice, useHive } from "../store";
 import { transport } from "../transport";
 import { INFO_MS, Toasts } from "./Toasts";
+
+// What an earlier file left (a notice its late timer showed) is not these tests' own.
+beforeEach(() => useHive.setState(initialState, true));
 
 afterEach(() => {
   cleanup();

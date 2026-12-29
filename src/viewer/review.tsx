@@ -1,3 +1,4 @@
+import { EditorView } from "@codemirror/view";
 import { useEffect, useRef, useState } from "react";
 import { useKeymap, withKeys } from "../keymap";
 import type { ReviewComment } from "../protocol";
@@ -7,10 +8,9 @@ import { PanelHead } from "../shell/panelParts";
 import { useKeptScroll, viewKey } from "../shell/panelPlace";
 import { Scroller } from "../shell/Scroller";
 import { type HiveState, panelWorktree, setOpenFile, useHive } from "../store";
-import { pasteToTerminal, terminal } from "../terminals";
 import { transport } from "../transport";
 import { composing } from "../window";
-import { reference, showAgentTerminal } from "./reference";
+import { pasteToAgent, reference, refuseSend } from "./reference";
 import { SendButton } from "./SendButton";
 import { terminalIn } from "./target";
 
@@ -70,13 +70,14 @@ export function openComments(s: HiveState): { worktree: string; comments: Review
 
 /**
  * Shows and focuses the agent's terminal (in front of a file's tab: xterm pastes only into a
- * terminal it has shown) and pastes `comments` of `worktree` into it. They stay until resolved.
+ * terminal it has shown) and pastes `comments` of `worktree` into it, or says why it cannot. Sent
+ * or not, they stay until resolved.
  */
 export function sendComments(worktree: string, comments: ReviewComment[], chosen?: number): void {
   const target = commentsTarget(useHive.getState(), worktree, comments, chosen);
-  if ("why" in target || !terminal(target.terminal)) return;
-  showAgentTerminal(target.terminal);
-  pasteToTerminal(target.terminal, target.text);
+  if ("why" in target) return;
+  const why = pasteToAgent(target.terminal, target.text);
+  if (why) refuseSend(why);
 }
 
 /** The palette's "Send open comments". */
@@ -91,15 +92,22 @@ const lines = ({ from, to }: { from: number; to: number }) =>
 /** The comment input, under the file view's header while a comment is being written. */
 export function CommentInput({ worktree, path }: { worktree: string; path: string }) {
   const at = useHive((s) => s.commenting);
+  const input = useRef<HTMLDivElement>(null);
+  // Saved or cancelled, the keyboard goes back to the lines: the next ones are picked there (38.15).
+  const end = (text?: string) => {
+    const file = input.current?.closest<HTMLElement>(".file-view");
+    endComment(text);
+    if (file) EditorView.findFromDOM(file)?.focus();
+  };
   if (at?.worktree !== worktree || at.path !== path) return null;
   return (
-    <div className="comment-input">
+    <div className="comment-input" ref={input}>
       <label htmlFor="comment-text">{`Line${at.from === at.to ? "" : "s"} ${lines(at)}`}</label>
       <TextField
         id="comment-text"
         placeholder="Comment for the agent… (Enter saves, Shift+Enter a new line, Esc cancels)"
-        onSave={endComment}
-        onCancel={() => endComment()}
+        onSave={end}
+        onCancel={() => end()}
       />
     </div>
   );
@@ -185,7 +193,10 @@ function CommentItem({ worktree, comment: c }: { worktree: string; comment: Revi
   const host = useHive((s) => s.host);
   const key = draftKey(host, worktree, c.id);
   const [editing, setShown] = useState(() => drafts.has(key));
+  // Ended by a key, its Edit button comes back with the keyboard (38.15).
+  const [edited, setEdited] = useState(false);
   const setEditing = (on: boolean) => {
+    setEdited(!on);
     if (on) drafts.set(key, drafts.get(key) ?? c.body);
     else drafts.delete(key);
     setShown(on);
@@ -257,7 +268,13 @@ function CommentItem({ worktree, comment: c }: { worktree: string; comment: Revi
           {c.resolved ? "Reopen" : "Resolve"}
         </button>
         {c.can_edit && !editing && (
-          <button type="button" className="ghost text" onClick={() => setEditing(true)}>
+          <button
+            type="button"
+            className="ghost text"
+            // biome-ignore lint/a11y/noAutofocus: only as the edit ends, in its field's place
+            autoFocus={edited}
+            onClick={() => setEditing(true)}
+          >
             Edit
           </button>
         )}

@@ -64,7 +64,12 @@ test("an archived worktree closes its dialog and says where it is; another remov
   set({ asked: { ...asked, plan: PLAN, busy: true } });
   useHive.setState({ modal: "archive-worktree", modalWorktree: W });
   apply({ type: "worktree_removed", project, path: W });
-  expect([notice(), noticeKind()]).toEqual(["Archived fix-login", "info"]);
+  expect([notice(), noticeKind()]).toEqual([
+    "Archived fix-login. “Archived worktrees…” in the project's menu brings it back.",
+    "info",
+  ]);
+  // One sentence: a detail must end the text, or the toast cuts it (38.15).
+  expect(useHive.getState().notices.at(-1)?.detail).toBeUndefined();
   expect([useHive.getState().modal, archiving().asked]).toEqual([null, null]);
 });
 

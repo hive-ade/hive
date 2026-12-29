@@ -13,6 +13,9 @@ afterEach(() => {
   delete (navigator as { userAgent?: string }).userAgent;
   Object.defineProperty(window, "localStorage", storage);
   localStorage.clear();
+  // Nor the editor's stylesheet (CodeMirror puts it back for the next one it shows): a query by
+  // role asks for the style of every element, which is looked for in each rule left there.
+  document.head.replaceChildren();
   // And no right-panel view's place kept by an earlier test (28.19).
   forgetViewPlaces();
 });

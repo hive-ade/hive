@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { HOME } from "./host";
+import { fontsIn } from "./ready";
 
 // The text never moves sideways while the file scrolls (37.19): CodeMirror draws a gutter's
 // element only for a line with a mark (or the cursor's), so a gutter as wide as its elements
@@ -17,6 +18,7 @@ const lines = (count: number, text: (n: number) => string) =>
 /** Opens fix-login's src/server.ts (400 lines, no changes) as text. */
 async function openServer(page: Page) {
   await page.goto("/");
+  await fontsIn(page);
   const tree = page.getByRole("navigation", { name: "Projects" });
   await tree.getByRole("button", { name: "fix-login" }).click();
   const files = page.getByRole("region", { name: "Files" });
@@ -30,6 +32,7 @@ async function openServer(page: Page) {
 /** Opens fix-login's src/auth/session.ts from the panel's Diff: its diff, read-only. */
 async function openSession(page: Page) {
   await page.goto("/");
+  await fontsIn(page);
   const tree = page.getByRole("navigation", { name: "Projects" });
   await tree.getByRole("button", { name: "fix-login" }).click();
   const panel = page.getByRole("complementary", { name: "Side panel" });

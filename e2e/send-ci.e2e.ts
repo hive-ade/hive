@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { expectNoAxeViolations } from "./axe";
+import { fontsIn } from "./ready";
 import { pickTheme } from "./theme";
 
 // 38.10: a failed job's log and a pull request's review threads go to an agent of the worktree
@@ -26,6 +27,7 @@ const row = (page: Page) => tree(page).locator(".tree-row.worktree", { hasText: 
 
 /** `count` terminals of fix-login, each running an agent that takes bracketed pastes. */
 async function startAgents(page: Page, count: number, bracketed = true) {
+  await fontsIn(page);
   await tree(page).getByRole("button", { name: "fix-login" }).click();
   for (let n = 1; n <= count; n++) {
     await page.getByTitle("New terminal or file").click();

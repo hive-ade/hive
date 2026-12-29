@@ -1,11 +1,10 @@
 import type { Picked } from "../elementPicker";
 import type { HostMessage } from "../protocol";
 import type { PullThread } from "../pulls";
-import { showNotice, useHive } from "../store";
-import { pasteToTerminal, terminal } from "../terminals";
+import { useHive } from "../store";
 import { transport } from "../transport";
 import { nextQueryId } from "./codeSync";
-import { showAgentTerminal } from "./reference";
+import { pasteToAgent, refuseSend as refuse } from "./reference";
 import { enterRepeats } from "./sendEnter";
 import { terminalIn } from "./target";
 
@@ -86,10 +85,6 @@ function taken(id: number): Asked | null {
 
 type Quoted = Extract<HostMessage, { type: "quoted" }>;
 
-const refuse = (why: string) => {
-  showNotice("error", "Cannot send to the agent", why);
-};
-
 /**
  * Asks the shown host's service for `quote`'s text, to paste into an agent of `worktree`: the one
  * of the terminal `chosen`, picked in the menu, else the target (28.21). The service looks at that
@@ -130,17 +125,10 @@ function paste(ask: Asked, { paste: text, error }: Quoted): string | null {
   if ("why" in target) return target.why;
   // No `claude` runs there: a shell would run the text.
   if (error) return error;
-  showAgentTerminal(target.terminal);
-  // A program that takes no bracketed paste would read an Enter at the end of each line. This
-  // terminal knows only what it was sent: after a new window or a reattach, a program that asked
-  // earlier looks like one that never did, and nothing is pasted either. The service saw a `claude`
-  // run there, not that the text reaches its prompt: one stopped with Ctrl+Z leaves its shell
-  // there, and one in its `!` mode takes the text for a command. There the user's Enter runs it
-  // (`docs/defaults-ledger.md`, 38.10).
-  if (!terminal(target.terminal)?.modes.bracketedPasteMode)
-    return "Hive has not seen the program in its terminal ask for pasted text, without which each line could run on its own";
-  pasteToTerminal(target.terminal, text);
-  return null;
+  // The service saw a `claude` run there, not that the text reaches its prompt: one stopped with
+  // Ctrl+Z leaves its shell there, and one in its `!` mode takes the text for a command. There the
+  // user's Enter runs it (`docs/defaults-ledger.md`, 38.10).
+  return pasteToAgent(target.terminal, text);
 }
 
 /** `quoted`: pastes the text, or says why not. */

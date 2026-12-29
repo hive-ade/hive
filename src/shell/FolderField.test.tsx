@@ -5,7 +5,7 @@ import { apply } from "../reduce";
 import { initialState, useHive } from "../store";
 import { transport } from "../transport";
 import { MOCK_CLAUDE_DIR, mockDirs } from "../transport/mock";
-import { FolderField, LIST_DELAY_MS, useFolderListing } from "./FolderField";
+import { FolderField, LIST_DELAY_MS, useFolderListing, wholePath } from "./FolderField";
 
 afterEach(() => {
   cleanup();
@@ -124,4 +124,62 @@ test("`home` fills the empty field with the home folder once listed; blur is pas
   } finally {
     asked.mockRestore();
   }
+});
+
+// 38.15: a whole path pasted after the home folder the field begins with.
+test("a whole path entered after a folder takes its place", () => {
+  /** Each character typed at the end, as the field takes it. */
+  const typedAfter = (folder: string, text: string, backslash: boolean) =>
+    [...text].reduce((was, c) => wholePath(was, was + c, backslash), folder);
+  expect(wholePath("/home/user/", "/home/user//srv/shop", false)).toBe("/srv/shop");
+  expect(wholePath("/home/user/", "/home/user//srv//shop", false)).toBe("/srv//shop");
+  // One more separator erases nothing: the character after it does.
+  expect(wholePath("/home/user/", "/home/user//", false)).toBe("/home/user//");
+  expect(wholePath("/home/user/", "/home/user///", false)).toBe("/home/user///");
+  expect(typedAfter("/home/user/", "/", false)).toBe("/home/user//");
+  expect(typedAfter("/home/user/", "/srv/shop", false)).toBe("/srv/shop");
+  expect(typedAfter("", "/srv/shop", false)).toBe("/srv/shop");
+  expect(wholePath("/home/user/", "/home/user/work", false)).toBe("/home/user/work");
+  expect(wholePath("/home/user", "/home/user/", false)).toBe("/home/user/");
+  expect(wholePath("/home/user/", "/srv", false)).toBe("/srv");
+  expect(typedAfter("C:\\Users\\", "D:\\shop", true)).toBe("D:\\shop");
+  expect(typedAfter("C:\\Users\\", "\\\\nas\\shop", true)).toBe("\\\\nas\\shop");
+  expect(typedAfter("", "C:\\Users", true)).toBe("C:\\Users");
+  expect(wholePath("C:\\Users\\", "C:\\Users\\D:\\shop", true)).toBe("D:\\shop");
+  expect(wholePath("C:\\Users\\", "C:\\Users\\\\", true)).toBe("C:\\Users\\\\");
+  const asked = spyOn(transport, "listDirs").mockResolvedValue();
+  render(<Field />);
+  type("/home/user/");
+  type("/home/user//srv/shop");
+  expect(field().value).toBe("/srv/shop");
+  asked.mockRestore();
+});
+
+test("↓ and ↑ go from the field through its rows and back (38.15)", async () => {
+  const asked = spyOn(transport, "listDirs").mockResolvedValue();
+  render(<Field />);
+  await waitFor(() => expect(asked).toHaveBeenCalled());
+  answer(asked);
+  const press = (key: string) => {
+    const at = document.activeElement as HTMLElement;
+    return !fireEvent.keyDown(at, { key });
+  };
+  field().focus();
+  expect(press("ArrowDown")).toBe(true);
+  expect(document.activeElement?.textContent).toBe("/home/");
+  press("ArrowDown");
+  expect(document.activeElement?.textContent).toBe("dotfiles");
+  press("ArrowUp");
+  press("ArrowUp");
+  expect(document.activeElement).toBe(field());
+  // At the ends it stays; other keys are the field's own.
+  press("ArrowUp");
+  expect(document.activeElement).toBe(field());
+  expect(press("ArrowLeft")).toBe(false);
+  // ⇧↑ selects the text, ⌥↑ and ⌘↑ move in it, and an input method's arrows are its own.
+  for (const held of ["shiftKey", "altKey", "metaKey", "ctrlKey", "isComposing"]) {
+    expect(fireEvent.keyDown(field(), { key: "ArrowDown", [held]: true })).toBe(true);
+    expect(document.activeElement).toBe(field());
+  }
+  asked.mockRestore();
 });

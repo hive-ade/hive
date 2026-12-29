@@ -1,6 +1,5 @@
-import { activateTab, type HiveState, type Lines, useHive } from "../store";
-import { showTerminal } from "../terminals";
-import { transport } from "../transport";
+import { activateTab, type HiveState, type Lines, showNotice, useHive } from "../store";
+import { pasteToTerminal, showTerminal, terminal } from "../terminals";
 import { guardEnter } from "./sendEnter";
 import { terminalIn } from "./target";
 
@@ -51,13 +50,42 @@ export function showAgentTerminal(id: number): void {
   showTerminal(id);
 }
 
+/** Says why nothing was sent to an agent. */
+export const refuseSend = (why: string) => {
+  showNotice("error", "Cannot send to the agent", why);
+};
+
+/** What a program reads as keys, even in a paste (an escape sequence ends one): all control
+ * characters but the line breaks and tabs of a text. */
+const KEYS = /(?![\n\r\t])\p{Cc}/u;
+
 /**
- * Ctrl+Shift+L and the file view's button: writes the reference into the agent's terminal and
- * shows and focuses it, in front of the file's tab.
+ * Shows the agent's terminal `id` and pastes `text` there, without Enter; or says why it does not.
+ * Every text a send gives an agent goes through here (38.15).
+ *
+ * A program that takes no bracketed paste would read an Enter at the end of each line. This
+ * terminal knows only what it was sent: after a new window or a reattach, a program that asked
+ * earlier looks like one that never did, and nothing is pasted either.
+ */
+export function pasteToAgent(id: number, text: string): string | null {
+  // First: xterm pastes only into a terminal it has shown.
+  showAgentTerminal(id);
+  if (!terminal(id)?.modes.bracketedPasteMode)
+    return "Hive has not seen the program in its terminal ask for pasted text, without which each line could run on its own";
+  // A comment's (another person's, in a shared Hive) or a file's name may hold one.
+  if (KEYS.test(text))
+    return "it holds a control character, which the program would take for a key";
+  pasteToTerminal(id, text);
+  return null;
+}
+
+/**
+ * Ctrl+Shift+L and the file view's button: pastes the reference into the agent's terminal, shown
+ * in front of the file's tab. Pasted, not written: a file's name may hold a line break.
  */
 export function sendReference(chosen?: number): void {
   const target = referenceTarget(useHive.getState(), chosen);
   if ("why" in target) return;
-  void transport.writeTerminal(target.terminal, target.text);
-  showAgentTerminal(target.terminal);
+  const why = pasteToAgent(target.terminal, target.text);
+  if (why) refuseSend(why);
 }

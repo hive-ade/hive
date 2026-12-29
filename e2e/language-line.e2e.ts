@@ -212,6 +212,8 @@ test("Not now ends the offer for good; Cancel stops a download; the palette inst
   const line = view.locator(".code-status");
   await line.getByRole("button", { name: "Not now" }).click();
   await expect(line).toBeHidden();
+  // The way back is said, its line being gone (38.15).
+  await expect(page.locator(".toast")).toHaveText("Install it later from the palette.");
   const other = (await rustFile(page, "lib.rs")).locator(".code-status");
   await expect(other).toBeHidden();
 
@@ -220,9 +222,10 @@ test("Not now ends the offer for good; Cancel stops a download; the palette inst
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox").fill("install language support");
   await page.getByRole("option", { name: /Install language support: Rust/ }).click();
-  // The file is in view: its line says it, and no toast.
+  // The file is in view: its line says it, and no toast but the one of "Not now", which may last.
   await expect(other.getByRole("status")).toHaveText("Installing Rust");
-  await expect(page.locator(".toast")).toHaveCount(0);
+  const later = "Install it later from the palette.";
+  await expect(page.locator(".toast").filter({ hasNotText: later })).toHaveCount(0);
   await other.getByRole("button", { name: "Cancel" }).click();
   await expect(other).toBeHidden();
 

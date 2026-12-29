@@ -530,11 +530,10 @@ test("dismissing the notice puts the focus back in the file (35.1)", () => {
     fireEvent.click(close);
     expect(within(view).queryByRole("alert")).toBeNull();
   };
-  // No editor yet: its first action (alone, the view takes no focus of its own).
+  // No editor yet: the view itself, never a button that an Enter would press (38.15); the text
+  // takes it once it is there.
   dismiss();
-  expect(document.activeElement).toBe(
-    within(view).getByRole("button", { name: "Show rendered Markdown" }),
-  );
+  expect(document.activeElement).toBe(view);
   const answer = { content: "x\n", base: null, version: "v1", binary: false, too_large: false };
   const file = { worktree: refactor.path, path: "README.md", ...answer, error: null };
   act(() => apply({ type: "file", ...file }));

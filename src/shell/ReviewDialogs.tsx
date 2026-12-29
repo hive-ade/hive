@@ -157,6 +157,7 @@ export function DiscardReviewDialog() {
       worktree={w}
       title="Discard review"
       verb="Discard"
+      request="discard_review"
       remove={(path, force) => transport.discardReview(path, force)}
     >
       <p>
