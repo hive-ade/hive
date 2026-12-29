@@ -8,6 +8,7 @@ import {
   type CSSProperties,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -60,6 +61,7 @@ import {
   itemWorktree,
   paneFile,
   paneIdOf,
+  shownPane,
   shownPanes,
   shownSplit,
   shownTerminals,
@@ -419,6 +421,34 @@ function PluginTabPane({ id }: { id: string }) {
       <PluginView place={place} />
     </section>
   );
+}
+
+/**
+ * Keeps the tab shown in sight in the strip (38.15), which scrolls once its tabs do not fit: when
+ * another is shown (a key, F8, a text sent to an agent), and when the strip or that tab changes
+ * width (the side panel opens, the agent is named). One the user scrolled to stays there.
+ */
+function useShownTabInSight(shown: PaneId | null): RefObject<HTMLDivElement | null> {
+  const strip = useRef<HTMLDivElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `shown` is which tab is active
+  useEffect(() => {
+    const tabs = strip.current as HTMLDivElement;
+    const tab = tabs.querySelector<HTMLElement>('.tab[data-active="true"]');
+    if (!tab) return;
+    const show = () => {
+      const [room, box] = [tabs.getBoundingClientRect(), tab.getBoundingClientRect()];
+      // Of one wider than the strip, its start.
+      const over = Math.min(box.right - room.right, box.left - room.left);
+      if (over > 0) tabs.scrollLeft += over;
+      else if (box.left < room.left) tabs.scrollLeft -= room.left - box.left;
+    };
+    show();
+    const sizes = new ResizeObserver(show);
+    sizes.observe(tabs);
+    sizes.observe(tab);
+    return () => sizes.disconnect();
+  }, [shown]);
+  return strip;
 }
 
 type TabMenu = { tab: PaneId; x: number; y: number };
@@ -919,6 +949,7 @@ export function TerminalArea() {
   // What shows, left to right: the terminals in their host, each file in its view.
   const panes = useHive(useShallow(shownPanes));
   const file = panes.some((pane) => typeof pane === "string");
+  const strip = useShownTabInSight(useHive(shownPane));
   const selected = useHive(selectedPlace);
   const percent = useHive((s) => s.splitPercent);
   const [menu, setMenu] = useState<TabMenu | null>(null);
@@ -935,7 +966,7 @@ export function TerminalArea() {
       {/* A drop on the bar's empty part, past the last tab, moves a tab to the end. Only the tabs
           are the tablist's (WAI-ARIA): "+" follows it, and stays in view while the tabs scroll. */}
       <div className="bar" {...drag.end(keys.at(-1))}>
-        <div className="tabs" role="tablist" aria-label="Open terminals and files">
+        <div ref={strip} className="tabs" role="tablist" aria-label="Open terminals and files">
           {items.map((item, i) => {
             const key = keys[i] as string;
             return "path" in item ? (

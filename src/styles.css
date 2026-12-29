@@ -1584,9 +1584,10 @@ button.presence-chip:focus-visible {
   z-index: 10;
   max-width: calc(100% - var(--text-inset));
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1);
-  height: 32px;
+  gap: 0 var(--space-1);
+  min-height: 32px;
   padding: 0 var(--space-2) 0 var(--space-4);
   background: var(--raised);
   border: var(--border-w) solid var(--border);
@@ -1599,11 +1600,13 @@ button.presence-chip:focus-visible {
   border-color: var(--focus);
 }
 
-/* The field gives up its width first in a narrow pane (a split's half). */
+/* The bar is as wide as it needs, or as its pane: in a narrow one (a split's half) the field gives
+   up its width first, down to a word; then the buttons go to a line of their own (38.15). */
 .terminal-search input {
-  flex: 0 1 180px;
+  flex: 1 1 72px;
   width: 180px;
   min-width: 0;
+  height: 30px;
   background: transparent;
   border: none;
   outline: none;
@@ -1615,12 +1618,23 @@ button.presence-chip:focus-visible {
 /* As wide as its longest text ("1000+ matches"), so the bar keeps its width as the count
    changes (34.2). */
 .terminal-search-count {
-  min-width: 84px;
+  flex: 0 1 auto;
+  width: 84px;
+  min-width: 0;
   padding: 0 var(--space-2);
   white-space: nowrap;
   text-align: right;
   font-size: var(--fs-meta);
   color: var(--text-3);
+}
+
+.terminal-search-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 30px;
+  margin-left: auto;
 }
 
 .terminal-search .ghost {

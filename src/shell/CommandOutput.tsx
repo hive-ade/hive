@@ -73,6 +73,12 @@ export function OutputMenu({ at, onClose }: { at: OutputAt; onClose: () => void 
       >
         Open output
       </button>
+      {owner && !why && noAgent && (
+        <>
+          <hr />
+          <MenuLabel>{noAgent}</MenuLabel>
+        </>
+      )}
       {owner && !(several && !why) && (
         <button
           type="button"

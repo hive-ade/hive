@@ -28,6 +28,7 @@ import {
   setPanelView,
   setRightPanel,
   setSinceSeen,
+  showPanelView,
   sinceSeenShown,
   spaceProjects,
   treeAgents,
@@ -49,6 +50,7 @@ import { showConflicts } from "./Conflicts";
 import { BranchIcon } from "./icons";
 import { checkUpdates } from "./PluginsSettings";
 import {
+  focusPanel,
   leaveFile,
   markSeen,
   panelViews,
@@ -219,8 +221,9 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
     extra.push({
       label: `Show ${label}`,
       run: () => {
-        setPanelView(view);
-        setRightPanel("files");
+        showPanelView(view);
+        // From a terminal Tab is its program's: the view's icon is the keyboard's way in (38.15).
+        requestAnimationFrame(focusPanel);
       },
     });
   }

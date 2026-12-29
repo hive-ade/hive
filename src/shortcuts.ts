@@ -25,6 +25,7 @@ import {
   endRestore,
   type HiveState,
   type Jumps,
+  makeRoom,
   markdownShown,
   mayChange,
   mayOwn,
@@ -128,6 +129,7 @@ export function goToAgent(agent: Agent, apart?: Jumps | null): void {
     activeTab: tab?.id ?? s.activeTab,
     fileShown: tab ? false : s.fileShown,
     openView: tab ? null : s.openView,
+    ...makeRoom(s),
     jumps: apart === undefined ? jumped(s, run, agent.id) : apart,
   });
 }

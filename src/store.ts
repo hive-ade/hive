@@ -2209,6 +2209,18 @@ export const showFailure = <T>(action: Promise<T>, what = ""): Promise<T> => {
 };
 export const clearAddProjectError = () => useHive.setState({ addProjectError: null });
 export const setRightPanel = (rightPanel: RightPanel) => useHive.setState({ rightPanel });
+/** The least width of the terminal area something can be read in (px), about 20 columns. */
+export const LEAST_ROOM = 200;
+/**
+ * The side panel's view closed when, in a narrow window, it leaves the terminal area no room for
+ * what the user asks to show there (38.15): a tab, a file or an agent would open unseen under it.
+ * Its rail stays, and brings the view back as it was.
+ */
+export const makeRoom = (s: HiveState): Partial<HiveState> => {
+  const sidebar = s.sidebarShown ? s.sidebarWidth : 0;
+  const left = window.innerWidth - sidebar - s.panelWidth;
+  return s.rightPanel !== null && left < LEAST_ROOM ? { rightPanel: null } : {};
+};
 export const toggleSidebar = () => useHive.setState((s) => ({ sidebarShown: !s.sidebarShown }));
 /** Has the Scripts tab of `pointAsked` point at an element of its page (38.14); null: it does. */
 export const askToPoint = (pointAsked: string | null) => useHive.setState({ pointAsked });
@@ -2227,7 +2239,11 @@ export const setOpenFile = (openFile: OpenFile | null, editing = false, line?: n
   // The user's move, even to the file already shown: the launch restore ends (28.27).
   endRestore();
   useHive.setState((s) =>
-    openFile ? opened(s, openFile, editing, line) : s.openFile ? dropFile(s, s.openFile) : {},
+    openFile
+      ? { ...opened(s, openFile, editing, line), ...makeRoom(s) }
+      : s.openFile
+        ? dropFile(s, s.openFile)
+        : {},
   );
 };
 
@@ -2524,6 +2540,7 @@ export const addTab = (id: number, cwd: string, host?: string, focus = true) =>
     if (focus)
       return {
         ...added,
+        ...makeRoom(s),
         activeTab: id,
         fileShown: false,
         openView: null,
@@ -2547,7 +2564,8 @@ export const activateTab = (tab: Tab) => {
   useHive.setState((s) => {
     const shown = switchedHost(s, tab.host ?? null);
     const selection = tabWorktree({ ...s, ...shown }, tab);
-    return { ...shown, activeTab: tab.id, fileShown: false, openView: null, selection };
+    const area = { activeTab: tab.id, fileShown: false, openView: null, selection };
+    return { ...shown, ...makeRoom(s), ...area };
   });
 };
 

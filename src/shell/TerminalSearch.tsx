@@ -88,48 +88,50 @@ function SearchBar({ id }: { id: number }) {
       <span className="terminal-search-count" aria-live="polite">
         {text && results ? resultText(results) : ""}
       </span>
-      <button
-        type="button"
-        className="ghost"
-        title="Match case"
-        aria-label="Match case"
-        aria-pressed={caseSensitive}
-        onClick={() => {
-          setCaseSensitive(!caseSensitive);
-          searchTerminal(id, text, { caseSensitive: !caseSensitive, restart: true });
-        }}
-      >
-        <TextAaIcon {...ICON} />
-      </button>
-      <button
-        type="button"
-        className="ghost"
-        title={keyText("Next match, older (Enter)")}
-        aria-label="Next match"
-        disabled={!text}
-        onClick={() => find()}
-      >
-        <CaretUpIcon {...ICON} />
-      </button>
-      <button
-        type="button"
-        className="ghost"
-        title={keyText("Previous match, newer (Shift+Enter)")}
-        aria-label="Previous match"
-        disabled={!text}
-        onClick={() => find({ newer: true })}
-      >
-        <CaretDownIcon {...ICON} />
-      </button>
-      <button
-        type="button"
-        className="ghost"
-        title="Close (Esc)"
-        aria-label="Close search"
-        onClick={close}
-      >
-        <XIcon {...ICON} />
-      </button>
+      <span className="terminal-search-keys">
+        <button
+          type="button"
+          className="ghost"
+          title="Match case"
+          aria-label="Match case"
+          aria-pressed={caseSensitive}
+          onClick={() => {
+            setCaseSensitive(!caseSensitive);
+            searchTerminal(id, text, { caseSensitive: !caseSensitive, restart: true });
+          }}
+        >
+          <TextAaIcon {...ICON} />
+        </button>
+        <button
+          type="button"
+          className="ghost"
+          title={keyText("Next match, older (Enter)")}
+          aria-label="Next match"
+          disabled={!text}
+          onClick={() => find()}
+        >
+          <CaretUpIcon {...ICON} />
+        </button>
+        <button
+          type="button"
+          className="ghost"
+          title={keyText("Previous match, newer (Shift+Enter)")}
+          aria-label="Previous match"
+          disabled={!text}
+          onClick={() => find({ newer: true })}
+        >
+          <CaretDownIcon {...ICON} />
+        </button>
+        <button
+          type="button"
+          className="ghost"
+          title="Close (Esc)"
+          aria-label="Close search"
+          onClick={close}
+        >
+          <XIcon {...ICON} />
+        </button>
+      </span>
     </div>
   );
 }

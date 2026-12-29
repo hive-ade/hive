@@ -42,6 +42,10 @@ export const showModal =
       dialog.addEventListener("close", ours, { capture: true, once: true });
       dialog.close();
       before?.focus();
+      // A button off while the request ran (Push…) is on again only once React is done here.
+      queueMicrotask(() => {
+        if (document.activeElement === document.body) before?.focus();
+      });
     };
   };
 

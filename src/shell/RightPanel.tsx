@@ -87,11 +87,13 @@ import {
   showPanelView,
   sinceSeenShown,
   tableShown,
+  terminalShown,
   useHive,
   withCollapsed,
   within,
 } from "../store";
 import { dropFile, fileTabState, paneState } from "../tabs";
+import { terminal } from "../terminals";
 import { transport } from "../transport";
 import { Select, type SelectOption } from "../ui/Select";
 import { useBlockEdit } from "../viewer/blockEdit";
@@ -643,6 +645,11 @@ function PanelRail(props: { views: PanelViewEntry[]; view: PanelView; open: bool
   );
 }
 
+/** Gives the keyboard to the rail's icon of the view shown: from there Tab goes into the view. */
+export function focusPanel(): void {
+  document.querySelector<HTMLElement>('.panel-rail [role="tab"][tabindex="0"]')?.focus();
+}
+
 /**
  * The open view: its bar, whose X closes it, and its content. Mounted only while it is open, so a
  * closed view asks the service for nothing.
@@ -727,6 +734,17 @@ export function RightPanel() {
     rail[0] ??
     views[0]) as PanelViewEntry;
   const width = useHive((s) => s.panelWidth);
+  // Closed with the keyboard in it (its X, its key, or for want of room), the view leaves it to
+  // what shows beside it, not to the page (38.15).
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    const closed = wasOpen.current && !open;
+    wasOpen.current = open;
+    if (!closed || document.activeElement !== document.body) return;
+    const s = useHive.getState();
+    if (terminalShown(s)) terminal(s.activeTab as number)?.focus();
+    else focusShownFile();
+  }, [open]);
   return (
     <aside
       className={open ? "right-panel" : "right-panel view-closed"}
