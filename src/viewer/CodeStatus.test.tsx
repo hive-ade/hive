@@ -361,11 +361,11 @@ test("a refusal, or an offer put off, says where it is changed; a remote host's 
   press("Allow");
   expect(notices()).toEqual([]);
   press("Don't allow");
-  const refused = "Not allowed. Settings → Plugins changes it.";
+  const refused = "Allow it later in Settings → Plugins.";
   expect(notices()).toEqual([refused]);
   shown("offer", "Rust can show errors here.", server());
   press("Not now");
-  const later = "Not offered again. “Install language support” in the palette installs it.";
+  const later = "Install it later from the palette.";
   expect(notices()).toEqual([refused, later]);
   act(() => useHive.setState({ host: "devbox" }));
   shown("ask", "Allow it in p?");

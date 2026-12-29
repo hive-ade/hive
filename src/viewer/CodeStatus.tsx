@@ -123,11 +123,11 @@ function Actions(props: { status: Status; language: string; hidden: boolean }) {
   // On this Mac a refusal, or an offer put off, leaves no line behind: where it is changed.
   const refuse = () => {
     void trust(false);
-    if (host === null) showNotice("info", "Not allowed. Settings → Plugins changes it.");
+    if (host === null) showNotice("info", "Allow it later in Settings → Plugins.");
   };
   const notNow = () => {
     void transport.dismissCodeOffer(language);
-    showNotice("info", "Not offered again. “Install language support” in the palette installs it.");
+    showNotice("info", "Install it later from the palette.");
   };
   const restart = () => transport.restartCodeServer(worktree, language);
   const checkAgain = button("Check again", restart);
