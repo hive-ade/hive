@@ -23,6 +23,9 @@
   const count = read(HTMLCollection, "length");
 
   const root = get(Document, "documentElement").call(document);
+  const first = read(Element, "firstElementChild");
+  // The root's first child is its head, where nothing shows.
+  const childOf = (at) => (at === root && get(Document, "body").call(document)) || first(at);
   const found = () => {
     if (!ask.path) return Document.prototype.elementFromPoint.call(document, ask.x, ask.y);
     let at = root;
@@ -30,7 +33,7 @@
     if (!at) return null;
     const to = {
       parent: parentOf,
-      child: read(Element, "firstElementChild"),
+      child: childOf,
       next: nextOf,
       previous: previousOf,
     }[ask.step];

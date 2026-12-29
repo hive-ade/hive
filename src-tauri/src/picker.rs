@@ -154,6 +154,8 @@ impl Picker {
         };
         let found = match (ask, &last) {
             (Ask::Point { x, y }, _) => self.look(port, &json!({"x": x, "y": y})).await?,
+            // Without a pointer: from the page's root.
+            (Ask::Step { to }, None) => self.look(port, &json!({"path": [], "step": to})).await?,
             (_, None) => None,
             (Ask::Step { to }, Some(last)) => {
                 self.again(port, last).await?;

@@ -429,6 +429,14 @@ fn the_app_answers_what_is_under_the_pointer() {
         let view = View::open(&format!("http://localhost:{}/", server.port));
         first_frame(&view);
         let port = server.port;
+        // The arrows alone, from the page's root.
+        let start = |to| {
+            let shown = view.pick(&desk, port, Ask::Step { to });
+            shown["element"]["picked"]["selector"].clone()
+        };
+        assert_eq!(start(Step::Previous), "html");
+        assert_eq!(start(Step::Child), "html > body");
+        assert_eq!(start(Step::Child), "html > body > form.settings");
         let page = format!("http://localhost:{port}/");
         let button = json!({"element": {"tag": "button", "box": [0.0, 100.0, 200.0, 50.0], "picked": {
             "page": page, "selector": "button#save", "matches": 1, "text": "Save", "hint": null,
@@ -523,6 +531,9 @@ fn a_page_loaded_again_is_pointed_at_anew() {
     assert_eq!(view.pick(&desk, server.port, Ask::Choose), changed);
     let nothing = json!({"element": null});
     assert_eq!(view.pick(&desk, server.port, Ask::Choose), nothing);
+    // The arrows go on, from the page's root.
+    let body = view.pick(&desk, server.port, Ask::Step { to: Step::Child });
+    assert_eq!(selector(body), "html > body");
     view.close();
 }
 

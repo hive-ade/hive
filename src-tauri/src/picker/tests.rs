@@ -142,12 +142,22 @@ fn only_the_frame_the_app_opens_at_a_dev_server_is_the_previews() {
 async fn an_element_is_answered_at_a_point_then_beside_it_then_with_its_component() {
     let (picker, mut asked) = open(Means::Quiet);
     // Nothing answered yet to step from or choose.
-    for ask in [Ask::Choose, Ask::Again, Ask::Step { to: Step::Next }] {
+    for ask in [Ask::Choose, Ask::Again] {
         assert_eq!(
             picker.clone().answer(PORT, ask).await,
             json!({"element": null})
         );
     }
+    // The keyboard alone starts at the page's root.
+    let step = Ask::Step { to: Step::Child };
+    let answer = vec![Ok(button(&[1]).to_string())];
+    let (first, questions) = given(&picker, &mut asked, step, answer).await;
+    assert_eq!(first, shown(Value::Null));
+    assert_eq!(
+        questions,
+        [(World::Hive, json!({"path": [], "step": "child"}))]
+    );
+    assert_eq!(picker.turn().current, Some(kept(&[1])));
     let answer = vec![Ok(button(&[1, 0]).to_string())];
     let (at, questions) = given(&picker, &mut asked, POINT, answer).await;
     assert_eq!(at, shown(Value::Null));

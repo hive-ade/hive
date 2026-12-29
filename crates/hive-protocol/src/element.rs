@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 pub enum Ask {
     /// The element at a point of the frame, in CSS pixels.
     Point { x: f64, y: f64 },
-    /// The one beside the last element answered, which stays when there is none.
+    /// The one beside the last element answered, which stays when there is none; beside the
+    /// page's root when none was answered.
     Step { to: Step },
     /// The last element answered: where it is now.
     Again,
