@@ -1,8 +1,8 @@
 //! What changed on disk in a worktree, file by file, from the files panel's own watcher
 //! ([`files::Watcher`]): what git ignores is left out as it is there, a burst is one answer, and
 //! each file is told of once, by what it is now against what it was at the last answer. Every file
-//! git lists is followed, not only those the app is sent ([`Watcher::whole`]); past 32 MiB of
-//! names git's list is cut, and what is not in it is then followed only once it was seen there:
+//! git lists is followed, not only those the app is sent ([`Watcher::whole`]); past 500,000 files,
+//! or 32 MiB of names, the list is cut, and what is not in it is then followed only once it was seen there:
 //! it is never taken for gone, nor what comes into the list for new.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -82,7 +82,7 @@ impl Disk {
         watcher.whole();
         // Kept from now on.
         watcher.touched();
-        let listing = watcher.list()?;
+        let listing = watcher.settled()?;
         let mut disk = Self {
             root: watcher.root().to_owned(),
             watcher,
@@ -95,7 +95,17 @@ impl Disk {
         disk.starting = true;
         let late = |stamp: &Stamp| stamp.modified.is_some_and(|at| at >= since);
         let late = disk.known.values().filter(|(_, stamp)| late(stamp));
-        let late = late.map(|(name, _)| (name.clone(), Kind::Changed));
+        // One made since is told of as both: it may have taken another's place, and a server may
+        // have registered for either alone.
+        let made = |name: &String| {
+            let meta = disk.root.join(name).symlink_metadata();
+            meta.is_ok_and(|meta| meta.created().is_ok_and(|at| at >= since))
+        };
+        let kinds = |name: &String| match made(name) {
+            true => vec![Kind::Created, Kind::Changed],
+            false => vec![Kind::Changed],
+        };
+        let late = late.flat_map(|(name, _)| kinds(name).into_iter().map(|k| (name.clone(), k)));
         let late = late.collect();
         Ok((disk, late))
     }
@@ -125,7 +135,7 @@ impl Disk {
         let same = !touched.any && !touched.git && touched.paths.iter().all(written);
         let listing = match same {
             true => None,
-            false => match self.watcher.list() {
+            false => match self.watcher.settled() {
                 Ok(listing) => Some(listing),
                 // The worktree is gone, or git cannot tell now.
                 Err(_) => {

@@ -312,7 +312,17 @@ async fn files_written_while_it_started_are_told_of() {
         .open(dir.path().join("old.ts"));
     old.unwrap().set_modified(since - hour).unwrap();
     let (_, late) = Disk::new(dir.path(), None, since).unwrap();
-    assert_eq!(late, [("new.ts".to_owned(), Changed)]);
+    // Made since too, it is told as both: a server may have registered for one alone.
+    let new = |kind| ("new.ts".to_owned(), kind);
+    assert_eq!(late, [new(Created), new(Changed)]);
+    // Only written since.
+    let soon = || std::thread::sleep(Duration::from_millis(50));
+    soon();
+    let since = SystemTime::now();
+    soon();
+    write(dir.path(), "new.ts", "2");
+    let (_, late) = Disk::new(dir.path(), None, since).unwrap();
+    assert_eq!(late, [new(Changed)]);
 }
 
 /// A folder project (no repository) is listed with the empty one beside it.

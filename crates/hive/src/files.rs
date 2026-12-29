@@ -34,6 +34,9 @@ pub const MAX_FILES: usize = 50_000;
 pub const LIST_BUDGET: usize = 3_145_728; // 3 MiB
 /// Most bytes read from one git command; the rest is cut off.
 const GIT_LIMIT: u64 = 33_554_432; // 32 MiB
+/// Most entries of a list made whole ([`Watcher::whole`]): what is kept of each, once and by its
+/// folder, is many times its name.
+const WHOLE: usize = 500_000;
 /// Most directories watched in one worktree.
 pub const MAX_WATCHES: usize = 8192;
 /// A re-list waits until events have stopped for this long…
@@ -489,6 +492,8 @@ pub struct Watcher {
     /// What one list holds at most: what the app is sent (tests lower it, so a full list stays
     /// small), unless [`Watcher::whole`].
     most: Room,
+    /// Whether the last list began to watch a folder of its own.
+    began: bool,
     /// Most folders that count: `MAX_WATCHES`.
     max_folders: usize,
 }
@@ -560,20 +565,24 @@ impl Watcher {
             touched: None,
             hook: |_, _, _| {},
             most: Room::full(MAX_FILES),
+            began: false,
             max_folders: MAX_WATCHES,
         })
     }
 
     /// Lists every file git names, past what the app is sent, for whoever compares two lists
-    /// (38.21b2): only git's output is bounded still, and, where each folder is a watch of its own,
-    /// the folders. Until the first list every change in the worktree counts.
+    /// (38.21b2): git's output is bounded still, the files and folders at [`WHOLE`], and, where each
+    /// folder is a watch of its own, the folders. Until the first list every change in the worktree
+    /// counts.
     pub fn whole(&mut self) {
-        // A name is a byte of git's output at least.
-        let entries = usize::try_from(GIT_LIMIT).unwrap_or(usize::MAX);
+        // The names' bytes are git's output's.
         let bytes = usize::MAX;
-        self.most = Room { entries, bytes };
+        self.most = Room {
+            entries: WHOLE,
+            bytes,
+        };
         self.max_folders = match self.strategy {
-            Strategy::Root => entries,
+            Strategy::Root => WHOLE,
             Strategy::Folders => MAX_WATCHES,
         };
         lock(&self.filter).every = true;
@@ -599,6 +608,19 @@ impl Watcher {
             touched.any = true;
         }
         touched
+    }
+
+    /// [`Watcher::list`], made again (twice at most) while the last one began to watch a folder of
+    /// its own (inotify): what came to it between the two is in no list and no event.
+    pub fn settled(&mut self) -> io::Result<Listing> {
+        let mut lists = 0;
+        loop {
+            let listing = self.list()?;
+            lists += 1;
+            if lists == 3 || !self.began {
+                return Ok(listing);
+            }
+        }
     }
 
     /// Lists the worktree and moves the watches to the directories it lists. Blocks on git.
@@ -694,6 +716,7 @@ impl Watcher {
             .copied()
             .filter(|dir| !self.own.contains(*dir))
             .collect();
+        self.began = !added.is_empty();
         // A link at the end of the path is watched as itself, never followed (inotify).
         let config = WatchPathConfig::new(RecursiveMode::NonRecursive);
         let config = config.with_dereference_symlinks(false);
@@ -1819,10 +1842,7 @@ pub(crate) mod tests {
     /// the folders whose changes count.
     #[tokio::test]
     async fn a_whole_list_goes_past_what_the_app_is_sent() {
-        for (strategy, folders) in [
-            (Strategy::Root, 33_554_432),
-            (Strategy::Folders, MAX_WATCHES),
-        ] {
+        for (strategy, folders) in [(Strategy::Root, 500_000), (Strategy::Folders, MAX_WATCHES)] {
             let (_dir, root) = repo();
             for file in ["a", "b", "x/c", "y/d"] {
                 write(&root, file);
@@ -1835,7 +1855,10 @@ pub(crate) mod tests {
             assert_eq!((names(&listing), listing.truncated), (vec!["a", "b"], true));
             assert_eq!(watcher.dirs.len(), 1);
             watcher.whole();
-            assert_eq!(watcher.max_folders, folders);
+            assert_eq!(
+                (watcher.max_folders, watcher.most.entries),
+                (folders, 500_000)
+            );
             // Before it lists, whatever changes in the worktree counts; after, as ever.
             let counts = |path: &str| lock(&watcher.filter).counts(&root.join(path));
             assert!(counts("z/new") && !counts(".git/config") && !counts("/z"));
@@ -1844,6 +1867,13 @@ pub(crate) mod tests {
             assert!(!listing.truncated);
             assert_eq!(watched(&watcher), ["", "x", "y"]);
             assert!(!lock(&watcher.filter).counts(&root.join("z/new")));
+            // Watched since the list before, and then no more.
+            let own = watcher.strategy == Strategy::Folders;
+            assert_eq!(watcher.began, own);
+            write(&root, "w/e");
+            watcher.settled().unwrap();
+            assert!(!watcher.began);
+            assert_eq!(watched(&watcher), ["", "w", "x", "y"]);
         }
         // The names' bytes neither: as many as the app is sent hold no more than this.
         let long = "n".repeat(1000);

@@ -49,7 +49,7 @@ test("hover: the server's text after a pause over a name, none without a server"
   await page.waitForTimeout(800);
   await expect(tooltip).toHaveCount(0);
 
-  await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+  await view.locator(".code-status").getByRole("button", { name: "Allow", exact: true }).click();
   // Ready: no state to say (the line keeps the file's diagnostics, 30.4b).
   await expect(view.locator(".code-status").getByRole("status")).toHaveText("");
   await page.mouse.move(0, 0);

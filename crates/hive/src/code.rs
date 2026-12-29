@@ -1,8 +1,13 @@
 //! Code intelligence's language servers (30.2a, `docs/spike/code-intelligence.md` §6): one
 //! per worktree and language, started lazily when the editor opens a file of that language
 //! (`code_open`), only for a project the user allowed (Q4: a server runs the project's build
-//! tools), found on the login `PATH` or in the project ([`discover`]) and never installed.
-//! Which language a file is, and which plugin's, is [`languages`]' (38.21b).
+//! tools), found on the login `PATH` or in the project ([`discover`]), else Hive's own copy when
+//! the user installed one (38.21a). Which language a file is, and which plugin's, is
+//! [`languages`]' (38.21b).
+//!
+//! - **The line** (38.21d, [`line`]): why no server runs for a file, in one line of the editor:
+//!   the question for each project and language, the offer of Hive's server, made once for each
+//!   language, its download and what it still needs.
 //!
 //! - **Limits:** at most `code.max_servers` running (one more stops the least recently used),
 //!   each process group's resident memory polled every [`Config::memory_every`] and stopped
@@ -26,6 +31,7 @@ mod diagnostics;
 pub mod discover;
 mod hover;
 pub mod languages;
+mod line;
 pub mod lsp;
 pub mod occurrences;
 mod older;
@@ -43,19 +49,24 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use hive_protocol::{
-    CODE_CHANGES, CODE_EDIT_TEXT, CODE_LOG_LIMIT, CodeChange, CodeState, Control, Settings,
+    CODE_CHANGES, CODE_EDIT_TEXT, CODE_LOG_LIMIT, CodeChange, CodeHelp, CodeState, Control,
+    Settings,
 };
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
-use crate::plugins::manifest::language::Access;
 use crate::ring::Ring;
+/// Why Hive has no copy of a server to start.
+pub use crate::servers::store::Missing as NoCopy;
 use languages::{Languages, Plugged};
+pub use line::Askable;
+use line::Looked;
 use sandbox::{Confined, Sandbox};
 use server::{Event, Running};
 use watched::{Watches, Watching};
@@ -65,6 +76,9 @@ pub type Key = (String, String);
 
 /// The most files open for code intelligence at once (each up to 1 MiB of text).
 pub const DOCS: usize = 256;
+
+/// How often a server is looked for when the settings change meanwhile ([`Manager::ensure`]).
+const LOOKS: usize = 4;
 
 /// The most characters kept of why a server did not start limited ([`note`]).
 const WHY_TEXT: usize = 1000;
@@ -103,16 +117,6 @@ pub struct Stored {
     pub held: Box<dyn Any + Send + Sync>,
 }
 
-/// Why Hive has no copy of a server to start (38.21a's store).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum NoCopy {
-    NotInstalled,
-    /// Some of its files are not as they were installed.
-    Damaged,
-    /// It is not Hive's own: why.
-    Refused(String),
-}
-
 /// Hive's own copy of a plugin's server, by the plugin's id; blocks on the disk.
 pub type Copies = Box<dyn Fn(&str) -> Result<Stored, NoCopy> + Send + Sync>;
 
@@ -120,21 +124,30 @@ pub type Copies = Box<dyn Fn(&str) -> Result<Stored, NoCopy> + Send + Sync>;
 /// (`Projects::tree`).
 pub type Tree = Box<dyn Fn(&str) -> std::io::Result<(PathBuf, Option<PathBuf>)> + Send + Sync>;
 
-/// What the service gives the servers (38.21b2).
+/// The folders whose programs only a project's answer lets run.
+pub type Folders = Box<dyn Fn() -> Vec<PathBuf> + Send + Sync>;
+
+/// What the service gives the servers (38.21b2, 38.21d).
 pub struct Host {
     pub stored: Copies,
     /// How a server is limited; `None` where it cannot be: every project is asked about.
     pub sandbox: Option<Sandbox>,
     pub tree: Tree,
+    /// This computer's name when the service is a remote one (`devbox`).
+    pub remote: Option<String>,
+    /// The folders of every followed project and of its worktrees; blocks (git may be asked).
+    pub folders: Folders,
 }
 
-/// No copy, no sandbox; every worktree in a repository.
+/// No copy, no sandbox, on this Mac, and no project; every worktree in a repository.
 impl Default for Host {
     fn default() -> Self {
         Self {
             stored: Box::new(|_| Err(NoCopy::NotInstalled)),
             sandbox: None,
             tree: Box::new(|worktree| Ok((worktree.into(), None))),
+            remote: None,
+            folders: Box::new(Vec::new),
         }
     }
 }
@@ -161,6 +174,8 @@ pub struct Config {
     pub pull_after: Duration,
     /// How long after a worktree could not be watched (38.21b2) it is tried again.
     pub watch_again: Duration,
+    /// How long a worktree is still watched once no server that runs there has files registered.
+    pub watch_kept: Duration,
 }
 
 impl Default for Config {
@@ -175,6 +190,7 @@ impl Default for Config {
             restart_after: [Duration::from_secs(10), Duration::from_secs(60)],
             pull_after: Duration::from_millis(300),
             watch_again: Duration::from_secs(30),
+            watch_kept: Duration::from_secs(10),
         }
     }
 }
@@ -233,6 +249,13 @@ pub struct Manager {
     inner: Arc<Inner>,
 }
 
+/// The settings as they were when [`Manager::read`], and which reading it was: one that comes
+/// after a newer one changes nothing.
+pub struct Read {
+    settings: Settings,
+    turn: u64,
+}
+
 /// What [`Manager::run`] works from: the servers' events.
 pub struct Driver {
     events: mpsc::UnboundedReceiver<Event>,
@@ -246,6 +269,8 @@ struct Inner {
     /// The statuses for every app, and the diagnostics for a session's.
     out: mpsc::UnboundedSender<Out>,
     events: mpsc::UnboundedSender<Event>,
+    /// How many times the settings were read ([`Manager::read`]).
+    reads: AtomicU64,
     state: Mutex<State>,
     /// The servers being stopped.
     stopping: Mutex<JoinSet<()>>,
@@ -256,6 +281,8 @@ struct Inner {
 #[derive(Default)]
 struct State {
     settings: Settings,
+    /// Which reading they are ([`Read`]).
+    turn: u64,
     /// The languages in use, and those told since ([`Manager::set_languages`]), in use from the
     /// next [`Manager::take`].
     languages: Languages,
@@ -265,6 +292,13 @@ struct State {
     /// The open files, by worktree and path.
     docs: BTreeMap<(String, String), Doc>,
     servers: HashMap<Key, Server>,
+    /// What was found, by server, when it was last looked for (38.21d); there for every one of
+    /// `servers`.
+    looked: HashMap<Key, line::Looked>,
+    /// What can be installed and what was offered (38.21d).
+    offers: line::Offers,
+    /// [`Host::remote`].
+    remote: Option<String>,
     next_generation: u64,
     /// The last LSP version given an open file's text: one counter for every file, so a file
     /// opened again never repeats a version a late answer could still be about (30.4b).
@@ -273,13 +307,12 @@ struct State {
     memory_read: Option<Instant>,
     /// Whether this service can limit a server ([`Host::sandbox`]).
     confines: bool,
-    /// The servers that could not be limited: their projects are asked about.
-    unconfined: HashMap<Key, Question>,
-    /// Those Hive had no copy of to limit when they were last looked for.
-    uncopied: HashMap<Key, Question>,
     /// The worktrees watched for their servers (38.21b2).
     watching: HashMap<String, Watching>,
-    /// The last status every app was sent, by server.
+    /// Held by a worktree's watch for as long as it lives: one at a time.
+    turns: HashMap<String, watched::Turn>,
+    /// The last status said of each server, to every app or to the one that asked: an app with
+    /// a line for it has this one.
     sent: HashMap<Key, Status>,
     /// The app's queries waiting, and the cancels that came before theirs.
     queries: queries::Queries,
@@ -288,7 +321,7 @@ struct State {
     /// Each session's last completion, its items as the server gave them, for their docs
     /// (31.5).
     completions: HashMap<u64, completion::Kept>,
-    /// How many copies of Hive's were removed ([`Manager::copy_removed`]).
+    /// How many copies of Hive's were removed ([`Manager::store_changed`]).
     removals: u64,
     /// The servers whose files' TypeScript is being read ([`Manager::read_all_older`]), and
     /// whether that was asked again since.
@@ -374,31 +407,26 @@ enum May {
     Read,
 }
 
-/// What a project is asked about a server that did not start limited to it: Hive's own words
-/// alone. The user answers by them, so nothing a server or the system said is among them; that
-/// is in the log ([`Manager::log`]).
-struct Question {
-    text: String,
-    log: Arc<Mutex<Ring>>,
-}
-
-/// Why no server starts limited to its project.
-enum Unready {
-    /// Hive has no copy of it.
-    Copy(NoCopy),
-    /// The limits could not be made.
-    Limits(std::io::Error),
-}
-
-/// A server found, how it may start, and Hive's own copy when it is one.
-struct Ready {
-    found: discover::Server,
-    stored: Option<Arc<Stored>>,
-    confined: Option<Arc<Confined>>,
-}
-
 /// A status as `code_status` carries it.
-type Status = (CodeState, Option<String>, Option<String>);
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Status {
+    state: CodeState,
+    message: Option<String>,
+    progress: Option<String>,
+    help: Option<CodeHelp>,
+}
+
+impl Status {
+    /// `state`, with the line `message`.
+    fn new(state: CodeState, message: impl Into<Option<String>>) -> Self {
+        Self {
+            state,
+            message: message.into(),
+            progress: None,
+            help: None,
+        }
+    }
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -454,53 +482,11 @@ impl State {
             && language == self.language(id)
     }
 
-    /// What `key`'s server may do in `project`, as the settings say, or why none runs: never
-    /// asked, not allowed, or off.
-    fn may(&self, key: &Key, project: &str) -> Result<May, Status> {
-        let language = &key.1;
-        let trusted = self.settings.projects.get(project).and_then(|p| p.code);
-        let off = self.settings.code.off.contains(language);
-        // Only a language's own server, never one of the settings' (`State::language`).
-        let reads = |l: &Arc<Plugged>| l.language.server.access == Access::Read;
-        match trusted {
-            None if !(self.confines && self.language(language).is_some_and(reads)) => {
-                Err(ask(None))
-            }
-            Some(false) => Err((
-                CodeState::NotTrusted,
-                Some("Not allowed for this project".to_owned()),
-                None,
-            )),
-            _ if off => Err((
-                CodeState::Off,
-                Some(format!(
-                    "{}: off in Settings",
-                    self.languages.name(language)
-                )),
-                None,
-            )),
-            Some(true) => Ok(May::Run),
-            None => match self.unconfined.get(key) {
-                Some(question) => Err(ask(Some(question))),
-                None => Ok(May::Read),
-            },
-        }
-    }
-
     /// A generation never used before (a server started, or stopped).
     fn generation(&mut self) -> u64 {
         self.next_generation += 1;
         self.next_generation
     }
-}
-
-/// The question about a project never asked: `question`, when its server did not start limited.
-fn ask(question: Option<&Question>) -> Status {
-    let text = question.map_or(
-        "Code intelligence runs this project's build tools",
-        |question| &question.text,
-    );
-    (CodeState::Ask, Some(text.to_owned()), None)
 }
 
 /// Keeps `why`, what a server or the system said, at the end of the server's `log`.
@@ -526,6 +512,7 @@ impl Manager {
             host: Mutex::default(),
             out,
             events,
+            reads: AtomicU64::default(),
             state: Mutex::default(),
             stopping: Mutex::default(),
             ended: tokio::sync::Notify::new(),
@@ -560,7 +547,10 @@ impl Manager {
 
     /// What the service gives the servers, before any file is opened (38.21b2).
     pub fn set_host(&self, host: Host) {
-        self.state().confines = host.sandbox.is_some();
+        let mut state = self.state();
+        state.confines = host.sandbox.is_some();
+        state.remote = host.remote.clone();
+        drop(state);
         *lock(&self.inner.host) = Arc::new(host);
     }
 
@@ -608,24 +598,43 @@ impl Manager {
     /// stopped and forgotten: it is never started again, by a crash, a file opened or
     /// "Restart", before it is found again. So is one that may now do less or more than when it
     /// was found (a project allowed since leaves the sandbox).
-    fn take(&self, state: &mut State, settings: &Settings, path: OsString) {
-        state.settings = settings.clone();
-        if let Some(told) = state.told.take() {
-            state.languages = told;
+    fn take(&self, state: &mut State, read: &Read, path: OsString) {
+        // One read before those in use is an answer the user has changed since.
+        if read.turn >= state.turn {
+            state.turn = read.turn;
+            state.settings = read.settings.clone();
+            if let Some(told) = state.told.take() {
+                state.languages = told;
+            }
         }
         if !path.is_empty() {
             state.path = path;
         }
+        // What was found of it is no longer so.
+        let mut looked = std::mem::take(&mut state.looked);
+        looked.retain(|key, looked| looked.stands(state, &key.1));
+        state.looked = looked;
         let stale: Vec<Key> = (state.servers.iter())
             .filter(|(key, s)| {
-                let now = state.may(key, &s.project);
+                let now = state.may_run(key, &s.project);
                 !state.serves(&key.1, &s.found, s.language.as_ref())
-                    || now.is_ok_and(|now| now != s.may)
+                    || now.is_some_and(|now| now != s.may)
             })
             .map(|(key, _)| key.clone())
             .collect();
         for key in &stale {
             self.remove(state, key);
+        }
+    }
+
+    /// The settings as `settings` reads them, to hand on to [`Manager::open`] or
+    /// [`Manager::settings_changed`].
+    pub fn read(&self, settings: impl FnOnce() -> Settings) -> Read {
+        // Numbered first: read by the last, they are at least as new as its own change.
+        let turn = self.inner.reads.fetch_add(1, Ordering::Relaxed) + 1;
+        Read {
+            settings: settings(),
+            turn,
         }
     }
 
@@ -651,14 +660,14 @@ impl Manager {
         session: u64,
         (worktree, project, path): (&str, &str, &str),
         text: Option<String>,
-        settings: &Settings,
+        read: &Read,
     ) -> Result<Opening, Box<Control>> {
         let now = self.now();
         // The markers are looked for on the disk: never under the lock.
         let languages = self.languages();
-        let language = languages.pick(&settings.code, Path::new(worktree), path);
+        let language = languages.pick(&read.settings.code, Path::new(worktree), path);
         let mut state = self.state();
-        self.take(&mut state, settings, OsString::new());
+        self.take(&mut state, read, OsString::new());
         let id = (worktree.to_owned(), path.to_owned());
         let Some(language) = language else {
             self.leave(&mut state, session, &id);
@@ -691,6 +700,7 @@ impl Manager {
         // No server is started for a file it may not see.
         let start = doc.text.is_some();
         state.docs.insert(id.clone(), doc);
+        state.end_offers(now);
         if !start {
             return Err(Box::new(unsupported(worktree, project, path)));
         }
@@ -729,14 +739,17 @@ impl Manager {
         self.status(&mut state, &key, &project, Some(&path))
     }
 
-    /// Whether `key`'s server should be started for a file just opened: allowed, and none runs
-    /// (or one stopped only for another one). Marks it used.
+    /// Whether `key`'s server is to be looked for, for a file just opened: not refused nor off,
+    /// and none runs (or one stopped only for another one). Marks it used.
     fn wanted(&self, state: &mut State, key: &Key, project: &str, now: Instant) -> bool {
-        if state.may(key, project).is_err() {
+        if !state.sought(key, project) {
             return false;
         }
+        // What may no longer run as it does (38.21d) is found again.
+        self.unless_allowed(state, key);
+        let look = state.to_look(key, project);
         match state.servers.get_mut(key) {
-            None => true,
+            None => look,
             Some(server) => {
                 server.last_used = now;
                 let again = matches!(server.phase, Phase::Stopped { restart: true, .. });
@@ -819,26 +832,23 @@ impl Manager {
         Ok((found, Arc::new(stored)))
     }
 
-    /// Hive's own copy of `language`'s server, limited to `key`'s worktree of `project`.
-    fn confined(&self, key: &Key, project: &str, language: &Plugged) -> Result<Ready, Unready> {
+    /// The limits `key`'s server of `project`, Hive's own copy `stored`, runs in.
+    fn confine(
+        &self,
+        (key, project): (&Key, &str),
+        language: &Plugged,
+        stored: Arc<Stored>,
+    ) -> std::io::Result<Arc<Confined>> {
         let host = self.host();
-        // Where nothing limits a server, none may only read ([`State::may`]).
-        let none = || Unready::Limits(std::io::ErrorKind::Unsupported.into());
-        let sandbox = host.sandbox.as_ref().ok_or_else(none)?;
-        let (found, stored) = self.stored(language).map_err(Unready::Copy)?;
+        let sandbox = (host.sandbox.as_ref()).ok_or(std::io::ErrorKind::Unsupported)?;
         let place = (project, language.plugin.as_str(), key.1.as_str());
-        let confined = sandbox.confine(stored.clone(), Path::new(&key.0), place);
-        let confined = confined.map_err(Unready::Limits)?;
-        Ok(Ready {
-            found,
-            stored: Some(stored),
-            confined: Some(Arc::new(confined)),
-        })
+        let confined = sandbox.confine(stored, Path::new(&key.0), place)?;
+        Ok(Arc::new(confined))
     }
 
-    /// `key`'s server did not start limited, for `why` (Hive's own words; `said`, what the server
-    /// or the system said, is kept in its log): it is not started without the limits, and its
-    /// project is asked about.
+    /// `key`'s server did not start limited, for `why` (Hive's own words; `said` is the server's
+    /// or the system's): it is not started without the limits, and its project is asked about.
+    /// Both are in its log; the user answers by neither.
     fn unconfined(
         &self,
         state: &mut State,
@@ -846,115 +856,143 @@ impl Manager {
         why: &'static str,
         said: &str,
     ) {
-        let name = state.languages.name(&key.1);
-        let text = format!(
-            "{name}'s server did not start limited to this project: {why}. Allowed, it runs without limits, as you"
-        );
         let log = state.servers.get(key).map(|server| server.log.clone());
         let log = log.unwrap_or_else(new_log);
-        note(&log, said);
-        state.unconfined.insert(key.clone(), Question { text, log });
+        note(&log, &format!("not limited to this project: {why}: {said}"));
+        if let Some(looked) = state.looked.get_mut(key) {
+            looked.unconfined = true;
+            looked.log = Some(log);
+        }
         self.remove(state, key);
         self.publish(state, key, project);
     }
 
-    /// Hive had no copy of `key`'s server to start, for `why`, until one is there when it is looked
-    /// for again: a project never asked (`may` [`May::Read`]) is asked about; one allowed is told.
-    fn uncopied(&self, state: &mut State, key: &Key, may: May, why: NoCopy) {
-        let name = state.languages.name(&key.1);
-        let (copy, said) = match why {
-            NoCopy::NotInstalled => (format!("{name}'s server is not installed"), None),
-            NoCopy::Damaged => (format!("{name}'s server is damaged"), None),
-            NoCopy::Refused(why) => (format!("Hive's {name} server cannot be used"), Some(why)),
-        };
-        let text = match may {
-            May::Read => {
-                format!(
-                    "{copy}. Allowed, one of yours or the project's runs without limits, as you"
-                )
+    /// Looks for `key`'s server unless one is there, then starts it when what was found may run
+    /// and lacks nothing. In a project never asked about it, nothing of the project runs: whether
+    /// to ask, or to offer one, depends on what is found (38.21d).
+    fn ensure(&self, key: &Key, project: &str) {
+        // Looked for again when the settings changed meanwhile, which looks for it too.
+        for _ in 0..LOOKS {
+            if self.look(key, project) {
+                return;
             }
-            May::Run => copy,
-        };
-        let log = new_log();
-        said.iter().for_each(|said| note(&log, said));
-        state.uncopied.insert(key.clone(), Question { text, log });
+        }
     }
 
-    /// Starts `key`'s server unless one is there: found first (outside the lock: a version
-    /// check runs a program), or `missing` told to every app. In a project never asked, only
-    /// Hive's own copy in the sandbox; without either, the project is asked about.
-    fn ensure(&self, key: &Key, project: &str) {
-        let (code, path, languages, language, may, removals) = {
+    /// One look of [`Manager::ensure`], outside the lock (a version check runs a program);
+    /// `false` when it was made for an answer, a language or a copy that is no longer so: nothing
+    /// starts.
+    fn look(&self, key: &Key, project: &str) -> bool {
+        let (code, path, languages, language, checks, first, removals) = {
             let state = self.state();
+            // Answered meanwhile: told by who asked.
+            if !state.sought(key, project) {
+                return true;
+            }
             let language = state.language(&key.1).cloned();
             let code = state.settings.code.clone();
-            let may = state.may(key, project);
-            let path = state.path.clone();
+            let checks = state.checks(&key.1, project);
+            // Never asked, Hive's own copy is the only one that can run, in its limits.
+            let first = !checks && state.limits(&key.1);
             let languages = state.languages.clone();
-            (code, path, languages, language, may, state.removals)
+            let path = state.path.clone();
+            (
+                code,
+                path,
+                languages,
+                language,
+                checks,
+                first,
+                state.removals,
+            )
         };
-        let own = language.as_deref();
-        let ready = match may {
-            // Answered meanwhile: told below.
-            Err(_) => Ok(None),
-            Ok(May::Read) => own.map_or(Ok(None), |own| self.confined(key, project, own).map(Some)),
-            Ok(May::Run) => {
-                let found = languages.find(&code, &key.1, Path::new(&key.0), &path);
-                let ready = |found, stored| Ready {
-                    found,
-                    stored,
-                    confined: None,
-                };
-                match found {
-                    Some(found) => Ok(Some(ready(found, None))),
-                    None => match own.map(|own| self.stored(own)) {
-                        Some(Ok((found, stored))) => Ok(Some(ready(found, Some(stored)))),
-                        // What was looked for is told, as for a language with no copy.
-                        None | Some(Err(NoCopy::NotInstalled)) => Ok(None),
-                        Some(Err(why)) => Err(Unready::Copy(why)),
-                    },
-                }
-            }
+        let root = Some(Path::new(&key.0));
+        // Nothing of this project runs unasked, nor of another one, wherever it was found.
+        let may = |program: &Path| {
+            let here = [Path::new(&key.0), Path::new(project)];
+            checks
+                || !(here.iter().any(|folder| discover::inside(folder, program))
+                    || self.in_projects(program))
         };
-        let now = self.now();
-        let mut state = self.state();
-        // Taken meanwhile, its entry gone meanwhile (a plugin revoked while it was looked for),
-        // or the user's answer another: never started.
-        let same = state.may(key, project) == may;
-        if state.servers.contains_key(key) {
-            return;
-        }
-        let copy = matches!(&ready, Ok(Some(ready)) if ready.stored.is_some());
-        // Maybe the one just removed: looked for again.
-        if copy && state.removals != removals {
-            drop(state);
-            return self.ensure(key, project);
-        }
-        state.uncopied.remove(key);
-        let ready = match ready {
-            Err(Unready::Limits(why)) if same => {
-                const WHY: &str = "macOS's sandbox could not be set up for it";
-                return self.unconfined(&mut state, (key, project), WHY, &why.to_string());
-            }
-            Err(Unready::Copy(why)) if same => {
-                if let Ok(may) = may {
-                    self.uncopied(&mut state, key, may, why);
+        let theirs = || {
+            let found = languages.look(&code, (&key.1, root), &path, &may);
+            found.map(|found| (found, None))
+        };
+        let mut refused = None;
+        let mut copy = || match self.stored(language.as_deref()?) {
+            Ok((found, stored)) => Some((found, Some(stored))),
+            Err(why) => {
+                if let NoCopy::Refused(why) = why {
+                    refused = Some(why);
                 }
                 None
             }
-            ready => ready.ok().flatten(),
         };
-        let ready =
-            ready.filter(|ready| same && state.serves(&key.1, &ready.found, language.as_ref()));
-        let (Some(ready), Ok(may)) = (ready, may) else {
-            self.publish(&mut state, key, project);
-            return;
+        let found = match first {
+            true => copy().or_else(theirs),
+            false => theirs().or_else(copy),
         };
-        let Ready {
-            found,
-            stored,
-            confined,
-        } = ready;
+        let needs = language.iter().flat_map(|l| &l.language.server.needs);
+        let lacks = { needs }.find(|need| discover::which(&need.program, &path).is_none());
+        let stored = found.as_ref().and_then(|(_, stored)| stored.clone());
+        let log = refused.as_ref().map(|why| {
+            let log = new_log();
+            note(&log, why);
+            log
+        });
+        let mut looked = Looked {
+            found: found.map(|(found, _)| found),
+            language: language.clone(),
+            copy: stored.is_some(),
+            lacks: lacks.cloned(),
+            checked: checks,
+            unconfined: false,
+            refused,
+            log,
+        };
+        // One that ran before Hive knew what it needs goes on running.
+        if looked.was_there() {
+            looked.lacks = None;
+        }
+        let ready = looked.lacks.is_none();
+        let verdict = self.state().may(key, project, &looked).ok();
+        // Outside the lock too: it writes on the disk.
+        let limited = match (verdict, &language, &stored) {
+            (Some(May::Read), Some(language), Some(stored)) if ready => {
+                Some(self.confine((key, project), language, stored.clone()))
+            }
+            _ => None,
+        };
+        let now = self.now();
+        let mut state = self.state();
+        if state.servers.contains_key(key) {
+            return true;
+        }
+        let same = state.sought(key, project)
+            && state.checks(&key.1, project) == checks
+            && state.may(key, project, &looked).ok() == verdict
+            // Its entry gone meanwhile: a plugin revoked, or another in its place.
+            && looked.stands(&state, &key.1)
+            // Hive's copy may be the one just removed.
+            && (stored.is_none() || state.removals == removals);
+        if !same {
+            return false;
+        }
+        let found = looked.found.clone();
+        state.looked.insert(key.clone(), looked);
+        // Never without its limits, one that may only read.
+        let may = verdict.filter(|may| *may == May::Run || limited.is_some());
+        let (Some(found), Some(may)) = (found.filter(|_| ready), may) else {
+            return true;
+        };
+        let confined = match limited.transpose() {
+            Ok(confined) => confined,
+            Err(said) => {
+                const WHY: &str = "macOS's sandbox could not be set up for it";
+                self.unconfined(&mut state, (key, project), WHY, &said.to_string());
+                return true;
+            }
+        };
         let server = Server {
             project: project.to_owned(),
             generation: 0,
@@ -975,54 +1013,47 @@ impl Manager {
         };
         state.servers.insert(key.clone(), server);
         self.spawn(&mut state, key, now);
+        // Not waited for: what the copy says is held until its file was read.
+        let copy = state.servers.get(key).is_some_and(|s| s.stored.is_some());
         drop(state);
         if copy {
-            // Not waited for: what the copy says is held until its file was read.
             let (manager, key) = (self.clone(), key.clone());
             tokio::task::spawn_blocking(move || manager.read_all_older(&key));
         }
+        true
     }
 
-    /// [`Manager::ensure`] of each of `keys`, none waiting for another: one may wait for its copy
-    /// to be installed. Returns once each is done.
-    fn ensure_each(&self, keys: Vec<(Key, String)>) {
-        let (doing, done) = std::sync::mpsc::channel::<()>();
-        for (key, project) in keys {
+    /// Looks for each of `keys`' servers ([`Manager::look_again`]) off this thread, none waiting
+    /// for another: one may wait for its copy to be installed. Closed once each is done.
+    fn look_each(&self, keys: Vec<(Key, String, Status)>) -> std::sync::mpsc::Receiver<()> {
+        let (doing, done) = std::sync::mpsc::channel();
+        for (key, project, before) in keys {
             let (manager, doing) = (self.clone(), doing.clone());
             tokio::task::spawn_blocking(move || {
-                manager.ensure(&key, &project);
+                manager.look_again(&key, &project, &before);
                 drop(doing);
             });
         }
-        drop(doing);
-        // Nothing is ever sent: it ends with the last of them.
-        let _ = done.recv();
+        done
     }
 
-    /// Hive's own copy of `plugin`'s server was removed: those that run from it stop and are
-    /// forgotten, so nothing starts it again, and for the files open what is there is looked for.
-    /// Blocks.
-    pub fn copy_removed(&self, plugin: &str) {
-        let open = {
-            let mut state = self.state();
-            state.removals += 1;
-            let of = |l: &Arc<Plugged>| l.plugin == plugin;
-            let gone: Vec<(Key, String)> = (state.servers.iter())
-                .filter(|(_, s)| s.stored.is_some() && s.language.as_ref().is_some_and(of))
-                .map(|(key, s)| (key.clone(), s.project.clone()))
-                .collect();
-            for (key, _) in &gone {
-                self.remove(&mut state, key);
-            }
-            let open = gone.into_iter().filter(|(key, _)| open_for(&state, key));
-            open.collect()
-        };
-        self.ensure_each(open);
+    /// Stops and forgets `key`'s server when it is not what may run there now: every start of one
+    /// asks here.
+    fn unless_allowed(&self, state: &mut State, key: &Key) {
+        let server = state.servers.get(key);
+        if server.is_some_and(|s| state.may_run(key, &s.project) != Some(s.may)) {
+            self.remove(state, key);
+        }
     }
 
-    /// Starts `key`'s server process (its entry is there), first stopping the least recently
-    /// used ones past `code.max_servers`.
+    /// Starts `key`'s server process, if its entry is there and may run
+    /// ([`Manager::unless_allowed`]), first stopping the least recently used ones past
+    /// `code.max_servers`.
     fn spawn(&self, state: &mut State, key: &Key, now: Instant) {
+        self.unless_allowed(state, key);
+        if !state.servers.contains_key(key) {
+            return;
+        }
         let most = state.settings.code.max_servers.max(1) as usize;
         let mut others: Vec<(Instant, Key)> = (state.servers.iter())
             .filter(|(k, s)| *k != key && s.running.is_some())
@@ -1074,6 +1105,9 @@ impl Manager {
             root: PathBuf::from(&key.0),
             path,
             confined: server.confined.clone(),
+            // In the sandbox none sees macOS's file events. Outside it one that would watch for
+            // itself may stop once it is offered this, and see less.
+            told: server.confined.is_some(),
             stored: server.stored.clone(),
         };
         server.generation = generation;
@@ -1325,7 +1359,8 @@ impl Manager {
         }
     }
 
-    /// The session `session` no longer has `id` open; forgotten once no session has it.
+    /// The session `session` no longer has `id` open; forgotten once no session has it, and
+    /// with the last file of its language, soon, what is offered for it (38.21d).
     fn leave(&self, state: &mut State, session: u64, id: &(String, String)) {
         let Some(doc) = state.docs.get_mut(id) else {
             return;
@@ -1333,26 +1368,36 @@ impl Manager {
         doc.sessions.remove(&session);
         if doc.sessions.is_empty() {
             self.forget_doc(state, &id.0, &id.1);
+            state.end_offers(self.now());
         }
     }
 
-    /// `restart_code_server`: `key`'s server found and started again, its crashes forgotten.
-    /// The status to answer with.
-    pub fn restart(&self, worktree: &str, language: &str) -> Option<Control> {
+    /// Whether `restart_code_server` of `key` would look for a server that is not there: the
+    /// user may have installed one, or what it needs, since the login `PATH` was asked for.
+    pub fn absent(&self, worktree: &str, language: &str) -> bool {
         let key = (worktree.to_owned(), language.to_owned());
-        let (project, allowed) = {
+        !self.state().servers.contains_key(&key)
+    }
+
+    /// `restart_code_server`: `key`'s server found (on the login `PATH` `login`; empty: the one
+    /// known) and started again, its crashes forgotten. The status to answer with.
+    pub fn restart(&self, worktree: &str, language: &str, login: OsString) -> Option<Control> {
+        let key = (worktree.to_owned(), language.to_owned());
+        let (project, sought) = {
             let mut state = self.state();
+            if !login.is_empty() {
+                state.path = login;
+            }
             let open = (state.docs.iter())
                 .find(|((w, _), d)| *w == key.0 && d.language == key.1)
                 .map(|(_, d)| d.project.clone());
             let project = open.or_else(|| state.servers.get(&key).map(|s| s.project.clone()))?;
             self.remove(&mut state, &key);
-            // Limited, it is tried again.
-            state.unconfined.remove(&key);
-            let allowed = state.may(&key, &project).is_ok();
-            (project, allowed)
+            // Looked for again, it is tried in its limits again.
+            let sought = state.sought(&key, &project);
+            (project, sought)
         };
-        if allowed {
+        if sought {
             self.ensure(&key, &project);
         }
         let mut state = self.state();
@@ -1362,23 +1407,20 @@ impl Manager {
     /// The settings changed (a project allowed or not, a language turned off, the limits):
     /// servers no longer allowed stop, the open files' servers now allowed start, and every
     /// app hears of each change.
-    pub fn settings_changed(&self, settings: &Settings, login: OsString) {
-        let starts: Vec<(Key, String)> = {
+    pub fn settings_changed(&self, read: &Read, login: OsString) {
+        let starts: Vec<(Key, String, Status)> = {
             let mut state = self.state();
             let quiet = state.settings.code.diagnostics_off.clone();
             // A file no server may see keeps none running.
-            let open: BTreeMap<Key, String> = (state.docs.iter())
-                .filter(|(_, d)| d.text.is_some())
-                .map(|((w, _), d)| ((w.clone(), d.language.clone()), d.project.clone()))
-                .collect();
+            let open = state.open();
             // Every app hears only of what these settings change: a status that stays as it
             // was is not sent again (it would come before a `code_open`'s own answer).
             let before: HashMap<Key, Status> = (open.iter())
                 .map(|(key, project)| (key.clone(), self.current(&mut state, key, project)))
                 .collect();
-            self.take(&mut state, settings, login);
+            self.take(&mut state, read, login);
             let gone: Vec<Key> = (state.servers.iter())
-                .filter(|(key, s)| state.may(key, &s.project).is_err())
+                .filter(|(key, s)| state.may_run(key, &s.project).is_none())
                 .map(|(key, _)| key.clone())
                 .collect();
             for key in &gone {
@@ -1398,11 +1440,28 @@ impl Manager {
             }
             (open.into_iter())
                 .filter(|(key, project)| {
-                    !state.servers.contains_key(key) && state.may(key, project).is_ok()
+                    !state.servers.contains_key(key) && state.to_look(key, project)
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|(key, project)| {
+                    let now = self.current(&mut state, &key, &project);
+                    (key, project, now)
                 })
                 .collect()
         };
-        self.ensure_each(starts);
+        // Nothing is ever sent: it ends with the last of them.
+        let _ = self.look_each(starts).recv();
+    }
+
+    /// Looks for `key`'s server ([`Manager::ensure`]); every app hears of what changed since
+    /// `before`.
+    fn look_again(&self, key: &Key, project: &str, before: &Status) {
+        self.ensure(key, project);
+        let mut state = self.state();
+        if self.current(&mut state, key, project) != *before {
+            self.publish(&mut state, key, project);
+        }
     }
 
     /// Only the worktrees in `followed` keep their servers and files (a worktree removed, a
@@ -1418,10 +1477,10 @@ impl Manager {
             .collect();
         for key in gone {
             self.remove(&mut state, &key);
-            state.sent.remove(&key);
         }
-        (state.unconfined).retain(|(worktree, _), _| followed.contains(worktree));
-        (state.uncopied).retain(|(worktree, _), _| followed.contains(worktree));
+        (state.sent).retain(|(worktree, _), _| followed.contains(worktree));
+        (state.looked).retain(|(worktree, _), _| followed.contains(worktree));
+        state.end_offers(self.now());
     }
 
     /// What `key`'s server answered `initialize` it can do, while it is up (30.2b–30.4c).
@@ -1435,9 +1494,8 @@ impl Manager {
         let key = (worktree.to_owned(), language.to_owned());
         let state = self.state();
         let log = state.servers.get(&key).map(|server| &server.log);
-        // Of one that did not start limited to its project, what it said last.
-        let question = || state.unconfined.get(&key).or(state.uncopied.get(&key));
-        let log = log.or_else(|| question().map(|question| &question.log));
+        // Of one that did not start, why.
+        let log = log.or_else(|| state.looked.get(&key)?.log.as_ref());
         let text = log.map(|log| {
             let ring = lock(log);
             let bytes = ring.since(ring.start()).unwrap_or_default();
@@ -1511,7 +1569,7 @@ impl Manager {
             );
             let synced = doc.synced;
             let Some((running, _)) = up(&state, &key).filter(|_| synced) else {
-                let (state_now, _, _) = self.current(&mut state, &key, &project);
+                let state_now = self.current(&mut state, &key, &project).state;
                 return Err(QueryError::NoServer(state_now));
             };
             if by_user {
@@ -1668,18 +1726,17 @@ impl Manager {
                 let Some(server) = current(&mut state, &key, generation) else {
                     return;
                 };
+                let why = why.as_deref().unwrap_or("it ended");
                 // In the sandbox and never up: whatever it lacks there, it may have outside.
                 if server.may == May::Read && server.phase == Phase::Starting {
                     let project = server.project.clone();
-                    let said = why.unwrap_or_else(|| "it ended".to_owned());
                     const WHY: &str = "it ended before it was ready";
-                    return self.unconfined(&mut state, (&key, &project), WHY, &said);
+                    return self.unconfined(&mut state, (&key, &project), WHY, why);
                 }
                 server.running = None;
                 server.progress = None;
                 server.crashes.retain(|&at| now.duration_since(at) < window);
                 server.crashes.push(now);
-                let why = why.as_deref().unwrap_or("it ended");
                 let crashes = server.crashes.len();
                 server.phase = match crashes {
                     1 => Phase::Starting,
@@ -1730,7 +1787,10 @@ impl Manager {
         for key in gone {
             self.remove(&mut state, &key);
             state.sent.remove(&key);
+            state.looked.remove(&key);
         }
+        let kept = self.inner.config.watch_kept;
+        (state.watching).retain(|_, watching| !watching.unused(now, kept));
         let read = state.memory_read;
         if read.is_some_and(|at| now.duration_since(at) < self.inner.config.memory_every) {
             return Vec::new();
@@ -1806,72 +1866,71 @@ impl Manager {
         }
     }
 
-    /// `key`'s status: its server's, else why none runs.
+    /// `key`'s status: its server's, else why none runs ([`line`]).
     fn current(&self, state: &mut State, key: &Key, project: &str) -> Status {
-        let may = match state.may(key, project) {
-            Ok(may) => may,
-            Err(status) => return status,
-        };
+        if let Some(status) = state.gate(key, project) {
+            return status;
+        }
         let name = state.languages.name(&key.1);
         let Some(server) = state.servers.get(key) else {
-            // No copy of Hive's to limit.
-            if may == May::Read {
-                return ask(state.uncopied.get(key));
-            }
-            if let Some(why) = state.uncopied.get(key) {
-                return (CodeState::Missing, Some(why.text.clone()), None);
-            }
-            let program = state.languages.program(&state.settings.code, &key.1);
-            // No server known for it at all (its entry gone): as a file of no language.
-            if program.is_empty() {
-                return (CodeState::Unsupported, None, None);
-            }
-            let message = format!("No {name} server: {program} not found on PATH");
-            return (CodeState::Missing, Some(message), None);
+            return state.idle(key, project);
         };
         match &server.phase {
-            Phase::Starting => (
-                CodeState::Starting,
-                Some(format!("{name}: starting…")),
-                None,
-            ),
+            Phase::Starting => starting(&name),
             Phase::Up { .. } => match &server.progress {
-                Some(progress) => (
-                    CodeState::Indexing,
-                    Some(format!("{name}: indexing…")),
-                    Some(progress.clone()),
-                ),
-                None => (CodeState::Ready, None, None),
+                Some(progress) => Status {
+                    progress: Some(progress.clone()),
+                    ..Status::new(CodeState::Indexing, format!("{name}: indexing…"))
+                },
+                None => Status::new(CodeState::Ready, None),
             },
             Phase::Waiting(_, message) | Phase::Crashed(message) => {
-                (CodeState::Crashed, Some(message.clone()), None)
+                Status::new(CodeState::Crashed, message.clone())
             }
-            Phase::Stopped { message, .. } => (CodeState::Stopped, Some(message.clone()), None),
+            Phase::Stopped { message, .. } => Status::new(CodeState::Stopped, message.clone()),
         }
     }
 
-    /// `key`'s `code_status`, answering `code_open` of `path` when given.
+    /// `key`'s `code_status`, for the app that asked: the answer to `code_open` of `path` when
+    /// given. Another app with a line for it hears what changed since.
     fn status(&self, state: &mut State, key: &Key, project: &str, path: Option<&str>) -> Control {
-        let (code_state, message, progress) = self.current(state, key, project);
+        if state.sent.contains_key(key) {
+            self.publish(state, key, project);
+        }
+        let now = self.current(state, key, project);
+        self.said(state, (key, project, path), now)
+    }
+
+    /// The `code_status` that says `now` of `key`. An offer is made its one time by it.
+    fn said(
+        &self,
+        state: &mut State,
+        (key, project, path): (&Key, &str, Option<&str>),
+        now: Status,
+    ) -> Control {
+        state.sent.insert(key.clone(), now.clone());
+        if now.state == CodeState::Offer {
+            state.offers.make(&key.1);
+        }
         Control::CodeStatus {
             worktree: key.0.clone(),
             project: project.to_owned(),
             path: path.map(str::to_owned),
             language: Some(key.1.clone()),
-            state: code_state,
-            message,
-            progress,
+            state: now.state,
+            message: now.message,
+            progress: now.progress,
+            help: now.help,
         }
     }
 
-    /// Tells every app `key`'s status, unless it is the one they have.
+    /// Tells every app `key`'s status, unless it is the one said last.
     fn publish(&self, state: &mut State, key: &Key, project: &str) {
         let now = self.current(state, key, project);
         if state.sent.get(key) == Some(&now) {
             return;
         }
-        state.sent.insert(key.clone(), now);
-        let status = self.status(state, key, project, None);
+        let status = self.said(state, (key, project, None), now);
         let _ = self.inner.out.send((None, status));
     }
 }
@@ -1924,7 +1983,13 @@ fn unsupported(worktree: &str, project: &str, path: &str) -> Control {
         state: CodeState::Unsupported,
         message: None,
         progress: None,
+        help: None,
     }
+}
+
+/// `name`'s server is being started.
+fn starting(name: &str) -> Status {
+    Status::new(CodeState::Starting, format!("{name}: starting…"))
 }
 
 #[cfg(test)]

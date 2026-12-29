@@ -86,7 +86,10 @@ pub fn view(settings: &CodeSettings, plugins: &[PluginServer]) -> CodeSettings {
     let mut view = settings.clone();
     let theirs = plugins.iter().map(|p| &p.server);
     let theirs = theirs.filter(|s| !turned_off(settings, &s.files));
-    view.servers.extend(theirs.cloned());
+    view.servers.extend(theirs.map(|s| CodeServerSetting {
+        plugin: true,
+        ..s.clone()
+    }));
     view
 }
 
@@ -146,14 +149,15 @@ pub fn own<'s>(settings: &'s CodeSettings, language: &str) -> Option<&'s CodeSer
 }
 
 impl Languages {
-    /// The server for `language` in the worktree `root`, looked for in the project and on
-    /// `path` (the login `PATH`); `None` when none is there.
-    pub fn find(
+    /// The server for `language` in the worktree `root` (without one: on this computer), looked
+    /// for in the project and on `path` (the login `PATH`); `None` when none is there. A
+    /// program that is to be checked runs only if it `may` (38.21d): else it is as found.
+    pub fn look(
         &self,
         settings: &CodeSettings,
-        language: &str,
-        root: &Path,
+        (language, root): (&str, Option<&Path>),
         path: &OsStr,
+        may: &dyn Fn(&Path) -> bool,
     ) -> Option<Server> {
         if let Some(own) = own(settings, language) {
             let program = absolute(&own.program, path)?;
@@ -163,12 +167,12 @@ impl Languages {
         }
         let server = &self.get(settings, language)?.language.server;
         candidates(server).find_map(|candidate| {
-            let in_project = candidate
-                .project
-                .map(|rel| root.join(rel.replace(PLATFORM, &platform())));
+            let in_project = candidate.project.zip(root);
+            let in_project =
+                in_project.map(|(rel, root)| root.join(rel.replace(PLATFORM, &platform())));
             let on_path = || which(candidate.program, path).filter(|_| candidate.on_path);
-            let program = (in_project.filter(|p| executable(p))).or_else(on_path)?;
-            if candidate.check && version(&program).is_none() {
+            let program = in_project.filter(|p| executable(p)).or_else(on_path)?;
+            if candidate.check && may(&program) && version(&program).is_none() {
                 return None;
             }
             Some(Server {
@@ -309,6 +313,14 @@ fn executable(path: &Path) -> bool {
     }
 }
 
+/// Whether `program` is in the folder `root`, by its name or by where it leads; one that cannot
+/// be told is. A folder that is gone, or not mounted, holds only what is under it by name.
+pub(super) fn inside(root: &Path, program: &Path) -> bool {
+    let real = |path: &Path| path.canonicalize().ok();
+    let root = (root, real(root).unwrap_or_else(|| root.to_owned()));
+    program.starts_with(root.0) || real(program).is_none_or(|program| program.starts_with(root.1))
+}
+
 /// The first line of `program --version`, run from the home folder (a rustup proxy reads a
 /// `rust-toolchain.toml` where it runs), or `None` when it fails or takes too long.
 pub fn version(program: &Path) -> Option<String> {
@@ -393,7 +405,7 @@ fn name(language: &str) -> String {
 #[cfg(test)]
 #[cfg(unix)]
 fn find(settings: &CodeSettings, language: &str, root: &Path, path: &OsStr) -> Option<Server> {
-    Languages::default().find(settings, language, root, path)
+    Languages::default().look(settings, (language, Some(root)), path, &|_| true)
 }
 
 #[cfg(test)]

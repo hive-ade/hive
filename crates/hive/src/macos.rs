@@ -545,25 +545,25 @@ fn copied(from: &std::fs::File, to: &std::fs::File, what: libc::copyfile_flags_t
 /// For `delete`: takes the flags (`uchg` keeps a file as it is) and the access control list off the
 /// file or folder `path`, or off a link itself. One that is refused stops nothing.
 pub fn unlock(path: &Path) {
-    unsafe extern "C" {
-        fn acl_init(entries: c_int) -> *mut std::ffi::c_void;
-        fn acl_set_link_np(path: *const c_char, kind: c_int, acl: *mut std::ffi::c_void) -> c_int;
-        fn acl_free(acl: *mut std::ffi::c_void) -> c_int;
-    }
-    /// `<sys/acl.h>`.
-    const ACL_TYPE_EXTENDED: c_int = 0x100;
+    /// `attrreference_t` to what follows it, then `kauth_filesec` (`<sys/kauth.h>`): its magic
+    /// number, no owner's nor group's id, and `KAUTH_FILESEC_NOACL` entries, which is no list. The
+    /// calls of `<sys/acl.h>` look at the file first, which a list may refuse; this one does not.
+    const NONE: [u32; 13] = [8, 44, 0x012c_c16d, 0, 0, 0, 0, 0, 0, 0, 0, u32::MAX, 0];
     let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
         return;
     };
-    // SAFETY: `path` is a NUL-terminated string that lives until each call returns; the list is
-    // made here (null when it could not be, which is refused) and freed once.
+    // SAFETY: an all-zero `attrlist` is valid: it names nothing.
+    let mut what: libc::attrlist = unsafe { std::mem::zeroed() };
+    what.bitmapcount = libc::ATTR_BIT_MAP_COUNT;
+    what.commonattr = libc::ATTR_CMN_EXTENDED_SECURITY;
+    let mut none = NONE;
+    let (what, size) = ((&raw mut what).cast(), std::mem::size_of_val(&none));
+    // SAFETY: `path` is a NUL-terminated string, and it, `what` and the `size` bytes of `none` live
+    // until each call returns.
     unsafe {
         libc::lchflags(path.as_ptr(), 0);
-        let none = acl_init(1);
-        if !none.is_null() {
-            acl_set_link_np(path.as_ptr(), ACL_TYPE_EXTENDED, none);
-            acl_free(none);
-        }
+        let none = none.as_mut_ptr().cast();
+        libc::setattrlist(path.as_ptr(), what, none, size, libc::FSOPT_NOFOLLOW);
     }
 }
 

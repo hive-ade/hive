@@ -911,7 +911,7 @@ panel("references: text matches, then a server's", "/", async (page, shot) => {
   await page.keyboard.press("Shift+F12");
   await expect(region(page, "References").getByRole("status")).toContainText("Text matches for");
   await shot("references-text", side(page), 0);
-  await view.locator(".code-status").getByRole("button", { name: "Allow" }).click();
+  await view.locator(".code-status").getByRole("button", { name: "Allow", exact: true }).click();
   await expect(view.locator(".code-status").getByRole("status")).toHaveText("");
   await onValue();
   await page.keyboard.press("Shift+F12");

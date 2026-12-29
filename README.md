@@ -311,7 +311,7 @@ When a teammate's link drops, it comes back on its own as any host's does; the o
 
 ## Code intelligence
 
-The editor asks the project's language server about the names in a file. It looks for one in the project and on your login `PATH`, and runs it only for a project you allowed ("Code intelligence runs this project's build tools": a server runs them). The macOS app comes with TypeScript's own server for TypeScript and JavaScript: in a project you were not asked about it starts by itself, inside a macOS sandbox that lets it read that project and nothing else of yours, start no program and use no network. Without a server, the editor falls back to text matches.
+The editor asks the project's language server about the names in a file. Hive looks for one in the project and on your login `PATH`. The macOS app comes with TypeScript's own server for TypeScript and JavaScript: in a project you were not asked about it starts by itself, inside a macOS sandbox that lets it read that project and nothing else of yours, start no program and use no network. For Rust, when there is no server, Hive offers once to download it, from its publisher and checked against the SHA-256 Hive has for it; nothing is downloaded without your click, and the command palette's **Install language support** does it later. Any other server can run the project's code and any program, as you, so Hive asks once for each project and language before it starts one; Settings → Plugins changes the answers. Without a server, the editor falls back to text matches.
 
 | Language | Server Hive looks for |
 |---|---|

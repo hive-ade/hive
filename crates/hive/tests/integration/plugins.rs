@@ -109,6 +109,7 @@ async fn a_plugins_theme_is_listed_and_shown_and_its_server_runs_in_an_allowed_p
     reaches(&mut app, CodeState::Ask).await;
     let trust = Control::TrustProject {
         project: root.clone(),
+        language: Some("fake".into()),
         allowed: true,
     };
     app.send(0, trust).await;
@@ -178,6 +179,7 @@ async fn a_plugins_language_serves_the_folders_its_marker_names_and_stops_with_i
     reaches(&mut app, CodeState::Ask).await;
     let trust = Control::TrustProject {
         project: root.clone(),
+        language: Some("fake".into()),
         allowed: true,
     };
     app.send(0, trust).await;

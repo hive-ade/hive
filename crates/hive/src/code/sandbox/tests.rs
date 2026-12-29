@@ -247,6 +247,7 @@ mod tried {
                 root: self.root.clone(),
                 path: "/usr/bin:/bin".into(),
                 confined: confined.cloned(),
+                told: false,
                 stored: None,
             };
             let mut command = command(&spec, Some(Path::new("/usr/bin/nice")));

@@ -492,6 +492,29 @@ fn a_record_never_names_a_folder_outside_the_store() {
 }
 
 #[test]
+fn a_records_name_and_version_are_shown_clean_and_short() {
+    let at = Fixture::new();
+    fs::create_dir_all(at.dir()).unwrap();
+    let record = |name: &str, version: &str| {
+        let one = serde_json::json!({
+            "name": name, "version": version, "folder": ONE, "program": "bin/server", "bytes": 1,
+        });
+        let json = serde_json::json!({ "servers": { "rust": one } }).to_string();
+        fs::write(at.dir().join(RECORD), json).unwrap();
+        let read = at.store.installed("rust").unwrap();
+        assert_eq!(at.store.all()["rust"], read);
+        (read.name, read.version)
+    };
+    let clean = record("rust\u{202e}-analyzer\n", "2026\u{7}-01-01");
+    assert_eq!(clean, ("rust-analyzer".into(), "2026-01-01".into()));
+    let long = "x".repeat(65);
+    let cut = format!("{}…", "x".repeat(63));
+    assert_eq!(record(&long, &long), (cut.clone(), cut));
+    let fits = "x".repeat(64);
+    assert_eq!(record(&fits, &fits), (fits.clone(), fits));
+}
+
+#[test]
 fn nothing_is_written_once_closed() {
     let at = Fixture::new();
     at.place(&pin("1", "1"), "one").unwrap();

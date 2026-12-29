@@ -72,7 +72,7 @@ pub(super) enum Change {
 
 impl State {
     /// `~/.hive/plugins`, `plugins.json` and `~/.hive/plugins-data`; `None` on a remote service.
-    fn plugin_places(&self) -> Option<(PathBuf, PathBuf, PathBuf)> {
+    pub(super) fn plugin_places(&self) -> Option<(PathBuf, PathBuf, PathBuf)> {
         let dir = self.plugins_dir.clone()?;
         let file = dir.with_extension("json");
         let data = dir.with_file_name("plugins-data");

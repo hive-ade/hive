@@ -180,7 +180,15 @@ export const tauriTransport: Transport = {
     send("code_edit", { worktree, path, seq, changes, host: on ?? undefined }),
   codeClose: (worktree, path, on) => send("code_close", { worktree, path, host: on ?? undefined }),
   restartCodeServer: (worktree, language) => hosted("restart_code_server", { worktree, language }),
-  trustProject: (project, allowed) => hosted("trust_project", { project, allowed }),
+  trustProject: (project, language, allowed, on) =>
+    send("trust_project", {
+      project,
+      language: language ?? undefined,
+      allowed,
+      host: on ?? undefined,
+    }),
+  dismissCodeOffer: (language) => send("dismiss_code_offer", { language }),
+  listCodeLanguages: () => send("list_code_languages"),
   getCodeLog: (worktree, language) => hosted("get_code_log", { worktree, language }),
   listCodeServers: () => send("list_code_servers"),
   findOccurrences: (id, worktree, path, seq, at, on) =>

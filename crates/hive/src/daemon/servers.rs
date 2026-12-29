@@ -67,15 +67,15 @@ impl State {
     /// the frame loop, as an install on its way ends first. The servers that run from it stop.
     pub(super) fn remove_server(self: &Arc<Self>, session: &Arc<Session>, plugin: &str) {
         let removal = self.has_store().map(|()| self.server_store.remove(plugin));
-        let (state, to, plugin) = (self.clone(), session.clone(), plugin.to_owned());
+        let (state, to) = (self.clone(), session.clone());
         session.spawn(async move {
             let removed = match removal {
                 Ok(removal) => removal.await,
                 Err(why) => Err(why),
             };
-            match removed {
-                Ok(()) => tokio::task::block_in_place(|| state.code.copy_removed(&plugin)),
-                Err(why) => state.reply(&to, 0, &failed(why)),
+            // The servers that run from it stop once it is told ([`drive`]).
+            if let Err(why) = removed {
+                state.reply(&to, 0, &failed(why));
             }
         });
     }
@@ -88,7 +88,13 @@ pub(super) async fn drive(state: Arc<State>) {
         return;
     };
     while let Some(server) = changed.recv().await {
-        state.to_app(0, &Control::StoredServer { server }).await;
+        let told = Control::StoredServer {
+            server: server.clone(),
+        };
+        state.to_app(0, &told).await;
+        // The open files' line and servers follow (38.21d). What is looked for is not waited
+        // for: it may itself wait for an install, told here.
+        let _ = state.code.store_changed(server);
     }
 }
 

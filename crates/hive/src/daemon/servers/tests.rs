@@ -170,9 +170,12 @@ async fn a_removal_stops_the_servers_that_run_from_it() {
     };
     settings.projects.insert(w.clone(), project);
     tokio::task::block_in_place(|| {
-        let opening = state
-            .code
-            .open(1, (&w, &w, "a.fk"), Some("x".into()), &settings);
+        let opening = state.code.open(
+            1,
+            (&w, &w, "a.fk"),
+            Some("x".into()),
+            &state.code.read(|| settings),
+        );
         state.code.start(opening.unwrap(), "/none".into());
     });
     let folders = || std::fs::read_dir(dir.path().join("servers/rust")).map_or(0, |r| r.count());

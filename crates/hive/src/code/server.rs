@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Map, Value, json};
@@ -50,6 +50,8 @@ pub struct Spec {
     pub path: OsString,
     /// The limits it starts in, which name the program again and leave out `path` (38.21b2).
     pub confined: Option<Arc<Confined>>,
+    /// Whether it may register files, and is told of their changes on disk (38.21b2).
+    pub told: bool,
     /// Hive's own copy it is, whose folder stays until its process ended.
     pub stored: Option<Arc<Stored>>,
 }
@@ -108,6 +110,8 @@ pub struct Running {
     options: Mutex<Option<Value>>,
     /// Whether it runs in the sandbox.
     confined: bool,
+    /// Whether it may register files ([`Spec::told`]).
+    told: bool,
 }
 
 /// What is written to a server: each message's text, `None` to close its input; at most
@@ -250,6 +254,7 @@ pub fn spawn(
         capabilities: Mutex::new(Value::Null),
         options: Mutex::new(options(&spec.program)),
         confined: spec.confined.is_some(),
+        told: spec.told,
     });
     tokio::spawn(write(stdin, to_write, out.queued.clone()));
     tokio::spawn(keep_log(stderr, log));
@@ -262,7 +267,7 @@ pub fn spawn(
         root: spec.root.to_string_lossy().into_owned(),
         progress: HashMap::new(),
         reports: 0,
-        confined: running.confined,
+        told: running.told,
         watches: Arc::default(),
     };
     let reader = tokio::spawn(reading.run(stdout, pid));
@@ -353,8 +358,8 @@ struct Reading {
     progress: HashMap<String, (String, String, u64)>,
     /// The progress reports so far.
     reports: u64,
-    /// Whether it runs in the sandbox, and so was told it may register files.
-    confined: bool,
+    /// Whether it was told it may register files ([`Spec::told`]).
+    told: bool,
     /// The files it registered.
     watches: Arc<Watches>,
 }
@@ -421,7 +426,7 @@ impl Reading {
     fn asked(&mut self, method: &str, id: Value, params: &Value) {
         let result = match method {
             // Never offered: nothing it registers is done.
-            "client/registerCapability" | "client/unregisterCapability" if !self.confined => {
+            "client/registerCapability" | "client/unregisterCapability" if !self.told => {
                 Some(Value::Null)
             }
             // Read off the runtime's workers: it is as long as the server likes, up to its limits.
@@ -525,6 +530,16 @@ impl Running {
         self.out.post(&message);
     }
 
+    /// Waits, until `until` at most, while more than half of [`QUEUE`] waits to be read: for who
+    /// has much to tell at once, which a server that reads is not to be ended for.
+    pub async fn paced(&self, until: Instant) {
+        let waits = || self.out.queued.load(Ordering::SeqCst) > QUEUE / 2;
+        // One that ended reads no more.
+        while waits() && !self.out.tx.is_closed() && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
     /// Sends a request; its id and where its answer comes.
     pub fn send(&self, method: &str, params: Value) -> (u64, oneshot::Receiver<Answer>) {
         let id = self.next.fetch_add(1, Ordering::SeqCst);
@@ -576,8 +591,9 @@ impl Running {
             // The sandbox lets it look at no other process: one that looks for its client's would
             // take it for gone, and end.
             params["processId"] = Value::Null;
-            // Nor see macOS's file events: Hive tells it of the files it registers (38.21b2). Any
-            // other watches for itself; one told of this may stop, and see less.
+        }
+        if self.told {
+            // Hive tells it of the files it registers (38.21b2).
             params["capabilities"]["workspace"]["didChangeWatchedFiles"] =
                 json!({"dynamicRegistration": true, "relativePatternSupport": true});
         }

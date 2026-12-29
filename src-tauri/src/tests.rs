@@ -1763,12 +1763,21 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         language: "rust".into(),
     };
     assert_eq!(service.control().await, (0, restart));
-    hive.trust_project("/r".into(), true).unwrap();
+    hive.trust_project("/r".into(), Some("rust".into()), true)
+        .unwrap();
     let trust = Control::TrustProject {
         project: "/r".into(),
+        language: Some("rust".into()),
         allowed: true,
     };
     assert_eq!(service.control().await, (0, trust));
+    hive.dismiss_code_offer("rust".into()).unwrap();
+    let dismiss = Control::DismissCodeOffer {
+        language: "rust".into(),
+    };
+    assert_eq!(service.control().await, (0, dismiss));
+    hive.list_code_languages().unwrap();
+    assert_eq!(service.control().await, (0, Control::ListCodeLanguages));
     hive.get_code_log("/r".into(), "rust".into()).unwrap();
     let log = Control::GetCodeLog {
         worktree: "/r".into(),
@@ -3042,7 +3051,9 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
         hive.restart_code_server("/r".into(), "rust".into()),
         not_connected
     );
-    assert_eq!(hive.trust_project("/r".into(), false), not_connected);
+    assert_eq!(hive.trust_project("/r".into(), None, false), not_connected);
+    assert_eq!(hive.dismiss_code_offer("rust".into()), not_connected);
+    assert_eq!(hive.list_code_languages(), not_connected);
     assert_eq!(hive.get_code_log("/r".into(), "rust".into()), not_connected);
     assert_eq!(hive.list_code_servers(), not_connected);
     assert_eq!(
@@ -3404,6 +3415,8 @@ fn commands_reach_the_managed_hive() {
             trust_project,
             get_code_log,
             list_code_servers,
+            dismiss_code_offer,
+            list_code_languages,
             find_occurrences,
             cancel_query,
             hover,
@@ -3612,7 +3625,8 @@ fn commands_reach_the_managed_hive() {
     let complete =
         json!({"id": 1, "worktree": "/r", "path": "a.rs", "seq": 0, "cursor": [2, false]});
     let resolve = json!({"id": 2, "worktree": "/r", "path": "a.rs", "seq": 0, "item": [1, 0]});
-    let trust = json!({"project": "/r", "allowed": true});
+    let trust = json!({"project": "/r", "language": "rust", "allowed": true});
+    let dismiss = json!({"language": "rust"});
     let find = json!({"id": 1, "worktree": "/r", "path": "a.rs", "seq": 0, "at": 0});
     let references = json!({"id": 1, "worktree": "/r", "path": "a.rs", "seq": 0, "word": [0, "a"]});
     let query = json!({"id": 1});
@@ -3702,6 +3716,8 @@ fn commands_reach_the_managed_hive() {
         ("trust_project", &trust),
         ("get_code_log", &code_server),
         ("list_code_servers", &json!({})),
+        ("dismiss_code_offer", &dismiss),
+        ("list_code_languages", &json!({})),
         ("find_occurrences", &find),
         ("cancel_query", &query),
         ("hover", &hover),
@@ -3922,6 +3938,8 @@ fn commands_reach_the_managed_hive() {
         ("trust_project", trust),
         ("get_code_log", code_server),
         ("list_code_servers", json!({})),
+        ("dismiss_code_offer", dismiss),
+        ("list_code_languages", json!({})),
         ("find_occurrences", find.clone()),
         ("cancel_query", query),
         ("hover", hover),
