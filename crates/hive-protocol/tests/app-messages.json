@@ -1500,7 +1500,8 @@
             "language": "rust",
             "name": "Rust",
             "allowed": null,
-            "before": true
+            "before": true,
+            "limited": false
           }
         ]
       }

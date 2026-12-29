@@ -1081,9 +1081,10 @@ impl Manager {
     /// `code.max_servers`.
     fn spawn(&self, state: &mut State, key: &Key, now: Instant) {
         self.unless_allowed(state, key);
-        if !state.servers.contains_key(key) {
+        let Some(server) = state.servers.get(key) else {
             return;
-        }
+        };
+        let (project, may) = (server.project.clone(), server.may);
         let most = state.settings.code.max_servers.max(1) as usize;
         let mut others: Vec<(Instant, Key)> = (state.servers.iter())
             .filter(|(k, s)| *k != key && s.running.is_some())
@@ -1106,17 +1107,15 @@ impl Manager {
         let generation = state.generation();
         let path = state.path.clone();
         let name = state.languages.name(&key.1);
-        if let Some(server) = state.servers.get_mut(key) {
-            let started = self.launch((server, &name), key, generation, path, now);
-            let (project, may) = (server.project.clone(), server.may);
-            self.unsync(state, key);
-            match started {
-                Err(said) if may == May::Read => {
-                    const WHY: &str = "macOS's sandbox could not be started";
-                    self.unconfined(state, (key, &project), WHY, &said);
-                }
-                _ => self.publish(state, key, &project),
+        let started = (state.servers.get_mut(key))
+            .map(|server| self.launch((server, &name), key, generation, path, now));
+        self.unsync(state, key);
+        match started {
+            Some(Err(said)) if may == May::Read => {
+                const WHY: &str = "macOS's sandbox could not be started";
+                self.unconfined(state, (key, &project), WHY, &said);
             }
+            _ => self.publish(state, key, &project),
         }
     }
 

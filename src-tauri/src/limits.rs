@@ -190,6 +190,8 @@ const CLIPPED_IN: &[(&str, &str)] = &[
     ("references", "symbol"),
     // A diagnostic's code (30.4b; its service keeps 100 characters; its message is `message`).
     ("code_diagnostics", "code"),
+    // Why there are none (38.21c), which names the version the project's own files give.
+    ("code_diagnostics", "hidden"),
 ];
 /// The most characters of a remote's text in [`CLIPPED_LONG`] fields: a review comment's text
 /// is at most 4000.

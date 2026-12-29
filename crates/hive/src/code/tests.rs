@@ -3025,9 +3025,10 @@ async fn hidden_errors_are_shown_when_the_user_asks() {
         assert_eq!(hidden(&mut fixture).await, (0, None));
     }
     let id = (w.clone(), "a.ts".to_owned());
-    let mut state = fixture.manager.state();
-    state.docs.get_mut(&id).unwrap().hidden = Some(why.into());
-    drop(state);
+    {
+        let mut state = fixture.manager.state();
+        state.docs.get_mut(&id).unwrap().hidden = Some(why.into());
+    }
     fixture.manager.show_errors(&w, "typescript");
     fixture.no_diagnostics().await;
     // No longer followed: forgotten.

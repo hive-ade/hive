@@ -168,8 +168,8 @@ for (const theme of ["one-dark", "one-light"]) {
     await expect(line).toBeHidden();
     await expect(view.locator(".cm-content")).toBeFocused();
     // Another file of the project shows its own.
+    await page.keyboard.press(`${mod}+Shift+B`);
     const other = await rustFile(page, "legacy-too.ts");
-    await other.locator(".cm-content").click();
     await expect(other.locator(".code-status")).toBeHidden();
   });
 

@@ -286,3 +286,47 @@ async fn a_language_refused_leaves_the_others_as_the_old_answer_had_them() {
     drop(app);
     assert!(daemon.wait_exit().success());
 }
+
+/// The next `code_diagnostics`: how many, and why they are hidden.
+async fn errors(app: &mut Conn) -> (usize, Option<String>) {
+    loop {
+        if let Control::CodeDiagnostics { items, hidden, .. } = app.control().await.1 {
+            return (items.len(), hidden);
+        }
+    }
+}
+
+/// Hive's copy of TypeScript's server (a fake one) in a project whose own TypeScript is older
+/// (38.21c).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_projects_errors_are_shown_once_the_user_asks() {
+    let repo = Repo::new();
+    let root = repo.root.to_string_lossy().into_owned();
+    let folder = (repo.env).path("data/hive/servers/typescript/darwin-arm64-000000000000");
+    std::fs::create_dir_all(&folder).unwrap();
+    let fake = fake_server(&repo.env);
+    let script = format!("#!/bin/sh\nexec '{}' push=2\n", fake.display());
+    crate::program::write_program(&folder.join("tsc"), script);
+    let copy = json!({"name": "TypeScript", "version": "7.0.0", "folder": "darwin-arm64-000000000000",
+                      "program": "tsc", "bytes": 3});
+    let record = json!({"servers": {"typescript": copy}}).to_string();
+    std::fs::write(repo.env.path("data/hive/servers/installed.json"), record).unwrap();
+    let package = repo.root.join("node_modules/typescript");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("package.json"), r#"{"version": "5.9.3"}"#).unwrap();
+
+    let (mut daemon, mut app) = start(&repo.env).await;
+    follow(&mut app, &root).await;
+    app.send(0, trust(&root, Some("typescript"), true)).await;
+    app.send(0, open(&root, "a.ts", "abc\ndef\n")).await;
+    let why = "Read with TypeScript 7; this project uses 5.9, so its errors are hidden.";
+    assert_eq!(errors(&mut app).await, (0, Some(why.into())));
+    let show = Control::ShowCodeErrors {
+        worktree: root.clone(),
+        language: "typescript".into(),
+    };
+    app.send(0, show).await;
+    assert_eq!(errors(&mut app).await, (2, None));
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}

@@ -1443,6 +1443,7 @@ fn samples() -> Vec<Control> {
                     name: s("Rust"),
                     allowed: None,
                     before: true,
+                    limited: false,
                 }],
             }],
         },
