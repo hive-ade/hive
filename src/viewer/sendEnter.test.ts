@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, spyOn, test } from "bun:test";
 import { DOUBLE_PRESS, enterRepeats, guardEnter } from "./sendEnter";
 
 const pane = document.createElement("div");
@@ -13,6 +13,10 @@ for (const el of [terminal, field])
   el.addEventListener("keydown", (event) => got.push((event as KeyboardEvent).key));
 
 let now = 0;
+// One clock for the events and the sends, as in a browser.
+const clock = spyOn(performance, "now").mockImplementation(() => now);
+afterAll(() => clock.mockRestore());
+
 /** One key event on `el`, `after` ms from the last one; whether the browser may act on it. */
 function key(el: HTMLElement, type: string, after: number, init: KeyboardEventInit = {}): boolean {
   now += after;
@@ -47,6 +51,21 @@ test("a held Enter that sent never reaches the terminal, the next one does", () 
   key(terminal, "keyup", 30);
   expect(key(terminal, "keydown", 30)).toBe(true);
   expect(got).toEqual(["Enter", "Enter", "Enter", "Enter"]);
+});
+
+test("an Enter pressed for the first time just as the text lands is kept back", () => {
+  // The answer took its time: no Enter for 10 s, then the paste.
+  now += 10_000;
+  guardEnter();
+  expect(key(terminal, "keydown", 50)).toBe(false);
+  key(terminal, "keyup", 0);
+  expect(key(terminal, "keydown", DOUBLE_PRESS)).toBe(true);
+  expect(got).toEqual(["Enter"]);
+  // Pressed before the paste, handled after it.
+  now += 10_000;
+  guardEnter();
+  expect(key(terminal, "keydown", -20)).toBe(false);
+  expect(got).toEqual(["Enter"]);
 });
 
 test("only an Enter in a terminal after a send is kept back", () => {
