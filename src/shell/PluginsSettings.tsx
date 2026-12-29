@@ -3,6 +3,7 @@ import { useShallow } from "zustand/react/shallow";
 import type { PluginFrom, PluginInfo, PluginProblem, PluginUpdate } from "../protocol";
 import { ask, openModal, useHive } from "../store";
 import { transport } from "../transport";
+import { CodeProjects } from "./CodeProjects";
 import { FolderField } from "./FolderField";
 
 // Settings → Plugins (31.2i, `docs/spike/plugins.md` §6, §7): every plugin the service lists,
@@ -123,6 +124,7 @@ export function PluginsSettings() {
           ))}
         </ul>
       )}
+      <CodeProjects />
     </section>
   );
 }

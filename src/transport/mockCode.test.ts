@@ -14,6 +14,7 @@ import {
   wholeWords,
   wordMatches,
 } from "./mockCode";
+import { SERVER_STEP_MS } from "./mockServers";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const [shop] = MOCK_REPOS;
@@ -37,29 +38,31 @@ test("a TypeScript file asks first; allowed, its server indexes then is ready", 
   expect(states(messages)).toEqual([["src/a.ts", "typescript", "ask"]]);
   expect(messages[0]).toMatchObject({ project: shop.id });
   messages.length = 0;
-  await transport.trustProject(shop.id, true);
+  await transport.trustProject(shop.id, "typescript", true, null);
   await tick();
   const settings = messages.find((m) => m.type === "settings");
-  expect(settings?.type === "settings" && settings.settings.projects[shop.id]?.code).toBe(true);
+  expect(settings?.type === "settings" && settings.settings.projects[shop.id]).toMatchObject({
+    code_languages: { typescript: true },
+  });
   expect(states(messages)).toEqual([
     ["src/a.ts", "typescript", "indexing"],
     [null, "typescript", "ready"],
   ]);
   messages.length = 0;
-  await transport.trustProject(shop.id, false);
-  await transport.trustProject("/elsewhere", true);
+  await transport.trustProject(shop.id, "typescript", false, null);
+  await transport.trustProject("/elsewhere", "typescript", true, null);
   await tick();
   expect(states(messages)).toEqual([["src/a.ts", "typescript", "not_trusted"]]);
   // Closed: no longer told of.
   await transport.codeEdit(shop.id, "src/a.ts", 1, [], null);
   await transport.codeClose(shop.id, "src/a.ts", null);
   messages.length = 0;
-  await transport.trustProject(shop.id, true);
+  await transport.trustProject(shop.id, "typescript", true, null);
   await tick();
   expect(states(messages)).toEqual([]);
 });
 
-test("a Rust file has no server, a Markdown one none known, an off language is off", async () => {
+test("a Rust file is offered a server, a Markdown one has none known, an off language is off", async () => {
   const { transport, messages } = await connected();
   await transport.codeOpen(shop.id, "src/main.rs", "", null);
   await transport.codeOpen(shop.id, "README.md", "", null);
@@ -71,7 +74,7 @@ test("a Rust file has no server, a Markdown one none known, an off language is o
   await transport.codeOpen(shop.id, "b.tsx", "", null);
   await tick();
   expect(states(messages)).toEqual([
-    ["src/main.rs", "rust", "missing"],
+    ["src/main.rs", "rust", "offer"],
     ["README.md", null, "unsupported"],
     ["a.md", null, "unsupported"],
     ["b.tsx", "typescript", "off"],
@@ -98,7 +101,7 @@ test("a restart is ready; the log and the servers have fixed answers", async () 
 
 test("a ready TypeScript file gets fixed diagnostics of its text, none with them off", async () => {
   const { transport, messages } = await connected();
-  await transport.trustProject(shop.id, true);
+  await transport.trustProject(shop.id, "typescript", true, null);
   await transport.codeOpen(shop.id, "src/a.ts", "const x = 1;\nlet y;\n", null);
   await tick();
   const sent = messages.filter((m) => m.type === "code_diagnostics");
@@ -159,7 +162,7 @@ test("occurrences come from a ready server as the name's whole words, else from 
   await transport.findOccurrences(1, shop.id, "src/a.ts", 0, 5, null);
   await transport.codeOpen(shop.id, "src/a.ts", text, null);
   await transport.findOccurrences(2, shop.id, "src/a.ts", 0, 5, null);
-  await transport.trustProject(shop.id, true);
+  await transport.trustProject(shop.id, "typescript", true, null);
   await transport.findOccurrences(3, shop.id, "src/a.ts", 0, 6, null);
   await transport.codeOpen(shop.id, "README.md", "item", null);
   await transport.findOccurrences(4, shop.id, "README.md", 0, 0, null);
@@ -202,7 +205,7 @@ test("a hover has the fixed text only over a file whose server is ready (30.4a)"
   await transport.hover(2, shop.id, "src/a.ts", 0, 0, null);
   await transport.codeOpen(shop.id, "src/main.rs", "", null);
   await transport.hover(3, shop.id, "src/main.rs", 0, 0, null);
-  await transport.trustProject(shop.id, true);
+  await transport.trustProject(shop.id, "typescript", true, null);
   await transport.hover(4, shop.id, "src/a.ts", 0, 0, null);
   await tick();
   expect(hovers()).toEqual([
@@ -227,7 +230,7 @@ test("references are the worktree's whole words, from the server once it is read
   const answers = () => messages.filter((m) => m.type === "references");
   await transport.findReferences(1, shop.id, "src/a.ts", 0, 0, "value", null);
   await transport.codeOpen(shop.id, "src/a.ts", "value", null);
-  await transport.trustProject(shop.id, true);
+  await transport.trustProject(shop.id, "typescript", true, null);
   await transport.findReferences(2, shop.id, "src/a.ts", 0, 0, "value", null);
   await transport.findReferences(3, "/nowhere", "a.ts", 0, 0, "value", null);
   await tick();
@@ -255,7 +258,7 @@ test("a definition: the fake library first, read-only once named, then the workt
   await transport.openFile(shop.id, MOCK_LIBRARY, "head");
   await transport.findDefinition(1, shop.id, "src/a.ts", 0, 1, null);
   await transport.codeOpen(shop.id, "src/a.ts", "value", null);
-  await transport.trustProject(shop.id, true);
+  await transport.trustProject(shop.id, "typescript", true, null);
   await transport.findDefinition(2, shop.id, "src/a.ts", 0, 1, null);
   await tick();
   await transport.openFile(shop.id, MOCK_LIBRARY, "head");
@@ -282,7 +285,7 @@ test("a ready server completes after a word or a dot, or when asked, over the ty
   // Not allowed yet: nothing.
   await transport.codeOpen(shop.id, "src/a.ts", "x co", null);
   await transport.complete(1, shop.id, "src/a.ts", 0, 4, false, null);
-  await transport.trustProject(shop.id, true);
+  await transport.trustProject(shop.id, "typescript", true, null);
   // Its edits are kept: the word typed is the one the editor has.
   await transport.codeEdit(shop.id, "src/a.ts", 1, [{ from: 4, to: 4, text: "ns" }], null);
   await transport.complete(2, shop.id, "src/a.ts", 1, 6, false, null);
@@ -314,7 +317,7 @@ test("a ready server completes after a word or a dot, or when asked, over the ty
 
 test("an item's docs and import are the last completion's (31.5)", async () => {
   const { transport, messages } = await connected();
-  await transport.trustProject(shop.id, true);
+  await transport.trustProject(shop.id, "typescript", true, null);
   await transport.codeOpen(shop.id, "src/a.ts", "fo", null);
   await transport.complete(1, shop.id, "src/a.ts", 0, 2, false, null);
   const price = MOCK_COMPLETIONS.findIndex((i) => i.label === "formatPrice");
@@ -353,7 +356,7 @@ test("an item's docs and import are the last completion's (31.5)", async () => {
 
 test("an open file whose server is ready has the fixed symbols; another, why not (30.4c)", async () => {
   const { transport, messages } = await connected();
-  await transport.trustProject(shop.id, true);
+  await transport.trustProject(shop.id, "typescript", true, null);
   await transport.codeOpen(shop.id, "src/a.ts", "", null);
   await transport.codeOpen(shop.id, "src/main.rs", "", null);
   await transport.outline(1, shop.id, "src/a.ts", 0, null);
@@ -366,5 +369,103 @@ test("an open file whose server is ready has the fixed symbols; another, why not
     { type: "symbols", id: 1, items: MOCK_SYMBOLS, truncated: false, error: null },
     { type: "symbols", id: 2, ...none },
     { type: "symbols", id: 3, ...none },
+  ]);
+});
+
+/** The states told of, with the message, the progress and the help. */
+const lines = (messages: ServiceMessage[]) =>
+  messages.flatMap((m) =>
+    m.type === "code_status" ? [[m.state, m.message, m.progress, m.help?.kind ?? null]] : [],
+  );
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("Rust's server (38.21d): offered once, installed, asked about, then ready", async () => {
+  const { transport, messages } = await connected();
+  const offer = "Rust can show definitions, references and errors here.";
+  await transport.codeOpen(shop.id, "a.rs", "", null);
+  await transport.dismissCodeOffer("rust");
+  await tick();
+  expect(lines(messages)).toEqual([
+    ["offer", offer, null, "server"],
+    ["missing", null, null, "server"],
+  ]);
+  // From the palette all the same; cancelled, it is not offered again.
+  messages.length = 0;
+  await transport.listCodeLanguages();
+  await transport.installServer("rust");
+  await transport.listCodeLanguages();
+  await transport.cancelServer("rust");
+  await tick();
+  const available = messages.flatMap((m) => (m.type === "code_languages" ? [m.available] : []));
+  expect(available).toEqual([[{ plugin: "rust", name: "Rust", size: 14_555_362 }], []]);
+  expect(lines(messages)).toEqual([
+    ["installing", "Installing Rust", "0.0 of 14.6 MB", "server"],
+    ["missing", null, null, "server"],
+  ]);
+  messages.length = 0;
+  await transport.installServer("rust");
+  await wait(SERVER_STEP_MS * 5);
+  const told = lines(messages);
+  expect(told.at(-2)).toEqual(["installing", "Installing Rust", "14.6 of 14.6 MB", "server"]);
+  expect(told.at(-1)?.slice(0, 2)).toEqual([
+    "ask",
+    "Rust's server can run this project's code and any program, as you. Allow it in shop?",
+  ]);
+  messages.length = 0;
+  await transport.trustProject(shop.id, "rust", true, null);
+  await tick();
+  expect(lines(messages).map(([state]) => state)).toEqual(["indexing", "ready"]);
+});
+
+test("the offer ends with the last file of its language", async () => {
+  const { transport, messages } = await connected();
+  await transport.codeOpen(shop.id, "a.rs", "", null);
+  await transport.codeOpen(shop.id, "b.rs", "", null);
+  await transport.codeClose(shop.id, "a.rs", null);
+  await transport.codeOpen(shop.id, "a.rs", "", null);
+  await transport.codeClose(shop.id, "a.rs", null);
+  await transport.codeClose(shop.id, "b.rs", null);
+  await transport.codeOpen(shop.id, "a.rs", "", null);
+  await tick();
+  expect(lines(messages).map(([state]) => state)).toEqual(["offer", "offer", "offer", "missing"]);
+});
+
+test("the projects' answers: one language, all refused, one allowed again alone, asked again", async () => {
+  const { transport, messages } = await connected();
+  const answers = async () => {
+    messages.length = 0;
+    await transport.listCodeLanguages();
+    await tick();
+    const told = messages.find((m) => m.type === "code_languages");
+    const project = told?.type === "code_languages" && told.projects.find((p) => p.id === shop.id);
+    if (!project) throw new Error("not told of");
+    return [project.refused, ...project.languages.map((l) => l.allowed)];
+  };
+  expect(await answers()).toEqual([false, null, null, null, null]);
+  await transport.trustProject(shop.id, "python", false, null);
+  expect(await answers()).toEqual([false, null, null, false, null]);
+  await transport.trustProject(shop.id, null, false, null);
+  expect(await answers()).toEqual([true, false, false, false, false]);
+  // One allowed allows it alone.
+  await transport.trustProject(shop.id, "rust", true, null);
+  expect(await answers()).toEqual([false, false, true, false, false]);
+  // Not refused as a whole: nothing to lift.
+  await transport.trustProject(shop.id, null, true, null);
+  expect(await answers()).toEqual([false, false, true, false, false]);
+});
+
+test("a remote host installs nothing and says what it refused", async () => {
+  const messages: ServiceMessage[] = [];
+  const transport = createMockTransport(null, null, { remote: true });
+  await transport.connect((m) => messages.push(m));
+  await transport.trustProject(shop.id, "typescript", false, null);
+  await tick();
+  messages.length = 0;
+  await transport.codeOpen(shop.id, "a.rs", "", null);
+  await transport.codeOpen(shop.id, "a.ts", "", null);
+  await tick();
+  expect(lines(messages)).toEqual([
+    ["missing", "No Rust server: rust-analyzer not found on PATH", null, null],
+    ["not_trusted", "Not allowed for this project", null, null],
   ]);
 });

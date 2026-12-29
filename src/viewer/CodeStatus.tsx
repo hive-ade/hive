@@ -1,5 +1,10 @@
+import { useEffect, useRef } from "react";
+import { megabytes } from "../codeInstall";
+import { ISSUE_URL } from "../menu";
 import type { CodeStatus as Status } from "../protocol";
+import { copy } from "../sessions";
 import { openLink } from "../shell/Markdown";
+import { openSettings } from "../shell/SettingsDialog";
 import { closeCodeLog, codeStatusOf, diagnosticsOf, useHive } from "../store";
 import { transport } from "../transport";
 import { CANCEL, Dialog } from "../ui/Dialog";
@@ -26,68 +31,153 @@ export function statusText(status: Status): string | null {
   }
 }
 
-/** The open file `path` of `worktree`'s language server, under the file's header. */
-export function CodeStatusLine({ worktree, path }: { worktree: string; path: string }) {
+/**
+ * The open file `path` of `worktree`'s language server, under the file's header. Its text is
+ * always there, empty or not, so a screen reader hears what comes into it; it never takes the
+ * focus, and `leave` puts it back in the file when an answer takes its button away.
+ */
+export function CodeStatusLine(props: { worktree: string; path: string; leave: () => void }) {
+  const { worktree, path, leave } = props;
   const status = useHive((s) => codeStatusOf(s, worktree, path));
   const found = useHive((s) => diagnosticsOf(s, worktree, path));
   const log = useHive((s) => s.codeLog);
-  if (!status?.language) return null;
-  const text = statusText(status);
-  const count = found ? countText(found.items) : null;
-  if (text === null && count === null) return null;
-  const { project, language, state } = status;
-  const trust = (allowed: boolean) => void transport.trustProject(project, allowed);
+  const host = useHive((s) => s.host);
+  const language = status?.language ?? null;
+  const state = status?.state ?? "unsupported";
+  const text = status && language !== null ? statusText(status) : null;
+  const count = found && language !== null ? countText(found.items) : null;
   const shown = log?.worktree === worktree && log.language === language ? log : null;
+  const line = useRef<HTMLDivElement>(null);
+  // The one of its buttons with the focus: gone when the state changed, the focus goes to the
+  // file, never nowhere.
+  const held = useRef<Element | null>(null);
+  useEffect(() => {
+    const at = line.current;
+    const enter = (event: FocusEvent) => {
+      held.current = event.target as Element;
+    };
+    const out = (event: FocusEvent) => {
+      // One taken away leaves by itself; the user's own leaving ends it.
+      if ((event.target as Element).isConnected) held.current = null;
+    };
+    at?.addEventListener("focusin", enter);
+    at?.addEventListener("focusout", out);
+    return () => {
+      at?.removeEventListener("focusin", enter);
+      at?.removeEventListener("focusout", out);
+    };
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: looked at when the state changes.
+  useEffect(() => {
+    const lost = held.current && !held.current.isConnected;
+    if (lost) held.current = null;
+    if (lost && document.activeElement === document.body) leave();
+  }, [state]);
+  // The command itself is the line; why it is there is read out.
+  const command = status?.help?.kind === "command" && host === null ? status.help.command : null;
   return (
-    <div className="code-status" data-state={state}>
+    <div
+      className="code-status"
+      data-state={state}
+      data-empty={(text === null && count === null) || undefined}
+      ref={line}
+    >
       {count && (
         <span className="code-status-count" data-worst={worstOf(found?.items ?? [])}>
           {count}
         </span>
       )}
-      <span className="code-status-text" role="status" aria-live="polite">
-        {text}
+      <span className="code-status-text">
+        <span role="status" aria-live="polite" className={command ? "sr-only" : undefined}>
+          {text}
+        </span>
+        {/* Its numbers change all the time: seen, not read out. */}
+        {state === "installing" && status?.progress && `: ${status.progress}`}
+        {command && <code title={text ?? undefined}>{command}</code>}
       </span>
-      {(state === "ask" || state === "not_trusted") && (
-        <button type="button" className="conflict-choice" onClick={() => trust(true)}>
-          Allow
-        </button>
-      )}
-      {state === "ask" && (
-        <button type="button" className="conflict-choice" onClick={() => trust(false)}>
-          Not now
-        </button>
-      )}
-      {(state === "stopped" || state === "crashed") && (
-        <>
-          <button
-            type="button"
-            className="conflict-choice"
-            onClick={() => void transport.restartCodeServer(worktree, language)}
-          >
-            Restart
-          </button>
-          <button
-            type="button"
-            className="conflict-choice"
-            onClick={() => void transport.getCodeLog(worktree, language)}
-          >
-            Show log
-          </button>
-        </>
-      )}
-      {state === "missing" && (
-        <button
-          type="button"
-          className="conflict-choice"
-          onClick={() => void openLink(CODE_DOCS_URL)}
-        >
-          Install a server
-        </button>
+      {status && language !== null && text !== null && (
+        <Actions key={state} status={status} language={language} />
       )}
       {shown && <CodeLogDialog text={shown.text} />}
     </div>
   );
+}
+
+/** What the user can do about the state. What Hive downloads is this Mac's alone. */
+function Actions({ status, language }: { status: Status; language: string }) {
+  const { worktree, project, state, help } = status;
+  const host = useHive((s) => s.host);
+  const button = (label: string, run: () => unknown) => (
+    <button type="button" className="conflict-choice" onClick={() => void run()}>
+      {label}
+    </button>
+  );
+  const trust = (allowed: boolean) => transport.trustProject(project, language, allowed, host);
+  const restart = () => transport.restartCodeServer(worktree, language);
+  const checkAgain = button("Check again", restart);
+  const server = help?.kind === "server" && host === null ? help : null;
+  const install = (label: string) =>
+    server && button(label, () => transport.installServer(server.plugin));
+  const plugins = server && button("Open Plugins", () => openSettings("Plugins"));
+  switch (state) {
+    case "ask":
+      return (
+        <>
+          {button("Allow", () => trust(true))}
+          {button("Don't allow", () => trust(false))}
+        </>
+      );
+    // Only a remote host's says so here (38.21d); this Mac's are in Settings → Plugins.
+    case "not_trusted":
+      return button("Allow", () => trust(true));
+    case "stopped":
+    case "crashed":
+      return (
+        <>
+          {button("Restart", restart)}
+          {button("Show log", () => transport.getCodeLog(worktree, language))}
+        </>
+      );
+    case "missing":
+      return button("Install a server", () => openLink(CODE_DOCS_URL));
+    case "offer":
+      return (
+        <>
+          {install(`Install, ${megabytes(server?.size ?? 0)}`)}
+          {server && button("Not now", () => transport.dismissCodeOffer(language))}
+        </>
+      );
+    case "installing":
+      return server && button("Cancel", () => transport.cancelServer(server.plugin));
+    case "failed":
+      return (
+        <>
+          {install("Try again")}
+          {server?.report && button("Report it", () => openLink(ISSUE_URL))}
+          {plugins}
+        </>
+      );
+    case "damaged":
+      return install("Install again");
+    case "needs_tool":
+      return (
+        <>
+          {help?.kind === "tool" && button(`How to install ${help.name}`, () => openLink(help.url))}
+          {checkAgain}
+        </>
+      );
+    case "command":
+      return (
+        <>
+          {help?.kind === "command" &&
+            host === null &&
+            button("Copy", () => copy(help.command, "command"))}
+          {checkAgain}
+        </>
+      );
+    default:
+      return null;
+  }
 }
 
 /** A server's error output ("Show log"): Esc or Close closes it. */

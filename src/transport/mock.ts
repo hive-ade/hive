@@ -1763,7 +1763,11 @@ export function createMockTransport(
    */
   const dockerViews = () => !options.plugins && plugins.inUse("docker");
   const views = mockViews(later, dockerViews);
-  const servers = mockServers(later);
+  const servers = mockServers((message) => {
+    later(message);
+    // The open files' line and servers follow (38.21d).
+    if (message.type === "stored_server") code.storeChanged(message.server.plugin);
+  });
   /** Whether the example plugin (31.2k) is in use, as last sent. */
   let example = false;
   /** The plugins' grammars: Dusk's, then the example's while it is in use. */
@@ -1809,14 +1813,18 @@ export function createMockTransport(
     later,
     (path) => holder(path)?.id ?? null,
     () => settings,
-    (project, allowed) => {
+    (project, { languages, ...change }) => {
       const kept = settings.projects[project] ?? { scripts: NO_SCRIPTS };
+      const code_languages = { ...kept.code_languages, ...languages };
       settings = {
         ...settings,
-        projects: { ...settings.projects, [project]: { ...kept, code: allowed } },
+        projects: { ...settings.projects, [project]: { ...kept, ...change, code_languages } },
       };
       later(settingsMessage());
     },
+    (plugin) => servers.of(plugin),
+    () => projects.filter((p) => !p.group || p.folder),
+    options.remote,
   );
   // The typed line stands in for the tool call it is doing.
   const states = new Map<string, AgentState>();
@@ -3103,8 +3111,14 @@ export function createMockTransport(
     async restartCodeServer(worktree, language) {
       code.restartCodeServer(worktree, language);
     },
-    async trustProject(project, allowed) {
-      code.trustProject(project, allowed);
+    async trustProject(project, language, allowed) {
+      code.trustProject(project, language, allowed);
+    },
+    async dismissCodeOffer(language) {
+      code.dismissCodeOffer(language);
+    },
+    async listCodeLanguages() {
+      code.listCodeLanguages();
     },
     async getCodeLog(worktree, language) {
       code.getCodeLog(worktree, language);

@@ -524,10 +524,29 @@ export interface Transport {
   ): Promise<void>;
   /** The editor no longer shows the file (30.2a). */
   codeClose(worktree: string, path: string, on: string | null): Promise<void>;
-  /** Starts the worktree's `language` server again (30.2a); answered by `code_status`. */
+  /**
+   * Starts the worktree's `language` server again (30.2a), or looks for one that is not there
+   * ("Check again", 38.21d); answered by `code_status`.
+   */
   restartCodeServer(worktree: string, language: string): Promise<void>;
-  /** Whether the project's language servers may run (30.2a, Q4); answered by `settings`. */
-  trustProject(project: string, allowed: boolean): Promise<void>;
+  /**
+   * Whether `language`'s server may run in the project (30.2a, Q4; 38.21d), or with null every
+   * one: refused, or no longer refused at once. Answered by `settings`. `on` is the project's
+   * host (null: this Mac).
+   */
+  trustProject(
+    project: string,
+    language: string | null,
+    allowed: boolean,
+    on: string | null,
+  ): Promise<void>;
+  /** "Not now" to the offer of `language`'s server on this Mac (38.21d): it goes. */
+  dismissCodeOffer(language: string): Promise<void>;
+  /**
+   * The languages Hive can install a server for, and this Mac's projects' answers (38.21d);
+   * answered by `code_languages`.
+   */
+  listCodeLanguages(): Promise<void>;
   /** The last of a server's error output (30.2a); answered by `code_log`. */
   getCodeLog(worktree: string, language: string): Promise<void>;
   /** The language servers this Mac's service finds (30.2a); answered by `code_servers`. */
