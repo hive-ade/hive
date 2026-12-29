@@ -61,7 +61,7 @@ fn split(name: &[u8]) -> (&[u8], &[u8]) {
 
 /// Whether the disk may take the names `a` and `b`, of the same file, for one: another name of it
 /// (a hard link) is no other spelling. Accents are not compared, so then it must have `one` name.
-fn alike(a: &[u8], b: &[u8], one: bool) -> bool {
+pub(super) fn alike(a: &[u8], b: &[u8], one: bool) -> bool {
     a.eq_ignore_ascii_case(b) || (one && !a.is_ascii() && !b.is_ascii())
 }
 

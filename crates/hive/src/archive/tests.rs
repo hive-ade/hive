@@ -642,6 +642,11 @@ fn a_name_the_disk_spells_otherwise_is_kept_and_another_of_the_same_file_is_name
         s.lost(),
         [("x.log".to_owned(), "git ignores it".to_owned())]
     );
+    // An accent in one character, or in two.
+    let (one, two) = ("\u{e9}".as_bytes(), "e\u{301}".as_bytes());
+    let alike = left_out::alike;
+    assert!(alike(one, two, true) && alike(b"a", b"A", false));
+    assert!(!alike(one, two, false) && !alike(one, b"x", true) && !alike(b"a", b"b", true));
 }
 
 #[test]
