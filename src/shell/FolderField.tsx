@@ -8,16 +8,18 @@ import { FolderIcon, ICON, NewFolderIcon } from "./icons";
 /** How long typing must pause before the folder is listed. */
 export const LIST_DELAY_MS = 150;
 
-/** ↓ and ↑ from the field to its rows, one by one, and back: WebKit's Tab skips buttons. */
+/**
+ * ↓ and ↑ from the field to its rows, one by one, and back: WebKit's Tab skips buttons. With a
+ * modifier they are the text's (⇧↑ selects), and an input method's while it composes.
+ */
 function moveInRows(event: KeyboardEvent<HTMLElement>) {
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-  const stops = [
-    ...event.currentTarget.querySelectorAll<HTMLElement>(".folder-path input, button.folder-row"),
-  ];
-  const at = stops.indexOf(event.target as HTMLElement);
-  if (!step || at < 0) return;
+  const held = event.shiftKey || event.metaKey || event.ctrlKey || event.altKey;
+  if (!step || held || event.nativeEvent.isComposing) return;
   event.preventDefault();
-  stops[at + step]?.focus();
+  const picker = event.currentTarget.closest(".folder-picker") as HTMLElement;
+  const stops = [...picker.querySelectorAll<HTMLElement>(".folder-path input, button.folder-row")];
+  stops[stops.indexOf(event.currentTarget) + step]?.focus();
 }
 
 /** Stable, so it focuses the name once when shown, not again on every render. */
@@ -38,14 +40,20 @@ export const useFolderListing = (path: string, windows = false) =>
   );
 
 /**
- * What the field holds once `now` was typed or pasted over `was`: a whole path entered after a
- * folder that ends with a separator (the home folder the field begins with) takes its place
- * (38.15), since what the two make together is never one.
+ * What the field holds once `now` was typed or pasted over `was`: a whole path entered at the end
+ * of a folder (the home folder the field begins with) takes its place (38.15), pasted at once or
+ * typed. A separator alone is not one yet (`/home/you//`): the character after it, which makes it
+ * whole, is what replaces.
  */
 export function wholePath(was: string, now: string, backslash: boolean): string {
-  const added = /[/\\]$/.test(was) && now.startsWith(was) ? now.slice(was.length) : "";
-  const whole = backslash ? /^([A-Za-z]:[/\\]|\\\\)/ : /^\//;
-  return whole.test(added) ? added : now;
+  if (!now.startsWith(was)) return now;
+  const whole = backslash ? /^([A-Za-z]:[/\\]|\\\\[^/\\])/ : /^\/[^/]/;
+  // What came before in the same path, typed: `/`, `D:` or `\\`.
+  for (const end of [was.length, was.length - 1, was.length - 2]) {
+    const path = now.slice(Math.max(end, 0));
+    if (/[/\\]$/.test(was.slice(0, Math.max(end, 0))) && whole.test(path)) return path;
+  }
+  return now;
 }
 
 export type FolderFieldProps = {
@@ -126,8 +134,7 @@ export function FolderField(props: FolderFieldProps) {
     input.current?.focus();
   };
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: the arrows of the field and rows in it.
-    <div className="folder-picker" onKeyDown={moveInRows}>
+    <div className="folder-picker">
       <div className="folder-path">
         {wsl && onWindows && (
           <Select
@@ -150,6 +157,7 @@ export function FolderField(props: FolderFieldProps) {
             onChange(wholePath(value, e.target.value, backslash));
             setFill(false);
           }}
+          onKeyDown={moveInRows}
           onBlur={props.onBlur}
           placeholder={props.placeholder}
           spellCheck={false}
@@ -222,6 +230,7 @@ export function FolderField(props: FolderFieldProps) {
               tabIndex={-1}
               className="folder-row"
               title="Up a level"
+              onKeyDown={moveInRows}
               onClick={() => go(listing.parent as string)}
             >
               <ArrowUpIcon {...ICON} />
@@ -235,6 +244,7 @@ export function FolderField(props: FolderFieldProps) {
               type="button"
               tabIndex={-1}
               className="folder-row"
+              onKeyDown={moveInRows}
               onClick={() => go(`${typed.slice(0, cut)}${d.name}${backslash ? "\\" : "/"}`)}
             >
               {d.git ? <GitBranchIcon size={14} aria-label="Repository" /> : <FolderIcon />}

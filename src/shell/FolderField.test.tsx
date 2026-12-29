@@ -128,14 +128,25 @@ test("`home` fills the empty field with the home folder once listed; blur is pas
 
 // 38.15: a whole path pasted after the home folder the field begins with.
 test("a whole path entered after a folder takes its place", () => {
+  /** Each character typed at the end, as the field takes it. */
+  const typedAfter = (folder: string, text: string, backslash: boolean) =>
+    [...text].reduce((was, c) => wholePath(was, was + c, backslash), folder);
   expect(wholePath("/home/user/", "/home/user//srv/shop", false)).toBe("/srv/shop");
+  expect(wholePath("/home/user/", "/home/user//srv//shop", false)).toBe("/srv//shop");
+  // One more separator erases nothing: the character after it does.
+  expect(wholePath("/home/user/", "/home/user//", false)).toBe("/home/user//");
+  expect(wholePath("/home/user/", "/home/user///", false)).toBe("/home/user///");
+  expect(typedAfter("/home/user/", "/", false)).toBe("/home/user//");
+  expect(typedAfter("/home/user/", "/srv/shop", false)).toBe("/srv/shop");
+  expect(typedAfter("", "/srv/shop", false)).toBe("/srv/shop");
   expect(wholePath("/home/user/", "/home/user/work", false)).toBe("/home/user/work");
   expect(wholePath("/home/user", "/home/user/", false)).toBe("/home/user/");
   expect(wholePath("/home/user/", "/srv", false)).toBe("/srv");
-  expect(wholePath("", "/srv", false)).toBe("/srv");
+  expect(typedAfter("C:\\Users\\", "D:\\shop", true)).toBe("D:\\shop");
+  expect(typedAfter("C:\\Users\\", "\\\\nas\\shop", true)).toBe("\\\\nas\\shop");
+  expect(typedAfter("", "C:\\Users", true)).toBe("C:\\Users");
   expect(wholePath("C:\\Users\\", "C:\\Users\\D:\\shop", true)).toBe("D:\\shop");
-  expect(wholePath("C:\\Users\\", "C:\\Users\\\\\\nas\\shop", true)).toBe("\\\\nas\\shop");
-  expect(wholePath("C:\\Users\\", "C:\\Users\\you", true)).toBe("C:\\Users\\you");
+  expect(wholePath("C:\\Users\\", "C:\\Users\\\\", true)).toBe("C:\\Users\\\\");
   const asked = spyOn(transport, "listDirs").mockResolvedValue();
   render(<Field />);
   type("/home/user/");
@@ -165,5 +176,10 @@ test("↓ and ↑ go from the field through its rows and back (38.15)", async ()
   press("ArrowUp");
   expect(document.activeElement).toBe(field());
   expect(press("ArrowLeft")).toBe(false);
+  // ⇧↑ selects the text, ⌥↑ and ⌘↑ move in it, and an input method's arrows are its own.
+  for (const held of ["shiftKey", "altKey", "metaKey", "ctrlKey", "isComposing"]) {
+    expect(fireEvent.keyDown(field(), { key: "ArrowDown", [held]: true })).toBe(true);
+    expect(document.activeElement).toBe(field());
+  }
   asked.mockRestore();
 });
