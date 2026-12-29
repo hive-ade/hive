@@ -8845,11 +8845,11 @@ button.link:hover {
   background: color-mix(in srgb, var(--focus) 16%, transparent);
 }
 
-/* Two lines, so that the page does not move as the pointer does. */
+/* Always as tall as its three lines, so that the page does not move as the pointer does. */
 .element-status {
   grid-area: status;
   margin: 0;
-  min-height: calc(2 * 1.4 * var(--fs-meta) + 2 * var(--space-2));
+  min-height: calc(3 * 1.4 * var(--fs-meta) + 2 * var(--space-2) + var(--border-w));
   padding: var(--space-2) var(--space-6);
   border-top: var(--border-w) solid var(--border-subtle);
   font-size: var(--fs-meta);

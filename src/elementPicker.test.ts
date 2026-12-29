@@ -14,6 +14,7 @@ const found: PickAnswer = { element: { tag: "a", box: [0, 0, 1, 1], picked } };
 const point = (x: number): PickAsk => ({ kind: "point", x, y: 0 });
 const up: PickAsk = { kind: "step", to: "parent" };
 const choose: PickAsk = { kind: "choose" };
+const again: PickAsk = { kind: "again" };
 
 /** The page's side: what it was asked, and the answer to the last question. */
 function page() {
@@ -44,10 +45,15 @@ function page() {
 
 afterEach(() => spyOn(transport, "pickElement").mockRestore());
 
+/** An asker of the page, and what it showed. */
+function asking() {
+  const shown: [PickAnswer, PickAsk][] = [];
+  return { shown, asker: pageAsker(20_003, (...given) => shown.push(given)) };
+}
+
 test("the page is asked one question at a time, the pointer's latest place only", async () => {
   const { asked, answer, ports } = page();
-  const shown: [PickAnswer, PickAsk][] = [];
-  const asker = pageAsker(20_003, (...given) => shown.push(given));
+  const { asker, shown } = asking();
   asker.hover(1, 0);
   asker.hover(2, 0);
   asker.hover(3, 0);
@@ -55,52 +61,93 @@ test("the page is asked one question at a time, the pointer's latest place only"
   await answer();
   expect(asked).toEqual([point(1), point(3)]);
   expect(shown).toEqual([[found, point(1)]]);
-  // Steps all count, in order; a pick on its way is not moved by the pointer.
-  asker.ask(up);
-  asker.ask(up);
-  asker.ask(choose);
+  // Steps all count, in order; a pick on its way is not moved by the pointer or the arrows.
+  asker.step("parent");
+  asker.step("parent");
+  asker.pick();
   asker.hover(4, 0);
+  asker.step("child");
+  asker.pick({ x: 4, y: 0 });
   for (let i = 0; i < 4; i++) await answer();
   expect(asked.slice(2)).toEqual([up, up, choose]);
-  asker.hover(5, 0);
-  expect(asked.at(-1)).toEqual(point(5));
   expect(new Set(ports())).toEqual(new Set([20_003]));
 });
 
-test("after no element nothing that followed it is asked, and little may wait", async () => {
+test("a double click picks once, and the pointer moving on changes nothing after a pick", async () => {
+  const { asked, answer } = page();
+  const { asker, shown } = asking();
+  asker.pick({ x: 1, y: 0 });
+  await answer();
+  // The pick itself is on its way now: these wait behind it.
+  expect(asked).toEqual([point(1), choose]);
+  asker.hover(2, 0);
+  asker.pick({ x: 2, y: 0 });
+  await answer();
+  asker.hover(3, 0);
+  asker.step("next");
+  asker.pick();
+  await answer();
+  expect(asked).toEqual([point(1), choose]);
+  expect(shown.map(([, ask]) => ask)).toEqual([point(1), choose]);
+  // Only where it is now is still asked, once for any number of changes meanwhile.
+  asker.again();
+  asker.again();
+  asker.again();
+  for (let i = 0; i < 3; i++) await answer();
+  expect(asked.slice(2)).toEqual([again, again]);
+});
+
+test("after no element nothing that starts from it is asked, a click that waits is", async () => {
   const { asked, answer, fail } = page();
-  const shown: PickAnswer[] = [];
-  const asker = pageAsker(1, (given) => shown.push(given));
+  const { asker, shown } = asking();
   // Picking where there is nothing does not pick the element before it.
-  asker.ask(point(1), choose);
+  asker.pick({ x: 1, y: 0 });
   await answer({ element: null });
-  asker.ask(point(1), choose);
+  asker.pick({ x: 1, y: 0 });
   await answer({ problem: "slow" });
-  asker.ask(point(1), choose);
+  asker.pick({ x: 1, y: 0 });
   await fail();
   expect(asked).toEqual([point(1), point(1), point(1)]);
-  expect(shown).toEqual([{ element: null }, { problem: "slow" }, { problem: "failed" }]);
-  // A key held down.
-  for (let i = 0; i < 30; i++) asker.ask(up);
+  expect(shown.map(([given]) => given)).toEqual([
+    { element: null },
+    { problem: "slow" },
+    { problem: "failed" },
+  ]);
+  // The pointer crossed an empty place on its way to the click.
+  asker.hover(5, 0);
+  asker.step("parent");
+  asker.pick({ x: 6, y: 0 });
+  await answer({ element: null });
+  await answer();
+  await answer();
+  expect(asked.slice(3)).toEqual([point(5), point(6), choose]);
+});
+
+test("of a key held down little waits, and the Enter after it is not lost", async () => {
+  const { asked, answer } = page();
+  const { asker, shown } = asking();
+  for (let i = 0; i < 30; i++) asker.step("parent");
+  asker.pick();
   for (let i = 0; i < 30; i++) await answer();
-  expect(asked.length).toBe(3 + 1 + 8);
+  expect(asked).toEqual([...Array(9).fill(up), choose]);
   // Stopped: neither shown nor asked on.
   const before = shown.length;
-  asker.ask(up, up);
+  asker.again();
   asker.stop();
   await answer();
-  expect([asked.length, shown.length]).toEqual([13, before]);
+  expect([asked.length, shown.length]).toEqual([11, before]);
 });
 
 test("each reason for no element has its words; the reference carries the note", () => {
-  const texts = (["gone", "moved", "slow", "busy", "failed"] as PickProblem[]).map((p) =>
+  const texts = (["gone", "moved", "changed", "slow", "busy", "failed"] as PickProblem[]).map((p) =>
     problemText(p, 20_001),
   );
   expect(texts).toEqual([
     "No page here: is a server running on localhost:20001? Reload the preview once it is.",
     "The page left localhost:20001. Reload the preview to go back.",
-    "The page does not answer.",
-    "The page does not answer.",
+    "The page changed. Point at the element again.",
+    "The page does not answer. Reload the preview to ask it again.",
+    "The page does not answer. Reload the preview to ask it again.",
     "The page gave no usable answer.",
   ]);
   expect(elementQuote("/w", picked, "n")).toEqual({

@@ -1,4 +1,11 @@
-import { type KeyboardEvent, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import {
   elementQuote,
   type PickAnswer,
@@ -10,8 +17,11 @@ import {
   type ShownElement,
 } from "../elementPicker";
 import { plainText } from "../plainText";
+import { useHive } from "../store";
 import { quoteText, sendQuote } from "../viewer/quote";
 import { SendButton } from "../viewer/SendButton";
+import { composing } from "../window";
+import { keepKeys } from "./keepKeys";
 
 const STEPS: Record<string, PickStep> = {
   ArrowUp: "parent",
@@ -28,16 +38,25 @@ function Outline({ element }: { element: ShownElement }) {
   return <span className="element-outline" style={{ left, top, width, height }} />;
 }
 
+const TAKEN = "The page keeps taking the keyboard, so it is closed until you leave.";
+
 /** "3 matches" when the selector finds more than the element itself. */
 const matchesOf = ({ matches }: Picked) => (matches > 1 ? `${matches} matches` : null);
 
 /** The element outlined, or why there is none: read out as it changes. */
-function Status({ answer, port }: { answer: PickAnswer | null; port: number }) {
+function Status(props: { answer: PickAnswer | null; port: number; taken: boolean }) {
+  const { answer, port, taken } = props;
   const picked = answer && "element" in answer ? answer.element?.picked : null;
   const problem = answer && "problem" in answer ? answer.problem : null;
   return (
-    <p className="element-status" role="status" data-problem={problem !== null || undefined}>
-      {picked ? (
+    <p
+      className="element-status"
+      role="status"
+      data-problem={taken || problem !== null || undefined}
+    >
+      {taken ? (
+        TAKEN
+      ) : picked ? (
         <>
           <code className="element-selector" title={plainText(picked.selector)}>
             <bdi>{plainText(picked.selector)}</bdi>
@@ -62,7 +81,12 @@ function PickedCard(props: { worktree: string; picked: Picked; onLeave: () => vo
   const [note, setNote] = useState("");
   // The service's text for the pick alone: the note is in its own field.
   const [text, setText] = useState<string | null>(null);
-  useEffect(() => quoteText(elementQuote(worktree, picked, ""), setText), [worktree, picked]);
+  // Asked again when the service is back: an answer lost with it never comes.
+  const connected = useHive((s) => s.connection.status === "connected");
+  useEffect(() => {
+    if (connected) return quoteText(elementQuote(worktree, picked, ""), setText);
+  }, [worktree, picked, connected]);
+  const send = useRef<HTMLDivElement>(null);
   return (
     <section
       className="element-card"
@@ -79,16 +103,22 @@ function PickedCard(props: { worktree: string; picked: Picked; onLeave: () => vo
       <section className="element-paste" tabIndex={0} aria-label="Text for the agent">
         {text ?? "Preparing the text…"}
       </section>
-      <div className="element-send">
+      <div ref={send} className="element-send">
         <input
           type="text"
           // biome-ignore lint/a11y/noAutofocus: the pick leads here, from the keyboard too
           autoFocus
           aria-label="Note for the agent"
-          placeholder="Note (optional)"
+          placeholder="Note (optional, Enter sends)"
           maxLength={1000}
           value={note}
           onChange={(e) => setNote(e.target.value)}
+          onKeyDown={(e) => {
+            // It ends the note, as it ends a comment on a diff: Send to agent, or its menu.
+            if (e.key !== "Enter" || composing(e.nativeEvent)) return;
+            e.preventDefault();
+            send.current?.querySelector("button")?.click();
+          }}
         />
         <SendButton
           worktree={worktree}
@@ -107,34 +137,70 @@ function PickedCard(props: { worktree: string; picked: Picked; onLeave: () => vo
 }
 
 /**
- * Pointing at an element of the page in the preview's frame, which lies under this layer and
+ * Pointing at an element of the page in the preview's `frame`, which lies under this layer and
  * gets no event while it is there (38.14). The layer is one button, so Enter, Space and a click
- * pick; the page itself is asked by the app, and cannot tell.
+ * pick; the page itself is asked by the app, and cannot tell. `onTaken`: the page goes on taking
+ * the keyboard, and is to be closed; `taken` says that it is.
  */
-export function ElementLayer(props: { worktree: string; port: number; onLeave: () => void }) {
-  const { worktree, port, onLeave } = props;
+export function ElementLayer(props: {
+  worktree: string;
+  port: number;
+  frame: RefObject<HTMLIFrameElement | null>;
+  taken: boolean;
+  onTaken: () => void;
+  onLeave: () => void;
+}) {
+  const { worktree, port, frame, onLeave } = props;
   const [answer, setAnswer] = useState<PickAnswer | null>(null);
-  const [picked, setPicked] = useState<Picked | null>(null);
+  const [picked, setPicked] = useState<ShownElement | null>(null);
   const layer = useRef<HTMLButtonElement>(null);
   const asker = useRef<ReturnType<typeof pageAsker>>(null);
   const show = useEffectEvent((given: PickAnswer, ask: PickAsk) => {
     setAnswer(given);
     if (ask.kind === "choose" && "element" in given && given.element) {
-      setPicked(given.element.picked);
+      setPicked(given.element);
     }
+  });
+  const element = answer && "element" in answer ? answer.element : null;
+  /** The frame has another size (the card opened): what was outlined may be elsewhere in it. */
+  const resized = useEffectEvent(() => {
+    if (element) asker.current?.again();
   });
   useEffect(() => {
     const page = pageAsker(port, (given, ask) => show(given, ask));
     asker.current = page;
-    layer.current?.focus();
-    return page.stop;
+    const size = new ResizeObserver(() => resized());
+    size.observe(layer.current as HTMLButtonElement);
+    return () => {
+      size.disconnect();
+      page.stop();
+    };
   }, [port]);
+  // The keys come here, and go back where they went once it is left; unless they moved on
+  // meanwhile (the agent's terminal, after a paste).
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    const button = layer.current;
+    button?.focus();
+    return () => {
+      const now = document.activeElement;
+      if (!now || now === document.body || now === button) before?.focus();
+    };
+  }, []);
+  const taken = useEffectEvent(() => props.onTaken());
+  useEffect(() => {
+    // The note's field once there is one: the layer takes no key then.
+    const home = () =>
+      layer.current?.parentElement?.querySelector<HTMLElement>(".element-send input") ??
+      layer.current;
+    if (frame.current) return keepKeys(frame.current, home, () => taken());
+  }, [frame]);
   const keys = (e: KeyboardEvent) => {
     const to = STEPS[e.key];
     if (!to && e.key !== "Escape") return;
     e.preventDefault();
     e.stopPropagation();
-    if (to) asker.current?.ask({ kind: "step", to });
+    if (to) asker.current?.step(to);
     else onLeave();
   };
   /** The pointer's place in the frame, which fills the layer. */
@@ -142,7 +208,6 @@ export function ElementLayer(props: { worktree: string; port: number; onLeave: (
     const box = e.currentTarget.getBoundingClientRect();
     return { x: e.clientX - box.left, y: e.clientY - box.top };
   };
-  const element = answer && "element" in answer ? answer.element : null;
   return (
     <>
       <button
@@ -157,16 +222,15 @@ export function ElementLayer(props: { worktree: string; port: number; onLeave: (
           asker.current?.hover(x, y);
         }}
         onKeyDown={keys}
-        onClick={(e) => {
-          // A key's click has no place: it picks what is outlined.
-          const point: PickAsk[] = e.detail > 0 ? [{ kind: "point", ...at(e) }] : [];
-          asker.current?.ask(...point, { kind: "choose" });
-        }}
+        // WebKit gives a clicked button no focus and takes it from what had it: the keys stay.
+        onMouseDown={(e) => e.preventDefault()}
+        // A key's click has no place: it picks what is outlined.
+        onClick={(e) => asker.current?.pick(e.detail > 0 ? at(e) : undefined)}
       >
         {element && <Outline element={element} />}
       </button>
-      <Status answer={answer} port={port} />
-      {picked && <PickedCard worktree={worktree} picked={picked} onLeave={onLeave} />}
+      <Status answer={picked ? { element: picked } : answer} port={port} taken={props.taken} />
+      {picked && <PickedCard worktree={worktree} picked={picked.picked} onLeave={onLeave} />}
     </>
   );
 }

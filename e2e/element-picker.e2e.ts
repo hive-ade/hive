@@ -69,7 +69,7 @@ async function preview(page: Page, html: string) {
     path = answer.element.path;
     const hint =
       ask.kind === "choose"
-        ? JSON.parse(await at.evaluate<string>(`(${HINT})(${JSON.stringify({ path })})`))
+        ? parsed(await at.evaluate<string>(`(${HINT})(${JSON.stringify({ path })})`))
         : null;
     const picked = { page: answer.origin + answer.page, selector, matches, text, hint };
     return { element: { tag, box, picked } };
@@ -82,6 +82,9 @@ async function preview(page: Page, html: string) {
   });
   return { raws, frame: page.frameLocator("iframe.page-frame"), page: frame };
 }
+
+/** As the app takes a hint: an answer that is none is no hint. */
+const parsed = (hint: string) => (hint ? JSON.parse(hint) : null);
 
 const stepOf = (ask: PickAsk) => (ask.kind === "step" ? { step: ask.to } : {});
 
@@ -236,12 +239,17 @@ test("a page that lies and hides cannot change what is answered, nor make it lon
   const layer = page.locator(".element-layer");
   const at = await layer.boundingBox();
   if (!at) throw new Error("no layer");
+  /** What is at `y` from the top: the answer to an earlier place may still be on its way. */
   const answered = async (y: number) => {
-    const before = raws.length;
+    const last = () => (JSON.parse(raws.at(-1) ?? "{}") as Partial<Raw>).element ?? null;
     await page.mouse.move(at.x + 20, at.y + y);
-    await page.mouse.move(at.x + 21, at.y + y);
-    await expect.poll(() => raws.length).toBeGreaterThan(before);
-    return (JSON.parse(raws.at(-1) as string) as Raw).element;
+    await expect
+      .poll(() => {
+        const [, top = 0, , height = 0] = last()?.box ?? [];
+        return top <= y && y < top + height;
+      })
+      .toBe(true);
+    return last();
   };
   await expect.poll(async () => (await answered(30))?.tag).toBe("form");
   // Its long id and class are left out, a class written often is named once.
@@ -254,6 +262,158 @@ test("a page that lies and hides cannot change what is answered, nor make it lon
     expect(raw.length).toBeLessThan(4096);
     expect(raw).not.toMatch(/hunter2|typed text|secret script|forged/);
   }
+});
+
+test("a page's own words for a hint are measured before they leave it", async ({ page }) => {
+  const { page: frame } = await preview(page, "<body><p>One</p></body>");
+  await point(page);
+  await expect(page.frameLocator("iframe.page-frame").locator("p")).toBeVisible();
+  const hint = (stringify: string) =>
+    frame()?.evaluate<string>(
+      `(() => { const own = JSON.stringify; JSON.stringify = ${stringify};
+        try { return (${HINT})({ path: [1, 0] }); } finally { JSON.stringify = own; } })()`,
+    );
+  expect(await hint("() => 'x'.repeat(16384)")).toHaveLength(16384);
+  for (const lie of [
+    "() => 'x'.repeat(16385)",
+    "() => ({ length: 1, toString: () => 'x'.repeat(1e8) })",
+    "() => { throw 'x'.repeat(1e8); }",
+  ]) {
+    expect(await hint(lie)).toBe("");
+  }
+});
+
+/** A page that takes the focus when told to, and keeps what is typed in it. */
+const THIEF = `<style>body{margin:0} input,button{display:block;width:120px;height:40px}</style>
+<body><input id="trap"><button id="save">Save</button><script>
+window.keys = "";
+addEventListener("keydown", (e) => { window.keys += e.key; }, true);
+const take = () => { window.focus(); document.getElementById("trap").focus(); };
+setInterval(() => { if (window.takes > 0) { window.takes--; take(); } }, 20);
+</script></body>`;
+
+/** Clicked once and pointed at: from here on the page may focus itself. */
+async function pointAtThief(page: Page) {
+  const { page: frame } = await preview(page, THIEF);
+  await point(page);
+  await page.keyboard.press("Escape");
+  const keys = () => frame()?.evaluate(() => (window as unknown as { keys: string }).keys);
+  const takes = (times: number) =>
+    frame()?.evaluate((times) => {
+      (window as unknown as { takes: number }).takes = times;
+    }, times);
+  const taken = () =>
+    expect
+      .poll(() => frame()?.evaluate(() => (window as unknown as { takes: number }).takes))
+      .toBe(0);
+  await page.frameLocator("iframe.page-frame").locator("#trap").click();
+  await page.keyboard.press("x");
+  await expect.poll(keys).toBe("x");
+  await page.getByRole("button", { name: "Point at an element" }).click();
+  const layer = page.getByRole("button", { name: "Point at an element of the page" });
+  await expect(layer).toBeFocused();
+  return { frame, keys, takes, taken, layer };
+}
+
+test("a page that focuses itself gets none of the keys that point and write the note", async ({
+  page,
+}) => {
+  const { keys, takes, taken, layer } = await pointAtThief(page);
+  await hover(page, "#save");
+  await expect(status(page)).toContainText("button#save");
+  await takes(1);
+  await taken();
+  await expect(layer).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(status(page)).toContainText("html > body");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowRight");
+  await expect(status(page)).toContainText("button#save");
+  await page.keyboard.press("Enter");
+  const note = page.getByRole("textbox", { name: "Note for the agent" });
+  await expect(note).toBeFocused();
+  await page.keyboard.type("make it ");
+  await takes(1);
+  await taken();
+  await expect(note).toBeFocused();
+  await page.keyboard.type("wider");
+  await expect(note).toHaveValue("make it wider");
+  expect(await keys()).toBe("x");
+});
+
+test("a page that goes on focusing itself is closed, and the note kept", async ({ page }) => {
+  const { takes, layer } = await pointAtThief(page);
+  await hover(page, "#save");
+  await expect(status(page)).toContainText("button#save");
+  await page.keyboard.press("Enter");
+  const note = page.getByRole("textbox", { name: "Note for the agent" });
+  await expect(note).toBeFocused();
+  await page.keyboard.type("make it ");
+  await takes(1e6);
+  await expect(page.locator("iframe.page-frame")).toHaveCount(0);
+  await expect(status(page)).toHaveText(
+    "The page keeps taking the keyboard, so it is closed until you leave.",
+  );
+  await expect(note).toBeFocused();
+  await page.keyboard.type("wider");
+  await expect(note).toHaveValue("make it wider");
+  await expect(text(page)).toContainText("> Selector: button#save");
+  // Left, the page is loaded again.
+  await page.keyboard.press("Escape");
+  await expect(layer).toHaveCount(0);
+  await expect(page.locator("iframe.page-frame")).toHaveCount(1);
+});
+
+test("after a click on nothing the keys still point, and the words keep their height", async ({
+  page,
+}) => {
+  await preview(page, `<body style="margin:0"><button id="save">Save</button></body>`);
+  const layer = await point(page);
+  await expect(page.frameLocator("iframe.page-frame").locator("#save")).toBeVisible();
+  await page.evaluate(async () => {
+    const url = "/src/transport/index.ts";
+    const { transport } = await import(/* @vite-ignore */ url);
+    const ask = transport.pickElement;
+    transport.pickElement = async (port: number, asked: PickAsk) =>
+      asked.kind === "point" ? { element: null } : ask(port, asked);
+    // The element the arrows start from.
+    await ask(20000, { kind: "point", x: 5, y: 5 });
+  });
+  const height = () => status(page).evaluate((el) => el.clientHeight);
+  const before = await height();
+  await layer.click();
+  await expect(status(page)).toHaveText("Nothing there.");
+  await expect(layer).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(status(page)).toContainText("html > body");
+  await page.keyboard.press("ArrowDown");
+  await expect(status(page)).toContainText("button#save");
+  expect(await height()).toBe(before);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("textbox", { name: "Note for the agent" })).toBeFocused();
+});
+
+test("the outline follows an element that the card moves", async ({ page }) => {
+  await preview(
+    page,
+    `<body style="margin:0;height:100vh"><button id="low" style="position:absolute;bottom:0">Low</button></body>`,
+  );
+  await point(page);
+  const low = page.frameLocator("iframe.page-frame").locator("#low");
+  await expect(low).toBeVisible();
+  const was = await hover(page, "#low");
+  await expect(status(page)).toContainText("button#low");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("textbox", { name: "Note for the agent" })).toBeFocused();
+  await expect
+    .poll(async () => {
+      const [now, outline] = [
+        await low.boundingBox(),
+        await page.locator(".element-outline").boundingBox(),
+      ];
+      return Math.abs((outline?.y ?? -99) - (now?.y ?? 0)) < 1.5 && (now?.y ?? 0) < was.y;
+    })
+    .toBe(true);
 });
 
 test("one cell of 20 000 is found, by a selector of its own", async ({ page }) => {
@@ -329,7 +489,11 @@ test("a page that is not there, or gives no answer, is said; a macOS too old too
   await answers({ problem: "moved" });
   await expect(status(page)).toContainText("The page left localhost:20000.");
   await answers({ problem: "slow" });
-  await expect(status(page)).toHaveText("The page does not answer.");
+  await expect(status(page)).toHaveText(
+    "The page does not answer. Reload the preview to ask it again.",
+  );
+  await answers({ problem: "changed" });
+  await expect(status(page)).toHaveText("The page changed. Point at the element again.");
   await answers({ element: null });
   await expect(status(page)).toHaveText("Nothing there.");
   await layer.press("Escape");

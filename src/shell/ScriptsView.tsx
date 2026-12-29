@@ -1,5 +1,5 @@
 import { CrosshairIcon, PlayIcon, StopIcon, TerminalWindowIcon } from "@phosphor-icons/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Project, Script, ScriptSource, Worktree } from "../protocol";
 import { runningScripts, runScript, stopScript } from "../scripts";
@@ -62,8 +62,10 @@ export function ScriptsView({ project, worktree }: { project: Project; worktree:
   const [loads, setLoads] = useState(0);
   // The worktree whose page's elements the user points at (38.14); the palette asks for it too.
   const [pointing, setPointing] = useState<string | null>(null);
-  if (pointing !== null && pointing !== path) setPointing(null);
-  const asked = useHive((s) => s.pointAsked === path);
+  const previewed = port !== null && preview !== null && !remote;
+  if (pointing !== null && (pointing !== path || !previewed)) setPointing(null);
+  // Asked before the ports are listed, it waits for them.
+  const asked = useHive((s) => s.pointAsked === path) && port !== null;
   useEffect(() => {
     if (!asked) return;
     setPreview((at) => at ?? 0);
@@ -95,7 +97,7 @@ export function ScriptsView({ project, worktree }: { project: Project; worktree:
           )}
         </div>
       )}
-      {port !== null && preview !== null && !remote ? (
+      {previewed ? (
         <DevServer
           worktree={path}
           pointing={pointing === path}
@@ -212,6 +214,11 @@ function DevServer(props: {
 }) {
   const { worktree, pointing, onPoint } = props;
   const shown = props.port + props.at;
+  const load = `${shown} ${props.loads}`;
+  const frame = useRef<HTMLIFrameElement>(null);
+  // The load whose page goes on taking the keyboard from the pointing user: closed meanwhile.
+  const [taken, setTaken] = useState<string | null>(null);
+  if (taken !== null && (!pointing || taken !== load)) setTaken(null);
   // Its elements can be shown to an agent (38.14), on macOS. A teammate's Hive has no preview:
   // it is another machine's.
   const picker = useHive((s) => s.elementPicker);
@@ -258,18 +265,27 @@ function DevServer(props: {
         )}
       </div>
       <div className="scripts-preview-page">
-        <iframe
-          key={props.loads}
-          className="page-frame"
-          title={`Dev server at localhost:${shown}`}
-          src={`http://localhost:${shown}/`}
-          sandbox="allow-scripts allow-same-origin allow-forms"
-        />
+        {taken === null && (
+          <iframe
+            key={props.loads}
+            ref={frame}
+            className="page-frame"
+            title={`Dev server at localhost:${shown}`}
+            src={`http://localhost:${shown}/`}
+            sandbox="allow-scripts allow-same-origin allow-forms"
+            // No key or click goes to it while the user points; what it takes itself, the layer
+            // takes back.
+            inert={pointing}
+          />
+        )}
         {pointing && (
           <ElementLayer
-            key={`${shown} ${props.loads}`}
+            key={load}
             worktree={worktree}
             port={shown}
+            frame={frame}
+            taken={taken !== null}
+            onTaken={() => setTaken(load)}
             onLeave={() => onPoint(false)}
           />
         )}

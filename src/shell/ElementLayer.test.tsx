@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { PickAnswer, PickAsk, Picked } from "../elementPicker";
 import { initialState, useHive } from "../store";
@@ -6,8 +6,25 @@ import { transport } from "../transport";
 import { type Quote, quoteAnswered } from "../viewer/quote";
 import { ElementLayer } from "./ElementLayer";
 
+/** Tells the layer that its frame has another size. */
+let resize: () => void = () => {};
+const own = globalThis.ResizeObserver;
+beforeEach(() => {
+  globalThis.ResizeObserver = class {
+    constructor(callback: () => void) {
+      resize = callback;
+    }
+    observe() {}
+    disconnect() {
+      resize = () => {};
+    }
+  } as unknown as typeof ResizeObserver;
+  useHive.setState({ connection: { status: "connected", version: "1", distro: null } });
+});
+
 afterEach(() => {
   cleanup();
+  globalThis.ResizeObserver = own;
   useHive.setState(initialState, true);
   spyOn(transport, "pickElement").mockRestore();
   spyOn(transport, "quoteForAgent").mockRestore();
@@ -36,9 +53,18 @@ function layer(answer: (ask: PickAsk) => PickAnswer) {
     quotes.push(ask);
   });
   const left = { times: 0 };
-  render(<ElementLayer worktree="/w" port={20_001} onLeave={() => left.times++} />);
+  const { unmount } = render(
+    <ElementLayer
+      worktree="/w"
+      port={20_001}
+      frame={{ current: null }}
+      taken={false}
+      onTaken={() => {}}
+      onLeave={() => left.times++}
+    />,
+  );
   const button = screen.getByRole("button", { name: "Point at an element of the page" });
-  return { asked, quotes, left, button };
+  return { asked, quotes, left, button, unmount };
 }
 
 const settled = () => act(() => new Promise((done) => setTimeout(done, 0)));
@@ -81,7 +107,7 @@ test("nothing there and no answer are said", async () => {
   answer = { problem: "slow" };
   fireEvent.pointerMove(button, {});
   await settled();
-  expect(status()).toBe("The page does not answer.");
+  expect(status()).toBe("The page does not answer. Reload the preview to ask it again.");
   expect(document.querySelector(".element-outline")).toBeNull();
   expect(screen.getByRole("status").dataset.problem).toBe("true");
 });
@@ -125,4 +151,94 @@ test("the note goes with the element to the worktree's agent", async () => {
   fireEvent.change(note, { target: { value: "wider" } });
   fireEvent.click(screen.getByRole("button", { name: "Send to agent" }));
   expect(quotes[1]?.[1]).toEqual({ kind: "element", worktree: "/w", picked: save, note: "wider" });
+});
+
+test("Enter ends the note as Send to agent does, but not while a word is composed", async () => {
+  const { quotes, button } = layer(() => element(save));
+  fireEvent.click(button, { detail: 0 });
+  await settled();
+  const note = screen.getByRole("textbox", { name: "Note for the agent" });
+  // Nothing to send yet, nor to whom.
+  expect(fireEvent.keyDown(note, { key: "Enter" })).toBe(false);
+  expect(quotes).toHaveLength(1);
+  act(() => {
+    useHive.setState({
+      agents: { a: { id: "a", terminal: 1, project: "/w", worktree: "/w", cwd: "/w" } },
+      tabs: [{ id: 1, kind: "terminal", title: "claude", worktree: "/w" }] as never,
+    });
+    quoteAnswered({ type: "quoted", id: quotes[0]?.[0] ?? 0, paste: "> a\n" });
+  });
+  fireEvent.change(note, { target: { value: "wider" } });
+  expect(fireEvent.keyDown(note, { key: "Enter", isComposing: true })).toBe(true);
+  expect(quotes).toHaveLength(1);
+  fireEvent.keyDown(note, { key: "Enter" });
+  expect(quotes[1]?.[1]).toEqual({ kind: "element", worktree: "/w", picked: save, note: "wider" });
+});
+
+test("a text lost with the service is asked for again once it is back, the note kept", async () => {
+  const { quotes, button } = layer(() => element(save));
+  fireEvent.click(button, { detail: 0 });
+  await settled();
+  const note = screen.getByRole<HTMLInputElement>("textbox", { name: "Note for the agent" });
+  fireEvent.change(note, { target: { value: "wider" } });
+  const text = () => screen.getByRole("region", { name: "Text for the agent" }).textContent;
+  act(() =>
+    useHive.setState({ connection: { status: "disconnected", reason: "", bundled: false } }),
+  );
+  expect([quotes.length, text()]).toEqual([1, "Preparing the text…"]);
+  act(() => useHive.setState({ connection: { status: "connected", version: "1", distro: null } }));
+  expect(quotes).toHaveLength(2);
+  act(() => quoteAnswered({ type: "quoted", id: quotes[1]?.[0] ?? 0, paste: "> a\n" }));
+  expect([text(), note.value]).toEqual(["> a\n", "wider"]);
+});
+
+test("the outline follows its element when the frame changes size, the picked one stays", async () => {
+  let box: [number, number, number, number] | null = [10, 20, 30, 40];
+  const answer = (): PickAnswer =>
+    box ? { element: { tag: "button", box, picked: save } } : { problem: "changed" };
+  const { asked, button } = layer(answer);
+  const left = () => document.querySelector<HTMLElement>(".element-outline")?.style.left;
+  // Nothing outlined: nothing to look for.
+  act(() => resize());
+  await settled();
+  expect(asked).toEqual([]);
+  fireEvent.click(button, { detail: 0 });
+  await settled();
+  expect(left()).toBe("10px");
+  box = [5, 20, 30, 40];
+  act(() => resize());
+  await settled();
+  expect(asked).toEqual([{ kind: "choose" }, { kind: "again" }]);
+  expect(left()).toBe("5px");
+  // Gone from the page: no outline, and what was picked is still what is sent.
+  box = null;
+  act(() => resize());
+  await settled();
+  expect(left()).toBeUndefined();
+  expect(status()).toContain("button#save");
+  expect(screen.getByRole("region", { name: "Picked element" })).toBeTruthy();
+});
+
+test("a click takes no focus; left, it goes back to what had it unless it moved on", async () => {
+  const before = document.body.appendChild(document.createElement("button"));
+  before.focus();
+  const first = layer(() => ({ element: null }));
+  expect(fireEvent.mouseDown(first.button)).toBe(false);
+  expect(document.activeElement).toBe(first.button);
+  first.unmount();
+  expect(document.activeElement).toBe(before);
+  // From the note too.
+  const second = layer(() => element(save));
+  fireEvent.click(second.button, { detail: 0 });
+  await settled();
+  expect(document.activeElement?.tagName).toBe("INPUT");
+  second.unmount();
+  expect(document.activeElement).toBe(before);
+  const other = document.body.appendChild(document.createElement("button"));
+  const third = layer(() => element(save));
+  other.focus();
+  third.unmount();
+  expect(document.activeElement).toBe(other);
+  before.remove();
+  other.remove();
 });
