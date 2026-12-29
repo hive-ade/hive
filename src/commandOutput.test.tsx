@@ -214,6 +214,7 @@ test("a click on a bar opens its command's menu; the terminal does not see it", 
   // The Enter that chose it, held, runs nothing in the terminal that has the keyboard again.
   const input = term.textarea as HTMLTextAreaElement;
   expect(fireEvent.keyDown(input, { key: "Enter", repeat: true })).toBe(false);
+  fireEvent.keyUp(input, { key: "Enter" });
   // It is that command's, whatever ran since.
   await parsed(id, `\r\n${ran("later\r\n")}${A}$ `);
   act(() => void fireEvent.click(bar));
