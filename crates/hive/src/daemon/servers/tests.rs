@@ -1,0 +1,106 @@
+//! Unix only: the stand-ins are `sh` scripts.
+#![cfg(unix)]
+
+use std::path::Path;
+use std::time::Duration;
+
+use hive_protocol::Frame;
+use hive_protocol::servers::StoredServer;
+use tokio::sync::mpsc;
+
+use super::*;
+use crate::daemon::{test_app, test_state};
+use crate::program::write_program;
+use crate::servers::fetch::{Config, Servers};
+use crate::servers::store::Store;
+use crate::servers::{Platform, pins};
+
+/// A state whose servers are Hive's own pins, downloaded by a child that runs `script`.
+fn state(dir: &Path, script: &str) -> Arc<State> {
+    let program = dir.join("hive-plugins");
+    write_program(&program, format!("#!/bin/sh\n{script}\n"));
+    let config = Config {
+        // rust-analyzer's build there is signed by no team: nothing asks `codesign`.
+        platform: Some(Platform::DarwinArm64),
+        ..Config::new(program)
+    };
+    let servers = Servers::new(Store::new(dir.join("servers")), pins(), config);
+    let state = Arc::try_unwrap(test_state(dir)).ok().unwrap();
+    Arc::new(state.with_servers(servers))
+}
+
+/// The next control message of `queue`, within 20 s.
+async fn next(queue: &mut mpsc::UnboundedReceiver<Frame>) -> Control {
+    let frame = tokio::time::timeout(Duration::from_secs(20), queue.recv()).await;
+    frame.unwrap().unwrap().to_control().unwrap()
+}
+
+/// `queue`'s next change of a server that is not being downloaded.
+async fn ended(queue: &mut mpsc::UnboundedReceiver<Frame>) -> StoredServer {
+    loop {
+        if let Control::StoredServer { server } = next(queue).await
+            && server.download.is_none()
+        {
+            return server;
+        }
+    }
+}
+
+const UNPACK: &str = "mkdir -p \"$2/files\"; printf one > \"$2/files/rust-analyzer\"; \
+                      chmod 500 \"$2/files/rust-analyzer\"; echo '{\"unpacked\":3}'";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_app_is_told_of_an_install_and_a_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = state(dir.path(), UNPACK);
+    let (asking, mut asked, _) = test_app(&state, None);
+    let (_other, mut other, _) = test_app(&state, None);
+    let driving = tokio::spawn(drive(state.clone()));
+    let Control::StoredServers { servers } = state.stored_servers() else {
+        panic!("not the servers");
+    };
+    let ids: Vec<_> = servers.iter().map(|server| &*server.plugin).collect();
+    assert_eq!(ids, ["deno", "python", "rust", "typescript"]);
+    assert!(servers.iter().all(|server| server.offered.is_some()));
+
+    state.install_server(&asking, "rust");
+    for queue in [&mut asked, &mut other] {
+        let installed = ended(queue).await.installed.unwrap();
+        assert_eq!(installed.version, "2026-12-21");
+    }
+    state.remove_server(&asking, "rust".into());
+    for queue in [&mut asked, &mut other] {
+        assert_eq!(ended(queue).await.installed, None);
+    }
+
+    // A refusal is the asker's alone.
+    let message = "rust-analyzer is not installed".to_owned();
+    state.remove_server(&asking, "rust".into());
+    assert_eq!(next(&mut asked).await, Control::PluginFailed { message });
+    let message = "No plugin \"x\" has a server to download".to_owned();
+    state.install_server(&asking, "x");
+    assert_eq!(next(&mut asked).await, Control::PluginFailed { message });
+    assert!(other.try_recv().is_err());
+    driving.abort();
+    // Its receiver taken by the first, a second ends at once.
+    let again = tokio::time::timeout(Duration::from_secs(20), drive(state.clone()));
+    assert!(again.await.is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remote_service_downloads_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut state = Arc::try_unwrap(state(dir.path(), UNPACK)).ok().unwrap();
+    state.plugins_dir = None;
+    let state = Arc::new(state);
+    let (asking, mut asked, _) = test_app(&state, None);
+    let refused = Control::PluginFailed {
+        message: "Hive downloads no language server on a remote host".into(),
+    };
+    assert_eq!(state.stored_servers(), refused);
+    state.install_server(&asking, "rust");
+    assert_eq!(next(&mut asked).await, refused);
+    state.remove_server(&asking, "rust".into());
+    assert_eq!(next(&mut asked).await, refused);
+    assert!(!dir.path().join("servers").exists());
+}

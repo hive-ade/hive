@@ -1,0 +1,219 @@
+//! `hive-plugins fetch` (38.21a, `docs/spike/plugins-languages.md` §6.1): downloads the archive
+//! a [`Download`] names, for the service, which does no network, then checks and unpacks it with
+//! [`archive::unpack`] from the file it wrote.
+//!
+//! - `https` only, to [`HOSTS`] and nothing else: the address and each redirect (at most
+//!   [`REDIRECTS`]) are checked before anything is asked of them, as [`crate::net`] checks a
+//!   plugin's request (no user, no port, no address, a name that resolves to a global one).
+//! - It stops at the size the download has, past [`TIME`], or [`STALL`] without a byte.
+//! - It says how far it is on its output, one [`Said`] a line, at most one each [`EVERY`]. When
+//!   nobody reads it (the service ended), it ends.
+
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::Path;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use hive::servers::{ARCHIVE, Download, FILES, HOSTS, Said, archive, failure as failed};
+use hive_protocol::servers::{ServerFailure, ServerFailureKind as Kind};
+use reqwest::Url;
+use reqwest::blocking::Response;
+use reqwest::header::LOCATION;
+
+use crate::net::{self, Net, Refusal, spawn};
+
+/// The most redirects followed.
+pub const REDIRECTS: usize = 5;
+/// The longest a download may take.
+pub const TIME: Duration = Duration::from_secs(600);
+/// The longest it may go without a byte, or wait for an answer.
+pub const STALL: Duration = Duration::from_secs(30);
+/// How often it says how far it is.
+pub const EVERY: Duration = Duration::from_millis(250);
+/// How much is read at a time, and how many of those may wait to be written.
+const CHUNK: usize = 64 << 10;
+const WAITING: usize = 4;
+
+/// What downloads, and its limits.
+pub struct Fetcher {
+    net: Net,
+    time: Duration,
+    stall: Duration,
+    every: Duration,
+}
+
+impl Default for Fetcher {
+    fn default() -> Self {
+        Self::new(Net::default())
+    }
+}
+
+/// Where a download is said and written.
+struct Progress<'a> {
+    said: &'a mut dyn Write,
+    /// When it last said how far it is.
+    last: Instant,
+}
+
+impl Fetcher {
+    pub fn new(net: Net) -> Self {
+        Self {
+            net,
+            time: TIME,
+            stall: STALL,
+            every: EVERY,
+        }
+    }
+
+    /// Downloads `download` into the folder `into` (`archive`), checks it and unpacks it there
+    /// (`files`), saying on `said` how it goes and how it ended; the process's exit code. What a
+    /// failure leaves in `into` is the caller's to delete.
+    pub fn run(&self, into: &Path, download: &Download, said: &mut dyn Write) -> u8 {
+        let (last, code) = match self.fetch(into, download, said) {
+            Ok(bytes) => (Said::Unpacked(bytes), 0),
+            Err(why) => (Said::Failed(why), 1),
+        };
+        // Nobody left to tell.
+        let _ = say(said, &last);
+        code
+    }
+
+    fn fetch(
+        &self,
+        into: &Path,
+        download: &Download,
+        said: &mut dyn Write,
+    ) -> Result<u64, ServerFailure> {
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        let file = hive::mode::private(&mut options).open(into.join(ARCHIVE));
+        let mut file = file.map_err(|e| archive::unwritten(download, &e))?;
+        let deadline = Instant::now() + self.time;
+        let answer = self.answer(&download.url, deadline)?;
+        let last = Instant::now();
+        self.write(
+            answer,
+            download,
+            &mut file,
+            (Progress { said, last }, deadline),
+        )?;
+        archive::unpack(&mut file, download, &into.join(FILES))
+    }
+
+    /// The answer that holds the file at `url`, after its redirects, each one checked.
+    fn answer(&self, url: &str, deadline: Instant) -> Result<Response, ServerFailure> {
+        let hosts = HOSTS.map(str::to_owned);
+        let mut at = url.to_owned();
+        // The first, then one for each redirect.
+        for _ in 0..=REDIRECTS {
+            let url = net::granted(&hosts, &at)
+                .ok()
+                .filter(|url| url.port().is_none());
+            let Some(url) = url else {
+                let message = "It is sent from a place Hive does not download from.";
+                return Err(failed(Kind::Network, message));
+            };
+            // A URL `granted` passed has a domain.
+            let host = url.domain().unwrap_or_default().to_owned();
+            let answer = self.ask(&host, &url, deadline);
+            let answer = answer.map_err(|why| self.said(&host, why))?;
+            let status = answer.status();
+            if status.as_u16() == 200 {
+                return Ok(answer);
+            }
+            let next = answer.headers().get(LOCATION);
+            let next = next.and_then(|next| url.join(next.to_str().ok()?).ok());
+            match next.filter(|_| status.is_redirection()) {
+                Some(next) => at = next.into(),
+                None => {
+                    let message = format!("{host} answered {}.", status.as_u16());
+                    return Err(failed(Kind::Network, message));
+                }
+            }
+        }
+        let message = format!("It is redirected more than {REDIRECTS} times.");
+        Err(failed(Kind::Network, message))
+    }
+
+    /// Asks `host` for `url`, its addresses checked, within a stall's time for each step.
+    fn ask(&self, host: &str, url: &Url, deadline: Instant) -> Result<Response, Refusal> {
+        let addresses = self.net.lookup(host, self.wait(deadline))?;
+        let client = self
+            .net
+            .client(host, &addresses, url, self.wait(deadline))?;
+        let asked = client.get(url.clone()).send();
+        asked.map_err(|e| net::failure(&e))
+    }
+
+    /// The longest to wait for the next step.
+    fn wait(&self, deadline: Instant) -> Duration {
+        let left = deadline.saturating_duration_since(Instant::now());
+        left.min(self.stall)
+    }
+
+    /// Why `host` could not be read, for the user.
+    fn said(&self, host: &str, why: Refusal) -> ServerFailure {
+        let why = match why {
+            Refusal::Denied => "it is on a private network".to_owned(),
+            Refusal::Timeout => "it did not answer in time".to_owned(),
+            Refusal::Failed(why) => why,
+        };
+        failed(
+            Kind::Network,
+            format!("Hive could not download from {host}: {why}."),
+        )
+    }
+
+    /// Writes the body of `answer` to `file`, no more than `download` has. It is read on a
+    /// thread of its own, so a server that sends nothing is given up on in time.
+    fn write(
+        &self,
+        mut answer: Response,
+        download: &Download,
+        file: &mut File,
+        (mut progress, deadline): (Progress, Instant),
+    ) -> Result<(), ServerFailure> {
+        let host = answer.url().domain().unwrap_or_default().to_owned();
+        let (tx, rx) = mpsc::sync_channel(WAITING);
+        let started = spawn(self.net.reader, move || {
+            let mut chunk = vec![0; CHUNK];
+            // Its end (an empty chunk), its failure, too much of it or too long ends the wait,
+            // and with it this.
+            while (tx.send(answer.read(&mut chunk).map(|n| chunk[..n].to_vec()))).is_ok() {}
+        });
+        started.map_err(|why| self.said(&host, why))?;
+        let mut received = 0;
+        loop {
+            let chunk = rx.recv_timeout(self.wait(deadline));
+            let chunk = chunk.map_err(|_| self.said(&host, Refusal::Timeout))?;
+            let chunk = chunk.map_err(|e| self.said(&host, net::read_failure(e)))?;
+            received += chunk.len() as u64;
+            // Another file: more of it is not even written.
+            if received > download.size {
+                return Err(archive::mismatch());
+            }
+            file.write_all(&chunk)
+                .map_err(|e| archive::unwritten(download, &e))?;
+            let done = chunk.is_empty();
+            if done || progress.last.elapsed() >= self.every {
+                progress.last = Instant::now();
+                let told = say(progress.said, &Said::Received(received));
+                told.map_err(|e| failed(Kind::Other, format!("Nobody waits for it: {e}")))?;
+            }
+            if done {
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// One line of the output.
+fn say(to: &mut dyn Write, said: &Said) -> std::io::Result<()> {
+    let line = serde_json::to_string(said)?;
+    writeln!(to, "{line}")?;
+    to.flush()
+}
+
+#[cfg(test)]
+mod tests;

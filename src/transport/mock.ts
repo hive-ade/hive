@@ -60,6 +60,7 @@ import { mockResources } from "./mockResources";
 import { mockResume } from "./mockResume";
 import { refusedRule, ruleProblems } from "./mockRules";
 import { createMockRuns } from "./mockRuns";
+import { mockServers } from "./mockServers";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
 import { mockThemes } from "./mockThemes";
 import { mockTimeline } from "./mockTimeline";
@@ -1762,6 +1763,7 @@ export function createMockTransport(
    */
   const dockerViews = () => !options.plugins && plugins.inUse("docker");
   const views = mockViews(later, dockerViews);
+  const servers = mockServers(later);
   /** Whether the example plugin (31.2k) is in use, as last sent. */
   let example = false;
   /** The plugins' grammars: Dusk's, then the example's while it is in use. */
@@ -2441,6 +2443,18 @@ export function createMockTransport(
     },
     async getPluginLog(id) {
       answer(plugins.log(id));
+    },
+    async listStoredServers() {
+      later({ type: "stored_servers", servers: servers.all() });
+    },
+    async installServer(plugin) {
+      servers.install(plugin);
+    },
+    async cancelServer(plugin) {
+      servers.cancel(plugin);
+    },
+    async removeServer(plugin) {
+      servers.remove(plugin);
     },
     async getDiagnostics() {
       later({ type: "diagnostics", ...MOCK_DIAGNOSTICS });

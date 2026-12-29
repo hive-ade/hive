@@ -33,7 +33,7 @@ const PROGRAM: [&str; 3] = ["bin", "shell", "hive-hooks.json"];
 /// A file whose name is one of these, a `.` and more is that one's own (`spaces.json.corrupt`), and
 /// so is what a write that was stopped left (`spaces.tmp`, `wrapper::write_atomic`). The
 /// integration tests fail on a file of the service's that is not here (`common::Env`).
-const DATA: [&str; 27] = [
+const DATA: [&str; 28] = [
     "settings.json",
     // A new install's, before it has its name (`settings::write_new_install`).
     "settings.new",
@@ -68,6 +68,8 @@ const DATA: [&str; 27] = [
     // The plugins and `plugins.json` (31.2a), and what they keep (31.2g).
     "plugins",
     "plugins-data",
+    // The language servers Hive downloaded (38.21a).
+    "servers",
 ];
 
 /// Whether `entry` (of Hive's folder) is one of `names` or a file of one of them: Hive makes no

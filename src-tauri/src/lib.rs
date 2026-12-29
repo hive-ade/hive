@@ -3405,6 +3405,26 @@ impl Host {
     pub fn get_plugin_log(&self, id: String) -> Result<(), String> {
         self.opens()?.send(0, &Control::GetPluginLog { id })
     }
+
+    /// The answer arrives as `stored_servers`, or `plugin_failed` (38.21a).
+    pub fn list_stored_servers(&self) -> Result<(), String> {
+        self.opens()?.send(0, &Control::ListStoredServers)
+    }
+
+    /// Told by `stored_server` as it goes; refused by `plugin_failed` (38.21a).
+    pub fn install_server(&self, plugin: String) -> Result<(), String> {
+        self.opens()?.send(0, &Control::InstallServer { plugin })
+    }
+
+    /// Told by `stored_server` (38.21a).
+    pub fn cancel_server(&self, plugin: String) -> Result<(), String> {
+        self.opens()?.send(0, &Control::CancelServer { plugin })
+    }
+
+    /// Told by `stored_server`; refused by `plugin_failed` (38.21a).
+    pub fn remove_server(&self, plugin: String) -> Result<(), String> {
+        self.opens()?.send(0, &Control::RemoveServer { plugin })
+    }
 }
 
 /// A piped stdio handle of the bridge; always there, since every one is requested.
@@ -5514,6 +5534,38 @@ pub mod commands {
         id: String,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.get_plugin_log(id)
+    }
+
+    #[tauri::command]
+    pub fn list_stored_servers(hive: State<'_, Hive>, host: Option<String>) -> Result<(), String> {
+        hive.on(host.as_deref())?.list_stored_servers()
+    }
+
+    #[tauri::command]
+    pub fn install_server(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        plugin: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.install_server(plugin)
+    }
+
+    #[tauri::command]
+    pub fn cancel_server(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        plugin: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.cancel_server(plugin)
+    }
+
+    #[tauri::command]
+    pub fn remove_server(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        plugin: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.remove_server(plugin)
     }
 
     /// To the local service always (plugins are this Mac's, 31.2d); `shown_host` is the

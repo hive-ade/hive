@@ -70,9 +70,32 @@ fn anything_else_is_its_usage() {
         &["check"],
         &["run", "x"],
         &["host", "a"],
+        &["fetch"],
     ] {
         assert_eq!(said(args), (2, usage.clone()), "{args:?}");
     }
+}
+
+#[test]
+fn fetch_takes_only_a_download_that_passes_its_checks() {
+    let sha = "0".repeat(64);
+    let refused = said(&[
+        "fetch",
+        "/none",
+        "gz",
+        "1",
+        &sha,
+        "1",
+        "x",
+        "--",
+        "file:///etc/passwd",
+    ]);
+    let why = "url: a file of registry.npmjs.org or of a github.com release";
+    assert_eq!(refused, (2, format!("{why}\n{USAGE}\n")));
+    // One that passes them is run: here its folder is not there, before anything is asked.
+    let url = "https://registry.npmjs.org/a";
+    let ran = said(&["fetch", "/none", "gz", "1", &sha, "1", "x", "--", url]);
+    assert_eq!(ran, (1, String::new()));
 }
 
 /// `host` caps the whole process's memory on Linux, so it runs in its own process: the tests

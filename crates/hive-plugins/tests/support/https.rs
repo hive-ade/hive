@@ -1,6 +1,7 @@
 //! A local `https` server for the `network` tests (31.2g), on `127.0.0.1` with a certificate
-//! for `api.plugin.test` signed by a test CA (`tests/fixtures/tls-*.pem`, made once with
-//! `openssl` for 100 years; their key signs nothing else). A loopback server is just what
+//! for `api.plugin.test`, and for the hosts `fetch` downloads from (38.21a), signed by a test CA
+//! only these tests trust (`tests/fixtures/tls-*.pem`, made once with `openssl` for 100 years;
+//! the CA's key was not kept). A loopback server is just what
 //! `https-request` refuses, so the tests reach it through a resolver of their own
 //! ([`Routed`]) that names a global address, which the check passes, and routes the
 //! connection to the server: the check itself stays as it is.
@@ -21,7 +22,7 @@ use rustls::NamedGroup;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 
-/// The name the certificate is for.
+/// The first name the certificate is for.
 pub const HOST: &str = "api.plugin.test";
 /// Where an answer starts to trickle: one byte every 300 ms.
 pub const TRICKLE: &[u8] = b"<trickle>";
