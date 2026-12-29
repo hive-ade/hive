@@ -822,6 +822,22 @@ test("rows show the library's icon for their name, its defaults for unknown ones
   expect(icon(/^notes\.qqq/)).toBe(svg(<DefaultFileIcon {...props} />));
 });
 
+test("the tree points at its active row only while that is drawn (38.16)", () => {
+  useHive.setState({ fileOrder: "path" });
+  panel();
+  act(() => select(refactor.id));
+  const [file] = MOCK_CHANGES[refactor.path] ?? [];
+  const many = Array.from({ length: 300 }, (_, i) => ({ ...file, path: `f${1000 + i}.ts` }));
+  act(() => apply({ type: "changes", ...changes(refactor.path, many as never) }));
+  const active = () => tree().getAttribute("aria-activedescendant");
+  expect(document.getElementById(active() ?? "")?.textContent).toContain("f1000.ts");
+  const scroller = document.querySelector(".files-tree") as HTMLElement;
+  scroller.scrollTop = 4000;
+  fireEvent.scroll(scroller);
+  expect(rows()[0]?.[0]).not.toContain("f1000.ts");
+  expect(active()).toBeNull();
+});
+
 test("the tree works from the keyboard", () => {
   // By path, the list of before the reading order (37.14).
   useHive.setState({ fileOrder: "path" });

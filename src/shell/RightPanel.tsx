@@ -1278,6 +1278,8 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
   // After the virtualizer's, whose own effect starts it at the top.
   const onScroll = useKeptScroll(place, scroller, changedOnly ? !!changes : !!listing);
   const at = Math.min(active, rows.length - 1);
+  // Named to a screen reader only while it is drawn: the tree may be scrolled away from it.
+  const drawn = virtual.getVirtualItems().some((item) => item.index === at);
   // The Diff tab opens a file as its diff; the Files tab as editable text (#31).
   const pick = (row: FileRow) =>
     row.kind === "file"
@@ -1354,7 +1356,7 @@ function FileTree({ worktree, changedOnly }: { worktree: string; changedOnly: bo
         role="tree"
         aria-label="Files"
         tabIndex={0}
-        aria-activedescendant={rows[at] ? `${id}-${at}` : undefined}
+        aria-activedescendant={drawn ? `${id}-${at}` : undefined}
         onKeyDown={onKeyDown}
         // The rows' clicks, menus and drags are handled here, so a row renders again only when
         // what it shows changes, not on every ↑/↓ (9.23).
