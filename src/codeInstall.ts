@@ -40,9 +40,15 @@ export function installEnded(
     : null;
 }
 
+/** Installs `plugin`'s server for the editor's line or the palette: a toast says a refusal. */
+export function installServer(plugin: string): void {
+  useHive.setState({ installAsked: plugin });
+  void transport.installServer(plugin);
+}
+
 /** The palette's "Install language support": a toast says it started, unless its line does. */
 export function installLanguage({ plugin, name, size }: CodeLanguage): void {
-  void transport.installServer(plugin);
+  installServer(plugin);
   if (lineShown(useHive.getState(), plugin)) return;
   showNotice("info", `Installing ${name}, ${megabytes(size)}`);
 }

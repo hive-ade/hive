@@ -1,5 +1,5 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { installLanguage, megabytes } from "./codeInstall";
+import { installLanguage, installServer, megabytes } from "./codeInstall";
 import type { ServiceMessage, StoredServer } from "./protocol";
 import { apply } from "./reduce";
 import { type FileTab, initialState, useHive } from "./store";
@@ -105,6 +105,37 @@ test("a file in view whose line tells of the install has no toast", () => {
   expect(useHive.getState().codeLanguages).toEqual({ available: [], projects: [] });
   tell({ installed });
   expect(texts()).toHaveLength(2);
+});
+
+test("a refused install is said where it was asked for, and only then", () => {
+  const refused = () => apply({ type: "plugin_failed", message: "Rust is still being removed" });
+  spyOn(transport, "installServer").mockImplementation(async () => {});
+  // Asked for in Settings, which shows it.
+  refused();
+  expect(texts()).toEqual([]);
+  expect(useHive.getState().plugins.error).toBe("Rust is still being removed");
+  installServer("rust");
+  refused();
+  expect(texts()).toEqual([["error", "Rust is still being removed"]]);
+  // Said once; and one that started was not refused, whatever another plugin's does.
+  refused();
+  expect(texts()).toHaveLength(1);
+  installServer("rust");
+  apply({ type: "stored_server", server: { ...rust, plugin: "go", installed } });
+  expect(useHive.getState().installAsked).toBe("rust");
+  tell({ download });
+  refused();
+  expect(texts()).toHaveLength(1);
+});
+
+test("the service gone, its downloads are too", () => {
+  tell({ download });
+  useHive.setState({ installAsked: "rust" });
+  apply({ type: "disconnected", reason: "gone", bundled: false });
+  expect(useHive.getState()).toMatchObject({ installing: [], installAsked: null });
+  // Connected again, one installed meanwhile did not end here.
+  tell({ installed });
+  expect(texts()).toEqual([]);
 });
 
 test("the palette's install says it started, unless the file's line does", () => {

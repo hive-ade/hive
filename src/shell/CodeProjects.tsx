@@ -9,17 +9,23 @@ import { transport } from "../transport";
 /** One project's answers in a few words, for its closed row. */
 export function answersText(project: CodeProject): string {
   if (project.refused) return "No language allowed";
-  const named = (allowed: boolean) =>
-    project.languages.filter((l) => l.allowed === allowed).map((l) => l.name);
-  const [yes, no] = [named(true), named(false)];
-  const parts = [
-    yes.length > 0 && `Allowed: ${yes.join(", ")}`,
-    no.length > 0 && `Not allowed: ${no.join(", ")}`,
-  ].filter(Boolean);
-  return parts.join(" · ") || "Not asked yet";
+  const parts = [STATE.true, STATE.before, STATE.false].flatMap((state) => {
+    const names = project.languages.filter((l) => stateOf(l) === state).map((l) => l.name);
+    return names.length > 0 ? [`${state}: ${names.join(", ")}`] : [];
+  });
+  return parts.join(" · ") || STATE.null;
 }
 
-const STATE = { true: "Allowed", false: "Not allowed", null: "Not asked yet" } as const;
+const STATE = {
+  true: "Allowed",
+  // One answer for every language, from before each had its own: Hive's copy still asks.
+  before: "Allowed for a server of your own",
+  false: "Not allowed",
+  null: "Not asked yet",
+} as const;
+
+const stateOf = ({ allowed, before }: CodeAnswer) =>
+  STATE[before ? "before" : (`${allowed}` as const)];
 
 /** The section. */
 export function CodeProjects() {
@@ -83,7 +89,7 @@ function ProjectAnswers({ project }: { project: CodeProject }) {
 
 /** A language's answer in `project`, and the ones it is not. */
 function Answer({ project, answer }: { project: CodeProject; answer: CodeAnswer }) {
-  const allowed = project.refused ? false : answer.allowed;
+  const { allowed } = answer;
   const change = (to: boolean) => {
     const label = to ? "Allow" : "Don't allow";
     return (
@@ -91,7 +97,8 @@ function Answer({ project, answer }: { project: CodeProject; answer: CodeAnswer 
         type="button"
         className="secondary"
         aria-label={`${label} ${answer.name} in ${project.name}`}
-        // Not `disabled`: the one just pressed keeps the focus.
+        // Not `disabled`: the one just pressed keeps the focus. Only the language's own answer
+        // is one to keep: an old one for the whole project is not.
         aria-disabled={allowed === to}
         onClick={() => {
           if (allowed === to) return;
@@ -105,7 +112,7 @@ function Answer({ project, answer }: { project: CodeProject; answer: CodeAnswer 
   return (
     <li className="code-answer">
       <span className="code-project-name">{answer.name}</span>
-      <span className="code-project-state">{STATE[`${allowed}`]}</span>
+      <span className="code-project-state">{stateOf(answer)}</span>
       {change(true)}
       {change(false)}
     </li>

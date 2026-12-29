@@ -219,13 +219,20 @@ const NAMES: Record<string, string> = {
   go: "Go",
 };
 
-/** The user's answer for a language in the project; undefined until there is one (38.21d). */
-function answerOf(settings: Settings, project: string, lang: string): boolean | undefined {
+/** The languages with a server of the user's own; Rust's is the fake store's. */
+const OWN = ["typescript", "python"];
+
+/** The user's own answer for a language in the project; null until there is one (38.21d). */
+function answerOf(settings: Settings, project: string, lang: string): boolean | null {
   const { code, code_languages } = settings.projects[project] ?? {};
   if (code === false) return false;
   const answer = code_languages?.[lang];
-  return typeof answer === "boolean" ? answer : (code ?? undefined);
+  return typeof answer === "boolean" ? answer : null;
 }
+
+/** Whether the one "allowed" from before 38.21d still stands for the language. */
+const isBefore = (settings: Settings, project: string, lang: string) =>
+  settings.projects[project]?.code === true && answerOf(settings, project, lang) === null;
 
 /**
  * The fake service's code intelligence: `send` delivers a message later, `projectOf` names a
@@ -238,7 +245,7 @@ export function createMockCode(
   settings: () => Settings,
   trusted: (
     project: string,
-    change: { code?: boolean | null; languages?: Record<string, boolean> },
+    change: { code?: boolean | null; code_languages?: Record<string, unknown> },
   ) => void,
   store: (plugin: string) => StoredServer | undefined,
   projects: () => { id: string; name: string }[],
@@ -289,8 +296,10 @@ export function createMockCode(
     const lang = language(path);
     if (!lang) return [status(worktree, path, null, "unsupported")];
     const project = projectOf(worktree) ?? worktree;
-    const trust = answerOf(settings(), project, lang);
-    if (trust === false) {
+    const trust =
+      answerOf(settings(), project, lang) ??
+      (OWN.includes(lang) && isBefore(settings(), project, lang));
+    if (answerOf(settings(), project, lang) === false) {
       const why = remote ? "Not allowed for this project" : null;
       return [status(worktree, path, lang, "not_trusted", why)];
     }
@@ -308,7 +317,7 @@ export function createMockCode(
       const help = { kind: "server", plugin: "rust", size, report: false } as const;
       return [status(worktree, path, lang, ...rust(server), help)];
     }
-    if (trust !== true) {
+    if (!trust) {
       const folder = project.split("/").at(-1);
       const ask = `${name}'s server can run this project's code and any program, as you. Allow it in ${folder}?`;
       return [status(worktree, path, lang, "ask", ask)];
@@ -403,18 +412,29 @@ export function createMockCode(
       open.delete(`${worktree}\n${path}`);
       if (![...open.values()].some((f) => language(f.path) === "rust")) closed ??= Date.now();
     },
-    /** As the service keeps an answer (38.21d): one allowed lifts a whole refusal, for it alone. */
+    /**
+     * As the service keeps an answer (38.21d): one against the project's for every language takes
+     * its place, the others told by name; the whole refusal lifted, no "allowed" is kept.
+     */
     trustProject(project: string, lang: string | null, allowed: boolean) {
-      const lifted = allowed && settings().projects[project]?.code === false;
-      const others = Object.keys(NAMES).map((id) => [id, false]);
-      if (lang === null)
-        trusted(project, allowed ? (lifted ? { code: null } : {}) : { code: false });
-      else if (!lifted) trusted(project, { languages: { [lang]: allowed } });
-      else
+      const { code, code_languages: kept = {} } = settings().projects[project] ?? {};
+      const against = code === !allowed;
+      if (lang !== null) {
+        const others = Object.keys(NAMES).filter((id) => allowed || OWN.includes(id));
+        const named = Object.fromEntries(others.map((id) => [id, !allowed]));
         trusted(project, {
-          code: null,
-          languages: { ...Object.fromEntries(others), [lang]: true },
+          ...(against && { code: null }),
+          code_languages: {
+            ...(against && named),
+            ...(!(against && allowed) && kept),
+            [lang]: allowed,
+          },
         });
+      } else if (!allowed) trusted(project, { code: false });
+      else if (against) {
+        const refused = Object.entries(kept).filter(([, answer]) => answer !== true);
+        trusted(project, { code: null, code_languages: Object.fromEntries(refused) });
+      }
       // The open files' servers start or stop at once.
       tell({ project });
     },
@@ -433,7 +453,8 @@ export function createMockCode(
           name,
           refused: settings().projects[id]?.code === false,
           languages: Object.entries(NAMES).map(([language, name]) => {
-            return { language, name, allowed: answerOf(settings(), id, language) ?? null };
+            const allowed = answerOf(settings(), id, language);
+            return { language, name, allowed, before: isBefore(settings(), id, language) };
           }),
         })),
       });

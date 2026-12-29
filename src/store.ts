@@ -1116,6 +1116,8 @@ export type HiveState = {
   codeLanguages: CodeLanguages | null;
   /** The plugins whose language server is being downloaded (38.21a). */
   installing: string[];
+  /** The plugin whose server was asked for in the editor or the palette, until told of it. */
+  installAsked: string | null;
   /** The last server log asked for ("Show log"), until closed. */
   codeLog: { worktree: string; language: string; text: string } | null;
   /** The last outline the service answered (30.4c), kept only for the `id` the palette asked. */
@@ -1344,6 +1346,7 @@ export const initialState: HiveState = {
   codeDiagnostics: {},
   codeLanguages: null,
   installing: [],
+  installAsked: null,
   codeLog: null,
   occurrences: null,
   references: null,

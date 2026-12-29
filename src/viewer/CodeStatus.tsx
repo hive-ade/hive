@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { megabytes } from "../codeInstall";
+import { installServer, megabytes } from "../codeInstall";
 import { ISSUE_URL } from "../menu";
 import type { CodeStatus as Status } from "../protocol";
 import { copy } from "../sessions";
@@ -126,8 +126,7 @@ function Actions({ status, language }: { status: Status; language: string }) {
     </>
   );
   const server = help?.kind === "server" && host === null ? help : null;
-  const install = (label: string) =>
-    server && button(label, () => transport.installServer(server.plugin));
+  const install = (label: string) => server && button(label, () => installServer(server.plugin));
   const plugins = server && button("Open Plugins", () => openSettings("Plugins"));
   switch (state) {
     case "ask":

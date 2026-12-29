@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import type { ServiceMessage } from "../protocol";
-import { DEFAULT_SETTINGS } from "../store";
-import { createMockTransport, MOCK_REPOS } from "./mock";
+import { DEFAULT_SETTINGS, NO_SCRIPTS } from "../store";
+import { createMockTransport, MOCK_REPOS, type MockOptions } from "./mock";
 import {
   MOCK_CODE_LOG,
   MOCK_CODE_SERVERS,
@@ -14,13 +14,12 @@ import {
   wholeWords,
   wordMatches,
 } from "./mockCode";
-import { SERVER_STEP_MS } from "./mockServers";
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const [shop] = MOCK_REPOS;
 
-async function connected() {
-  const transport = createMockTransport();
+async function connected(options: MockOptions = {}) {
+  const transport = createMockTransport(null, null, options);
   const messages: ServiceMessage[] = [];
   await transport.connect((m) => messages.push(m));
   await tick();
@@ -377,10 +376,10 @@ const lines = (messages: ServiceMessage[]) =>
   messages.flatMap((m) =>
     m.type === "code_status" ? [[m.state, m.message, m.progress, m.help?.kind ?? null]] : [],
   );
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 test("Rust's server (38.21d): offered once, installed, asked about, then ready", async () => {
-  const { transport, messages } = await connected();
+  // The download's steps, made by hand.
+  const steps: (() => void)[] = [];
+  const { transport, messages } = await connected({ wait: (step) => steps.push(step) });
   const offer = "Rust can show definitions, references and errors here.";
   await transport.codeOpen(shop.id, "a.rs", "", null);
   await transport.dismissCodeOffer("rust");
@@ -404,7 +403,8 @@ test("Rust's server (38.21d): offered once, installed, asked about, then ready",
   ]);
   messages.length = 0;
   await transport.installServer("rust");
-  await wait(SERVER_STEP_MS * 5);
+  for (let step = steps.shift(); step; step = steps.shift()) step();
+  await tick();
   const told = lines(messages);
   expect(told.at(-2)).toEqual(["installing", "Installing Rust", "14.6 of 14.6 MB", "server"]);
   expect(told.at(-1)?.slice(0, 2)).toEqual([
@@ -447,7 +447,7 @@ test("the projects' answers: one language, all refused, one allowed again alone,
     const told = messages.find((m) => m.type === "code_languages");
     const project = told?.type === "code_languages" && told.projects.find((p) => p.id === shop.id);
     if (!project) throw new Error("not told of");
-    return [project.refused, ...project.languages.map((l) => l.allowed)];
+    return [project.refused, ...project.languages.map((l) => (l.before ? "before" : l.allowed))];
   };
   expect(await answers()).toEqual([false, null, null, null, null]);
   await transport.trustProject(shop.id, "python", false, null);
@@ -460,6 +460,33 @@ test("the projects' answers: one language, all refused, one allowed again alone,
   // Not refused as a whole: nothing to lift.
   await transport.trustProject(shop.id, null, true, null);
   expect(await answers()).toEqual([false, false, true, false, false]);
+  // Lifted, each is asked about again but what was refused by name.
+  await transport.trustProject(shop.id, null, false, null);
+  await transport.trustProject(shop.id, null, true, null);
+  expect(await answers()).toEqual([false, false, null, false, false]);
+});
+
+test("a project allowed before each language had its answer: the user's servers alone", async () => {
+  const projects = { [shop.id]: { scripts: NO_SCRIPTS, code: true } };
+  const { transport, messages } = await connected({ settings: { ...DEFAULT_SETTINGS, projects } });
+  const told = async () => {
+    messages.length = 0;
+    await transport.listCodeLanguages();
+    await tick();
+    const all = messages.flatMap((m) => (m.type === "code_languages" ? m.projects : []));
+    const project = all.find((p) => p.id === shop.id);
+    return project?.languages.map((l) => (l.before ? "before" : l.allowed));
+  };
+  expect(await told()).toEqual(["before", "before", "before", "before"]);
+  await transport.codeOpen(shop.id, "a.ts", "", null);
+  await transport.installServer("rust");
+  await transport.codeOpen(shop.id, "a.rs", "", null);
+  await tick();
+  const states = lines(messages).map(([state]) => state);
+  expect(states).toEqual(["indexing", "ready", "installing"]);
+  // One refused: the old answer goes, and stands by name for the user's own servers.
+  await transport.trustProject(shop.id, "typescript", false, null);
+  expect(await told()).toEqual([false, null, true, null]);
 });
 
 test("a remote host installs nothing and says what it refused", async () => {

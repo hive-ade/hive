@@ -1777,8 +1777,16 @@ export type CodeHelp =
 /** Mirrors `hive_protocol::CodeLanguage`: a language Hive can install a server for. */
 export type CodeLanguage = { plugin: string; name: string; size: number };
 
-/** Mirrors `hive_protocol::CodeAnswer`: `allowed` is null until the user answered. */
-export type CodeAnswer = { language: string; name: string; allowed: boolean | null };
+/**
+ * Mirrors `hive_protocol::CodeAnswer`: `allowed` is null until the user answered; `before`: no
+ * answer, but the project was allowed before 38.21d, for a server of the user's own alone.
+ */
+export type CodeAnswer = {
+  language: string;
+  name: string;
+  allowed: boolean | null;
+  before: boolean;
+};
 
 /** Mirrors `hive_protocol::CodeProject`; `refused`: every language at once. */
 export type CodeProject = { id: string; name: string; refused: boolean; languages: CodeAnswer[] };

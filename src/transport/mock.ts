@@ -1258,6 +1258,8 @@ export type MockOptions = {
    * as the service puts a plugin in use's elements after Hive's.
    */
   views?: boolean;
+  /** Runs each step of a server's download after its time (38.21a); a timer when left out. */
+  wait?: (step: () => void, ms: number) => unknown;
   /** The restart of `?mock=update`'s update (33.17); reloads the page when left out. */
   restart?: () => void;
 };
@@ -1779,7 +1781,7 @@ export function createMockTransport(
     later(message);
     // The open files' line and servers follow (38.21d).
     if (message.type === "stored_server") code.storeChanged(message.server.plugin);
-  });
+  }, options.wait);
   /** Whether the example plugin (31.2k) is in use, as last sent. */
   let example = false;
   /** The plugins' grammars: Dusk's, then the example's while it is in use. */
@@ -1825,12 +1827,11 @@ export function createMockTransport(
     later,
     (path) => holder(path)?.id ?? null,
     () => settings,
-    (project, { languages, ...change }) => {
+    (project, change) => {
       const kept = settings.projects[project] ?? { scripts: NO_SCRIPTS };
-      const code_languages = { ...kept.code_languages, ...languages };
       settings = {
         ...settings,
-        projects: { ...settings.projects, [project]: { ...kept, ...change, code_languages } },
+        projects: { ...settings.projects, [project]: { ...kept, ...change } },
       };
       later(settingsMessage());
     },
