@@ -754,10 +754,11 @@ impl Manager {
         let log = state.servers.get(key).map(|server| server.log.clone());
         let log = log.unwrap_or_else(new_log);
         note(&log, &format!("not limited to this project: {why}: {said}"));
-        if let Some(looked) = state.looked.get_mut(key) {
+        // There as long as its server is ([`Manager::look`]).
+        state.looked.entry(key.clone()).and_modify(|looked| {
             looked.unconfined = true;
             looked.log = Some(log);
-        }
+        });
         self.remove(state, key);
         self.publish(state, key, project);
     }
