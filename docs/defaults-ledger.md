@@ -1167,3 +1167,11 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 38.16 | A button that asks before it acts ends in "…", as Delete… and Push… did: Merge…, Close… and Cancel run… in the PRs and Actions views, Commit…, End…, Reset all…. The button in the question itself has none. | pending |
 | 38.16 | A toast of one sentence has no full stop; one of more has them. | pending |
 | 38.16 | The service says "Cannot", "color", "folder" and "email" everywhere, as the app does; docs written in British English keep their spelling outside the messages they quote. | pending |
+| 38.11 | Hive's tab is the default editor of Claude's prompt (Ctrl+G) in Hive's terminals; Settings → Agents → "Edit Claude's prompt in Hive (Ctrl+G)" turns it off, from the next `claude` started. A remote host follows its own `settings.json`. | pending |
+| 38.11 | Closing the prompt's tab (×, ⌘W, Done) gives Claude the text as typed, without asking; only "Discard changes" gives them up. No new shortcut: `close-tab` serves. | pending |
+| 38.11 | What is typed is saved in Claude's file 300 ms after the last key, so Ctrl+C, a crash or a lost service leaves it there. | pending |
+| 38.11 | `hive edit` shows in Hive only one file named `claude-prompt-<uuid>.md`, regular, the user's, with one name, not a link, UTF-8, at most 512 KiB; at most 16 at once. Should Claude Code rename its file, Ctrl+G opens the user's own editor. | pending |
+| 38.11 | The user's own editor is their `VISUAL`, else `EDITOR`, else `editor` (Linux), else `vi`; its value is split into words with nothing expanded and no shell run (`$HOME/bin/ed` or `~/ed` in it does not work). | pending |
+| 38.11 | A teammate never sees or edits the owner's prompt: in a terminal a teammate drives, Ctrl+G opens the owner's own editor in that terminal. | pending |
+| 38.11 | A prompt opens over its agent's terminal only when that terminal is the one shown; otherwise its tab waits in the bar, with no notification. | pending |
+| 38.11 | Claude's prompt in Hive is not built for the native Windows service, where Ctrl+G is unchanged (D17.0). | pending |
