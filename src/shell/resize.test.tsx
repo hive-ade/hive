@@ -78,6 +78,19 @@ test("arrow keys move each edge, the right panel's from its left side", () => {
   expect(useHive.getState().panelWidth).toBe(380);
 });
 
+test("the sidebar's edge moves from the width shown too (38.16)", () => {
+  render(
+    <nav>
+      <ResizeHandle side="sidebar" />
+    </nav>,
+  );
+  const left = handle("Resize the sidebar");
+  const box = spyOn(left.parentElement as HTMLElement, "getBoundingClientRect");
+  box.mockReturnValue({ width: 220 } as DOMRect);
+  fireEvent.keyDown(left, { key: "ArrowRight" });
+  expect(useHive.getState().sidebarWidth).toBe(236);
+});
+
 test("squeezed by a narrow window, the right panel's edge tells and moves from the width shown", () => {
   let resized = () => {};
   const own = globalThis.ResizeObserver;

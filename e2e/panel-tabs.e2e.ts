@@ -425,19 +425,39 @@ test("a folder project's rail has its two icons", async ({ page }) => {
 test("in a narrow window the panel fits, and its edge moves from the width shown", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 600, height: 700 });
+  await page.setViewportSize({ width: 800, height: 700 });
   await openAt(page, 380);
   const panel = rightPanel(page);
   const handle = panel.getByRole("separator", { name: "Resize the side panel" });
   const box = async () => (await panel.boundingBox()) as { x: number; width: number };
   const before = await box();
   expect(before.width).toBeLessThan(380);
-  expect(before.x + before.width).toBe(600);
-  await expect(handle).toHaveAttribute("aria-valuenow", String(Math.round(before.width)));
+  expect(before.x + before.width).toBe(800);
+  // The width it tells is in whole pixels, and a step goes from that one.
+  const told = Math.round(before.width);
+  await expect(handle).toHaveAttribute("aria-valuenow", String(told));
   await handle.focus();
   await page.keyboard.press("ArrowRight");
-  await expect.poll(async () => (await box()).width).toBe(before.width - 16);
-  await expect(handle).toHaveAttribute("aria-valuenow", String(Math.round(before.width - 16)));
+  await expect.poll(async () => (await box()).width).toBe(told - 16);
+  await expect(handle).toHaveAttribute("aria-valuenow", String(told - 16));
+});
+
+// 38.16: the view at its least width, the sidebar gives way next, then the terminals.
+test("in the smallest window the sidebar gives way too, and its edge tells the width shown", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 640, height: 500 });
+  await openAt(page, 380);
+  expect((await rightPanel(page).boundingBox())?.width).toBe(280);
+  const sidebar = page.getByRole("navigation", { name: "Projects" });
+  expect((await sidebar.boundingBox())?.width).toBe(200);
+  await expect(page.getByRole("separator", { name: "Resize the sidebar" })).toHaveAttribute(
+    "aria-valuenow",
+    "200",
+  );
+  expect(await sideways(page)).toBe(0);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect.poll(async () => (await sidebar.boundingBox())?.width).toBe(264);
 });
 
 /** Each row of the shown tree: its file or folder, and where its name and its staging box start. */

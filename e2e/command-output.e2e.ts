@@ -323,8 +323,9 @@ test("a terminal squeezed to nothing keeps its size and follows its output", asy
   for (const lines of [50, 9000]) {
     await print(page, 2, ran("seq", "line of text\r\n".repeat(lines)));
     const before = await cols(page, 2);
-    // The side panels leave the pane no room for a third column.
-    await page.setViewportSize({ width: 640, height: 500 });
+    // Under the smallest window the app has, where the panes keep some room (38.16): the side
+    // panels leave this one none for a third column.
+    await page.setViewportSize({ width: 510, height: 500 });
     await expect.poll(width).toBeLessThan(40);
     await palette(page, "Open the command's output");
     await expect(dialog(page)).toBeVisible();

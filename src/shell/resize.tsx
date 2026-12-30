@@ -16,8 +16,8 @@ const widthOf = (panel: HTMLElement) => Math.round(panel.getBoundingClientRect()
  * The draggable edge of the left sidebar (its right edge), of the right panel (its left edge)
  * or the divider of split terminals (in percent of its parent). Dragging sizes it within its
  * limits; dragging the right panel much narrower than its minimum closes it. ←/→ move the edge
- * from the keyboard, the right panel's from the width it shows: a narrow window squeezes it below
- * the one it keeps.
+ * from the keyboard, a side's from the width it shows: a narrow window squeezes both below the one
+ * they keep.
  */
 export function ResizeHandle({ side }: { side: Side }) {
   const width = useHive((s) => s[widthKey(side)]);
@@ -26,7 +26,7 @@ export function ResizeHandle({ side }: { side: Side }) {
   const [shown, setShown] = useState(0);
   useEffect(() => {
     const panel = edge.current?.parentElement;
-    if (side !== "panel" || !panel) return;
+    if (side === "split" || !panel) return;
     const observer = new ResizeObserver(() => setShown(widthOf(panel)));
     observer.observe(panel);
     return () => observer.disconnect();
@@ -68,7 +68,7 @@ export function ResizeHandle({ side }: { side: Side }) {
     if (!step) return;
     event.preventDefault();
     // The right panel's edge is its left one: moving it right makes it narrower.
-    const panel = side === "panel" && event.currentTarget.parentElement;
+    const panel = side !== "split" && event.currentTarget.parentElement;
     const from = (panel && widthOf(panel)) || width;
     setWidth(side, from + (side === "panel" ? -step : step));
   };
