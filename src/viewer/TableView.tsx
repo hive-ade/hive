@@ -369,10 +369,12 @@ function SheetGrid(props: SheetGridProps) {
       )}
       {/* Focused by Tab or a click (and given back by the find bar), so ⌘F and the scroll keys
           reach it. */}
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: the cells' clicks and keys, as one */}
+      {/* biome-ignore lint/a11y/useSemanticElements: a Tab stop that scrolls, not a form's group */}
       <div
         className="table-view hive-scroll"
         ref={scroller}
+        role="group"
+        aria-label="Cells"
         // biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls, and holds the selected cell
         tabIndex={0}
         onClick={pick}

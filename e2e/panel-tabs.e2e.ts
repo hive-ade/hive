@@ -436,6 +436,19 @@ test("in a narrow window the panel fits, and its edge moves from the width shown
   // The width it tells is in whole pixels, and a step goes from that one.
   const told = Math.round(before.width);
   await expect(handle).toHaveAttribute("aria-valuenow", String(told));
+  // No room to widen it: a key or a slip of the pointer keeps the width it has with room.
+  const kept = () =>
+    page.evaluate(() => JSON.parse(localStorage.getItem("hive.widths") ?? "{}").panelWidth);
+  await handle.focus();
+  await page.keyboard.press("ArrowLeft");
+  expect(await kept()).toBe(380);
+  const grip = (await handle.boundingBox()) as { x: number; width: number };
+  await page.mouse.move(grip.x + grip.width / 2, 400);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2 + 1, 400);
+  await page.mouse.up();
+  expect(await kept()).toBe(380);
+  expect((await box()).width).toBe(before.width);
   await handle.focus();
   await page.keyboard.press("ArrowRight");
   await expect.poll(async () => (await box()).width).toBe(told - 16);
@@ -451,10 +464,10 @@ test("in the smallest window the sidebar gives way too, and its edge tells the w
   expect((await rightPanel(page).boundingBox())?.width).toBe(280);
   const sidebar = page.getByRole("navigation", { name: "Projects" });
   expect((await sidebar.boundingBox())?.width).toBe(200);
-  await expect(page.getByRole("separator", { name: "Resize the sidebar" })).toHaveAttribute(
-    "aria-valuenow",
-    "200",
-  );
+  const edge = page.getByRole("separator", { name: "Resize the sidebar" });
+  await expect(edge).toHaveAttribute("aria-valuenow", "200");
+  await edge.focus();
+  await page.keyboard.press("ArrowRight");
   expect(await sideways(page)).toBe(0);
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect.poll(async () => (await sidebar.boundingBox())?.width).toBe(264);

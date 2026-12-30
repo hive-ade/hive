@@ -76,6 +76,8 @@ test("each column is as wide as its longest cell, within bounds, after the row n
 test("the first row is the header and every row has the longest row's cells", () => {
   render(<TableView table={table([sheet([["a", "b"], ["1"], ["1", "2", "3"]])])} />);
   const grid = screen.getByRole("table", { name: "data/a.csv" });
+  // The Tab stop around it has its own name, not the table's again (38.16).
+  expect(screen.getByRole("group", { name: "Cells" })).toBe(scroller());
   expect(grid.getAttribute("aria-rowcount")).toBe("3");
   expect(grid.getAttribute("aria-colcount")).toBe("3");
   expect(screen.getAllByRole("columnheader").map((c) => c.textContent)).toEqual(["a", "b", ""]);
