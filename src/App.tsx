@@ -9,6 +9,7 @@ import { ConfirmDialog } from "./shell/ConfirmDialog";
 import { ConflictsDialog } from "./shell/Conflicts";
 import { ConnectionBlock } from "./shell/ConnectionBlock";
 import { FileMenu, FileNameDialog } from "./shell/FileMenu";
+import { HostSaid } from "./shell/Hosts";
 import { LineMenu, LinePopover } from "./shell/LineAuthor";
 import { NewPullDialog } from "./shell/NewPullDialog";
 import { NewWorktreeDialog } from "./shell/NewWorktreeDialog";
@@ -128,6 +129,7 @@ export function App() {
       </div>
       {/* Settings shows them itself, where their buttons work (36.1). */}
       {!inSettings && <Toasts />}
+      <HostSaid />
       <StatusBar />
     </div>
   );

@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { connect } from "../connect";
 import { useHive } from "../store";
 import { transport } from "../transport";
+import { focusHolder } from "../ui/focus";
 import { isMac, keyText } from "../window";
 
 // The installed app brings its own service (4.18), so a mismatch is an old service still
@@ -32,7 +33,7 @@ function Dialog({
 }) {
   // What had the focus gets it back (38.15): one goes on typing in the terminal. After React is
   // done, when the workspace is no longer inert.
-  const [before] = useState(() => document.activeElement as HTMLElement | null);
+  const [before] = useState(focusHolder);
   useEffect(
     () => () => {
       if (document.activeElement === document.body) before?.focus();

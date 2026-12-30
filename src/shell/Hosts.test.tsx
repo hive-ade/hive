@@ -8,6 +8,7 @@ import {
   HostDown,
   HostOverlay,
   HostPicker,
+  HostSaid,
   HostsItem,
   HostsSettings,
   hostsSummary,
@@ -246,8 +247,13 @@ test("the new space's host picker: this Mac or a host, by click, keys or filter 
   ]);
   fireEvent.keyDown(filter, { key: "ArrowDown" });
   expect(onChange).toHaveBeenCalledWith("c1");
+  // The list points at the host picked, and at nothing while the filter hides it (38.16).
+  const points = () => screen.getByRole("listbox").getAttribute("aria-activedescendant");
+  const at = points();
+  expect(document.getElementById(at ?? "")?.textContent).toBe("This Mac");
   fireEvent.change(filter, { target: { value: "zzz" } });
   expect(screen.getByText("No host matches")).toBeDefined();
+  expect(points()).toBeNull();
 });
 
 test("Settings → Hosts filters a long list (27.8)", () => {
@@ -362,22 +368,32 @@ test("while the shown host is down, the sidebar and its terminals say so", () =>
     <>
       <HostDown />
       <HostOverlay />
+      <HostSaid />
     </>,
   );
   link("gpu-box", { state: "connected" });
   act(() => showHost("gpu-box"));
-  expect(screen.queryByRole("status")).toBeNull();
+  // Read out once (38.16), by a region that was there before.
+  const said = screen.getByRole("status");
+  expect(said.textContent).toBe("");
+  const notes = () => [".host-down", ".host-overlay"].map((c) => document.querySelector(c));
+  expect(notes()).toEqual([null, null]);
   link("gpu-box", { state: "reconnecting", reason: "gone", retry_secs: 1 });
-  const notes = screen.getAllByRole("status").map((n) => n.textContent);
-  expect(notes).toEqual(["Reconnecting to gpu-box…Reconnect", "Reconnecting to gpu-box…"]);
+  expect(screen.getByRole("status")).toBe(said);
+  expect(said.textContent).toBe("Reconnecting to gpu-box…");
+  expect(notes().map((n) => n?.textContent)).toEqual([
+    "Reconnecting to gpu-box…Reconnect",
+    "Reconnecting to gpu-box…",
+  ]);
   // The sidebar's note leads with a glyph the screen reader skips (34.1).
-  const glyph = screen.getAllByRole("status")[0]?.firstElementChild;
+  const glyph = notes()[0]?.firstElementChild;
   expect([glyph?.tagName, glyph?.getAttribute("aria-hidden")]).toEqual(["svg", "true"]);
   fireEvent.click(screen.getByRole("button", { name: "Reconnect" }));
   expect(reconnect).toHaveBeenCalledWith("gpu-box");
   // This Mac's spaces are never down.
   act(() => showHost(null));
-  expect(screen.queryByRole("status")).toBeNull();
+  expect(said.textContent).toBe("");
+  expect(notes()).toEqual([null, null]);
   reconnect.mockRestore();
 });
 

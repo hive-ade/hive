@@ -63,13 +63,15 @@ test("the title bar has a chip per person; a click follows them, Stop ends it", 
   expect(bob?.style.getPropertyValue("--chip")).toBe("var(--presence-2)");
   expect(bob?.dataset.state).toBeUndefined();
   expect(carol?.dataset.state).toBe("away");
-  expect(screen.queryByRole("status")).toBeNull();
+  // The region is there before its words (38.16): they are read out as they come.
+  const said = screen.getByRole("status");
+  expect(said.childNodes).toHaveLength(0);
   act(() => fireEvent.click(bob as HTMLElement));
   expect(useHive.getState().following).toEqual({ host: "gpu", name: "bob", app: "a1" });
-  expect(screen.getByRole("status").textContent).toBe("Following Bob Lee · Stop");
+  expect(said.textContent).toBe("Following Bob Lee · Stop");
   act(() => fireEvent.click(screen.getByRole("button", { name: "Stop" })));
   expect(useHive.getState().following).toBeNull();
-  expect(screen.queryByRole("status")).toBeNull();
+  expect(said.childNodes).toHaveLength(0);
   // Reconnecting shows as such.
   act(() => joined([person("bob", { reconnecting: true })]));
   expect(chips.querySelector("button")?.dataset.state).toBe("reconnecting");

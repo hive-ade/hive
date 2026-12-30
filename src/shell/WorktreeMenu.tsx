@@ -31,6 +31,7 @@ import { fileName } from "../tabs";
 import { openTerminal, showOpenFailure } from "../terminals";
 import { transport } from "../transport";
 import { Dialog, Fact, useWaiting } from "../ui/Dialog";
+import { focusHolder } from "../ui/focus";
 import { openInEditor } from "../viewer/external";
 import { isMac } from "../window";
 import { askRemoveProject } from "./ConfirmDialog";
@@ -140,7 +141,7 @@ export function ContextMenu(props: {
   // Closed with Esc, Tab or an item, focus goes back where it was (9.24), not to `<body>`;
   // unless it moved on meanwhile (a dialog the item opened, a click elsewhere).
   useLayoutEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
+    const before = focusHolder();
     const el = ref.current as HTMLDivElement;
     return () => {
       const now = document.activeElement;
@@ -523,11 +524,13 @@ function RemovalRow(props: {
           </button>
         </span>
       )}
-      {result && (
-        <span className={result.failed ? "field-error" : "field-help"} role="status">
-          {result.text}
-        </span>
-      )}
+      {/* Always here, empty until then: a status added with its text is not announced. */}
+      <span
+        className={result?.failed ? "said-region field-error" : "said-region field-help"}
+        role="status"
+      >
+        {result?.text}
+      </span>
     </li>
   );
 }

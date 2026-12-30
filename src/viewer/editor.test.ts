@@ -67,6 +67,30 @@ test("shows a file read-only, as a diff only when it has an original", () => {
   expect(snapshot(view).scroll).toBe(kept);
 });
 
+test("the text is named after its file, and a Viewer's said read-only (38.16)", () => {
+  viewer = createViewer(document.body, "src/auth/session.rs");
+  viewer.show({ content: "a\n", original: null });
+  const said = (view: EditorView) =>
+    ["aria-label", "aria-readonly"].map((name) => view.contentDOM.getAttribute(name));
+  expect(said(viewer.view)).toEqual(["session.rs", "true"]);
+  // A name given with the view wins (a command's output).
+  viewer.destroy();
+  viewer.view.destroy();
+  const output = EditorView.contentAttributes.of({ "aria-label": "Output" });
+  viewer = createViewer(document.body, "", undefined, output);
+  viewer.show({ content: "a\n", original: null });
+  expect(said(viewer.view)).toEqual(["Output", "true"]);
+
+  const editor = createEditor(document.body, "README.md", toText("a\n"), {
+    save() {},
+    change() {},
+    select() {},
+  });
+  expect(said(editor.view)).toEqual(["README.md", null]);
+  editor.destroy();
+  editor.view.destroy();
+});
+
 test("the editor is dark or light as the theme shown is, live (30.5)", () => {
   const light = { ...DEFAULT_SETTINGS.appearance, theme: "one-light" };
   viewer = createViewer(document.body, "notes.unknown-extension");

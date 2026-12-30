@@ -18,6 +18,7 @@ import {
 } from "../elementPicker";
 import { plainText } from "../plainText";
 import { useHive } from "../store";
+import { focusHolder } from "../ui/focus";
 import { quoteText, sendQuote } from "../viewer/quote";
 import { SendButton } from "../viewer/SendButton";
 import { keepKeys } from "./keepKeys";
@@ -180,7 +181,7 @@ export function ElementLayer(props: {
   // The keys come here, and go back where they went once it is left; unless they moved on
   // meanwhile (the agent's terminal, after a paste).
   useEffect(() => {
-    const before = document.activeElement as HTMLElement | null;
+    const before = focusHolder();
     const button = layer.current;
     button?.focus();
     return () => {

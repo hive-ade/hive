@@ -95,15 +95,18 @@ export function TitlePresence() {
   if (list.length === 0) return null;
   return (
     <div className="titlebar-presence">
-      {leader && (
-        <span className="following-bar" role="status" data-following>
-          Following {shownName(leader)}
-          <span aria-hidden> · </span>
-          <button type="button" className="following-stop" onClick={stopFollowing}>
-            Stop
-          </button>
-        </span>
-      )}
+      {/* Always here, empty until one is followed: a status added with its text is not announced. */}
+      <span className="said-region" role="status">
+        {leader && (
+          <span className="following-bar" data-following>
+            Following {shownName(leader)}
+            <span aria-hidden> · </span>
+            <button type="button" className="following-stop" onClick={stopFollowing}>
+              Stop
+            </button>
+          </span>
+        )}
+      </span>
       <ul className="presence-chips" aria-label="People here">
         {list.map((p) => (
           <li key={personKey(p)}>

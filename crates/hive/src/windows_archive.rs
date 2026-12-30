@@ -127,7 +127,7 @@ mod tests {
         let answers = [
             archives.look(at, at).map(drop),
             archives.archive(ask, &done, &done),
-            archives.delete(1),
+            archives.delete(1).map(drop),
             archives.project(1).map(drop),
             archives.plan(1, at).map(drop),
             archives.restore(1, at, ("w", None), 1).map(drop),

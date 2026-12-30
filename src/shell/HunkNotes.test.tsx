@@ -539,7 +539,7 @@ test("after Stage the focus waits for the new text's buttons only, and for a use
     expect([buttons(), inText()]).toEqual([[], true]);
     what();
     hunks({ version });
-    return document.activeElement?.getAttribute("aria-label") ?? (inText() ? "text" : null);
+    return inText() ? "text" : document.activeElement?.getAttribute("aria-label");
   };
   expect(after(() => {})).toBe(STAGE_FIRST);
   // The answer to an older list changes nothing.

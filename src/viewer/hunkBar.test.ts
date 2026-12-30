@@ -112,11 +112,11 @@ test("the focus goes back to the button that had it, else down, and from a Disca
   expect(after("stage 3", [both(1), both(3)])).toBe("stage 3");
   // Its change is gone.
   expect(after("stage 3", [both(1), both(30)])).toBe("stage 30");
-  expect(after("discard 3", [both(1), both(30)])).toBeNull();
+  expect(after("discard 3", [both(1), both(30)])).toBe("a.unknown");
   expect(document.activeElement).toBe(view.contentDOM);
   expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(3);
   // Neither a Stage at the very line, nor a line past the text's end.
-  expect(after("discard 3", [bar(3, { key: "stage" })])).toBeNull();
+  expect(after("discard 3", [bar(3, { key: "stage" })])).toBe("a.unknown");
   viewer.bars([bar(3), both(99)]);
   view.dom.querySelector<HTMLElement>('[aria-label="discard 99"]')?.focus();
   viewer.bars([bar(3, { key: "stage" })]);

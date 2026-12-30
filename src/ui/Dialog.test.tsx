@@ -418,7 +418,22 @@ test("the focus goes to the place shown when what opened the dialog is gone", as
   rerender(shown("closed"));
   await Promise.resolve();
   expect(document.activeElement).toBe(button("Opener"));
+  // Pressed with the pointer in WebKit, which gives a button no focus (38.16): it gets it, closed
+  // by the user (Esc) or not.
+  for (const byUser of [false, true]) {
+    button("Opener").blur();
+    fireEvent.pointerDown(button("Opener"));
+    rerender(shown("open"));
+    if (byUser) {
+      dialog().close();
+      expect(document.activeElement).toBe(document.body);
+    }
+    rerender(shown("closed"));
+    await Promise.resolve();
+    expect(document.activeElement).toBe(button("Opener"));
+  }
   // Nothing had it: nothing gets it.
+  fireEvent.keyDown(button("Opener"), { key: "n" });
   button("Opener").blur();
   rerender(shown("open"));
   rerender(shown("gone"));

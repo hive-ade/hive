@@ -108,8 +108,12 @@ for (const theme of ["one-dark", "one-light"]) {
     await expect.poll(shown).toContain("echo up");
 
     await type(page, "drop-link");
-    const overlay = page.getByRole("status").filter({ hasText: "Reconnecting to gpu-box…" });
+    const overlay = page.locator(".host-overlay").filter({ hasText: "Reconnecting to gpu-box…" });
     await expect(overlay.first()).toBeVisible();
+    // The sidebar's tree and the terminal both show it; it is said once (38.16).
+    await expect(
+      page.getByRole("status").filter({ hasText: "Reconnecting to gpu-box…" }),
+    ).toHaveCount(1);
     const item = page.locator(".hosts-item");
     await expect(item).toHaveText("1 host down");
     // Down and still reconnecting: the dot its popover row shows (34.1).

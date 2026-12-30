@@ -150,6 +150,27 @@ function pruneEmptyLinks(tree: Root) {
 }
 
 /**
+ * Names each task's checkbox after the words beside it, not those of the lists under it (38.16):
+ * unnamed, a screen reader says only "checkbox". Runs after sanitising, so no such attribute
+ * written in the text survives to be read.
+ */
+function nameTasks(tree: Root) {
+  const stack: { node: Root | Element; task: string }[] = [{ node: tree, task: "" }];
+  for (let next = stack.pop(); next; next = stack.pop()) {
+    const { node } = next;
+    const item = node.type === "element" && node.tagName === "li";
+    const own = (child: ElementContent) =>
+      !(child.type === "element" && (child.tagName === "ul" || child.tagName === "ol"));
+    const task = item ? shown({ ...node, children: node.children.filter(own) }).trim() : next.task;
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      if (child.tagName === "input") child.properties.ariaLabel = task || "Task";
+      stack.push({ node: child, task });
+    }
+  }
+}
+
+/**
  * Marks each top-level block of a whole file with its first source line (`data-line`, 21.3), so
  * the rendered view and the text can show the same place, and its last one (`data-line-end`), so
  * the block can be edited as its source (25.4). Runs after sanitising, so the schema does not
@@ -175,6 +196,7 @@ const REHYPE: Options["rehypePlugins"] = [
   rehypeRaw,
   [rehypeSanitize, SCHEMA],
   () => pruneEmptyLinks,
+  () => nameTasks,
 ];
 const DOC_REHYPE: Options["rehypePlugins"] = [...REHYPE, () => markLines];
 /** How long a code block's copy button shows its check once copied. */
@@ -327,5 +349,9 @@ export const Markdown = memo(function Markdown({
 });
 
 /** A plugin's Markdown (31.2h): sanitised as any, but with no raw HTML to read at all. */
-const PLUGIN_REHYPE: Options["rehypePlugins"] = [[rehypeSanitize, SCHEMA], () => pruneEmptyLinks];
+const PLUGIN_REHYPE: Options["rehypePlugins"] = [
+  [rehypeSanitize, SCHEMA],
+  () => pruneEmptyLinks,
+  () => nameTasks,
+];
 const PLUGIN_COMPONENTS: Components = { ...COMPONENTS, a: link(false) };

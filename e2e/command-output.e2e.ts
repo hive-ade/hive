@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { expectNoAxeViolations } from "./axe";
 import { mod } from "./host";
-import { fontsIn } from "./ready";
+import { fitted, fontsIn } from "./ready";
 import { pickTheme } from "./theme";
 
 // 38.12: a command's output as one piece, from the bar of its prompt and from the palette: copied,
@@ -323,8 +323,9 @@ test("a terminal squeezed to nothing keeps its size and follows its output", asy
   for (const lines of [50, 9000]) {
     await print(page, 2, ran("seq", "line of text\r\n".repeat(lines)));
     const before = await cols(page, 2);
-    // The side panels leave the pane no room for a third column.
-    await page.setViewportSize({ width: 640, height: 500 });
+    // Under the smallest window the app has, where the panes keep some room (38.16): the side
+    // panels leave this one none for a third column.
+    await page.setViewportSize({ width: 510, height: 500 });
     await expect.poll(width).toBeLessThan(40);
     await palette(page, "Open the command's output");
     await expect(dialog(page)).toBeVisible();
@@ -335,7 +336,10 @@ test("a terminal squeezed to nothing keeps its size and follows its output", asy
     expect(await scrolledUp(page)).toBe(0);
     await palette(page, "Show or hide the side panel's view");
     await expect.poll(() => cols(page, 2)).toBeLessThan(before);
-    expect(await cols(page, 2)).toBeGreaterThan(20);
+    // The pane is a real one again (in pixels: a cell's width is the machine's font's), and the
+    // terminal has the columns and rows it holds.
+    expect(await width()).toBeGreaterThan(160);
+    await fitted(page, 2);
     await print(page, 2, ran("later", "x\r\ny\r\n"));
     expect(await scrolledUp(page)).toBe(0);
     await expect(bars(page).last()).toBeVisible();

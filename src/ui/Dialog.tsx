@@ -11,6 +11,7 @@ import {
 } from "react";
 import { type HiveState, linkDown, openModal, useHive } from "../store";
 import { keyText } from "../window";
+import { focusHolder } from "./focus";
 
 // One dialog shell (R32.4.2): a native modal dialog (the page behind is inert, Esc closes it)
 // with a header (its title, and what it is about), a body and a foot, inside a form when it
@@ -44,22 +45,22 @@ export const showModal =
   (focus?: string): RefCallback<HTMLDialogElement> =>
   (dialog) => {
     if (!dialog || dialog.open) return;
-    const before = document.activeElement as HTMLElement | null;
+    const before = focusHolder();
     dialog.showModal();
     if (focus) dialog.querySelector<HTMLElement>(focus)?.focus();
     return () => {
-      // Closed by the user already (Esc): the browser gave the focus back.
-      if (!dialog.open) return;
-      // Its `close` event comes later, and is no "close" of the user's.
-      const ours = (e: Event) => e.stopImmediatePropagation();
-      dialog.addEventListener("close", ours, { capture: true, once: true });
-      dialog.close();
-      before?.focus();
+      // Closed by the user already (Esc), the browser gave the focus back, if anything had it.
+      if (dialog.open) {
+        // Its `close` event comes later, and is no "close" of the user's.
+        const ours = (e: Event) => e.stopImmediatePropagation();
+        dialog.addEventListener("close", ours, { capture: true, once: true });
+        dialog.close();
+        before?.focus();
+      }
       // Once React is done: the same change may take `before` away and show another place, or turn
-      // it on again (Push…, off while its request ran). Nothing had it (a click, in WebKit):
-      // nothing gets it, nor for what was in this dialog.
-      if (before && before !== document.body && !dialog.contains(before))
-        queueMicrotask(() => refocus(before));
+      // it on again (Push…, off while its request ran). Nothing had it: nothing gets it, nor for
+      // what was in this dialog.
+      if (before && !dialog.contains(before)) queueMicrotask(() => refocus(before));
     };
   };
 

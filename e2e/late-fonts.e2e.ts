@@ -27,7 +27,8 @@ test("a terminal opened before its fonts came is fitted again once they are here
     await here;
     await route.continue();
   });
-  await page.goto("/");
+  // Not until `load`: a font asked for before it holds it back, and these wait for the test.
+  await page.goto("/", { waitUntil: "domcontentloaded" });
   await page
     .getByRole("navigation", { name: "Projects" })
     .getByRole("button", { name: "fix-login", exact: true })

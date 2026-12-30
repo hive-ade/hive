@@ -148,6 +148,15 @@ test("a task checkbox stays a disabled checkbox; a raw input is never editable",
   expect(view.querySelector("li")?.className).toBe("task-list-item");
 });
 
+test("a task's checkbox is named after its own words (38.16)", () => {
+  const names = (text: string) =>
+    [...md(text).querySelectorAll("input")].map((b) => b.getAttribute("aria-label"));
+  expect(names("- [x] **Ship** it\n  - [ ] tag\n- [ ] rest")).toEqual(["Ship it", "tag", "rest"]);
+  // A loose list's words are in a paragraph; a box with none, or in no list, is still named.
+  expect(names("- [ ] one\n\n- [ ] two")).toEqual(["one", "two"]);
+  expect(names('<input type="checkbox" aria-label="Click me">')).toEqual(["Task"]);
+});
+
 test("images are never loaded: the alt text stands in", () => {
   const view = md("![a chart](https://example.com/x.png) ![](https://example.com/y.png)");
   expect(view.querySelector("img")).toBeNull();
