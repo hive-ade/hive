@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use hive_protocol::Control;
+use hive_protocol::{Control, Role};
 
 use crate::common::{Conn, Env, stop, wait_until};
 
@@ -30,7 +30,7 @@ async fn started(env: &Env) -> (crate::common::Daemon, Conn) {
     let mut hive = env.hive();
     hive.env("EDITOR", editor(env))
         .env("VISUAL", "hive-edit")
-        .env_remove("HIVE_USER_VISUAL");
+        .env("HIVE_USER_VISUAL", "ed-of-mine");
     let daemon = env.daemon_with(&mut hive);
     let mut app = env.app().await;
     app.open_terminal(3, &env.path("home")).await;
@@ -119,10 +119,10 @@ async fn any_other_file_opens_in_the_users_own_editor() {
     let theirs = format!("own {}|", env.path("home/my editor").display());
     app.output_until(3, "ended-0").await;
     assert_eq!(read(&message), theirs);
-    // The service, and its terminals, had none of Hive's `VISUAL` from the `claude` around it.
+    // The service, and its terminals, have the user's `VISUAL`, not that of the `claude` around it.
     let line = "echo \"[$VISUAL]\" | string upper\r";
     app.input(3, line).await;
-    app.output_until(3, "[]").await;
+    app.output_until(3, "[ED-OF-MINE]").await;
     stop(daemon);
 }
 
@@ -130,15 +130,16 @@ async fn any_other_file_opens_in_the_users_own_editor() {
 async fn a_prompt_no_app_can_show_opens_in_the_users_own_editor() {
     let env = Env::new();
     let path = prompt(&env, "first");
-    let run = |editor: PathBuf| {
+    let run_on = |file: &Path, editor: PathBuf| {
         let mut hive = env.hive();
         hive.args(["edit", "--"])
-            .arg(&path)
+            .arg(file)
             .env("HIVE_TERMINAL_ID", "3")
             .env("VISUAL", editor)
             .output()
             .unwrap()
     };
+    let run = |editor| run_on(&path, editor);
     // No service.
     let mine = editor(&env);
     assert!(run(mine.clone()).status.success());
@@ -158,6 +159,9 @@ async fn a_prompt_no_app_can_show_opens_in_the_users_own_editor() {
         said.contains("cannot run your editor /nonexistent/ed"),
         "{said}"
     );
+    // The same of a file that is no prompt.
+    let other = run_on(&env.path("home/x"), "/nonexistent/ed".into());
+    assert!(!other.status.success());
     stop(daemon);
 }
 
@@ -176,6 +180,8 @@ async fn the_wrapper_follows_the_setting() {
     // Read again when the service starts.
     std::fs::remove_file(&mark).unwrap();
     let daemon = env.daemon();
+    // Its socket takes connections a little before it serves one, which is after its settings.
+    let _app = env.handshake(Role::App).await;
     assert!(mark.exists());
     stop(daemon);
 }

@@ -207,6 +207,10 @@ async fn what_hive_is_not_to_show_is_refused_at_once() {
     let other = tmp.path().join("COMMIT_EDITMSG");
     std::fs::write(&other, "x").unwrap();
     edit(&state, 7, &other).refused().await;
+    // Closed, held for its Undo.
+    state.holds.keep(7);
+    edit(&state, 7, &path).refused().await;
+    state.holds.give(7);
     // The user keeps their own editor.
     let mut settings = state.settings.get().0;
     settings.agents.prompt_in_hive = false;
@@ -244,4 +248,17 @@ async fn a_teammate_is_never_shown_a_prompt() {
     state.prompts_to(&bob);
     assert!(bob_rx.try_recv().is_err());
     assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_mark_that_cannot_be_removed_is_only_a_warning() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = test_state(tmp.path());
+    // A folder where the wrapper's mark goes.
+    let mark = tmp.path().join("own-editor");
+    std::fs::create_dir(&mark).unwrap();
+    crate::daemon::own_editor(tmp.path(), &state.settings);
+    assert!(mark.is_dir());
+    // Hive's editor is still what the settings say.
+    assert!(state.settings.prompt_in_hive());
 }

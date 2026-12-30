@@ -8,11 +8,11 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io;
+use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
@@ -89,10 +89,9 @@ impl PromptFile {
         }
         // One byte more than it may hold, so one that grew meanwhile is refused too.
         let mut bytes = Vec::new();
-        io::Read::read_to_end(
-            &mut io::Read::take(&file, PROMPT_LIMIT as u64 + 1),
-            &mut bytes,
-        )?;
+        (&file)
+            .take(PROMPT_LIMIT as u64 + 1)
+            .read_to_end(&mut bytes)?;
         if bytes.len() > PROMPT_LIMIT {
             return Err(refused());
         }
@@ -132,23 +131,24 @@ impl PromptFile {
     }
 }
 
-/// The prompt `hive edit` was run for, when `args` are one and nothing else.
-pub fn prompt(args: &[OsString]) -> Option<PathBuf> {
+/// The prompt `hive edit` was run for, when `args` are one and nothing else. Its path is sent as
+/// text: one that is not UTF-8 is not one Claude makes.
+pub fn prompt(args: &[OsString]) -> Option<String> {
     let [path] = args else {
         return None;
     };
     let path = std::path::absolute(path).ok()?;
-    PromptFile::open(&path).ok().map(|_| path)
+    PromptFile::open(&path).ok()?;
+    path.into_os_string().into_string().ok()
 }
 
 /// Has the app show the prompt `path` of `terminal`, and waits until the user is done with it.
 /// `false`: nothing shows it. Once shown it is `true` whatever ends the wait: the file has the
 /// text as last typed.
-pub async fn edit(paths: &Paths, terminal: u32, path: PathBuf) -> bool {
-    // Sent as text: one that is not UTF-8 is not one Claude makes.
-    let Some(path) = path.to_str().map(str::to_owned) else {
-        return false;
-    };
+pub async fn edit(paths: &Paths, terminal: u32, path: String) -> bool {
+    // Looked at first: Claude may end before the prompt shows.
+    let parent = nix::unistd::getppid;
+    let started = parent();
     let shown = tokio::time::timeout(ASK_TIME, async {
         ask(paths.connect().await.ok()?, terminal, path).await
     });
@@ -156,8 +156,6 @@ pub async fn edit(paths: &Paths, terminal: u32, path: PathBuf) -> bool {
         return false;
     };
     eprintln!("{WAITING}");
-    let parent = nix::unistd::getppid;
-    let started = parent();
     tokio::select! {
         () = closed(&mut reader) => {}
         () = gone(|| parent() == started, PARENT_CHECK) => {}
@@ -208,13 +206,24 @@ async fn gone(there: impl Fn() -> bool, every: Duration) {
 
 /// Replaces this process by the user's own editor with `args`; returns only why it could not.
 pub fn own(args: &[OsString]) -> io::Error {
-    let var = |name: &str| std::env::var_os(name);
-    let path = var("PATH").unwrap_or_default();
+    let path = std::env::var_os("PATH").unwrap_or_default();
     let found = |name: &str| std::env::split_paths(&path).any(|dir| dir.join(name).is_file());
-    let words = own_editor(&var, &found);
+    let mut editor = own_command(&|name| std::env::var_os(name), &found, args);
+    let err = editor.exec();
+    let name = editor.get_program().display();
+    io::Error::new(err.kind(), format!("cannot run your editor {name}: {err}"))
+}
+
+/// The user's own editor with `args`, in the environment the wrapper found.
+fn own_command(
+    var: &dyn Fn(&str) -> Option<OsString>,
+    found: &dyn Fn(&str) -> bool,
+    args: &[OsString],
+) -> Command {
+    let words = own_editor(var, found);
     let mut editor = Command::new(&words[0]);
     editor.args(&words[1..]).args(args);
-    if let Some(visual) = user_visual(&var) {
+    if let Some(visual) = user_visual(var) {
         restore(visual, |name, value| {
             match value {
                 Some(value) => editor.env(name, value),
@@ -222,9 +231,7 @@ pub fn own(args: &[OsString]) -> io::Error {
             };
         });
     }
-    let err = editor.exec();
-    let name = words[0].display();
-    io::Error::new(err.kind(), format!("cannot run your editor {name}: {err}"))
+    editor
 }
 
 /// When `VISUAL` is Hive's: the user's own to put back, `None` when they had none.
@@ -297,6 +304,7 @@ fn words(value: &OsStr) -> Vec<OsString> {
 mod tests {
     use std::collections::HashMap;
     use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::path::PathBuf;
 
     use futures_util::StreamExt;
 
@@ -424,7 +432,8 @@ mod tests {
     fn hive_edit_takes_one_prompt_and_nothing_else() {
         let (_dir, path) = written("x");
         let arg = path.clone().into_os_string();
-        assert_eq!(prompt(std::slice::from_ref(&arg)), Some(path));
+        let path = path.to_str().map(str::to_owned);
+        assert_eq!(prompt(std::slice::from_ref(&arg)), path);
         assert_eq!(prompt(&[]), None);
         assert_eq!(prompt(&[arg.clone(), arg]), None);
         assert_eq!(prompt(&["/nonexistent/COMMIT_EDITMSG".into()]), None);
@@ -460,9 +469,8 @@ mod tests {
     /// [`own_editor`] with `vars` set, `editor` on `PATH` or not.
     fn chosen(vars: &[(&str, &str)], editor: bool) -> Vec<OsString> {
         let vars: HashMap<_, _> = vars.iter().copied().collect();
-        own_editor(&|name| vars.get(name).map(Into::into), &|name| {
-            editor && name == "editor"
-        })
+        let found = |name: &str| editor && name == "editor";
+        own_editor(&|name| vars.get(name).map(Into::into), &found)
     }
 
     #[test]
@@ -479,11 +487,7 @@ mod tests {
         );
         // Set to nothing is not set; Hive's own never runs itself, however it is named.
         let loops = [hives, (USER_VISUAL, " "), ("EDITOR", "'/x y/hive' edit")];
-        let default = if cfg!(target_os = "linux") {
-            "editor"
-        } else {
-            "vi"
-        };
+        let default = ["vi", "editor"][usize::from(cfg!(target_os = "linux"))];
         assert_eq!(chosen(&loops, true), [default]);
         assert_eq!(chosen(&loops, false), ["vi"]);
         assert_eq!(
@@ -491,6 +495,40 @@ mod tests {
             ["hive", "agents"]
         );
         assert_eq!(chosen(&[("EDITOR", "ed edit")], false), ["ed", "edit"]);
+    }
+
+    /// What the user's own editor is run with: its words, and the variables changed for it.
+    fn run_with(vars: &[(&str, &str)]) -> (Vec<OsString>, Vec<(OsString, Option<OsString>)>) {
+        let vars: HashMap<_, _> = vars.iter().copied().collect();
+        let args = ["+3".into(), "a b".into()];
+        let command = own_command(
+            &|name| vars.get(name).map(Into::into),
+            &|_: &str| false,
+            &args,
+        );
+        let words = std::iter::once(command.get_program()).chain(command.get_args());
+        let envs = command.get_envs();
+        (
+            words.map(OsStr::to_owned).collect(),
+            envs.map(|(name, value)| (name.to_owned(), value.map(OsStr::to_owned)))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn the_users_own_editor_gets_the_arguments_and_their_visual_back() {
+        let hives = ("VISUAL", "hive-edit");
+        let (words, envs) = run_with(&[hives, (USER_VISUAL, "code --wait")]);
+        assert_eq!(words, ["code", "--wait", "+3", "a b"]);
+        let back = ("VISUAL".into(), Some("code --wait".into()));
+        assert_eq!(envs, [(USER_VISUAL.into(), None), back]);
+        // None of their own: `VISUAL` goes.
+        let (words, envs) = run_with(&[hives, ("EDITOR", "nano")]);
+        assert_eq!(words, ["nano", "+3", "a b"]);
+        let gone = [(USER_VISUAL.into(), None), ("VISUAL".into(), None)];
+        assert_eq!(envs, gone);
+        // Not Hive's: left as it is.
+        assert_eq!(run_with(&[("VISUAL", "vim")]).1, []);
     }
 
     #[test]
