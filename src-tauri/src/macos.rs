@@ -97,14 +97,15 @@ fn answered(screen: u8, trusted: u8) -> TerminalPermissions {
 /// How long ago (ms) a mouse button was last pressed, wherever the pointer was: a click in a
 /// page's frame tells Hive's own page nothing (38.25). Only the time is read, never the place.
 pub fn since_press() -> f64 {
-    /// `kCGEventSourceStateCombinedSessionState`, `kCGEventLeftMouseDown`, `kCGEventRightMouseDown`.
+    /// `kCGEventSourceStateCombinedSessionState`; `kCGEventLeftMouseDown`, `…RightMouseDown`,
+    /// `…OtherMouseDown` (the middle one).
     const SESSION: i32 = 0;
-    const LEFT_DOWN: u32 = 1;
-    const RIGHT_DOWN: u32 = 3;
-    // SAFETY: both take plain numbers, and only read.
-    let [left, right] = [LEFT_DOWN, RIGHT_DOWN]
-        .map(|kind| unsafe { CGEventSourceSecondsSinceLastEventType(SESSION, kind) });
-    left.min(right) * 1000.0
+    const DOWN: [u32; 3] = [1, 3, 25];
+    // SAFETY: it takes plain numbers, and only reads.
+    DOWN.map(|kind| unsafe { CGEventSourceSecondsSinceLastEventType(SESSION, kind) })
+        .into_iter()
+        .fold(f64::INFINITY, f64::min)
+        * 1000.0
 }
 
 /// The notification center's class.
@@ -1840,17 +1841,19 @@ mod tests {
     }
 
     #[test]
-    fn the_last_press_is_the_later_of_the_two_buttons_in_milliseconds() {
+    fn the_last_press_is_the_latest_of_any_button_in_milliseconds() {
         // Whatever this machine's mouse did: read before and after, and it may be pressed meanwhile.
-        // SAFETY: both only read.
+        // SAFETY: it only reads.
         let read = || {
-            [1, 3].map(|kind| unsafe { CGEventSourceSecondsSinceLastEventType(0, kind) } * 1000.0)
+            [1, 3, 25]
+                .map(|kind| unsafe { CGEventSourceSecondsSinceLastEventType(0, kind) } * 1000.0)
         };
-        let [left, right] = read();
+        let least = |ago: [f64; 3]| ago[0].min(ago[1]).min(ago[2]);
+        let before = read();
         let ago = since_press();
         let after = read();
-        let pressed = after[0] < left || after[1] < right;
-        let between = ago >= left.min(right) && ago <= after[0].min(after[1]);
+        let pressed = (0..3).any(|button| after[button] < before[button]);
+        let between = ago >= least(before) && ago <= least(after);
         assert!(ago >= 0.0 && (pressed || between), "{ago}");
     }
 

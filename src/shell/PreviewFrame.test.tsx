@@ -20,7 +20,9 @@ const preview = (src: string, pointing = false) => (
   </>
 );
 const page = () => screen.queryByTitle("Page");
+/** The user types in Hive, and the page takes the focus. */
 async function steal() {
+  fireEvent.keyDown(document.activeElement as Element, { key: "a" });
   page()?.focus();
   window.dispatchEvent(new Event("blur"));
   await act(() => new Promise((done) => setTimeout(done, 5)));

@@ -9,8 +9,23 @@ const FRAMES = "iframe, object, embed";
 /** A press of the mouse gives a page the keyboard within this long, Tab within the shorter (ms). */
 const PRESSED = 1000;
 const TABBED = 100;
-/** The app is waited for this long (ms) to say when the mouse was pressed. */
-const ASKED = 250;
+/**
+ * The app is waited for this long (ms) to say when the mouse was pressed; then a little more, as
+ * a page that held the thread meanwhile kept its answer from coming in.
+ */
+const ASKED = 1000;
+const LATE = 100;
+/** Where only the pointer tells, a page gets nothing this soon (ms) after a key typed in Hive. */
+const TYPING = 250;
+/**
+ * What a focus counts that may be no theft, or took no key: beside one, a theft. It is not nothing,
+ * or a page could take the focus for free.
+ */
+const DOUBT = 0.25;
+/** A page that took the focus and held the thread this long (ms) had keys to read. */
+const HELD = 250;
+
+const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 /**
  * Keeps the keyboard in the app while `frame`'s page would take it: a page the user has clicked
@@ -24,12 +39,17 @@ const ASKED = 250;
  * this one may give it the focus, to take it again from there unseen.
  *
  * With `sincePress` (38.25) a page is also the user's to use, and keeps the keyboard they gave
- * it: with Tab, or by pressing the mouse over it. The frame's focus says nothing of how it came,
- * and that the pointer is over it is no proof, since a page is told of the pointer and may take
- * the focus as it passes: so the app is asked how long ago the mouse was pressed (ms), which must
- * be after the last key or press Hive itself got. Null, it cannot tell: the pointer is all there
- * is. Each preview then has a guard of its own, which counts the thefts of its own page, and
- * those of none, since the user last used it, however far apart.
+ * it, until Hive has it again: with Tab, or by pressing the mouse over it. The frame's focus says
+ * nothing of how it came, and that the pointer is over it is no proof, since a page is told of the
+ * pointer and may take the focus as it passes: so the app is asked how long ago the mouse was
+ * pressed (ms), in any app. The press counts when Hive is in front, the pointer is not known to be
+ * elsewhere, and Hive got no key, press or focus since, nor came to the front since. Null, it
+ * cannot tell: the pointer is all there is.
+ *
+ * Each preview then has a guard of its own, which counts the thefts of its own page, and those of
+ * none, since the user last used it, however far apart; one while nothing is typed counts less.
+ * `first`: the frame had no guard before,
+ * so a page that has the keyboard has it by the user.
  */
 export function keepKeys(
   frame: HTMLIFrameElement,
@@ -38,27 +58,40 @@ export function keepKeys(
     limit: () => number;
     taken: () => void;
     sincePress?: () => Promise<number | null>;
+    first?: boolean;
   },
 ): () => void {
   const { sincePress } = options;
   let last: Element | null = document.activeElement;
-  let thefts: number[] = [];
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let thefts: { at: number; counts: number }[] = [];
+  let pending = false;
   let stopped = false;
   const framed = () => {
     const now = document.activeElement;
     return now?.matches(FRAMES) ? (now as HTMLElement) : null;
   };
-  /** The frame whose page the user gave the keyboard, until Hive has it again. */
-  let used = sincePress ? framed() : null;
-  /** What the pointer was last seen over, once it was; when Hive last got a key or a press. */
+  /** A page has the keyboard by the user, which one of them passes on or not. */
+  let used = options.first === true && framed() !== null;
+  /** It had, when a dialog opened, which gives it back as it closes. */
+  let lent = false;
+  /** What the pointer is over: null, not known; the document, nothing here. */
   let over: EventTarget | null = null;
-  let input = Number.NEGATIVE_INFINITY;
-  let tab: { event: Event; at: number } | null = null;
+  /** When Hive last got a key, a press or the focus, or came to the front. */
+  let input = performance.now();
+  /** The last key that types something. */
+  let typed = Number.NEGATIVE_INFINITY;
+  let away = false;
+  let tab: Event | null = null;
+  const dialog = () => document.querySelector("dialog[open]") !== null;
+  const leave = () => {
+    lent = dialog() && (lent || used);
+    used = false;
+  };
   const moved = (e: FocusEvent) => {
     if ((e.target as Element).matches(FRAMES)) return;
     last = e.target as Element;
-    used = null;
+    leave();
+    input = e.timeStamp;
     tab = null;
   };
   const back = () => {
@@ -69,17 +102,27 @@ export function keepKeys(
     // With nothing to give it to, WebKit leaves it in the frame.
     if (framed()) window.focus();
   };
-  /** Whether the user gave `held`'s page the keyboard, which it got at `at`. */
-  const given = async (held: Element, at: number, ask: () => Promise<number | null>) => {
+  /** Null when the user gave `held`'s page the keyboard, which it got at `at`; else what it counts. */
+  const refused = async (held: Element, at: number, ask: () => Promise<number | null>) => {
+    if (!document.hasFocus()) return 1;
+    if (lent && !dialog()) return null;
     // Tab in a terminal or the editor is a key of theirs, and leads nowhere.
-    if (tab && at - tab.at < TABBED && !tab.event.defaultPrevented) return true;
-    if (over && over !== held) return false;
+    if (tab && at - tab.timeStamp < TABBED && !tab.defaultPrevented) return null;
+    if (over instanceof Element && !over.isConnected) over = null;
+    if (over && over !== held) return 1;
     const asked = performance.now();
-    const never = new Promise<number>((done) => setTimeout(done, ASKED, Number.POSITIVE_INFINITY));
-    const ago = await Promise.race([ask().catch(() => Number.POSITIVE_INFINITY), never]);
+    const ago = await Promise.race([
+      ask().catch(() => "failed" as const),
+      wait(ASKED).then(() => wait(LATE)),
+    ]);
+    // The page has no part in it.
+    if (ago === "failed") return 0;
+    if (ago === undefined) return DOUBT;
+    if (!document.hasFocus()) return 1;
+    if (ago === null) return at - typed < TYPING ? 1 : over ? null : DOUBT;
     // From when it was asked, so never later than it was: a press in Hive stays Hive's.
-    const pressed = asked - (ago ?? 0);
-    return ago === null || (pressed > input && at - pressed < PRESSED);
+    const pressed = asked - ago;
+    return pressed > input && at - pressed < PRESSED ? null : 1;
   };
   const lost = async (at: number) => {
     if (!frame.isConnected) return;
@@ -87,37 +130,61 @@ export function keepKeys(
     // Another app has it, or a dialog or menu of the system's; but the page may take its place
     // here meanwhile, for when the user comes back.
     if (!held && !document.hasFocus()) return;
+    let counts = 1;
     if (held && sincePress) {
-      if (held === used) return;
-      const theirs = await given(held, at, sincePress);
+      if (used) return;
+      const why = await refused(held, at, sincePress);
       if (stopped) return;
-      if (theirs) {
-        if (framed() === held) used = held;
+      if (why === null) {
+        used = framed() !== null;
+        lent = false;
         if (held === frame) thefts = [];
         return;
       }
+      counts = why;
     }
     back();
     if (sincePress && held && held !== frame) return;
     const now = performance.now();
-    thefts = [...thefts.filter((theft) => sincePress || now - theft < SPAN), now];
-    if (thefts.length >= options.limit()) options.taken();
+    // As a page does that loads again and focuses its field.
+    const idle = held && at - typed > SPAN && now - at < HELD;
+    if (sincePress && idle) counts = Math.min(counts, DOUBT);
+    thefts = [
+      ...thefts.filter((theft) => sincePress || now - theft.at < SPAN),
+      { at: now, counts },
+    ];
+    if (thefts.reduce((sum, theft) => sum + theft.counts, 0) >= options.limit()) options.taken();
   };
-  // Not within the event: the frame is not yet the one with the focus.
+  // Not within the event: the frame is not yet the one with the focus. A check under way is
+  // never put off, or a page that takes the focus again and again would never be looked at.
   const left = () => {
-    clearTimeout(timer);
-    timer = setTimeout(lost, 0, performance.now());
+    if (pending || stopped) return;
+    pending = true;
+    const at = performance.now();
+    setTimeout(async () => {
+      if (!stopped) await lost(at);
+      pending = false;
+      // Taken again meanwhile.
+      if (sincePress && !used && document.hasFocus() && framed()) left();
+    });
   };
   // The keys are Hive's again without a focus of its own: a press on its page.
   const here = () => {
-    if (!framed()) used = null;
+    if (!framed()) leave();
   };
   const got = (e: Event) => {
-    input = performance.now();
-    tab = (e as KeyboardEvent).key === "Tab" ? { event: e, at: input } : null;
+    // When it was made: a page that holds the thread has it handled late.
+    input = e.timeStamp;
+    const { key } = e as KeyboardEvent;
+    if (key?.length === 1) typed = input;
+    tab = key === "Tab" ? e : null;
+    lent = lent && dialog();
   };
   const pointed = (e: Event) => {
     over = e.target;
+  };
+  const gone = (e: Event) => {
+    if (!(e as PointerEvent).relatedTarget) over = document;
   };
   document.addEventListener("focusin", moved);
   window.addEventListener("blur", left);
@@ -125,15 +192,24 @@ export function keepKeys(
   window.addEventListener("keydown", got, true);
   window.addEventListener("pointerdown", got, true);
   window.addEventListener("pointerover", pointed, true);
+  window.addEventListener("pointerout", gone, true);
   // The user was in a page: no theft.
-  if (framed() && !sincePress) back();
+  if (framed() && !used) back();
   // Taken while the app was not in front, which may tell nothing at the time.
   const unwatch = watchFocus((focused) => {
-    if (focused && framed()) left();
+    if (!focused) {
+      // A frame that takes the focus from Hive is not another app.
+      if (document.hasFocus()) return;
+      away = true;
+      over = null;
+      return;
+    }
+    if (away) input = performance.now();
+    away = false;
+    if (framed()) left();
   });
   return () => {
     stopped = true;
-    clearTimeout(timer);
     unwatch();
     document.removeEventListener("focusin", moved);
     window.removeEventListener("blur", left);
@@ -141,5 +217,6 @@ export function keepKeys(
     window.removeEventListener("keydown", got, true);
     window.removeEventListener("pointerdown", got, true);
     window.removeEventListener("pointerover", pointed, true);
+    window.removeEventListener("pointerout", gone, true);
   };
 }

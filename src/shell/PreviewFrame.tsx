@@ -3,9 +3,9 @@ import { transport } from "../transport";
 import { keepKeys } from "./keepKeys";
 
 /**
- * How often a page may take the keyboard before it is closed, since the user last used it. Once
- * may be an honest page that loads again and focuses its field; what is typed may be a password,
- * so there is no third time, however long after.
+ * How often a page may take the keyboard from what is typed before it is closed, since the user
+ * last used it, however far apart: what is typed may be a password. While nothing is typed it may
+ * be an honest page that loads again and focuses its field, which counts a quarter (`keepKeys`).
  */
 const THEFTS = 2;
 
@@ -29,9 +29,14 @@ export function PreviewFrame({
   const [closed, setClosed] = useState<string | null>(null);
   const shown = pointing || closed !== page.src;
   const { src } = page;
+  /** The frame that had a guard, or the layer's. */
+  const guarded = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
+    const first = guarded.current !== ref.current;
+    guarded.current = ref.current;
     if (!shown || pointing || !ref.current) return;
     return keepKeys(ref.current, {
+      first,
       limit: () => THEFTS,
       taken: () => setClosed(src ?? null),
       sincePress: () => transport.sincePress(),
