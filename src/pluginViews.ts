@@ -191,7 +191,7 @@ export const showViewTab = (t: ViewTab) =>
 export const closeViewTab = (t: ViewTab) =>
   useHive.setState((s) => ({
     viewTabs: s.viewTabs.filter((x) => !sameTab(x, t)),
-    openView: s.openView && sameTab(s.openView, t) ? null : s.openView,
+    openView: s.openView && "plugin" in s.openView && sameTab(s.openView, t) ? null : s.openView,
   }));
 
 /** The plugin tabs of the place the bar shows (31.2h), after its own tabs. */

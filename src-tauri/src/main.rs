@@ -350,6 +350,8 @@ fn main() {
             commands::unwatch_resources,
             commands::end_process,
             commands::set_note,
+            commands::set_prompt,
+            commands::close_prompt,
             commands::move_session,
             commands::save_file,
             commands::create_file,

@@ -21,6 +21,7 @@ import {
   itemWorktree,
   opened,
   paneIdOf,
+  promptKey,
   shownPane,
   shownPanes,
   tabsPlace,
@@ -92,7 +93,8 @@ export function enterSpace(id: string | undefined, moved = true): void {
 /** Whether pane `pane` is still a tab. */
 const isOpen = (s: HiveState, pane: ReturnPlace["pane"]) =>
   [...s.tabs, ...s.openFiles].some((t) => paneIdOf(t) === pane) ||
-  s.viewTabs.some((t) => viewTabKey(t) === pane);
+  s.viewTabs.some((t) => viewTabKey(t) === pane) ||
+  s.prompts.some((p) => promptKey(p) === pane);
 
 /**
  * Whether `s` shows the same place as `prev` and no tab `prev` did not: a pair is one place,
@@ -157,7 +159,9 @@ export function goBack(): void {
   useHive.setState((s) => {
     const back = selected(s, selection);
     const place = { ...s, ...back };
-    const view = place.viewTabs.find((t) => viewTabKey(t) === from.pane);
+    const view =
+      place.viewTabs.find((t) => viewTabKey(t) === from.pane) ??
+      place.prompts.find((p) => promptKey(p) === from.pane);
     const shown = !item
       ? { openView: view ?? null }
       : "path" in item

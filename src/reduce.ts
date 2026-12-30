@@ -14,6 +14,7 @@ import { agentHost } from "./hosts";
 import { discardsUnanswered, hunksTold } from "./hunks";
 import { withMoved } from "./moved";
 import { actionFailed, viewRendered } from "./pluginViews";
+import { isPromptMessage, type PromptMessage, prompted } from "./prompts";
 import type {
   ChangedFile,
   Changes,
@@ -243,7 +244,7 @@ function removedProject(s: HiveState, id: string): Partial<HiveState> {
   };
 }
 
-function reduce(s: HiveState, m: HostMessage): Partial<HiveState> {
+function reduce(s: HiveState, m: Exclude<HostMessage, PromptMessage>): Partial<HiveState> {
   switch (m.type) {
     case "welcome":
       return {
@@ -1527,6 +1528,7 @@ const SHARED_FIELDS = [
  */
 export function applied(s: HiveState, m: HostMessage): Partial<HiveState> {
   if (m.type === "host_link") return hostLinked(s, m);
+  if (isPromptMessage(m)) return prompted(s, m);
   if (hostKey(m.host) === hostKey(s.host)) return named(s, reduce(s, m), m.host);
   const view = hostView(s, m.host ?? null);
   const patch = named(s, reduce(view, m), m.host);
@@ -1571,6 +1573,7 @@ function hostLinked(
       links,
       stash,
       mentions,
+      prompts: s.prompts.filter((p) => p.host !== host),
       notes: withoutHost(s.notes, host),
       ...withoutHostAgents(s, host),
     };

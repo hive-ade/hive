@@ -312,6 +312,10 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
     error: true,
   },
   note_failed: { message: true },
+  prompt_opened: { channel: true, prompt: true, content: true },
+  prompt_closed: { prompt: true },
+  prompt_ended: { prompt: true },
+  prompt_failed: { prompt: true, message: true },
   turns: { path: true, turns: true, saves: true, error: true },
   archive_plan: {
     path: true,

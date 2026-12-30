@@ -417,6 +417,12 @@ export type ServiceMessage =
   // The tokens used by day, project and worktree (37.10), for the dialog that asked.
   | ({ type: "usage_history" } & UsageHistory)
   | { type: "note_failed"; message: string }
+  // Claude's prompt open in Hive (38.11), the owner's only: opened (again) on its agent's terminal,
+  // saved and closed, waited for no more, and not saved.
+  | { type: "prompt_opened"; channel: number; prompt: string; content: string }
+  | { type: "prompt_closed"; prompt: string }
+  | { type: "prompt_ended"; prompt: string }
+  | { type: "prompt_failed"; prompt: string; message: string }
   // A worktree's turn history (37.13), what a restore would change, and a restore's end.
   | ({ type: "turns" } & Turns)
   | ({ type: "restore_plan" } & RestorePlan)
@@ -1745,6 +1751,8 @@ export type Settings = {
     long_command_mins: number;
     confirm_close: boolean;
     keep_awake: boolean;
+    /** Claude's Ctrl+G opens the prompt in Hive (38.11), not in the user's own editor. */
+    prompt_in_hive: boolean;
     /** The user's own alert rules (37.9): as written by hand, so one listed in the `problems` of
      * the settings, which the service skips, may be anything (`listRules`). */
     alert_rules: AlertRule[];

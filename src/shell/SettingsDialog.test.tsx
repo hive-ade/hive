@@ -715,6 +715,18 @@ test("keeping the Mac awake is a setting on a Mac only, which says the lid still
   expect(navigator.userAgent).not.toContain("Mac");
 });
 
+test("the prompt's editor (38.11) is Hive's unless switched off", async () => {
+  render(<App />);
+  act(() => apply({ type: "welcome", version: "0.1.0", distro: null }));
+  act(() => apply({ type: "settings", settings: DEFAULT_SETTINGS }));
+  fireEvent.keyDown(document.body, { key: ",", ctrlKey: true });
+  section("Agents");
+  const label = "Edit Claude's prompt in Hive (Ctrl+G)";
+  expect(input(label).checked).toBe(true);
+  fireEvent.click(input(label));
+  await waitFor(() => expect(settings().agents.prompt_in_hive).toBe(false));
+});
+
 test("the archive script's help names the shell it runs in", () => {
   open();
   section("Projects");
@@ -1332,8 +1344,8 @@ test("the search lists every matching field across sections", () => {
   // Picking a section clears the search.
   section("Agents");
   expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("");
-  // The four agents' settings.
-  expect(labels()).toHaveLength(4);
+  // The five agents' settings.
+  expect(labels()).toHaveLength(5);
 });
 
 test("a wrong alert rule is told in the Agents section, not in the keymap's (37.9)", () => {

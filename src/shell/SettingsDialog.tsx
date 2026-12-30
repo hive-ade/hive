@@ -698,6 +698,22 @@ const FIELDS: Field[] = [
   },
   {
     section: "Agents",
+    label: "Edit Claude's prompt in Hive (Ctrl+G)",
+    key: "agents.prompt_in_hive",
+    help: "Claude Code's Ctrl+G opens the prompt in a tab beside its terminal. Off: in your own editor (VISUAL, else EDITOR), from the next claude you start. Git and other programs always use your editor. A remote host follows its own settings.",
+    check: true,
+    control: () => (
+      <Toggle
+        label="Edit Claude's prompt in Hive (Ctrl+G)"
+        get={(s) => s.agents.prompt_in_hive}
+        set={(s, on) => {
+          s.agents.prompt_in_hive = on;
+        }}
+      />
+    ),
+  },
+  {
+    section: "Agents",
     label: "Keep the Mac awake while agents work",
     key: "agents.keep_awake",
     help: "While an agent is working or has subagents at work, the Mac does not sleep when idle. The display still sleeps, and closing the lid on battery still sleeps the Mac.",

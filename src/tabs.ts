@@ -1,3 +1,4 @@
+import type { Text } from "@codemirror/state";
 import { HISTORY_LIMIT, ORDER_LIMIT, remembered } from "./persist";
 import type { FileText } from "./protocol";
 import type { FileTab, HiveState, OpenFile, PaneId, Split, Tab } from "./store";
@@ -199,23 +200,68 @@ export type ViewTab = { host: string | null; worktree: string; plugin: string; v
 /** A plugin tab's key, as a pane: `view:<worktree>\n<plugin>.<view>`. */
 export const viewTabKey = (t: ViewTab) => `view:${t.worktree}\n${t.plugin}.${t.view}`;
 
+/** A prompt of Claude's open in Hive (38.11): its service's id, and the host (null: this Mac). */
+export type PromptRef = { prompt: string; host: string | null };
+
+/** A prompt's tab (38.11), beside its agent's terminal. */
+export type PromptTab = PromptRef & {
+  terminal: number;
+  /** Its terminal's worktree when it opened: the tab's place once the terminal's tab is gone. */
+  worktree: string;
+  /** The text as it is now. */
+  doc: Text;
+  /** Claude no longer waits for it, or its service cannot be reached: the text is only here. */
+  ended: boolean;
+  /** Why the text was not saved. */
+  error: string | null;
+};
+
+export const samePrompt = (a: PromptRef, b: PromptRef) =>
+  a.prompt === b.prompt && a.host === b.host;
+
+/** A prompt's tab's key, as a pane. */
+export const promptKey = (p: PromptRef) => `prompt:${p.host ?? ""}\n${p.prompt}`;
+
+/** Whether `p` is a tab of the place the tab bar shows: its terminal's, wherever that is now. */
+export function inPromptPlace(s: HiveState, p: PromptTab): boolean {
+  const tab = s.tabs.find((t) => t.id === p.terminal);
+  return inPlace(s, { host: p.host, worktree: tab ? tabWorktree(s, tab) : p.worktree });
+}
+
+/** The prompt shown over the bar's own tab (38.11), when it is of the place shown. */
+export function shownPrompt(s: HiveState): PromptTab | null {
+  const { openView } = s;
+  if (!openView || !("prompt" in openView)) return null;
+  const found = s.prompts.find((p) => samePrompt(p, openView));
+  return found && inPromptPlace(s, found) ? found : null;
+}
+
+/** The prompts of the place the bar shows, in the order they opened. */
+export const placePrompts = (s: HiveState): PromptTab[] =>
+  s.prompts.filter((p) => inPromptPlace(s, p));
+
+/** Whether a tab of neither kind of the bar's own shows over it: a plugin's or a prompt's. */
+export const shownOver = (s: HiveState): boolean => !!shownViewTab(s) || !!shownPrompt(s);
+
 /** Whether `t` is a tab of the place the tab bar shows (the shown host's, its worktree's). */
-export function inPlace(s: HiveState, t: ViewTab): boolean {
+export function inPlace(s: HiveState, t: Pick<ViewTab, "host" | "worktree">): boolean {
   const place = tabsPlace(s);
   return t.host === s.host && (place === null || t.worktree === place);
 }
 
 /** The plugin tab shown over the bar's own tab, when it is of the place shown. */
 export const shownViewTab = (s: HiveState): ViewTab | null =>
-  s.openView && inPlace(s, s.openView) ? s.openView : null;
+  s.openView && "plugin" in s.openView && inPlace(s, s.openView) ? s.openView : null;
 
 /**
- * The tab shown, the focused pane in a pair: a plugin's tab while it shows (31.2h), else the open
- * file while it shows, else the active terminal.
+ * The tab shown, the focused pane in a pair: a plugin's tab (31.2h) or a prompt (38.11) while it
+ * shows, else the open file while it shows, else the active terminal.
  */
 export function shownPane(s: HiveState): PaneId | null {
   const view = shownViewTab(s);
   if (view) return viewTabKey(view);
+  const prompt = shownPrompt(s);
+  if (prompt) return promptKey(prompt);
   return s.fileShown && s.openFile && fileVisible(s) ? fileKey(s.openFile) : s.activeTab;
 }
 

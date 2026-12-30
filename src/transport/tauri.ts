@@ -175,6 +175,10 @@ export const tauriTransport: Transport = {
   endProcess: (pid, started, host) =>
     send("end_process", { pid, started, host: host ?? undefined }),
   setNote: (target, text, host) => send("set_note", { target, text, host: host ?? undefined }),
+  setPrompt: (prompt, content, host) =>
+    send("set_prompt", { prompt, content, host: host ?? undefined }),
+  closePrompt: (prompt, content, host) =>
+    send("close_prompt", { prompt, content, host: host ?? undefined }),
   moveSession: (id, configDir) => hosted("move_session", { id, configDir }),
   searchFiles: (worktree, query) => hosted("search_files", { worktree, query }),
   openFile: (worktree, path, base, sinceSeen = false) =>

@@ -369,6 +369,8 @@ test("alice's prompts, notes and processes are hers: a teammate's request is ref
   got.length = 0;
   await transport.getResumeCard("s", ALICE);
   await transport.setNote({ kind: "session", id: "s" }, "x", ALICE);
+  await transport.setPrompt("1", "a", ALICE);
+  await transport.closePrompt("1", null, ALICE);
   await transport.watchTimeline("s", null, ALICE);
   await transport.unwatchTimeline(ALICE);
   await transport.watchResources(ALICE);
@@ -378,6 +380,8 @@ test("alice's prompts, notes and processes are hers: a teammate's request is ref
   expect(refusals(got)).toEqual([
     [ALICE, "get_resume_card"],
     [ALICE, "set_note"],
+    [ALICE, "set_prompt"],
+    [ALICE, "close_prompt"],
     [ALICE, "watch_timeline"],
     [ALICE, "unwatch_timeline"],
     [ALICE, "watch_resources"],

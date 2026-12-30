@@ -14,6 +14,7 @@ import {
 } from "./keymap";
 import { PLACE_NUMBERS } from "./persist";
 import { closeViewTab, runPluginCommand } from "./pluginViews";
+import { closePrompt } from "./prompts";
 import type { Agent, PluginInfo } from "./protocol";
 import { openResources } from "./resources";
 import { cardAgent, toggleCard } from "./resumeCard";
@@ -48,7 +49,7 @@ import {
   useHive,
   withCollapsed,
 } from "./store";
-import { barItems, fileVisible, shownPane, shownTab, shownViewTab } from "./tabs";
+import { barItems, fileVisible, shownPane, shownPrompt, shownTab, shownViewTab } from "./tabs";
 import {
   closeTerminal,
   endSearch,
@@ -183,10 +184,15 @@ export function cycleTab(step: 1 | -1): void {
  */
 export function closeActiveTab(): void {
   const s = useHive.getState();
-  // A plugin's tab shown (31.2h) closes first.
+  // A plugin's tab shown (31.2h), or Claude's prompt (38.11), closes first.
   const view = shownViewTab(s);
   if (view) {
     closeViewTab(view);
+    return;
+  }
+  const prompt = shownPrompt(s);
+  if (prompt) {
+    closePrompt(prompt);
     return;
   }
   const file = s.fileShown && s.openFile && fileVisible(s) ? s.openFile : null;

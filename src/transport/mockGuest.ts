@@ -133,6 +133,9 @@ const OWNERS = [
   // What they used (37.10).
   "getUsageHistory",
   "setNote",
+  // Claude's prompts open in Hive (38.11).
+  "setPrompt",
+  "closePrompt",
   // The turn history and its restores (37.13).
   "listTurns",
   "planRestore",

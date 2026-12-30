@@ -3587,3 +3587,40 @@ test("the text to paste into an agent answers the question that asked for it (38
     },
   ] as never);
 });
+
+test("Claude's prompt (38.11): opened, saved as typed, closed, given up, and ended", async () => {
+  const transport = createMockTransport();
+  const messages: ServiceMessage[] = [];
+  await transport.connect((m) => messages.push(m));
+  let out = "";
+  const id = await transport.openTerminal("/tmp", 80, 24, (data) => {
+    out += typeof data === "string" ? data : new TextDecoder().decode(data);
+  });
+  const opened = async (text: string) => {
+    await transport.writeTerminal(id, `edit-prompt ${text}\r`);
+    await tick();
+    const last = messages.filter((m) => m.type === "prompt_opened").at(-1);
+    expect(last).toMatchObject({ channel: id, content: text });
+    return (last as { prompt: string }).prompt;
+  };
+  const one = await opened("first");
+  await transport.setPrompt(one, "typed", null);
+  await transport.closePrompt(one, "a\nb", null);
+  await tick();
+  expect(messages.at(-1)).toEqual({ type: "prompt_closed", prompt: one });
+  expect(out).toContain("claude got: a\r\nb");
+  const two = await opened("second");
+  await transport.setPrompt(two, "typed", null);
+  await transport.closePrompt(two, null, null);
+  await tick();
+  expect(out).toContain("claude got: second");
+  const three = await opened("third");
+  await transport.setPrompt(three, "kept", null);
+  // Another terminal's end is not its own.
+  const other = await transport.openTerminal("/tmp", 80, 24, () => {});
+  await transport.closeTerminal(other);
+  await transport.writeTerminal(id, "end-prompt\r");
+  await tick();
+  expect(messages.at(-1)).toEqual({ type: "prompt_ended", prompt: three });
+  expect(out).toContain("the file has: kept");
+});

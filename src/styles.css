@@ -2819,6 +2819,15 @@ div.media-view {
   border-bottom: var(--border-w) solid var(--border-subtle);
 }
 
+/* Claude's prompt (38.11): what closing its tab does, whole at any width. */
+.prompt-hint {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+}
+
 .conflict-banner {
   flex: none;
   display: flex;
