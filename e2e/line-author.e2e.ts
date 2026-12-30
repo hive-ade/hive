@@ -46,13 +46,14 @@ test("who wrote a line: a session's edit opens its row; an unknown line answers 
     "title",
     "src/auth/session.ts",
   );
-  // One line per file (28.22), inside the card: a deep folder is cut, not wrapped.
+  // One line per file (28.22), inside the card: a deep folder is cut, not wrapped. Each is a
+  // button of WCAG 2.2's least height (38.16).
   const rows = files.locator(".session-file");
   await expect(rows).toHaveCount(5);
   const card = await row.boundingBox();
   for (const r of await rows.all()) {
     const box = await r.boundingBox();
-    expect(box?.height).toBe(22);
+    expect(box?.height).toBe(24);
     expect(box && card && box.x > card.x + 12 && box.x + box.width < card.x + card.width - 8).toBe(
       true,
     );
