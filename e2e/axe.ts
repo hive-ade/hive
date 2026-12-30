@@ -12,7 +12,11 @@ export const WCAG_AA = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "
  * page if none). Each failure is listed by rule and target, so the report says what broke.
  */
 export async function expectNoAxeViolations(page: Page, include: string[] = []) {
-  let builder = new AxeBuilder({ page }).withTags(WCAG_AA);
+  // `target-size` (24 px, WCAG 2.2) is off in axe unless asked for: its tag alone does not run it.
+  let builder = new AxeBuilder({ page }).options({
+    runOnly: { type: "tag", values: WCAG_AA },
+    rules: { "target-size": { enabled: true } },
+  });
   for (const selector of include) builder = builder.include(selector);
   const { violations } = await builder.analyze();
   const found = violations.flatMap((v) =>

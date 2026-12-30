@@ -14,6 +14,7 @@ import {
 } from "./keymap";
 import { PLACE_NUMBERS } from "./persist";
 import { closeViewTab, runPluginCommand } from "./pluginViews";
+import { closePrompt, showPrompt } from "./prompts";
 import type { Agent, PluginInfo } from "./protocol";
 import { openResources } from "./resources";
 import { cardAgent, toggleCard } from "./resumeCard";
@@ -48,7 +49,17 @@ import {
   useHive,
   withCollapsed,
 } from "./store";
-import { barItems, fileVisible, shownPane, shownTab, shownViewTab } from "./tabs";
+import {
+  type BarItem,
+  barItems,
+  fileVisible,
+  type PromptTab,
+  shownPane,
+  shownPrompt,
+  shownTab,
+  shownViewTab,
+  withPrompts,
+} from "./tabs";
 import {
   closeTerminal,
   endSearch,
@@ -153,28 +164,31 @@ export function goToPlace(n: number): void {
   else showNotice("info", `No agent runs in place ${n}`);
 }
 
-/** The tab bar's item shown now: the open file's tab while it shows, else the active terminal's. */
-function shownItem(s: HiveState): number {
-  return barItems(s).findIndex((t) =>
-    "path" in t
-      ? s.fileShown && s.openFile?.worktree === t.worktree && s.openFile.path === t.path
-      : terminalShown(s) && t.id === s.activeTab,
-  );
+/** Whether `t` is the tab shown now: a prompt over the bar's own, else the open file's or a terminal's. */
+function isShown(s: HiveState, t: BarItem | PromptTab): boolean {
+  if ("prompt" in t) return shownPrompt(s) === t;
+  if (shownPrompt(s)) return false;
+  return "path" in t
+    ? s.fileShown && s.openFile?.worktree === t.worktree && s.openFile.path === t.path
+    : terminalShown(s) && t.id === s.activeTab;
 }
 
-/** Shows the bar's item `i` (from 0), when there is one. */
-export function showBarItem(i: number): void {
-  const item = barItems(useHive.getState())[i];
+function showItem(item: BarItem | PromptTab | undefined): void {
   if (!item) return;
-  if ("path" in item) setOpenFile(item);
+  if ("prompt" in item) showPrompt(item);
+  else if ("path" in item) setOpenFile(item);
   else activateTab(item);
 }
 
-/** ⇧⌘] (1) and ⇧⌘[ (-1): the bar's next or previous item, wrapping. */
+/** Shows the bar's item `i` (from 0), when there is one: a terminal or a file, as they are numbered. */
+export const showBarItem = (i: number) => showItem(barItems(useHive.getState())[i]);
+
+/** ⇧⌘] (1) and ⇧⌘[ (-1): the bar's next or previous tab, prompts among them (38.11), wrapping. */
 export function cycleTab(step: 1 | -1): void {
   const s = useHive.getState();
-  const count = barItems(s).length;
-  if (count > 0) showBarItem((shownItem(s) + step + count) % count);
+  const items = withPrompts(s);
+  const shown = items.findIndex((t) => isShown(s, t));
+  showItem(items[(shown + step + items.length) % items.length]);
 }
 
 /**
@@ -183,10 +197,15 @@ export function cycleTab(step: 1 | -1): void {
  */
 export function closeActiveTab(): void {
   const s = useHive.getState();
-  // A plugin's tab shown (31.2h) closes first.
+  // A plugin's tab shown (31.2h), or Claude's prompt (38.11), closes first.
   const view = shownViewTab(s);
   if (view) {
     closeViewTab(view);
+    return;
+  }
+  const prompt = shownPrompt(s);
+  if (prompt) {
+    closePrompt(prompt);
     return;
   }
   const file = s.fileShown && s.openFile && fileVisible(s) ? s.openFile : null;

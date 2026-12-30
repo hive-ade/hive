@@ -1,6 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { App } from "../App";
+import { promptsAtStake, promptTyped, sendAll } from "../prompts";
 import type { AgentState, Project } from "../protocol";
 import { apply } from "../reduce";
 import {
@@ -445,6 +446,106 @@ test("the update asks with only unsaved edits, and then waits for them to be sav
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(install).toHaveBeenLastCalledWith();
   install.mockRestore();
+});
+
+/** A prompt of Claude's (38.11) on `host`, typed in unless told. */
+function prompted(prompt: string, host?: string, text = "typed") {
+  apply({ type: "prompt_opened", channel: 1, prompt, content: "", ...(host && { host }) });
+  if (text) promptTyped({ prompt, host: host ?? null }, toText(text));
+}
+
+test("⌘Q asks about a prompt being typed, with no agent at work and confirm_close off (38.11)", () => {
+  const set = spyOn(transport, "setPrompt").mockResolvedValue();
+  const settings = structuredClone(DEFAULT_SETTINGS);
+  settings.agents.confirm_close = false;
+  apply({ type: "settings", settings });
+  render(<App />);
+  act(() => prompted("1"));
+  act(() => requestQuit());
+  expect(closed()).toBe(false);
+  expect(dialog().textContent).toContain(
+    "Closing Hive loses what you typed in 1 prompt to Claude; finish or copy it first to keep it:Prompt to Terminal",
+  );
+  // One that Claude no longer waits for has text all the same.
+  act(() => {
+    prompted("2");
+    apply({ type: "prompt_ended", prompt: "2" });
+  });
+  expect(dialog().textContent).toContain("in 2 prompts to Claude; finish or copy them first");
+  fireEvent.click(confirm());
+  expect(closed()).toBe(true);
+  expect(set).toHaveBeenCalledWith("1", "typed", null);
+  set.mockRestore();
+});
+
+test("a prompt not typed in, and a remote's that its service has, ask nothing (38.11)", () => {
+  const set = spyOn(transport, "setPrompt").mockResolvedValue();
+  prompted("1", undefined, "");
+  prompted("2", "gpu");
+  const lost = () => promptsAtStake(useHive.getState()).map((p) => p.prompt);
+  expect(lost()).toEqual([]);
+  // What is typed there goes before the app does.
+  act(() => requestQuit());
+  expect(set).toHaveBeenCalledWith("2", "typed", "gpu");
+  expect(closed()).toBe(true);
+  // One that was not saved, or whose host is not reached, is only here.
+  const failed = { type: "prompt_failed", prompt: "2", message: "no", host: "gpu" } as const;
+  apply(failed);
+  expect(lost()).toEqual(["2"]);
+  promptTyped({ prompt: "2", host: "gpu" }, toText("typed on"));
+  expect(lost()).toEqual([]);
+  apply({ type: "host_link", host: "gpu", state: "connecting" });
+  expect(lost()).toEqual(["2"]);
+  sendAll();
+  set.mockRestore();
+});
+
+test("an update's restart asks about a prompt being typed, and waits for it (38.11)", () => {
+  const set = spyOn(transport, "setPrompt").mockResolvedValue();
+  const install = spyOn(transport, "installUpdate").mockResolvedValue();
+  const count = spyOn(transport, "unsavedEdits").mockResolvedValue();
+  const stop = followUnsaved();
+  render(<App />);
+  act(() => {
+    apply({ type: "update_ready", version: "0.2.0" });
+    prompted("1");
+  });
+  // The app side restarts only once this is none.
+  expect(count.mock.calls).toEqual([[0], [1]]);
+  act(() => requestUpdate());
+  expect(install).not.toHaveBeenCalled();
+  const asked = screen.getByRole("dialog", { name: "Update Hive?" });
+  expect(asked.textContent).toContain(
+    "Updating restarts Hive, which loses what you typed in 1 prompt to Claude",
+  );
+  expect(asked.textContent).toContain(
+    "Update when done: Hive restarts by itself once every prompt is closed, after",
+  );
+  act(() => edited("a.ts"));
+  expect(asked.textContent).toContain("once every file is saved and every prompt is closed, after");
+  fireEvent.click(screen.getByRole("button", { name: "Update when done" }));
+  expect(install.mock.calls).toEqual([[true]]);
+  act(() => apply({ type: "prompt_closed", prompt: "1" }));
+  expect(count.mock.calls.at(-1)).toEqual([1]);
+  stop();
+  sendAll();
+  for (const spy of [set, install, count]) spy.mockRestore();
+});
+
+test("past the prompts it names, the question counts the rest (38.11)", () => {
+  render(<App />);
+  act(() => {
+    for (let i = 0; i <= FILES_NAMED; i++) {
+      prompted(`${i}`);
+      apply({ type: "prompt_ended", prompt: `${i}` });
+    }
+  });
+  act(() => requestQuit());
+  const list = () => screen.getByRole("list", { name: "Prompts you typed in" });
+  expect(list().lastElementChild?.textContent).toBe("and 1 more prompt");
+  act(() => prompted("more"));
+  expect(list().lastElementChild?.textContent).toBe("and 2 more prompts");
+  sendAll();
 });
 
 test("the app side is told the count of unsaved files when it changes, again after a failure", async () => {

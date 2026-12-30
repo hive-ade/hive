@@ -448,6 +448,16 @@ export async function createHostsTransport(
       if (host !== null && host === guest.host()) return guest.ask("setNote", [target, text, null]);
       return (host === MOCK_HOST ? remote : local).setNote(target, text, null);
     },
+    async setPrompt(prompt, content, host) {
+      if (host !== null && host === guest.host())
+        return guest.ask("setPrompt", [prompt, content, null]);
+      return (host === MOCK_HOST ? remote : local).setPrompt(prompt, content, null);
+    },
+    async closePrompt(prompt, content, host) {
+      if (host !== null && host === guest.host())
+        return guest.ask("closePrompt", [prompt, content, null]);
+      return (host === MOCK_HOST ? remote : local).closePrompt(prompt, content, null);
+    },
     // An undo is of the host its restore was made on (37.13).
     async undoRestore(path, save, host) {
       if (host !== null && host === guest.host())

@@ -34,6 +34,13 @@ test("Delete worktree opens on Cancel, and goes back to it on Delete anyway", as
   await enterTwice(page, dialog);
   await expect(row(page, "fix-login")).toBeVisible();
 
+  // The row has the focus again (38.16), where WebKit's right click leaves nothing with it.
+  await expect(row(page, "fix-login").locator(".row-main")).toBeFocused();
+  await row(page, "fix-login").locator(".row-main").click({ button: "right" });
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(row(page, "fix-login").locator(".row-main")).toBeFocused();
+
   dialog = await open();
   await dialog.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(dialog.getByRole("alert")).toContainText("use --force to delete it");
@@ -197,3 +204,24 @@ for (const theme of ["one-dark", "one-light"]) {
     expect(await closed(page)).toBe(false);
   });
 }
+
+// Windows' contrast themes drop every shadow, which the focus rings are (38.16). WebKit has none.
+test("under forced colours the focus shows as an outline", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "forced colours are Chromium's (Windows' WebView2)");
+  await page.emulateMedia({ forcedColors: "active" });
+  await page.goto("/");
+  const main = row(page, "fix-login").locator(".row-main");
+  // A key first: the focus is then the keyboard's, whose ring shows.
+  await page.keyboard.press("Tab");
+  await main.focus();
+  await expect(main).toHaveCSS("box-shadow", "none");
+  await expect(main).toHaveCSS("outline-style", "solid");
+  await expect(main).toHaveCSS("outline-width", "2px");
+
+  // A dialog's button too, and a field.
+  await page.keyboard.press(`${mod}+Shift+P`);
+  await expect(page.getByRole("combobox", { name: /Search commands/ })).toHaveCSS(
+    "outline-style",
+    "solid",
+  );
+});

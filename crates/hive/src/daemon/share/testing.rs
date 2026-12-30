@@ -206,7 +206,12 @@ impl GuestClient {
         let (gone, gone_rx) = tokio::sync::mpsc::channel(1);
         // Kept open while the service runs: its end says nothing of the test's.
         std::mem::forget(gone_rx);
-        tokio::spawn(super::super::app::connection(ours, state.clone(), gone));
+        tokio::spawn(super::super::app::connection(
+            ours,
+            None,
+            state.clone(),
+            gone,
+        ));
         let mut owner = Self::over(theirs);
         owner.send(&app()).await;
         assert!(matches!(owner.next().await, Control::Welcome { .. }));

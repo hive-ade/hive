@@ -55,7 +55,12 @@ fn service(dir: &std::path::Path) -> (Arc<State>, String, String) {
 async fn owner(state: &Arc<State>) -> Client {
     let (theirs, ours) = UnixStream::pair().unwrap();
     let (gone, _gone_rx) = tokio::sync::mpsc::channel(1);
-    tokio::spawn(crate::daemon::app::connection(ours, state.clone(), gone));
+    tokio::spawn(crate::daemon::app::connection(
+        ours,
+        None,
+        state.clone(),
+        gone,
+    ));
     let (read, write) = theirs.into_split();
     let mut owner = (
         FramedRead::new(read, FrameCodec),

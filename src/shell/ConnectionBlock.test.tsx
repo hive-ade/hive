@@ -253,4 +253,12 @@ test("the block gives the focus back to what had it (38.15)", () => {
   expect(document.activeElement?.textContent).toContain("Reconnect");
   act(() => apply({ type: "welcome", version: "0.1.0", distro: null }));
   expect(document.activeElement).toBe(before);
+
+  // Pressed with the pointer in WebKit, which gives a button no focus (38.16): it too.
+  const pressed = screen.getByRole("button", { name: "Refresh worktrees" });
+  before.blur();
+  fireEvent.pointerDown(pressed);
+  act(() => apply({ type: "disconnected", reason: "gone", bundled: true }));
+  act(() => apply({ type: "welcome", version: "0.1.0", distro: null }));
+  expect(document.activeElement).toBe(pressed);
 });

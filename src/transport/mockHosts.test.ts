@@ -399,6 +399,9 @@ test("a card and a note are asked of the host named (36.12)", async () => {
   ] as const) {
     expect(await answers(() => transport.watchResources(host))).toEqual([[from, "resources"]]);
     expect(await answers(() => transport.unwatchResources(host))).toEqual([]);
+    const ended = [[from, "prompt_ended"]];
+    expect(await answers(() => transport.setPrompt("1", "a", host))).toEqual(ended);
+    expect(await answers(() => transport.closePrompt("1", "a", host))).toEqual(ended);
     expect(await answers(() => transport.endProcess(1, 2, host))).toEqual([
       [from, "process_ended"],
     ]);

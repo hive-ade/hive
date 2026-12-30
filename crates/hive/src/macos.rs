@@ -142,6 +142,11 @@ fn hidden(pid: i32) -> Option<(i32, bool)> {
     runs.then_some((info.pbsi_ppid as i32, info.pbsi_flags & CONTROLLED != 0))
 }
 
+/// The process above `pid`, whoever's they are.
+pub fn parent(pid: i32) -> Option<i32> {
+    hidden(pid).map(|(parent, _)| parent)
+}
+
 /// Gives a terminal to each of `samples` above one that has one, as far as only `others` (the
 /// hidden processes: each one's parent, and whether it has a terminal) are between them: a
 /// terminal app is so above the `login` that runs its shell.

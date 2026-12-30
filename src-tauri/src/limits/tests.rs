@@ -1126,3 +1126,25 @@ fn a_mentions_list_counts_as_a_notification_only_with_an_unread_one_new_to_the_l
         too_many
     );
 }
+
+/// 38.11: a prompt goes back into Claude's file, so one too long ends the link and none is cut.
+#[test]
+fn a_remotes_prompt_past_its_limit_ends_the_link_and_none_is_cut() {
+    assert_eq!((PROMPT, ID), (512 * 1024, 256));
+    let opened = |content: usize, id: usize| {
+        let (content, id) = ("x".repeat(content), "1".repeat(id));
+        json!({"type": "prompt_opened", "channel": 7, "prompt": id, "content": content})
+    };
+    let mut most = opened(PROMPT, ID);
+    assert_eq!(check(&mut most), Ok(()));
+    assert_eq!(most, opened(PROMPT, ID));
+    let over = "sent a prompt of 524289 bytes, over the 524288 the app takes".to_owned();
+    assert_eq!(check(&mut opened(PROMPT + 1, 1)), Err(over));
+    let over = "sent a prompt's id over 256 bytes".to_owned();
+    assert_eq!(check(&mut opened(1, ID + 1)), Err(over.clone()));
+    let mut ended = json!({"type": "prompt_ended", "prompt": "1".repeat(ID + 1)});
+    assert_eq!(check(&mut ended), Err(over));
+    // Another message's field of that name is its own.
+    let mut other = json!({"type": "file_content", "content": "x".repeat(PROMPT + 1)});
+    assert_eq!(check(&mut other), Ok(()));
+}

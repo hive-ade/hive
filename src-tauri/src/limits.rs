@@ -18,6 +18,8 @@
 //!   all of a link's terminals.
 //! - **Queue:** at most [`QUEUE_FRAMES`] frames, or [`QUEUE_BYTES`] bytes, waiting to be written
 //!   to a remote that stopped reading them.
+//! - **Claude's prompts** (38.11): at most [`PROMPT`] bytes, never cut; the UI keeps at most 32
+//!   of a host's.
 //! - **Text:** titles, badges, errors and the like ([`CLIPPED`]) cut at [`TEXT`] characters, a
 //!   review comment's text ([`CLIPPED_LONG`]) at [`LONG_TEXT`].
 //!
@@ -114,6 +116,8 @@ pub(crate) const HUNKS: usize = 2000;
 /// The most threads and comments of theirs together in a remote's `pull_threads` (38.10: its
 /// service sends 100 threads of 20 comments), so drawing them never stalls the window.
 pub(crate) const THREADS: usize = 2100;
+/// The most bytes of a prompt of Claude's a remote opens (38.11: its service sends no more).
+pub(crate) const PROMPT: usize = hive_protocol::PROMPT_LIMIT;
 /// The most items of any other list in a remote's message (its service lists at most 50,000
 /// files).
 pub(crate) const LIST: usize = 50_000;
@@ -639,7 +643,27 @@ pub(crate) fn check(message: &mut Value) -> Result<(), String> {
         ));
     }
     completions(message, &kind)?;
+    prompt(message, &kind)?;
     walk(message, &kind, "")
+}
+
+/// A remote's `prompt_opened` and what it says of one later (38.11): its text at most [`PROMPT`]
+/// bytes and its id [`ID`]. Neither is ever clipped: the text goes back into Claude's file.
+fn prompt(message: &Value, kind: &str) -> Result<(), String> {
+    let len = |field: &str| message[field].as_str().map_or(0, str::len);
+    if !kind.starts_with("prompt_") {
+        return Ok(());
+    }
+    if len("content") > PROMPT {
+        return Err(format!(
+            "sent a prompt of {} bytes, over the {PROMPT} the app takes",
+            len("content")
+        ));
+    }
+    if len("prompt") > ID {
+        return Err(format!("sent a prompt's id over {ID} bytes"));
+    }
+    Ok(())
 }
 
 /// The turns, lanes and bars of a `timeline` (37.8).

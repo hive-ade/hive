@@ -352,8 +352,12 @@
   box-sizing: border-box;
 }
 
-/* A placeholder is never selected (8.19): Ctrl+A or a drag over the page would highlight it. */
+/* A placeholder is never selected (8.19): Ctrl+A or a drag over the page would highlight it.
+   Its words are read: in the tertiary text's ink, not the engine's grey, 2.3:1 on Hive Light
+   (38.16). */
 ::placeholder {
+  color: var(--text-3);
+  opacity: 1;
   -webkit-user-select: none;
   user-select: none;
 }
@@ -449,6 +453,15 @@ button {
 
 button:focus-visible {
   box-shadow: inset 0 0 0 var(--focus-w) var(--focus);
+}
+
+/* Where the system sets the colours (Windows' contrast themes) no shadow is drawn, so neither are
+   the rings above: an outline in its own colour stands for every one of them (38.16). */
+@media (forced-colors: active) {
+  :focus-visible:not(.dialog, .context-menu, .file-view) {
+    outline: var(--focus-w) solid Highlight !important;
+    outline-offset: calc(-1 * var(--focus-w)) !important;
+  }
 }
 
 button:disabled {
@@ -1128,11 +1141,10 @@ button.presence-chip:focus-visible {
 /* Sidebar */
 .sidebar {
   position: relative;
-  flex: none;
+  flex: 0 100 auto;
   display: flex;
   flex-direction: column;
   background: var(--window);
-  min-width: 0;
 }
 
 /* The panel's view switcher (25.3): icons on its outer edge, the same at every width, on the
@@ -1268,8 +1280,10 @@ button.presence-chip:focus-visible {
    the pane and under it are the window's frame; the terminals and files are one inset pane, and
    the active tab is a piece of that pane — on its surface, joined to it — so the open tab reads as
    the top of what is below it. Inactive tabs are quiet text on the frame: no fill, no dividers. */
+/* Beside both sides in a small window it keeps some 200px, down to 160 at the smallest (38.16):
+   the side panel's view gives way first, then the sidebar, each down to its least width. */
 .terminals {
-  flex: 1;
+  flex: 1 1 200px;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -1837,7 +1851,7 @@ button.presence-chip:focus-visible {
    over both by `::before`, so the views keep the width they had beside the old border. */
 .right-panel {
   position: relative;
-  flex: 0 1 auto;
+  flex: 0 1000 auto;
   display: grid;
   grid-template:
     "bar rail" auto
@@ -2593,6 +2607,11 @@ div.media-view {
   scroll-padding-top: 24px;
 }
 
+.table-view:focus-visible {
+  outline: var(--focus-w) solid var(--focus);
+  outline-offset: calc(-1 * var(--focus-w));
+}
+
 .table-grid {
   display: block;
   position: relative;
@@ -2829,6 +2848,15 @@ div.media-view {
 .file-view-body > .files-error {
   padding: var(--space-2) var(--space-6);
   border-bottom: var(--border-w) solid var(--border-subtle);
+}
+
+/* Claude's prompt (38.11): what closing its tab does, whole at any width. */
+.prompt-hint {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-2);
+  font-size: var(--fs-small);
 }
 
 .conflict-banner {
@@ -5750,8 +5778,11 @@ input[type="checkbox"]:focus-visible {
 
 .statusbar .not-logged-in-mark {
   display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
   height: 20px;
-  padding: 0 var(--space-2);
+  padding: 0;
   color: var(--warning);
 }
 
@@ -6885,6 +6916,12 @@ input[type="checkbox"]:focus-visible {
   border: 0;
 }
 
+/* A status that is there before its words, so a screen reader hears them come: it takes no place,
+   nor a gap in its row, while empty (38.16). */
+.said-region:empty {
+  position: absolute;
+}
+
 /* A notice's one action: the update countdown's "Not now" (33.17), a closed tab's "Undo". */
 .toast-action {
   flex: none;
@@ -7030,6 +7067,8 @@ input[type="checkbox"]:focus-visible {
   gap: var(--space-3);
   min-width: 0;
   height: var(--row-file-h);
+  /* Each row is a button right over the next: WCAG 2.2's least target (38.16). */
+  min-height: 24px;
   margin: 0 var(--space-2);
   padding: 0 var(--space-4);
   border-radius: var(--radius);
@@ -7349,7 +7388,7 @@ button.result-file:hover,
 
 .session-file {
   width: 100%;
-  height: 22px;
+  height: 24px;
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -8475,23 +8514,26 @@ button.link:hover {
   color: var(--text);
 }
 
+/* Eleven pixels of a state's colour on the frame, mostly the text's ink to be read: a light
+   theme's green alone is 3.8:1 there, 3.1:1 on a selected row (38.16). */
 .pull-badge {
+  --ink: var(--git-added);
   flex: none;
   margin-right: var(--space-2);
   font-size: var(--fs-meta);
-  color: var(--git-added);
+  color: color-mix(in srgb, var(--ink) 45%, var(--text));
 }
 
 .pull-badge[data-state="draft"] {
-  color: var(--text-3);
+  --ink: var(--text-3);
 }
 
 .pull-badge[data-state="merged"] {
-  color: var(--merged);
+  --ink: var(--merged);
 }
 
 .pull-badge[data-state="closed"] {
-  color: var(--git-deleted);
+  --ink: var(--git-deleted);
 }
 
 .pull-badge:hover {
@@ -9234,10 +9276,6 @@ button.link:hover {
   font-size: var(--fs-small);
 }
 
-:is(.cm-editor .cm-panel.cm-search, .table-find).find-bar input::placeholder {
-  color: var(--text-4);
-}
-
 :is(.cm-editor .cm-panel.cm-search, .table-find).find-bar button {
   margin: 0;
 }
@@ -9502,6 +9540,9 @@ input[type].stage-box {
   flex-wrap: wrap;
   justify-content: flex-end;
   min-height: 30px;
+  /* In a low pane its text scrolls under its choices, which stay in view (38.16). */
+  max-height: 60%;
+  overflow-y: auto;
   padding: var(--space-1) var(--space-3) var(--space-1) var(--space-6);
   border-bottom: var(--border-w) solid var(--border-subtle);
   font-size: var(--fs-small);
@@ -9513,6 +9554,17 @@ input[type].stage-box {
   content: "·";
   margin-right: var(--space-3);
   color: var(--text-3);
+}
+
+/* The line's choices, all in view or none: never one of a question's two answers alone. */
+.code-status-choices {
+  position: sticky;
+  bottom: calc(-1 * var(--space-1));
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  background: var(--pane);
 }
 
 .code-status-text {

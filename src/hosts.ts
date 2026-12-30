@@ -71,6 +71,11 @@ export const REMOTE_TYPES = [
   // What its owner used there (37.10), the same.
   "usage_history",
   "note_failed",
+  // Claude's prompt open there (38.11), the owner's alone too.
+  "prompt_opened",
+  "prompt_closed",
+  "prompt_ended",
+  "prompt_failed",
   // Its own turn history and restores (37.13), the same.
   "turns",
   "restore_plan",

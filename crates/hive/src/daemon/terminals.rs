@@ -337,6 +337,8 @@ impl State {
                 if output.reattach(session.terminal.clone(), (channel, from), &register) {
                     session.channels().map(channel, terminal);
                     self.reattached(terminal, session);
+                    #[cfg(unix)]
+                    self.prompts_to(session);
                     return;
                 }
                 Control::Error {

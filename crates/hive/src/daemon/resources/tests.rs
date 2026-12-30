@@ -40,6 +40,16 @@ impl Fake {
         self.reads.load(Ordering::SeqCst)
     }
 
+    /// The process `pid`, started by `ppid`, runs from now on.
+    #[cfg(unix)]
+    pub(in super::super) fn run(&self, pid: i32, ppid: i32) {
+        let process = Sample {
+            ppid,
+            ..process(pid, pid, None)
+        };
+        self.table.lock().unwrap().push(process);
+    }
+
     /// The signals sent since last asked.
     fn sent(&self) -> Vec<(i32, End)> {
         std::mem::take(&mut *self.sent.lock().unwrap())
@@ -57,6 +67,11 @@ impl procs::Table for Fake {
         let table = self.table.lock().unwrap();
         let found = table.iter().find(|p| p.pid == pid && !over);
         found.map(|p| p.started)
+    }
+
+    fn parent(&self, pid: i32) -> Option<i32> {
+        let table = self.table.lock().unwrap();
+        table.iter().find(|p| p.pid == pid).map(|p| p.ppid)
     }
 
     fn end(&self, pid: i32, how: End) -> std::io::Result<()> {
@@ -80,7 +95,7 @@ impl procs::Table for Fake {
 }
 
 /// A test service whose processes are `Fake`'s.
-fn service(dir: &Path) -> (Arc<State>, Arc<Fake>) {
+pub(in super::super) fn service(dir: &Path) -> (Arc<State>, Arc<Fake>) {
     let mut state = test_state(dir);
     let fake = Arc::new(Fake::default());
     Arc::get_mut(&mut state).unwrap().table = Some(fake.clone());
@@ -104,7 +119,7 @@ fn process(pid: i32, session: i32, key: Option<String>) -> Sample {
 }
 
 /// The terminal `id` of `opener`, open in `/r`, its shell leading the session `session`.
-async fn open(state: &State, (id, session): (u32, i32), opener: &str) {
+pub(in super::super) async fn open(state: &State, (id, session): (u32, i32), opener: &str) {
     let terminal = terminal::Terminal {
         session,
         watch: watch::Watch::default(),

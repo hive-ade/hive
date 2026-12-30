@@ -955,7 +955,7 @@ hosted("a remote host's terminal, and its host down", "/?mock=remote", async (pa
   await shot("toast-remote-drop", toasts.locator(".toast").first(), 16);
   // Its link drops: the terminal keeps its buffer under "Reconnecting to gpu-box…".
   await run(page, "drop-link");
-  const overlay = page.getByRole("status").filter({ hasText: "Reconnecting to gpu-box…" });
+  const overlay = page.locator(".host-overlay").filter({ hasText: "Reconnecting to gpu-box…" });
   await expect(overlay.first()).toBeVisible();
   await park(page);
   await shot("remote-host-down", area(page), 0);

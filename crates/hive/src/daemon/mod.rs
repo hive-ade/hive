@@ -23,6 +23,8 @@ mod notes;
 mod paths;
 mod plugins;
 mod presence;
+#[cfg(unix)]
+mod prompts;
 mod reminding;
 mod resources;
 mod restoring;
@@ -196,6 +198,8 @@ pub async fn run(paths: &Paths, remote: bool) -> io::Result<()> {
     });
     // Each account's `CLAUDE.md` imports the user's (33.22); a failure is logged.
     settings.ensure_instructions();
+    #[cfg(unix)]
+    own_editor(&paths.bin_dir(), &settings);
     let ports = Ports::new(paths.ports());
     let restore = Restore {
         file: paths.open_sessions(),
@@ -307,6 +311,20 @@ fn lock_error(paths: &Paths, err: TryLockError) -> io::Error {
 #[cfg(unix)]
 async fn accept(listener: &mut Listener) -> io::Result<UnixStream> {
     listener.accept().await.map(|(stream, _)| stream)
+}
+
+/// The process at the other end of a connection just made to the service, and when it started: its
+/// pid may be another's later.
+#[cfg(unix)]
+fn peer(stream: &UnixStream, state: &State) -> Option<crate::resources::Id> {
+    let pid = stream.peer_cred().ok()?.pid()?;
+    Some((pid, state.table.as_ref()?.started(pid)?))
+}
+
+/// None is asked for on native Windows (D17.0).
+#[cfg(windows)]
+fn peer<S>(_: &S, _: &State) -> Option<crate::resources::Id> {
+    None
 }
 
 /// How long a failed accept on the owner's socket waits before the next.
@@ -455,7 +473,10 @@ async fn serve(
             tokio::select! {
                 accepted = accept(&mut listener) => {
                     let stream = taken(accepted, &mut accept_logged).await?;
-                    let _ = stream.map(|s| tokio::spawn(connection(s, state.clone(), app_gone.clone())));
+                    let _ = stream.map(|stream| {
+                        let peer = peer(&stream, &state);
+                        tokio::spawn(connection(stream, peer, state.clone(), app_gone.clone()))
+                    });
                 }
                 _ = check.tick() => if let Some(bound) = hold.keep()? {
                     listener = bound;
@@ -633,6 +654,9 @@ struct State {
     drives: drive::Drives,
     /// The closed terminals held for their Undo (36.20).
     holds: hold::Holds,
+    /// Claude's prompts open in the app (38.11).
+    #[cfg(unix)]
+    prompts: prompts::Prompts,
     /// Where the sessions list reads which `claude` runs: this machine's processes, else (tests)
     /// a `/proc`-shaped folder, never the real process table.
     procs_dir: Option<PathBuf>,
@@ -889,6 +913,8 @@ impl State {
             issued: Default::default(),
             drives: Default::default(),
             holds: Default::default(),
+            #[cfg(unix)]
+            prompts: Default::default(),
             in_scope: Default::default(),
             procs_dir: None,
             terminal_keys: self::resources::keys(table.as_deref(), &bin_dir),
@@ -3205,6 +3231,15 @@ fn protected(
     let default = home.iter().map(|home| home.join(".claude"));
     own.extend(claude.chain(default).map(|dir| (dir, "Claude's folder")));
     (home, own)
+}
+
+/// Tells the `claude` wrapper in `bin` whose editor Ctrl+G opens (38.11), as the settings say; a
+/// failure is a warning: the service still refuses a prompt the settings keep from Hive.
+#[cfg(unix)]
+fn own_editor(bin: &Path, settings: &settings::Store) {
+    if let Err(err) = wrapper::own_editor(bin, !settings.prompt_in_hive()) {
+        eprintln!("hive: warning: cannot set the editor of Claude's prompts: {err}");
+    }
 }
 
 fn error(err: io::Error) -> Control {

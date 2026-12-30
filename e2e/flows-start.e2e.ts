@@ -64,8 +64,7 @@ test("From issue is typed at once, and the focus stays in the tree when a worktr
 
   await page.keyboard.press("Enter");
   await expect(row(page, "fix-login")).toBeFocused();
-  // As the menu key and VoiceOver open it: WebKit's click takes the focus from the row (38.16).
-  await row(page, "fix-login").dispatchEvent("contextmenu", { clientX: 80, clientY: 90 });
+  await row(page, "fix-login").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Archive…" }).focus();
   await page.keyboard.press("Enter");
   const archive = page.getByRole("dialog", { name: "Archive worktree" });

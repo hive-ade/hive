@@ -1,11 +1,13 @@
 import {
   CaretRightIcon,
+  ChatTextIcon,
   PushPinIcon,
   SquareSplitHorizontalIcon,
   TerminalWindowIcon,
 } from "@phosphor-icons/react";
 import {
   type CSSProperties,
+  Fragment,
   type MouseEvent,
   type ReactNode,
   type RefObject,
@@ -19,6 +21,7 @@ import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import { useShortcut } from "../keymap";
 import { closeViewTab, findView, placeViewTabs, showViewTab, viewId } from "../pluginViews";
+import { closePrompt, showPrompt } from "../prompts";
 import type { ProgressState } from "../protocol";
 import { reminderLine, reminderNote } from "../remind";
 import { draggedFrom, useReorder } from "../reorder";
@@ -59,10 +62,16 @@ import {
   isPinned,
   itemLabel,
   itemWorktree,
+  type PromptTab,
   paneFile,
   paneIdOf,
+  placePrompts,
+  promptKey,
+  samePrompt,
+  shownOver,
   shownPane,
   shownPanes,
+  shownPrompt,
   shownSplit,
   shownTerminals,
   shownViewTab,
@@ -93,6 +102,7 @@ import { HostOverlay } from "./Hosts";
 import { AddFolderIcon, CloseIcon, FileIcon, ICON, PlusIcon, TerminalIcon } from "./icons";
 import { PluginView } from "./PluginView";
 import { FilePresence, TerminalPresence } from "./Presence";
+import { PromptPane, promptAgent } from "./PromptView";
 import { PluginIcon } from "./pluginIcons";
 import { ResumeStrips } from "./ResumeStrip";
 import { closeFile, FileView } from "./RightPanel";
@@ -338,7 +348,7 @@ function FileTab(props: { file: FileTabData; onMenu: (menu: TabMenu) => void; dr
   const { file, onMenu, drag } = props;
   const pair = usePair(fileKey(file));
   const active = useHive(
-    (s) => s.fileShown && !!s.openFile && isFor(file, s.openFile) && !shownViewTab(s),
+    (s) => s.fileShown && !!s.openFile && isFor(file, s.openFile) && !shownOver(s),
   );
   const dirty = useHive((s) => {
     const { edit } = fileTabState(s, file);
@@ -404,6 +414,33 @@ function PluginTab({ tab }: { tab: ViewTab }) {
     >
       <PluginIcon name={icon} />
       <span className="tab-name">{label}</span>
+    </TabItem>
+  );
+}
+
+/**
+ * The tab of Claude's prompt (38.11), after its agent's terminal's: its × closes it, and Claude
+ * goes on with the text. Never dragged, pinned or split.
+ */
+function PromptTabItem({ prompt }: { prompt: PromptTab }) {
+  const active = useHive((s) => {
+    const shown = shownPrompt(s);
+    return !!shown && samePrompt(shown, prompt);
+  });
+  const agent = useHive((s) => promptAgent(s, prompt));
+  return (
+    <TabItem
+      drag={NO_DRAG}
+      active={active}
+      title={`Prompt to ${agent}`}
+      onShow={() => showPrompt(prompt)}
+      close={`Close prompt to ${agent}`}
+      onClose={() => closePrompt(prompt)}
+    >
+      <ChatTextIcon {...ICON} />
+      <span className="tab-name">Prompt: {agent}</span>
+      {prompt.ended && <span className="tab-note">not waiting</span>}
+      {prompt.away && <span className="tab-note">not reachable</span>}
     </TabItem>
   );
 }
@@ -962,6 +999,7 @@ export function TerminalArea() {
   const keys = bar.filter((x): x is string => typeof x === "string");
   const drag = useReorder("tabs", moveTab, true);
   const viewTabs = useHive(useShallow(placeViewTabs));
+  const prompts = useHive(useShallow(placePrompts));
   // What shows, left to right: the terminals in their host, each file in its view.
   const panes = useHive(useShallow(shownPanes));
   const file = panes.some((pane) => typeof pane === "string");
@@ -988,9 +1026,22 @@ export function TerminalArea() {
             return "path" in item ? (
               <FileTab key={fileKey(item)} file={item} onMenu={setMenu} drag={drag(key)} />
             ) : (
-              <TerminalTab key={item.id} tab={item} onMenu={setMenu} drag={drag(key)} />
+              <Fragment key={item.id}>
+                <TerminalTab tab={item} onMenu={setMenu} drag={drag(key)} />
+                {prompts
+                  .filter((p) => p.terminal === item.id)
+                  .map((p) => (
+                    <PromptTabItem key={promptKey(p)} prompt={p} />
+                  ))}
+              </Fragment>
             );
           })}
+          {/* Its terminal's tab closed: what was typed is still here (38.11). */}
+          {prompts
+            .filter((p) => !items.some((item) => "id" in item && item.id === p.terminal))
+            .map((p) => (
+              <PromptTabItem key={promptKey(p)} prompt={p} />
+            ))}
           {viewTabs.map((tab) => (
             <PluginTab key={viewTabKey(tab)} tab={tab} />
           ))}
@@ -1016,6 +1067,7 @@ export function TerminalArea() {
         />
         {panes.map((pane) => {
           if (typeof pane !== "string") return null;
+          if (pane.startsWith("prompt:")) return <PromptPane key={pane} />;
           if (pane.startsWith("view:")) return <PluginTabPane key={pane} id={pane} />;
           const side = panes.length > 1 ? (pane === panes[0] ? "left" : "right") : undefined;
           return <FilePane key={pane} id={pane} side={side} onMenu={setMenu} />;

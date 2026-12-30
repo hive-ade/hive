@@ -2,6 +2,7 @@ import { bounceFor } from "./dock";
 import { keyed, taken } from "./hosts";
 import { runMenuItem } from "./menu";
 import { goToClicked, notify } from "./notify";
+import { promptAgain } from "./prompts";
 import type { HostMessage } from "./protocol";
 import { apply } from "./reduce";
 import { openLocated, restore } from "./sessions";
@@ -39,6 +40,7 @@ export function onMessage(received: HostMessage): void {
   notify(message);
   bounceFor(message);
   apply(message);
+  promptAgain(message);
   if (message.type === "session_located") void openLocated(message);
   // An ended program's pane loses its cursor (34.2).
   if (message.type === "terminal_exited") onExited(message.channel);

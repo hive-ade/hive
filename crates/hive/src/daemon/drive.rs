@@ -49,7 +49,7 @@ impl Drives {
         lock(&self.drives).get(&terminal).cloned()
     }
 
-    fn set(&self, terminal: u32, drive: Drive) {
+    pub(super) fn set(&self, terminal: u32, drive: Drive) {
         lock(&self.drives).insert(terminal, drive);
         lock(&self.asks).retain(|(t, _), _| *t != terminal);
     }
@@ -257,12 +257,15 @@ impl State {
         self.reply(session, channel, &driving);
     }
 
-    /// `session`'s `resync`: its mentions (29.17), the owner's notes (36.12), and who drives each
-    /// shared terminal it has a channel for (29.14b), so a reloaded page knows them again.
+    /// `session`'s `resync`: its mentions (29.17), the owner's notes (36.12), who drives each shared
+    /// terminal it has a channel for (29.14b), and the prompts open in them (38.11), so a reloaded
+    /// page knows them again.
     pub(super) fn resynced(&self, session: &Session) {
         self.welcome_mentions(session);
         self.welcome_notes(session);
         self.tell_all_driving(session);
+        #[cfg(unix)]
+        self.prompts_to(session);
     }
 
     /// Tells `session` who drives each terminal it has a channel for, while the service is

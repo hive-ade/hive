@@ -248,6 +248,10 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::ResumeSession { .. }
         // The owner's prompts and notes (36.12).
         | Control::GetResumeCard { .. }
+        // The owner's prompts, and Claude's file of one (38.11): never a teammate's to see or edit.
+        | Control::EditPrompt { .. }
+        | Control::SetPrompt { .. }
+        | Control::ClosePrompt { .. }
         // What the owner spent, in every project and space (37.10).
         | Control::GetUsageHistory { .. }
         | Control::SetNote { .. }
@@ -455,6 +459,11 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::ProcessEnded { .. }
         | Control::Notes { .. }
         | Control::NoteFailed { .. }
+        | Control::PromptShown
+        | Control::PromptOpened { .. }
+        | Control::PromptClosed { .. }
+        | Control::PromptEnded { .. }
+        | Control::PromptFailed { .. }
         | Control::SearchResults { .. }
         | Control::Dirs { .. }
         | Control::File { .. }
@@ -618,6 +627,8 @@ tables! {
             | ListSessionFiles
             // The owner's prompts and notes (36.12).
             | GetResumeCard | ResumeCard | SetNote | Notes | NoteFailed
+            | EditPrompt | PromptShown | PromptOpened | SetPrompt | ClosePrompt | PromptClosed
+            | PromptEnded | PromptFailed
             | ListTurns | Turns | PlanRestore | RestorePlan | Restore | UndoRestore | Restored
             // The owner's archived worktrees, and what the others take on disk (38.13).
             | PlanArchive | ArchivePlan | ArchiveWorktree | ListArchives | Archives

@@ -1583,7 +1583,20 @@ export function createMockTransport(
     later({ type: "terminal_held", channel: id, held: false });
     exit(id, null);
   };
+  /** Claude's prompts open in the app (38.11), by id: its Ctrl+G waits for each. */
+  const prompts = new Map<string, { terminal: number; original: string; content: string }>();
+  let promptsMade = 0;
+  /** Nothing waits for terminal `id`'s prompts any more; prints the text each one's file has. */
+  const endPrompts = (id: number) => {
+    for (const [prompt, { terminal, content }] of prompts) {
+      if (terminal !== id) continue;
+      prompts.delete(prompt);
+      print(id, `\r\nthe file has: ${content}`);
+      later({ type: "prompt_ended", prompt });
+    }
+  };
   const exit = (id: number, code: number | null) => {
+    endPrompts(id);
     clearTimeout(held.get(id));
     held.delete(id);
     const agent = terminals.get(id)?.agent;
@@ -3045,6 +3058,19 @@ export function createMockTransport(
     },
     getResumeCard: resume.transport.getResumeCard,
     setNote: resume.transport.setNote,
+    async setPrompt(prompt, content) {
+      const open = prompts.get(prompt);
+      if (!open) return void later({ type: "prompt_ended", prompt });
+      open.content = content;
+    },
+    async closePrompt(prompt, content) {
+      const open = prompts.get(prompt);
+      if (!open) return void later({ type: "prompt_ended", prompt });
+      prompts.delete(prompt);
+      const text = content ?? open.original;
+      print(open.terminal, `\r\nclaude got: ${text.replaceAll("\n", "\r\n")}\r\n${PROMPT}`);
+      later({ type: "prompt_closed", prompt });
+    },
     ...timeline,
     ...resources,
     async moveSession(id, config_dir) {
@@ -3437,6 +3463,15 @@ export function createMockTransport(
           const text = line.slice(11).trim();
           later({ type: "badge", channel: id, text: text === "--clear" ? "" : text });
         }
+        // Stands in for Claude Code's Ctrl+G (38.11): `edit-prompt <text>`; `end-prompt` for its
+        // end while the prompt is open.
+        if (line.startsWith("edit-prompt ")) {
+          const prompt = `prompt-${++promptsMade}`;
+          const content = line.slice(12);
+          prompts.set(prompt, { terminal: id, original: content, content });
+          later({ type: "prompt_opened", channel: id, prompt, content });
+        }
+        if (line === "end-prompt") endPrompts(id);
         if (line === "echo $CLAUDE_CONFIG_DIR") print(id, `\r\n${terminal.claude ?? ""}`);
         if (line.startsWith("cd ")) {
           const dir = line.slice(3);

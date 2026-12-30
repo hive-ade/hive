@@ -84,11 +84,12 @@ export function PluginsSettings() {
       </div>
       {adding === "folder" && <FolderInstall close={() => setAdding(null)} />}
       {adding === "git" && <GitInstall close={() => setAdding(null)} />}
-      {view.waiting === "install" && (
-        <p className="field-help" role="status">
-          Fetching and checking the plugin…
-        </p>
-      )}
+      {/* Always here, empty until then: a status added with its text is not announced. */}
+      <div className="said-region" role="status">
+        {view.waiting === "install" && (
+          <p className="field-help">Fetching and checking the plugin…</p>
+        )}
+      </div>
       {waitingReview && (
         <p className="field-help plugin-waiting">
           An install waits for your answer.{" "}
@@ -208,17 +209,18 @@ function GitInstall({ close }: { close: () => void }) {
 /** What the last check for updates found. */
 function Updates(props: { updates: PluginUpdate[] | null; problems: string[] }) {
   const { updates, problems } = props;
-  if (updates === null) return null;
+  const found = updates !== null;
   return (
-    <div className="plugin-updates" role="status">
-      {updates.length === 0 && problems.length === 0 && (
+    <div className="said-region plugin-updates" role="status">
+      {found && updates.length === 0 && problems.length === 0 && (
         <p className="field-help">Every plugin installed from Git is up to date.</p>
       )}
-      {problems.map((problem) => (
-        <p className="field-error" key={problem}>
-          {problem}
-        </p>
-      ))}
+      {found &&
+        problems.map((problem) => (
+          <p className="field-error" key={problem}>
+            {problem}
+          </p>
+        ))}
     </div>
   );
 }

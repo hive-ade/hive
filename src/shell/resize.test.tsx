@@ -78,6 +78,81 @@ test("arrow keys move each edge, the right panel's from its left side", () => {
   expect(useHive.getState().panelWidth).toBe(380);
 });
 
+/** One side's edge alone, in a side drawn `shown` px wide. */
+function edgeOf(side: "sidebar" | "panel", shown: number) {
+  render(
+    <aside>
+      <ResizeHandle side={side} />
+    </aside>,
+  );
+  const edge = screen.getByRole("separator");
+  const box = spyOn(edge.parentElement as HTMLElement, "getBoundingClientRect");
+  box.mockReturnValue({ width: shown } as DOMRect);
+  return edge;
+}
+
+// 38.16: `out` is the way that widens the side; the sidebar keeps 264, the panel 380.
+for (const { side, kept, squeezed, out } of [
+  { side: "sidebar", kept: 264, squeezed: 220, out: 1 },
+  { side: "panel", kept: 380, squeezed: 339, out: -1 },
+] as const) {
+  const width = () => useHive.getState()[side === "sidebar" ? "sidebarWidth" : "panelWidth"];
+  const saved = () => savedWidths()[side === "sidebar" ? "sidebarWidth" : "panelWidth"];
+  const [wider, narrower] = out > 0 ? ["ArrowRight", "ArrowLeft"] : ["ArrowLeft", "ArrowRight"];
+
+  test(`${side}: with room, a key moves the edge by a step each way`, () => {
+    const edge = edgeOf(side, kept);
+    fireEvent.keyDown(edge, { key: wider });
+    expect([width(), saved()]).toEqual([kept + 16, kept + 16]);
+    cleanup();
+    fireEvent.keyDown(edgeOf(side, kept + 16), { key: narrower });
+    expect([width(), saved()]).toEqual([kept, kept]);
+  });
+
+  test(`${side}: squeezed, a key narrows from the width shown and never widens`, () => {
+    const edge = edgeOf(side, squeezed);
+    fireEvent.keyDown(edge, { key: wider });
+    expect([width(), saved()]).toEqual([kept, kept]);
+    fireEvent.keyDown(edge, { key: narrower });
+    expect([width(), saved()]).toEqual([squeezed - 16, squeezed - 16]);
+  });
+
+  test(`${side}: squeezed by less than a step, a wider key still keeps the width`, () => {
+    fireEvent.keyDown(edgeOf(side, kept - 5), { key: wider });
+    expect([width(), saved()]).toEqual([kept, kept]);
+  });
+
+  /** Drags the edge from where it is, `by` px wider (narrower if negative), in turn. */
+  const drag = (edge: HTMLElement, shown: number, by: number[]) => {
+    const at = (w: number) => (side === "sidebar" ? w : window.innerWidth - w);
+    // Pressed 2 px inside the side: the grip is wider than the edge.
+    fireEvent.pointerDown(edge, { pointerId: 1, clientX: at(shown - 2) });
+    for (const n of by) {
+      const clientX = at(shown - 2 + n);
+      edge.dispatchEvent(new PointerEvent("pointermove", { clientX, bubbles: true }));
+    }
+    edge.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+  };
+
+  test(`${side}: squeezed, a nudge or a drag wider keeps the width; a drag narrower sizes it`, () => {
+    const edge = edgeOf(side, squeezed);
+    for (const by of [[0], [1], [-1], [-3], [60], [-15, 0]]) {
+      drag(edge, squeezed, by);
+      expect([by, width(), saved()]).toEqual([by, kept, kept]);
+    }
+    drag(edge, squeezed, [-4]);
+    expect([width(), saved()]).toEqual([squeezed - 6, squeezed - 6]);
+  });
+
+  test(`${side}: with room, a drag sizes it both ways from the first pixel`, () => {
+    drag(edgeOf(side, kept), kept, [1]);
+    expect(saved()).toBe(kept - 1);
+    cleanup();
+    drag(edgeOf(side, kept - 1), kept - 1, [40]);
+    expect(saved()).toBe(kept + 37);
+  });
+}
+
 test("squeezed by a narrow window, the right panel's edge tells and moves from the width shown", () => {
   let resized = () => {};
   const own = globalThis.ResizeObserver;

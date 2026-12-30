@@ -238,6 +238,42 @@ for (const theme of ["one-dark", "one-light"]) {
   });
 }
 
+// What is seen before any key or scroll: both answers, or a user could be shown "Allow" alone.
+for (const [width, height] of [
+  [720, 450],
+  [640, 500],
+  [1000, 450],
+]) {
+  test(`a question shows both answers beside a panel view the user opened, at ${width}×${height} (38.16)`, async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await select(page);
+    const view = await rustFile(page);
+    const line = view.locator(".code-status");
+    await line.getByRole("button", { name: "Install, 14.6 MB" }).click();
+    await expect(line.getByRole("status")).toHaveText(QUESTION);
+    await page.setViewportSize({ width, height });
+    await page.getByRole("tab", { name: "References" }).click();
+    await expect(page.getByRole("region", { name: "References" })).toBeVisible();
+    // The panes keep to the window: the rail, at its edge, is whole.
+    await expect(page.getByRole("tablist", { name: "Panel" })).toBeInViewport({ ratio: 1 });
+    expect((await line.boundingBox())?.width).toBeGreaterThanOrEqual(150);
+    for (const name of ["Allow", "Don't allow"]) {
+      const button = line.getByRole("button", { name, exact: true });
+      await expect(button).toBeInViewport({ ratio: 1 });
+      // Nothing over it.
+      await button.click({ trial: true });
+    }
+    // The question itself starts in view, and the file keeps some room under it.
+    expect(await line.evaluate((e) => [e.scrollTop, e.scrollWidth <= e.clientWidth])).toEqual([
+      0,
+      true,
+    ]);
+    await expect(view.locator(".cm-editor")).toBeInViewport();
+  });
+}
+
 test("Not now ends the offer for good; Cancel stops a download; the palette installs later", async ({
   page,
 }) => {

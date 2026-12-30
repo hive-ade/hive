@@ -41,9 +41,14 @@ struct Client {
     link: super::Link,
 }
 
-/// Serves one connection: a Unix socket's, or a named pipe instance's on Windows.
-pub(super) async fn connection<S>(stream: S, state: Arc<State>, app_gone: mpsc::Sender<Gone>)
-where
+/// Serves one connection: a Unix socket's, or a named pipe instance's on Windows. `peer` is the
+/// process at its other end, when the system says.
+pub(super) async fn connection<S>(
+    stream: S,
+    peer: Option<crate::resources::Id>,
+    state: Arc<State>,
+    app_gone: mpsc::Sender<Gone>,
+) where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
     let (read, write) = tokio::io::split(stream);
@@ -53,7 +58,7 @@ where
         return;
     };
     match client.role {
-        Role::Hook => hook_connection(reader, writer, &state).await,
+        Role::Hook => hook_connection(reader, writer, peer, &state).await,
         Role::App => {
             if let Some(gone) = app_connection(reader, writer, &state, client.link).await {
                 let _ = app_gone.send(gone).await;
@@ -151,11 +156,14 @@ where
 async fn hook_connection<R, W>(
     mut reader: FramedRead<R, FrameCodec>,
     writer: FramedWrite<W, FrameCodec>,
+    peer: Option<crate::resources::Id>,
     state: &Arc<State>,
 ) where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    // Only a prompt's says who asks (38.11), and there is none on Windows.
+    let _ = peer;
     let Some(Ok(frame)) = reader.next().await else {
         return;
     };
@@ -170,6 +178,16 @@ async fn hook_connection<R, W>(
             let reply = state.plugin_dev(folder).await;
             let mut writer = writer;
             let _ = writer.send(Frame::control(0, &reply)).await;
+        }
+        // `hive edit` (38.11): held until the user is done with the prompt.
+        #[cfg(unix)]
+        Ok(Control::EditPrompt { path }) => {
+            let asked = super::prompts::Asked {
+                terminal: frame.channel,
+                path: &path,
+                peer,
+            };
+            super::prompts::edit_prompt(state, asked, reader, writer).await;
         }
         Ok(Control::Badge { text }) => {
             let channel = frame.channel;
@@ -706,6 +724,10 @@ pub(super) async fn app_frame(
             // Trust, languages and limits (30.2a).
             if saved {
                 state.code_settings();
+                #[cfg(unix)]
+                tokio::task::block_in_place(|| {
+                    super::own_editor(&state.bin_dir, &state.settings);
+                });
             }
             // Nothing when the theme shown is the same (a refusal changes nothing).
             state.themes_changed(&mut themes, None).await;
@@ -1361,6 +1383,12 @@ pub(super) async fn app_frame(
         Ok(Control::GetResumeCard { id }) => state.resume_card(session, id),
         Ok(Control::WatchTimeline { id, turn }) => state.watch_timeline(session, id, turn).await,
         Ok(Control::UnwatchTimeline) => session.timeline().close(),
+        #[cfg(unix)]
+        Ok(Control::SetPrompt { prompt, content }) => state.set_prompt(session, prompt, content),
+        #[cfg(unix)]
+        Ok(Control::ClosePrompt { prompt, content }) => {
+            state.close_prompt(session, prompt, content);
+        }
         Ok(Control::SetNote { target, text }) => state.set_note(session, target, text),
         Ok(Control::WatchResources) => state.watch_resources(session),
         Ok(Control::UnwatchResources) => session.watch_resources(None),

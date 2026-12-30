@@ -60,6 +60,8 @@ pub mod power;
 pub mod presence;
 pub mod procs;
 pub mod projects;
+#[cfg(unix)]
+pub mod prompt;
 pub mod provenance;
 pub mod query;
 pub mod quote;

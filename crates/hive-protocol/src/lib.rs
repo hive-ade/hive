@@ -24,6 +24,9 @@ pub const PROTOCOL_VERSION: u32 = 1;
 
 /// Largest payload accepted in either direction.
 pub const MAX_PAYLOAD: usize = 4_194_304; // 4 MiB
+/// The most bytes of a prompt Hive edits (38.11): even as JSON's six bytes a character, one message
+/// stays within [`MAX_PAYLOAD`].
+pub const PROMPT_LIMIT: usize = 512 * 1024;
 
 /// The variable a terminal's processes inherit, that names the terminal (37.7,
 /// `hive::resources`). The app and the service drop it from their own environment as they start
@@ -358,6 +361,50 @@ pub enum Control {
     /// terminal is open.
     Badge {
         text: String,
+    },
+    /// `hive edit` → service (38.11, on a hook connection), channel n (its `HIVE_TERMINAL_ID`):
+    /// show Claude's prompt file `path` (absolute) in the app of the owner's driving terminal n.
+    /// Answered by `PromptShown`, then, once the user is done, `PromptClosed`, the connection
+    /// staying open meanwhile; or by `Error`: Hive does not show it.
+    EditPrompt {
+        path: String,
+    },
+    /// Service → `hive edit` (38.11): an app shows the prompt; wait for `PromptClosed`.
+    PromptShown,
+    /// Service → app, channel n (38.11), the owner's only: Claude in terminal n waits for the
+    /// prompt `prompt`, `content` now, to be edited. Sent again to an app that attaches the
+    /// terminal, and to a reloaded page.
+    PromptOpened {
+        prompt: String,
+        content: String,
+    },
+    /// App → service (38.11): the prompt's text as typed so far, saved in Claude's file. Answered
+    /// only by `PromptFailed` or `PromptEnded`.
+    SetPrompt {
+        prompt: String,
+        content: String,
+    },
+    /// App → service (38.11): the user is done. `content` is what Claude gets back; `None` gives
+    /// the changes up (the text it came with). Answered by `PromptClosed`, `PromptFailed` or
+    /// `PromptEnded`.
+    ClosePrompt {
+        prompt: String,
+        content: Option<String>,
+    },
+    /// Service → app and `hive edit` (38.11): the prompt is saved, and Claude goes on with it.
+    PromptClosed {
+        prompt: String,
+    },
+    /// Service → app (38.11): nothing waits for the prompt any more (Claude or its terminal ended,
+    /// or `hive edit` was stopped): what is typed from now on goes nowhere.
+    PromptEnded {
+        prompt: String,
+    },
+    /// Service → app (38.11): the prompt's text was not saved, and why (shown as is). It is still
+    /// open.
+    PromptFailed {
+        prompt: String,
+        message: String,
     },
     /// `hive statusline` → service (on a hook connection, 12.1): the 5-hour window Claude
     /// Code's statusline input shows for the Claude config folder `claude_dir`
@@ -3242,6 +3289,8 @@ pub struct AgentSettings {
     /// The service keeps the computer from sleeping while idle as long as an agent works or
     /// has subagents at work (17.17; macOS only).
     pub keep_awake: bool,
+    /// Claude's Ctrl+G opens the prompt in Hive (38.11), not in the user's own editor.
+    pub prompt_in_hive: bool,
     /// The user's own alert rules (37.9); none by default.
     pub alert_rules: AlertRules,
 }
@@ -3268,6 +3317,7 @@ impl Default for AgentSettings {
             long_command_mins: 20,
             confirm_close: true,
             keep_awake: true,
+            prompt_in_hive: true,
             alert_rules: AlertRules::default(),
         }
     }
@@ -7748,6 +7798,49 @@ mod tests {
                 r#"{"type":"notes","items":[{"target":{"kind":"worktree","path":"/r"},"text":"n"}]}"#,
             ),
             (
+                Control::EditPrompt {
+                    path: "/t/p".into(),
+                },
+                r#"{"type":"edit_prompt","path":"/t/p"}"#,
+            ),
+            (Control::PromptShown, r#"{"type":"prompt_shown"}"#),
+            (
+                Control::PromptOpened {
+                    prompt: "1".into(),
+                    content: "a".into(),
+                },
+                r#"{"type":"prompt_opened","prompt":"1","content":"a"}"#,
+            ),
+            (
+                Control::SetPrompt {
+                    prompt: "1".into(),
+                    content: "a".into(),
+                },
+                r#"{"type":"set_prompt","prompt":"1","content":"a"}"#,
+            ),
+            (
+                Control::ClosePrompt {
+                    prompt: "1".into(),
+                    content: None,
+                },
+                r#"{"type":"close_prompt","prompt":"1","content":null}"#,
+            ),
+            (
+                Control::PromptClosed { prompt: "1".into() },
+                r#"{"type":"prompt_closed","prompt":"1"}"#,
+            ),
+            (
+                Control::PromptEnded { prompt: "1".into() },
+                r#"{"type":"prompt_ended","prompt":"1"}"#,
+            ),
+            (
+                Control::PromptFailed {
+                    prompt: "1".into(),
+                    message: "m".into(),
+                },
+                r#"{"type":"prompt_failed","prompt":"1","message":"m"}"#,
+            ),
+            (
                 Control::NoteFailed {
                     message: "m".into(),
                 },
@@ -8392,7 +8485,7 @@ mod tests {
         };
         assert_eq!(
             &Frame::control(0, &settings).payload[..],
-            br#"{"type":"settings","settings":{"terminal":{"font_family":null,"font_size":null,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10,"away_minutes":10},"agents":{"silence_secs":5,"long_command_mins":20,"confirm_close":true,"keep_awake":true,"alert_rules":[]},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false,"share_instructions":true},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"diagnostics_off":[],"servers":[]},"layout":[]},"problems":["p"]}"#
+            br#"{"type":"settings","settings":{"terminal":{"font_family":null,"font_size":null,"scrollback":5000,"cursor_style":"block","cursor_blink":false,"copy_on_select":false,"option_as_meta":"off","screen_reader":false,"shell":"default"},"appearance":{"theme":"one-dark","dark_theme":"one-dark","light_theme":"one-light","diff_colors":"standard"},"notifications":{"volume":100,"bounce":true,"menu_bar":true,"command_secs":10,"away_minutes":10},"agents":{"silence_secs":5,"long_command_mins":20,"confirm_close":true,"keep_awake":true,"prompt_in_hive":true,"alert_rules":[]},"worktrees":{"default_base":null},"projects":{},"claude":{"accounts":[],"default_name":"Default","share_sessions":false,"share_instructions":true},"gh":{"config_dirs":[]},"remote":{"hosts":[],"keep_minutes":1440,"joined":[]},"keymap":{},"code":{"max_servers":4,"memory_mib":3072,"idle_minutes":10,"off":[],"diagnostics_off":[],"servers":[]},"layout":[]},"problems":["p"]}"#
         );
         let partial: Control = serde_json::from_str(
             r#"{"type":"set_settings","settings":{"terminal":{"cursor_style":"bar","shell":"git_bash"},"appearance":{"theme":"dusk","light_theme":"paper","diff_colors":"color-blind"},"projects":{"/r":{"later":1}},"claude":{"accounts":[{"name":"Work","config_dir":"/w"}],"account":"/w"},"keymap":{"palette":"Cmd+K","comment":3},"unknown":1}}"#,

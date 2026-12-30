@@ -1780,6 +1780,14 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
     let text = "n".into();
     let note = Control::SetNote { target, text };
     assert_eq!(service.control().await, (0, note));
+    hive.set_prompt("1".into(), "a".into()).unwrap();
+    let (prompt, content) = ("1".to_owned(), "a".to_owned());
+    let typed = Control::SetPrompt { prompt, content };
+    assert_eq!(service.control().await, (0, typed));
+    hive.close_prompt("1".into(), None).unwrap();
+    let (prompt, content) = ("1".to_owned(), None);
+    let closed = Control::ClosePrompt { prompt, content };
+    assert_eq!(service.control().await, (0, closed));
     hive.move_session("s".into(), Some("/w".into())).unwrap();
     let moved = Control::MoveSession {
         id: "s".into(),
@@ -3192,6 +3200,8 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     assert_eq!(hive.end_process(7, 8), not_connected);
     let target = NoteTarget::Session { id: "s".into() };
     assert_eq!(hive.set_note(target, "n".into()), not_connected);
+    assert_eq!(hive.set_prompt("1".into(), "a".into()), not_connected);
+    assert_eq!(hive.close_prompt("1".into(), None), not_connected);
     assert_eq!(hive.move_session("s".into(), None), not_connected);
     assert_eq!(hive.remove_worktree("/r/w".into(), false), not_connected);
     assert_eq!(
@@ -3539,6 +3549,8 @@ fn commands_reach_the_managed_hive() {
             unwatch_resources,
             end_process,
             set_note,
+            set_prompt,
+            close_prompt,
             move_session,
             save_file,
             create_file,
@@ -3860,6 +3872,8 @@ fn commands_reach_the_managed_hive() {
         ("unwatch_resources", &json!({})),
         ("end_process", &json!({"pid": 7, "started": 8})),
         ("set_note", &note),
+        ("set_prompt", &json!({"prompt": "1", "content": "a"})),
+        ("close_prompt", &json!({"prompt": "1", "content": null})),
         ("move_session", &move_session),
         ("save_file", &save),
         ("create_file", &create_file),
@@ -4085,6 +4099,8 @@ fn commands_reach_the_managed_hive() {
         ("unwatch_resources", json!({})),
         ("end_process", json!({"pid": 7, "started": 8})),
         ("set_note", note),
+        ("set_prompt", json!({"prompt": "1", "content": "a"})),
+        ("close_prompt", json!({"prompt": "1", "content": null})),
         ("move_session", move_session),
         ("save_file", save),
         ("create_file", create_file),

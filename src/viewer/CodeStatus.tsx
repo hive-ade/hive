@@ -102,7 +102,9 @@ export function CodeStatusLine(props: { worktree: string; path: string; leave: (
         {command && <code title={text ?? undefined}>{command}</code>}
       </span>
       {status && language !== null && text !== null && (
-        <Actions key={state} status={status} language={language} hidden={hidden !== null} />
+        <span className="code-status-choices">
+          <Actions key={state} status={status} language={language} hidden={hidden !== null} />
+        </span>
       )}
       {shown && <CodeLogDialog text={shown.text} />}
     </div>

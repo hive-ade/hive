@@ -263,7 +263,15 @@ function SheetGrid(props: SheetGridProps) {
   };
   // From the table itself, not from a cell's editor.
   const onTableKey = (e: KeyboardEvent) => {
-    if (!onEdit || !cursor || e.target !== scroller.current) return;
+    if (!onEdit || e.target !== scroller.current) return;
+    if (!cursor) {
+      // The arrows scroll until a cell is selected; without a mouse, Enter selects the first (38.16).
+      if (e.key === "Enter") {
+        e.preventDefault();
+        select(0, 0);
+      }
+      return;
+    }
     const by = KEYS[e.key];
     if (by) {
       e.preventDefault();
@@ -359,12 +367,16 @@ function SheetGrid(props: SheetGridProps) {
           />
         </div>
       )}
-      {/* Focused by a click (and given back by the find bar), so ⌘F and the scroll keys reach it. */}
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: the cells' clicks and keys, as one */}
+      {/* Focused by Tab or a click (and given back by the find bar), so ⌘F and the scroll keys
+          reach it. */}
+      {/* biome-ignore lint/a11y/useSemanticElements: a Tab stop that scrolls, not a form's group */}
       <div
         className="table-view hive-scroll"
         ref={scroller}
-        tabIndex={-1}
+        role="group"
+        aria-label="Cells"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls, and holds the selected cell
+        tabIndex={0}
         onClick={pick}
         onDoubleClick={(e) => {
           if (pick(e)) setTyping(true);

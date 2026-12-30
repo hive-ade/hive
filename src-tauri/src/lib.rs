@@ -2815,6 +2815,18 @@ impl Host {
         self.link().send(0, &Control::SetNote { target, text })
     }
 
+    /// Claude's prompt as typed so far (38.11); answered only by `prompt_failed` or `prompt_ended`.
+    pub fn set_prompt(&self, prompt: String, content: String) -> Result<(), String> {
+        self.link().send(0, &Control::SetPrompt { prompt, content })
+    }
+
+    /// The user is done with Claude's prompt (38.11), or gives the changes up (no `content`). The
+    /// answer arrives as `prompt_closed`, `prompt_failed` or `prompt_ended`.
+    pub fn close_prompt(&self, prompt: String, content: Option<String>) -> Result<(), String> {
+        self.link()
+            .send(0, &Control::ClosePrompt { prompt, content })
+    }
+
     /// The answer arrives as `session_moved` or `move_session_failed`.
     pub fn move_session(&self, id: String, config_dir: Option<String>) -> Result<(), String> {
         self.link()
@@ -4001,6 +4013,11 @@ const REMOTE_TO_UI: &[&str] = &[
     "timeline",
     "notes",
     "note_failed",
+    // Claude's prompt open there (38.11), the owner's alone too.
+    "prompt_opened",
+    "prompt_closed",
+    "prompt_ended",
+    "prompt_failed",
     // What its terminals take of it (37.7), the owner's alone too.
     "resources",
     "process_ended",
@@ -4701,6 +4718,26 @@ pub mod commands {
         text: String,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.set_note(target, text)
+    }
+
+    #[tauri::command]
+    pub fn set_prompt(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        prompt: String,
+        content: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.set_prompt(prompt, content)
+    }
+
+    #[tauri::command]
+    pub fn close_prompt(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        prompt: String,
+        content: Option<String>,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.close_prompt(prompt, content)
     }
 
     #[tauri::command]

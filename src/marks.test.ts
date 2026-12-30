@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { Terminal } from "@xterm/xterm";
 import { MAX_MARK, MAX_PROMPTS, Marks, parseMark, renderMark } from "./marks";
 
@@ -35,6 +35,36 @@ test("a prompt's bar is coloured by how its command ended", () => {
     expect(el.className).toBe("shell-mark");
     expect(el.dataset.status).toBe(status ?? undefined);
   }
+});
+
+// xterm renders every bar it ever drew each frame: with 1,000 prompts, writing each one again took
+// a part of every frame (38.16).
+test("a bar drawn is written again only when its status changes", async () => {
+  const term = terminal();
+  const marks = new Marks(term);
+  const el = document.createElement("div");
+  let render = () => {};
+  spyOn(term, "registerDecoration").mockReturnValue({
+    onRender: (draw: (el: HTMLElement) => void) => {
+      render = () => draw(el);
+    },
+  } as never);
+  const written = spyOn(el, "setAttribute");
+  await write(term, `${A}$ make\r\n${C}out\r\n${D("0")}`);
+  render();
+  const once = written.mock.calls.length;
+  expect(once).toBeGreaterThan(0);
+  render();
+  render();
+  expect(written).toHaveBeenCalledTimes(once);
+  expect(el.dataset.status).toBe("ok");
+  expect(marks.at(el)?.status).toBe("ok");
+  // The program had marked an end of its own: the shell's comes after it.
+  await write(term, D("2"));
+  render();
+  expect(el.dataset.status).toBe("failed");
+  expect(written.mock.calls.length).toBeGreaterThan(once);
+  term.dispose();
 });
 
 test("each prompt is marked, with its command's status once it ends", async () => {

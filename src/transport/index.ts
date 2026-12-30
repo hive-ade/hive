@@ -510,6 +510,16 @@ export interface Transport {
    */
   setNote(target: NoteTarget, text: string, host: string | null): Promise<void>;
   /**
+   * The text of Claude's prompt `prompt` of `host` as typed so far (38.11), saved in Claude's file;
+   * answered only by `prompt_failed` or `prompt_ended`. The owner's only.
+   */
+  setPrompt(prompt: string, content: string, host: string | null): Promise<void>;
+  /**
+   * The user is done with Claude's prompt: Claude gets `content` (null: the text it came with).
+   * Answered by `prompt_closed`, `prompt_failed` or `prompt_ended`.
+   */
+  closePrompt(prompt: string, content: string | null, host: string | null): Promise<void>;
+  /**
    * Moves a session's log into the Claude account `configDir`'s folder (null: the default
    * one); answered by `session_moved` or `move_session_failed`.
    */

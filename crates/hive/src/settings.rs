@@ -669,6 +669,11 @@ impl Store {
         self.current().0.agents.keep_awake
     }
 
+    /// Whether Claude's Ctrl+G opens the prompt in Hive (38.11).
+    pub fn prompt_in_hive(&self) -> bool {
+        self.current().0.agents.prompt_in_hive
+    }
+
     /// Drops the settings of the project `id` (9.28): the settings then in use, or `None` when
     /// it had none (nothing is written). Under one lock, so a save meanwhile is not undone.
     pub fn forget(&self, id: &str) -> Result<Option<Settings>, String> {
@@ -1453,6 +1458,7 @@ mod tests {
         assert_eq!(store.get(), (Settings::default(), None));
         assert_eq!(store.silence(), Duration::from_secs(5));
         assert!(store.keep_awake());
+        assert!(store.prompt_in_hive());
     }
 
     #[test]
@@ -1461,11 +1467,13 @@ mod tests {
         let mut settings = Settings::default();
         settings.agents.silence_secs = 12;
         settings.agents.keep_awake = false;
+        settings.agents.prompt_in_hive = false;
         settings.worktrees.default_base = Some("dev".into());
         assert_eq!(store.set(settings.clone()), Ok(settings.clone()));
         assert_eq!(store.get(), (settings.clone(), None));
         assert_eq!(store.silence(), Duration::from_secs(12));
         assert!(!store.keep_awake());
+        assert!(!store.prompt_in_hive());
         let file = tmp.path().join("hive/settings.json");
         #[cfg(unix)]
         assert_eq!(

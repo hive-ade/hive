@@ -76,6 +76,9 @@ mod program;
 mod projects;
 #[cfg(unix)]
 #[cfg(test)]
+mod prompt;
+#[cfg(unix)]
+#[cfg(test)]
 mod provenance;
 #[cfg(unix)]
 #[cfg(test)]

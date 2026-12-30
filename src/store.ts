@@ -139,6 +139,8 @@ import {
   lastShown,
   onShownHost,
   opened,
+  type PromptRef,
+  type PromptTab,
   paneFile,
   paneIdOf,
   paneKey,
@@ -146,9 +148,9 @@ import {
   pinsFollowed,
   placeKey,
   shownInstead,
+  shownOver,
   shownPane,
   shownSplit,
-  shownViewTab,
   splitOf,
   tabsPlace,
   tabWorktree,
@@ -398,6 +400,7 @@ export const DEFAULT_SETTINGS: Settings = {
     long_command_mins: 20,
     confirm_close: true,
     keep_awake: true,
+    prompt_in_hive: true,
     alert_rules: [],
   },
   worktrees: { default_base: null },
@@ -851,7 +854,9 @@ export type HiveState = {
    * the one shown over the bar's tab, null when none (showing a terminal or a file hides it).
    */
   viewTabs: ViewTab[];
-  openView: ViewTab | null;
+  openView: ViewTab | PromptRef | null;
+  /** Claude's prompts open in Hive (38.11), of every host; `openView` names the one shown. */
+  prompts: PromptTab[];
   /** What each plugin view and status item shows (31.2h), by `viewKey` of its place. */
   pluginViews: Record<string, ViewContent>;
   /** Why the last action of a plugin's view failed (31.2h), by `<plugin>.<view>`, until it renders again. */
@@ -1276,6 +1281,7 @@ export const initialState: HiveState = {
   fileShown: false,
   viewTabs: [],
   openView: null,
+  prompts: [],
   pluginViews: {},
   pluginActionErrors: {},
   pluginStatusLast: {},
@@ -2787,7 +2793,7 @@ export const closeTerminalSearch = () => useHive.setState({ terminalSearch: null
 
 /** Whether a terminal is shown: an active tab, and no file's tab over it. */
 export const terminalShown = (s: HiveState) =>
-  s.activeTab !== null && !s.fileShown && !shownViewTab(s);
+  s.activeTab !== null && !s.fileShown && !shownOver(s);
 
 /** A click in a shown pane focuses it: it becomes the active tab, the one "in view". */
 export const focusPane = (id: number) =>

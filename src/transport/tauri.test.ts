@@ -168,6 +168,8 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.endProcess(7, 8, "gpu");
   await tauriTransport.setNote({ kind: "worktree", path: "/r/w" }, "n", null);
   await tauriTransport.setNote({ kind: "session", id: "s" }, "", "gpu");
+  await tauriTransport.setPrompt("1", "a", null);
+  await tauriTransport.closePrompt("1", null, "gpu");
   await tauriTransport.createReview("/r/w");
   await tauriTransport.planBringBack("/r/v");
   await tauriTransport.bringBack("/r/v", "b", "cd", "ab");
@@ -321,6 +323,8 @@ test("terminal and project actions call their commands", async () => {
     ["end_process", { pid: 7, started: 8, host: "gpu" }],
     ["set_note", { target: { kind: "worktree", path: "/r/w" }, text: "n", host: undefined }],
     ["set_note", { target: { kind: "session", id: "s" }, text: "", host: "gpu" }],
+    ["set_prompt", { prompt: "1", content: "a", host: undefined }],
+    ["close_prompt", { prompt: "1", content: null, host: "gpu" }],
     ["create_review", { path: "/r/w" }],
     ["plan_bring_back", { path: "/r/v" }],
     ["bring_back", { path: "/r/v", into: "b", base: "cd", tip: "ab" }],
