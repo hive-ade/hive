@@ -117,7 +117,7 @@ mod tests {
             }
             match self.0.remove(0) {
                 b"interrupted" => Err(ErrorKind::Interrupted.into()),
-                piece => piece.as_ref().read(out),
+                mut piece => piece.read(out),
             }
         }
     }

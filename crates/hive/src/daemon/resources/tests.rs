@@ -41,6 +41,7 @@ impl Fake {
     }
 
     /// The process `pid`, started by `ppid`, runs from now on.
+    #[cfg(unix)]
     pub(in super::super) fn run(&self, pid: i32, ppid: i32) {
         let process = Sample {
             ppid,
