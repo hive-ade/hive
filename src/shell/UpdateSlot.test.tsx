@@ -4,6 +4,7 @@ import { notice, noticeKind } from "../../test/notice";
 import { LINK_DOWN, unsent } from "../../test/unsent";
 import { App } from "../App";
 import { runMenuItem } from "../menu";
+import { promptTyped } from "../prompts";
 import type { ServiceMessage } from "../protocol";
 import { apply } from "../reduce";
 import { initialState, setEdit, setOpenFile, useHive } from "../store";
@@ -218,6 +219,27 @@ test("a countdown seen first part way says the seconds it starts from", () => {
   const toast = document.querySelector('.toast[data-kind="update"]');
   expect(toast?.querySelector(".sr-only")?.textContent).toBe(
     "Restarting to update to v0.2.0 in 4 seconds",
+  );
+});
+
+test("a wait for a prompt typed in says so, and its dialog names it (38.11)", () => {
+  shown(waiting(0, null, 1));
+  act(() => {
+    apply({ type: "prompt_opened", channel: 7, prompt: "1", content: "" });
+    promptTyped({ prompt: "1", host: null }, toText("typed"));
+  });
+  expect(slot()).toBe("Updating when 1 prompt is closed");
+  fireEvent.click(slotButton() as HTMLButtonElement);
+  const dialog = screen.getByRole("dialog", { name: "Update Hive?" });
+  const list = screen.getByRole("list", { name: "Prompts you typed in" });
+  expect(list.textContent).toBe("Prompt to Terminal");
+  act(() => {
+    apply({ type: "prompt_opened", channel: 7, prompt: "2", content: "" });
+    promptTyped({ prompt: "2", host: null }, toText("typed"));
+    apply(waiting(1, null, 3));
+  });
+  expect(dialog.textContent).toContain(
+    "once 1 agent finishes its turn and 1 file is saved and 2 prompts are closed.",
   );
 });
 

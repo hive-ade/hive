@@ -208,10 +208,14 @@ export type PromptTab = PromptRef & {
   terminal: number;
   /** Its terminal's worktree when it opened: the tab's place once the terminal's tab is gone. */
   worktree: string;
+  /** The text it was first shown with. */
+  original: Text;
   /** The text as it is now. */
   doc: Text;
-  /** Claude no longer waits for it, or its service cannot be reached: the text is only here. */
+  /** Claude no longer waits for it: the text goes nowhere. */
   ended: boolean;
+  /** Its service cannot be reached: Claude may wait still, and what is typed is only here. */
+  away: boolean;
   /** Why the text was not saved. */
   error: string | null;
 };
@@ -222,9 +226,13 @@ export const samePrompt = (a: PromptRef, b: PromptRef) =>
 /** A prompt's tab's key, as a pane. */
 export const promptKey = (p: PromptRef) => `prompt:${p.host ?? ""}\n${p.prompt}`;
 
-/** Whether `p` is a tab of the place the tab bar shows: its terminal's, wherever that is now. */
+/**
+ * Whether `p` is a tab of the place the tab bar shows: its terminal's, wherever that is now. With
+ * neither that terminal nor its worktree there any more, every place: its text is never out of reach.
+ */
 export function inPromptPlace(s: HiveState, p: PromptTab): boolean {
   const tab = s.tabs.find((t) => t.id === p.terminal);
+  if (p.ended && p.host === s.host && !tab && !worktreeAt(s, p.worktree)) return true;
   return inPlace(s, { host: p.host, worktree: tab ? tabWorktree(s, tab) : p.worktree });
 }
 
@@ -239,6 +247,15 @@ export function shownPrompt(s: HiveState): PromptTab | null {
 /** The prompts of the place the bar shows, in the order they opened. */
 export const placePrompts = (s: HiveState): PromptTab[] =>
   s.prompts.filter((p) => inPromptPlace(s, p));
+
+/** The tabs the bar shows, in its order: each terminal's prompts follow it, others' come last. */
+export function withPrompts(s: HiveState): (BarItem | PromptTab)[] {
+  const items = barItems(s);
+  const prompts = placePrompts(s);
+  const of = (item: BarItem) => prompts.filter((p) => "id" in item && item.id === p.terminal);
+  const placed = items.flatMap((item) => [item, ...of(item)]);
+  return [...placed, ...prompts.filter((p) => !placed.includes(p))];
+}
 
 /** Whether a tab of neither kind of the bar's own shows over it: a plugin's or a prompt's. */
 export const shownOver = (s: HiveState): boolean => !!shownViewTab(s) || !!shownPrompt(s);

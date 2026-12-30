@@ -1,9 +1,10 @@
 import { ArrowCircleUpIcon } from "@phosphor-icons/react";
 import { useState } from "react";
+import { promptsAtStake } from "../prompts";
 import { openModal, useHive } from "../store";
 import { transport } from "../transport";
 import { CANCEL, Dialog } from "../ui/Dialog";
-import { installUpdate, requestUpdate, UnsavedFiles } from "./CloseAppDialog";
+import { installUpdate, requestUpdate, UnsavedWork } from "./CloseAppDialog";
 
 // The title bar's update slot (4.19, 33.17): what the app side says of a newer release, from its
 // download to the restart. The app side decides when (#37); this only shows it and sends clicks.
@@ -31,13 +32,23 @@ const finishing = (agents: number) =>
 /** "1 file is saved", "2 files are saved" (33.18). */
 const saved = (files: number) => (files === 1 ? "1 file is saved" : `${files} files are saved`);
 
+/** "1 prompt is closed", "2 prompts are closed" (38.11). */
+const closed = (prompts: number) =>
+  prompts === 1 ? "1 prompt is closed" : `${prompts} prompts are closed`;
+
 /**
- * What the update waits for: "1 agent finishes", "2 files are saved", or both joined by "and";
- * `turn` adds "its turn" or "their turn" to the agents.
+ * What the update waits for: "1 agent finishes", "2 files are saved", "1 prompt is closed", joined
+ * by "and"; `turn` adds "its turn" or "their turn" to the agents. The app side counts what is
+ * `unsaved` in one: `prompts` of it are prompts.
  */
-function awaited(agents: number, unsaved: number, turn = false): string {
+function awaited(agents: number, unsaved: number, prompts: number, turn = false): string {
   const theirs = turn ? (agents === 1 ? " its turn" : " their turn") : "";
-  const parts = [agents > 0 ? finishing(agents) + theirs : "", unsaved > 0 ? saved(unsaved) : ""];
+  const files = unsaved - prompts;
+  const parts = [
+    agents > 0 ? finishing(agents) + theirs : "",
+    files > 0 ? saved(files) : "",
+    prompts > 0 ? closed(prompts) : "",
+  ];
   return parts.filter(Boolean).join(" and ");
 }
 
@@ -46,6 +57,7 @@ export function UpdateSlot() {
   const update = useHive((s) => s.update);
   const checking = useHive((s) => s.updateChecking);
   const translocated = useHive((s) => s.translocated);
+  const prompts = useHive((s) => promptsAtStake(s).length);
   if (!update) {
     return checking ? <span className="update-status">Checking for updates…</span> : null;
   }
@@ -63,7 +75,7 @@ export function UpdateSlot() {
       >
         <ArrowCircleUpIcon size={16} weight="bold" aria-hidden="true" />
         {update.phase === "waiting"
-          ? `Updating when ${awaited(update.agents, update.unsaved)}`
+          ? `Updating when ${awaited(update.agents, update.unsaved, prompts)}`
           : `Restarting to update in ${update.seconds} s`}
       </button>
     );
@@ -90,11 +102,12 @@ export function UpdateSlot() {
  * neither restarts Hive (32.18) nor calls the update off (36.1).
  */
 export function UpdateWaitingDialog() {
+  const prompts = useHive((s) => promptsAtStake(s).length);
   const update = useHive((s) => s.update);
   const version = update?.version ?? "";
   const when =
     update?.phase === "waiting"
-      ? `once ${awaited(update.agents, update.unsaved, true)}`
+      ? `once ${awaited(update.agents, update.unsaved, prompts, true)}`
       : update?.phase === "countdown"
         ? `in ${update.seconds} s`
         : "when you choose";
@@ -106,7 +119,7 @@ export function UpdateWaitingDialog() {
           Hive restarts to update to v{version} {when}. Updating now ends every terminal and the
           agents in them.
         </p>
-        <UnsavedFiles updating />
+        <UnsavedWork updating />
       </Dialog.Body>
       <Dialog.Footer>
         <button type="button" className="secondary" onClick={cancelUpdate}>

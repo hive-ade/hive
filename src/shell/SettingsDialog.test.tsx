@@ -725,6 +725,9 @@ test("the prompt's editor (38.11) is Hive's unless switched off", async () => {
   expect(input(label).checked).toBe(true);
   fireEvent.click(input(label));
   await waitFor(() => expect(settings().agents.prompt_in_hive).toBe(false));
+  // A service that runs natively on Windows has none (D17.0).
+  act(() => apply({ type: "app_mode", mode: "native", wsl: true }));
+  expect(screen.queryByLabelText(label)).toBeNull();
 });
 
 test("the archive script's help names the shell it runs in", () => {

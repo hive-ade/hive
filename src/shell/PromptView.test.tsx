@@ -88,6 +88,19 @@ test("the terminal's tab and the prompt's show in turn", () => {
   expect(view().state.doc.toString()).toBe("first\nline");
 });
 
+test("a prompt whose service cannot be reached says so in its own words, and stays", () => {
+  show();
+  act(() => {
+    useHive.setState((s) => ({ prompts: s.prompts.map((p) => ({ ...p, away: true })) }));
+  });
+  expect(tabNamed(/^Prompt/)?.textContent).toContain("not reachable");
+  expect(within(pane()).getByRole("alert").textContent).toContain(
+    "Hive's service cannot be reached. Your text is kept here and sent once it is back.",
+  );
+  expect(within(pane()).getByRole("button", { name: "Copy text" })).toBeTruthy();
+  expect(within(pane()).getByRole("button", { name: "Done" })).toBeTruthy();
+});
+
 test("a prompt no longer waited for says so, and its text can be copied", async () => {
   const write = spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   show(false);

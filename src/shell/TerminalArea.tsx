@@ -440,6 +440,7 @@ function PromptTabItem({ prompt }: { prompt: PromptTab }) {
       <ChatTextIcon {...ICON} />
       <span className="tab-name">Prompt: {agent}</span>
       {prompt.ended && <span className="tab-note">not waiting</span>}
+      {prompt.away && <span className="tab-note">not reachable</span>}
     </TabItem>
   );
 }

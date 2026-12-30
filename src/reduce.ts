@@ -14,7 +14,14 @@ import { agentHost } from "./hosts";
 import { discardsUnanswered, hunksTold } from "./hunks";
 import { withMoved } from "./moved";
 import { actionFailed, viewRendered } from "./pluginViews";
-import { isPromptMessage, type PromptMessage, prompted } from "./prompts";
+import {
+  hostReached,
+  hostRemoved,
+  isPromptMessage,
+  type PromptMessage,
+  prompted,
+  serviceGone,
+} from "./prompts";
 import type {
   ChangedFile,
   Changes,
@@ -1071,6 +1078,7 @@ function reduce(s: HiveState, m: Exclude<HostMessage, PromptMessage>): Partial<H
         usageLimits: { session: null, week: null },
         agents: {},
         agentStates: {},
+        prompts: serviceGone(s),
         subagentWorktrees: [],
         conflicts: {},
         worktreeFiles: null,
@@ -1573,7 +1581,7 @@ function hostLinked(
       links,
       stash,
       mentions,
-      prompts: s.prompts.filter((p) => p.host !== host),
+      prompts: hostRemoved(s, host),
       notes: withoutHost(s.notes, host),
       ...withoutHostAgents(s, host),
     };
@@ -1581,6 +1589,7 @@ function hostLinked(
   const was = s.links[host];
   const since = was?.state === link.state ? was.since : Date.now();
   const links = { ...s.links, [host]: { ...link, since } };
+  const prompts = hostReached(s, host, link.state === "connected");
   // Linked again: its service sends the user's mentions (29.17) and notes (36.12) anew,
   // when it has some, and its silenced spaces (36.15), and answers nothing asked of the link
   // before (36.14).
@@ -1597,7 +1606,7 @@ function hostLinked(
       ...discardsUnanswered(s, host),
       ...restoresUnanswered(s, host),
     };
-    return { ...anew, ...undo, links, mentions, notes: withoutHost(s.notes, host) };
+    return { ...anew, ...undo, links, prompts, mentions, notes: withoutHost(s.notes, host) };
   }
   // Its link down (29.15): who was there is no longer known, and nobody there is followed; a
   // new link is sent anew who is there.
@@ -1606,8 +1615,13 @@ function hostLinked(
   // A shared service dropped this app past one of its caps (29.13c): never only a dot, a toast
   // says why while the link tries again.
   const dropped = link.state === "reconnecting" && link.kind === "limit";
-  if (!dropped || was?.state === "reconnecting") return { links, ...gone };
-  return { links, ...gone, ...withNotice(s, "error", `${host}: ${link.reason} Reconnecting…`) };
+  if (!dropped || was?.state === "reconnecting") return { links, prompts, ...gone };
+  return {
+    links,
+    prompts,
+    ...gone,
+    ...withNotice(s, "error", `${host}: ${link.reason} Reconnecting…`),
+  };
 }
 
 /** `host`'s presence and the space asked of it forgotten, and a follow there ended (29.15). */

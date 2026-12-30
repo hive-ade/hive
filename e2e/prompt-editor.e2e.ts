@@ -43,6 +43,22 @@ const printed = (page: Page) =>
     return lines.join("\n");
   });
 
+/** From now on, the text last sent to Claude's file. */
+async function savedPrompt(page: Page) {
+  const sent = await page.evaluateHandle(async () => {
+    const path = "/src/transport/index.ts";
+    const { transport } = await import(/* @vite-ignore */ path);
+    const last = { text: "" };
+    const { setPrompt } = transport;
+    transport.setPrompt = async (prompt: string, text: string, host: string | null) => {
+      await setPrompt.call(transport, prompt, text, host);
+      last.text = text;
+    };
+    return last;
+  });
+  return () => sent.evaluate((last) => last.text);
+}
+
 for (const theme of ["one-dark", "one-light"]) {
   test(`the prompt is typed in its tab, and Claude and the keyboard get it back (${theme})`, async ({
     page,
@@ -82,9 +98,10 @@ test("changes can be given up, and a prompt left for its terminal keeps its text
 
 test("once Claude no longer waits the tab says so and keeps the text", async ({ page }) => {
   await opened(page);
+  const saved = await savedPrompt(page);
   await page.keyboard.type(" typed");
   // Saved while typing, with nothing pressed.
-  await page.waitForTimeout(600);
+  await expect.poll(saved).toBe("Fix the typed");
   await page.locator(".tabs .tab").first().getByRole("tab").click();
   await expect(input(page)).toBeFocused();
   await run(page, "end-prompt");

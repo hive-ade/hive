@@ -12,9 +12,9 @@ import {
   showPrompt,
 } from "./prompts";
 import type { HostMessage } from "./protocol";
-import { closeActiveTab } from "./shortcuts";
+import { closeActiveTab, cycleTab } from "./shortcuts";
 import { type HiveState, initialState, select, terminalShown, useHive } from "./store";
-import { placePrompts, promptKey, shownPane, shownPrompt } from "./tabs";
+import { type PromptTab, placePrompts, promptKey, shownPane, shownPrompt } from "./tabs";
 import { transport } from "./transport";
 import { MOCK_REPOS } from "./transport/mock";
 import { toText } from "./viewer/buffer";
@@ -162,18 +162,26 @@ test("one too long is not sent nor closed, but can be given up", () => {
   expect(closed).toHaveBeenCalledTimes(1);
 });
 
-test("a lost service leaves the text here, and takes it again once it is back", async () => {
+test("a service not reached is not an end: the text stays, and goes once it is back", async () => {
   open();
   typed.mockRejectedValue("not connected");
   promptTyped(one, toText("typed"));
   sendNow(one);
   await wait(0);
-  expect(s().prompts[0]?.ended).toBe(true);
+  expect(s().prompts[0]).toMatchObject({ away: true, ended: false });
+  // Closing it now would lose the only copy: it stays, and a toast says why.
+  closed.mockRejectedValue("not connected");
+  closePrompt(one);
+  await wait(0);
+  expect(text()).toBe("typed");
+  expect(s().notices.at(-1)?.text).toBe(
+    "Prompt not closed: Hive's service cannot be reached. Its text is kept in its tab.",
+  );
   typed.mockResolvedValue();
   // The service has what came before the link dropped.
   open("first");
   expect(s().prompts).toHaveLength(1);
-  expect(s().prompts[0]?.ended).toBe(false);
+  expect(s().prompts[0]).toMatchObject({ away: false, ended: false });
   expect(text()).toBe("typed");
   sendAll();
   expect(typed.mock.calls.at(-1)).toEqual(["1", "typed", null]);
@@ -182,10 +190,53 @@ test("a lost service leaves the text here, and takes it again once it is back", 
   open("typed");
   sendAll();
   expect(typed).not.toHaveBeenCalled();
+});
+
+test("a host's prompts are not reachable while its link is down, and sent once it is up", async () => {
+  const ref = { prompt: "1", host: "gpu" };
+  const link = (state: "connected" | "connecting") =>
+    tell({ type: "host_link", host: "gpu", state });
+  link("connected");
+  tell({ type: "prompt_opened", channel: 9, prompt: "1", content: "r", host: "gpu" });
+  tell({ type: "prompt_opened", channel: 9, prompt: "2", content: "r", host: "gpu" });
+  tell({ type: "prompt_ended", prompt: "2", host: "gpu" });
+  open();
+  link("connecting");
+  // Neither one that ended, nor this Mac's.
+  expect(s().prompts.map((p) => p.away)).toEqual([true, false, false]);
   closed.mockRejectedValue("not connected");
-  closePrompt(one);
+  closePrompt(ref);
   await wait(0);
-  expect(s().prompts[0]?.ended).toBe(true);
+  expect(s().prompts).toHaveLength(3);
+  expect(s().notices.at(-1)?.text).toContain("gpu cannot be reached");
+  promptTyped(ref, toText("typed"));
+  link("connected");
+  expect(s().prompts.map((p) => p.away)).toEqual([false, false, false]);
+  typed.mockClear();
+  // Though its service opens nothing again: it answers whether one still waits.
+  sendAll();
+  expect(typed.mock.calls).toEqual([["1", "typed", "gpu"]]);
+  tell({ type: "prompt_ended", prompt: "1", host: "gpu" });
+  expect(s().prompts[0]).toMatchObject({ ended: true, away: false });
+  expect(text()).toBe("typed");
+});
+
+test("one not reachable is given up only when asked", () => {
+  const ref = { prompt: "1", host: "gpu" };
+  tell({ type: "prompt_opened", channel: 9, prompt: "1", content: "r", host: "gpu" });
+  tell({ type: "host_link", host: "gpu", state: "connecting" });
+  closePrompt(ref, true);
+  expect(s().prompts).toEqual([]);
+  expect(closed).not.toHaveBeenCalled();
+});
+
+test("a service that is gone ends its prompts at once, with what was typed", () => {
+  open();
+  promptTyped(one, toText("typed"));
+  tell({ type: "prompt_opened", channel: 9, prompt: "3", content: "r", host: "gpu" });
+  tell({ type: "disconnected", reason: "gone", bundled: true });
+  expect(s().prompts.map((p) => p.ended)).toEqual([true, false]);
+  expect(text()).toBe("typed");
 });
 
 test("two prompts are apart, and so are two hosts' of the same id", () => {
@@ -206,15 +257,66 @@ test("two prompts are apart, and so are two hosts' of the same id", () => {
   expect(s().prompts.map(promptText)).toEqual(["aa", "b"]);
 });
 
-test("past the most kept, the oldest nobody waits for goes", () => {
+test("a host removed leaves what was typed there within reach", () => {
+  const opened = (prompt: string) =>
+    tell({ type: "prompt_opened", channel: 9, prompt, content: "r", host: "gpu" });
+  opened("1");
+  opened("2");
+  promptTyped({ prompt: "1", host: "gpu" }, toText("typed"));
+  tell({ type: "host_link", host: "gpu", state: "removed" });
+  expect(s().prompts).toHaveLength(1);
+  expect(s().prompts[0]).toMatchObject({ host: null, ended: true });
+  expect(text()).toBe("typed");
+  // In every place's bar, as it has none.
+  expect(placePrompts(s())).toHaveLength(1);
+  select(main);
+  const [kept] = placePrompts(s()) as [PromptTab];
+  showPrompt(kept);
+  expect(shownPrompt(s())).toBe(kept);
+  closePrompt(kept);
+  expect(s().prompts).toEqual([]);
+});
+
+test("a host's prompts are capped: one with nothing typed goes, else the new one is not shown", () => {
   for (let i = 0; i < 32; i++) open(`${i}`, `${i}`);
+  promptTyped({ prompt: "3", host: null }, toText("typed"));
+  tell({ type: "prompt_ended", prompt: "3" });
   tell({ type: "prompt_ended", prompt: "4" });
+  const has = (prompt: string) => s().prompts.some((p) => p.prompt === prompt);
   open("last", "last");
-  expect(s().prompts).toHaveLength(32);
-  expect(s().prompts.some((p) => p.prompt === "4")).toBe(false);
-  // Never one that is waited for.
+  expect([s().prompts.length, has("3"), has("4"), has("last")]).toEqual([32, true, false, true]);
+  // Neither one with text typed here nor one waited for goes: Claude gets the new one back as it was.
   open("more", "more");
-  expect(s().prompts).toHaveLength(33);
+  expect([s().prompts.length, has("3"), has("more")]).toEqual([32, true, false]);
+  expect(closed.mock.calls).toEqual([["more", null, null]]);
+  // Each host has its own.
+  tell({ type: "prompt_opened", channel: 9, prompt: "r", content: "r", host: "gpu" });
+  expect(has("r")).toBe(true);
+  // One refused by a service that is gone meanwhile: nothing more to do.
+  closed.mockRejectedValue("not connected");
+  open("again", "again");
+  expect(has("again")).toBe(false);
+});
+
+test("the next and previous tab reach a prompt, after its terminal's", () => {
+  set({ tabs: [...s().tabs, { id: 9, cwd: login }] });
+  tell({ type: "terminal_opened", channel: 9, worktree: login, account: "Default" });
+  open();
+  cycleTab(1);
+  expect(shownPane(s())).toBe(9);
+  cycleTab(-1);
+  expect(shownPane(s())).toBe(promptKey(one));
+  cycleTab(-1);
+  expect(shownPane(s())).toBe(7);
+  cycleTab(-1);
+  expect(shownPane(s())).toBe(9);
+  // One whose terminal's tab is closed comes last.
+  tell({ type: "prompt_ended", prompt: "1" });
+  set({ tabs: s().tabs.filter((t) => t.id !== 7) });
+  cycleTab(1);
+  expect(shownPane(s())).toBe(promptKey(one));
+  cycleTab(1);
+  expect(shownPane(s())).toBe(9);
 });
 
 test("going back from a jump shows the prompt again", () => {

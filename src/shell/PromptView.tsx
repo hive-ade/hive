@@ -2,7 +2,7 @@ import { EditorView } from "@codemirror/view";
 import { useEffect, useRef } from "react";
 import { useShortcut } from "../keymap";
 import { terminalName } from "../notify";
-import { closePrompt, promptText, promptTyped, sendNow } from "../prompts";
+import { closePrompt, promptService, promptText, promptTyped, sendNow } from "../prompts";
 import { copy } from "../sessions";
 import { type HiveState, hostView, useHive } from "../store";
 import { type PromptTab, promptKey, shownPrompt } from "../tabs";
@@ -24,7 +24,7 @@ export function PromptPane() {
 /**
  * Claude's prompt in the viewer's editor (38.11), with the keyboard: closing its tab gives Claude
  * the text, "Discard changes" the one it came with. Once Claude no longer waits it says so, and
- * keeps the text until closed.
+ * keeps the text until closed; while its service cannot be reached, that too, and the tab stays.
  */
 function PromptView({ prompt }: { prompt: PromptTab }) {
   const parent = useRef<HTMLDivElement>(null);
@@ -71,10 +71,12 @@ function PromptView({ prompt }: { prompt: PromptTab }) {
           </>
         )}
       </div>
-      {prompt.ended && (
+      {(prompt.ended || prompt.away) && (
         <div className="conflict-banner" role="alert">
           <span className="conflict-text">
-            Claude is not waiting for this prompt. Your text stays here until you close the tab.
+            {prompt.ended
+              ? "Claude is not waiting for this prompt. Your text stays here until you close the tab."
+              : `${promptService(prompt)} cannot be reached. Your text is kept here and sent once it is back.`}
           </span>
           <button
             type="button"

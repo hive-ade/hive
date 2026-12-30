@@ -315,6 +315,8 @@ type Field = {
   modes?: boolean;
   /** Shown only while the service runs natively on Windows (the app's mode, 12.5.4). */
   windows?: boolean;
+  /** Not shown while the service runs natively on Windows, which has no such thing (D17.0). */
+  unix?: boolean;
   /** Shown only on macOS (the Dock, 17.16; Option as Meta, 17.14; the power assertion, 17.17). */
   mac?: boolean;
   /** Shown only where the app links to remote hosts (26.18): not where it offers WSL. */
@@ -702,6 +704,7 @@ const FIELDS: Field[] = [
     key: "agents.prompt_in_hive",
     help: "Claude Code's Ctrl+G opens the prompt in a tab beside its terminal. Off: in your own editor (VISUAL, else EDITOR), from the next claude you start. Git and other programs always use your editor. A remote host follows its own settings.",
     check: true,
+    unix: true,
     control: () => (
       <Toggle
         label="Edit Claude's prompt in Hive (Ctrl+G)"
@@ -2448,7 +2451,10 @@ function Content({ section, query }: { section: Section; query: string }) {
   const linking = useHive((s) => s.appMode === null);
   const fields = FIELDS.filter(
     (f) =>
-      (modes || !f.modes) && (windows || !f.windows) && (mac || !f.mac) && (linking || !f.hosts),
+      (modes || !f.modes) &&
+      (windows ? !f.unix : !f.windows) &&
+      (mac || !f.mac) &&
+      (linking || !f.hosts),
   );
   if (query) {
     const found = fields.filter((f) => f.label.toLowerCase().includes(query.toLowerCase()));
