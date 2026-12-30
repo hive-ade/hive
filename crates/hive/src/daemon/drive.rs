@@ -49,7 +49,7 @@ impl Drives {
         lock(&self.drives).get(&terminal).cloned()
     }
 
-    fn set(&self, terminal: u32, drive: Drive) {
+    pub(super) fn set(&self, terminal: u32, drive: Drive) {
         lock(&self.drives).insert(terminal, drive);
         lock(&self.asks).retain(|(t, _), _| *t != terminal);
     }

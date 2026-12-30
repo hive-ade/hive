@@ -45,7 +45,7 @@ struct Client {
 /// process at its other end, when the system says.
 pub(super) async fn connection<S>(
     stream: S,
-    peer: Option<i32>,
+    peer: Option<crate::resources::Id>,
     state: Arc<State>,
     app_gone: mpsc::Sender<Gone>,
 ) where
@@ -156,7 +156,7 @@ where
 async fn hook_connection<R, W>(
     mut reader: FramedRead<R, FrameCodec>,
     writer: FramedWrite<W, FrameCodec>,
-    peer: Option<i32>,
+    peer: Option<crate::resources::Id>,
     state: &Arc<State>,
 ) where
     R: AsyncRead + Unpin,

@@ -212,6 +212,8 @@ export type PromptTab = PromptRef & {
   original: Text;
   /** The text as it is now. */
   doc: Text;
+  /** The text Claude's file has, as far as is known: null while what was sent may not be there. */
+  saved: Text | null;
   /** Claude no longer waits for it: the text goes nowhere. */
   ended: boolean;
   /** Its service cannot be reached: Claude may wait still, and what is typed is only here. */

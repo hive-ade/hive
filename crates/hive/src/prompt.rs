@@ -9,7 +9,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
@@ -186,7 +186,8 @@ async fn waited(paths: &Paths, terminal: u32, path: String) -> Option<()> {
         shown = shown => shown.ok().flatten()?,
         () = &mut ending => return Some(()),
     };
-    eprintln!("{WAITING}");
+    // Never `eprintln!`: a panic, on a terminal that is gone, would leave its keys taken.
+    let _ = writeln!(io::stderr(), "{WAITING}");
     let ctrl_c = async {
         match &mut held {
             Some(held) => held.ctrl_c().await,

@@ -49,7 +49,8 @@ impl Held {
         self.discard = true;
         let (tell, told) = oneshot::channel();
         // A thread of its own, which nothing waits for: its read lasts until this process ends.
-        std::thread::spawn(move || {
+        // Without one no key ends the wait; a panic would leave the terminal's keys taken.
+        let _ = std::thread::Builder::new().spawn(move || {
             if ctrl_c_among(io::stdin().lock()) {
                 let _ = tell.send(());
             }

@@ -4,6 +4,7 @@ import { followJumps, goBack } from "./jumps";
 import {
   closePrompt,
   PROMPT_LIMIT,
+  promptsAtStake,
   promptText,
   promptTyped,
   SEND_MS,
@@ -13,7 +14,7 @@ import {
 } from "./prompts";
 import type { HostMessage } from "./protocol";
 import { closeActiveTab, cycleTab } from "./shortcuts";
-import { type HiveState, initialState, select, terminalShown, useHive } from "./store";
+import { type HiveState, initialState, select, showHost, terminalShown, useHive } from "./store";
 import { type PromptTab, placePrompts, promptKey, shownPane, shownPrompt } from "./tabs";
 import { transport } from "./transport";
 import { MOCK_REPOS } from "./transport/mock";
@@ -228,6 +229,55 @@ test("one not reachable is given up only when asked", () => {
   closePrompt(ref, true);
   expect(s().prompts).toEqual([]);
   expect(closed).not.toHaveBeenCalled();
+  // Claude waits there still: once its service says so it gets its text back, with no tab again.
+  tell({ type: "host_link", host: "gpu", state: "connected" });
+  tell({ type: "prompt_opened", channel: 9, prompt: "1", content: "r", host: "gpu" });
+  expect(s().prompts).toEqual([]);
+  expect(closed.mock.calls).toEqual([["1", null, "gpu"]]);
+});
+
+test("a service that is gone ends its prompts while another host is shown too", () => {
+  open();
+  tell({ type: "host_link", host: "gpu", state: "connected" });
+  showHost("gpu");
+  expect(s().host).toBe("gpu");
+  tell({ type: "disconnected", reason: "gone", bundled: true });
+  expect(s().prompts[0]?.ended).toBe(true);
+});
+
+test("one that ended with its last text saved is not lost; one not surely saved is", async () => {
+  const lost = () => promptsAtStake(s()).map((p) => p.prompt);
+  open();
+  promptTyped(one, toText("typed"));
+  expect(lost()).toEqual(["1"]);
+  sendNow(one);
+  await wait(0);
+  // Open, it goes with this Mac's terminals.
+  expect(lost()).toEqual(["1"]);
+  tell({ type: "prompt_ended", prompt: "1" });
+  expect(lost()).toEqual([]);
+  // Said again: the text came after the end.
+  tell({ type: "prompt_ended", prompt: "1" });
+  expect(lost()).toEqual(["1"]);
+  // Not saved by the service, or sent over a link that then dropped.
+  open("first", "2");
+  promptTyped({ prompt: "2", host: null }, toText("typed"));
+  sendNow({ prompt: "2", host: null });
+  await wait(0);
+  tell({ type: "prompt_failed", prompt: "2", message: "no" });
+  tell({ type: "prompt_ended", prompt: "2" });
+  expect(lost()).toEqual(["1", "2"]);
+  const ref = { prompt: "3", host: "gpu" };
+  tell({ type: "prompt_opened", channel: 9, prompt: "3", content: "r", host: "gpu" });
+  promptTyped(ref, toText("typed"));
+  sendNow(ref);
+  await wait(0);
+  tell({ type: "host_link", host: "gpu", state: "connecting" });
+  tell({ type: "host_link", host: "gpu", state: "connected" });
+  sendAll();
+  await wait(0);
+  tell({ type: "prompt_ended", prompt: "3", host: "gpu" });
+  expect(lost()).toEqual(["1", "2", "3"]);
 });
 
 test("a service that is gone ends its prompts at once, with what was typed", () => {

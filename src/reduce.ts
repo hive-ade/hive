@@ -1527,6 +1527,8 @@ const SHARED_FIELDS = [
   "pluginViews",
   "pluginActionErrors",
   "pluginStatusLast",
+  // Claude's prompts (38.11), each with its host: this Mac's end with its service.
+  "prompts",
 ] as const;
 
 /**

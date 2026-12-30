@@ -6,6 +6,7 @@ use tokio::io::DuplexStream;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::*;
+use crate::daemon::drive::Drive;
 use crate::daemon::{resources, test_app, test_guest};
 use crate::{terminal, watch};
 
@@ -35,6 +36,11 @@ async fn service(dir: &std::path::Path, ids: impl IntoIterator<Item = u32>) -> A
 /// The pid of `terminal`'s `hive edit`.
 fn editor(terminal: u32) -> i32 {
     1000 + 10 * terminal.cast_signed()
+}
+
+/// `terminal`'s `hive edit`, as its connection says.
+fn by(terminal: u32) -> Option<Id> {
+    Some((editor(terminal), 7))
 }
 
 /// Long enough after a prompt for the next one of its terminal.
@@ -70,11 +76,11 @@ struct Edit {
 
 /// Runs `hive edit <path>` in `terminal`, past its handshake.
 fn edit(state: &Arc<State>, terminal: u32, path: &std::path::Path) -> Edit {
-    edit_by(state, Some(editor(terminal)), terminal, path)
+    edit_by(state, by(terminal), terminal, path)
 }
 
 /// [`edit`], by the process `peer`.
-fn edit_by(state: &Arc<State>, peer: Option<i32>, terminal: u32, path: &std::path::Path) -> Edit {
+fn edit_by(state: &Arc<State>, peer: Option<Id>, terminal: u32, path: &std::path::Path) -> Edit {
     let (client, server) = tokio::io::duplex(1 << 16);
     let (read, write) = tokio::io::split(server);
     let (state, path) = (state.clone(), path.to_str().unwrap().to_owned());
@@ -278,15 +284,70 @@ async fn only_what_runs_in_a_terminal_gets_its_tab() {
     app.channels().map(9, 9);
     let path = written(&tmp, "a", "a");
     // Another terminal's program, one of none of them, and one the system does not name.
-    for peer in [Some(editor(8)), Some(4000), Some(0), None] {
+    // Nor one that ended, its pid another's by now.
+    let reused = Some((editor(7), 6));
+    for peer in [by(8), Some((4000, 7)), Some((0, 7)), reused, None] {
         edit_by(&state, peer, 7, &path).refused().await;
     }
     // A terminal that is not there any more.
-    edit_by(&state, Some(editor(7)), 9, &path).refused().await;
+    edit_by(&state, by(7), 9, &path).refused().await;
     assert!(rx.try_recv().is_err());
     // The terminal's own shell, replaced by `hive edit`.
-    let _waiting = edit_by(&state, Some(editor(7) - 2), 7, &path);
+    let _waiting = edit_by(&state, Some((editor(7) - 2, 7)), 7, &path);
     shown(&mut rx, 7, "a").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_gave_up_waiting_gets_no_tab() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = service(tmp.path(), [7]).await;
+    let (app, mut rx, _out) = test_app(&state, None);
+    app.channels().map(7, 7);
+    let path = written(&tmp, "a", "a");
+    // The check of who asks is held up, as on a busy machine.
+    let busy = state.terminals.lock().await;
+    let Edit {
+        reader,
+        _writer,
+        served,
+    } = edit(&state, 7, &path);
+    tokio::task::yield_now().await;
+    drop((reader, _writer));
+    drop(busy);
+    served.await.unwrap();
+    assert!(rx.try_recv().is_err());
+    assert!(state.prompts.open().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_app_that_drives_the_terminal_saves_its_prompt() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = service(tmp.path(), [7]).await;
+    let (old, mut old_rx, _old) = test_app(&state, None);
+    old.channels().map(7, 7);
+    let path = written(&tmp, "a", "first");
+    let _waiting = edit(&state, 7, &path);
+    let id = shown(&mut old_rx, 7, "first").await;
+    // Another app of the owner's has the terminal now, and typed.
+    let (new, _new_rx, _new) = test_app(&state, None);
+    let drive = Drive {
+        session: Some(new.id),
+        login: String::new(),
+        name: String::new(),
+        app_id: None,
+        guest: false,
+    };
+    state.drives.set(7, drive);
+    state.set_prompt(&new, id.clone(), "newer".into());
+    let failed = Control::PromptFailed {
+        prompt: id.clone(),
+        message: "Cannot save the prompt: another app has its terminal now".into(),
+    };
+    state.set_prompt(&old, id.clone(), "older".into());
+    assert_eq!(next(&mut old_rx).await, (0, failed.clone()));
+    state.close_prompt(&old, id, Some("older".into()));
+    assert_eq!(next(&mut old_rx).await, (0, failed));
+    assert_eq!(read(&path), "newer");
 }
 
 #[tokio::test(flavor = "multi_thread")]

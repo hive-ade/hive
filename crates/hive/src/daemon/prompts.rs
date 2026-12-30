@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{FutureExt, SinkExt, StreamExt};
 use hive_protocol::{Control, Frame, FrameCodec};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::oneshot;
@@ -15,6 +15,7 @@ use tokio_util::codec::{FramedRead, FramedWrite};
 
 use super::{Session, State};
 use crate::prompt::PromptFile;
+use crate::resources::Id;
 
 /// The most prompts open at once, one a terminal; past them, the user's own editor.
 const MOST: usize = 16;
@@ -37,8 +38,8 @@ pub(super) struct Asked<'a> {
     /// The terminal it says it runs in.
     pub terminal: u32,
     pub path: &'a str,
-    /// The process at the other end of its connection, as the system says.
-    pub peer: Option<i32>,
+    /// The process that made its connection, as the system said then.
+    pub peer: Option<Id>,
 }
 
 struct Open {
@@ -85,6 +86,11 @@ pub(super) async fn edit_prompt<R, W>(
     W: AsyncWrite + Unpin,
 {
     let theirs = state.runs_in(asked.peer, asked.terminal).await;
+    // It waits only so long for its answer, then opens the user's own editor: no tab for one that is
+    // gone. It sends nothing more, so whatever is read is its end.
+    if reader.next().now_or_never().is_some() {
+        return;
+    }
     let opened = tokio::task::block_in_place(|| {
         theirs.then(|| state.open_prompt(asked.terminal, asked.path, Instant::now()))
     });
@@ -113,13 +119,14 @@ pub(super) async fn edit_prompt<R, W>(
 impl State {
     /// Whether the process `peer` runs in `terminal`: under its shell. Any program of the user's may
     /// say so of itself, and the tab it would get takes the keyboard; one that cannot be checked
-    /// does not. How it was started is not looked at: Claude may give it a session of its own.
-    async fn runs_in(&self, peer: Option<i32>, terminal: u32) -> bool {
+    /// does not, nor does one whose pid is another process's by now. How it was started is not looked at: Claude may give it a session of its own.
+    async fn runs_in(&self, peer: Option<Id>, terminal: u32) -> bool {
         let shell = (self.terminals.lock().await.get(&terminal)).map(|open| open.session);
-        let (Some(peer), Some(shell), Some(table)) = (peer, shell, &self.table) else {
+        let (Some((pid, started)), Some(shell), Some(table)) = (peer, shell, &self.table) else {
             return false;
         };
-        crate::procs::under(&**table, peer, shell)
+        // Last: it was that process all along.
+        crate::procs::under(&**table, pid, shell) && table.started(pid) == Some(started)
     }
 
     /// The owner's app that drives `terminal`, and its channel there: where the terminal's prompts
@@ -194,7 +201,7 @@ impl State {
 
     /// Answers `set_prompt`: Claude's file has the text as typed so far.
     pub(super) fn set_prompt(&self, session: &Session, prompt: String, content: String) {
-        if let Some(refused) = self.save_prompt(prompt, Some(content)) {
+        if let Some(refused) = self.save_prompt(session, prompt, Some(content)) {
             self.reply(session, 0, &refused);
         }
     }
@@ -202,7 +209,7 @@ impl State {
     /// Answers `close_prompt`: Claude gets `content`, or, the changes given up, the text it came
     /// with. One not saved stays open.
     pub(super) fn close_prompt(&self, session: &Session, prompt: String, content: Option<String>) {
-        if let Some(refused) = self.save_prompt(prompt.clone(), content) {
+        if let Some(refused) = self.save_prompt(session, prompt.clone(), content) {
             return self.reply(session, 0, &refused);
         }
         if let Some(open) = self.prompts.take(&prompt) {
@@ -212,8 +219,20 @@ impl State {
         self.tell_prompt(&Control::PromptClosed { prompt });
     }
 
-    /// Saves the prompt; what to answer when it was not.
-    fn save_prompt(&self, prompt: String, content: Option<String>) -> Option<Control> {
+    /// Saves the prompt for `session`; what to answer when it was not. Only the app that drives its
+    /// terminal saves it: another of the owner's may hold an older text (its link was down).
+    fn save_prompt(
+        &self,
+        session: &Session,
+        prompt: String,
+        content: Option<String>,
+    ) -> Option<Control> {
+        let terminal =
+            (self.prompts.open().iter()).find_map(|p| (p.id == prompt).then_some(p.terminal));
+        if terminal.is_some_and(|terminal| !self.drives(session, terminal)) {
+            let message = "Cannot save the prompt: another app has its terminal now".to_owned();
+            return Some(Control::PromptFailed { prompt, message });
+        }
         let mut open = self.prompts.open();
         let Some(found) = open.iter_mut().find(|p| p.id == prompt) else {
             return Some(Control::PromptEnded { prompt });

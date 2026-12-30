@@ -32,6 +32,11 @@ export type PromptMessage = Extract<
 
 export const isPromptMessage = (m: HostMessage): m is PromptMessage => m.type.startsWith("prompt_");
 
+const keyOf = (ref: PromptRef) => `${ref.host ?? ""}\n${ref.prompt}`;
+
+/** The prompts discarded while their service could not be reached: given up once it opens them again. */
+const givenUp = new Set<string>();
+
 /** The text of `p` as it goes to the service. */
 export const promptText = (p: PromptTab) => p.doc.toString();
 
@@ -40,10 +45,15 @@ export const typedIn = (p: PromptTab) => !p.doc.eq(p.original);
 
 /**
  * The prompts whose text the app's end loses: this Mac's typed in, as the terminals end with it, and
- * those typed in that no service has. A remote's open one waits there.
+ * those typed in that no service has. A remote's open one waits there, and the file of one that ended
+ * may have its last text.
  */
 export const promptsAtStake = (s: HiveState): PromptTab[] =>
-  s.prompts.filter((p) => typedIn(p) && (p.host === null || p.ended || p.away || p.error !== null));
+  s.prompts.filter((p) => {
+    if (!typedIn(p)) return false;
+    if (p.ended) return !p.saved?.eq(p.doc);
+    return p.host === null || p.away || p.error !== null;
+  });
 
 /** `prompts` with `change` made to `ref`'s. */
 const patched = (s: HiveState, ref: PromptRef, change: Partial<PromptTab>) => ({
@@ -55,18 +65,22 @@ export function prompted(s: HiveState, m: PromptMessage): Partial<HiveState> {
   const ref: PromptRef = { prompt: m.prompt, host: m.host ?? null };
   const known = s.prompts.find((p) => samePrompt(p, ref));
   if (m.type === "prompt_closed") return dropped(s, ref);
-  if (m.type === "prompt_failed") return patched(s, ref, { error: m.message });
-  if (m.type === "prompt_ended") return patched(s, ref, { ended: true, away: false });
+  if (m.type === "prompt_failed") return patched(s, ref, { error: m.message, saved: null });
+  if (m.type === "prompt_ended") {
+    // Said again, it answers a text sent after the end.
+    return patched(s, ref, { ended: true, away: false, ...(known?.ended && { saved: null }) });
+  }
   // Shown again by its service (a link that came back): what was typed here is the newer.
-  if (known) return patched(s, ref, { ended: false, away: false });
+  const saved = toText(m.content);
+  if (known) return patched(s, ref, { ended: false, away: false, error: null, saved });
+  if (givenUp.has(keyOf(ref))) return {};
   const kept = s.prompts.filter((p) => p.host === ref.host);
   const old = kept.length < MOST ? undefined : kept.find((p) => p.ended && !typedIn(p));
   if (kept.length >= MOST && !old) return {};
   const terminal = m.channel;
   const cwd = s.tabs.find((t) => t.id === terminal)?.cwd ?? "";
   const worktree = s.terminals[terminal]?.worktree ?? cwd;
-  const doc = toText(m.content);
-  const as = { original: doc, doc, ended: false, away: false, error: null };
+  const as = { original: saved, doc: saved, saved, ended: false, away: false, error: null };
   const tab: PromptTab = { ...ref, terminal, worktree, ...as };
   const prompts = [...s.prompts.filter((p) => p !== old), tab];
   // Over its agent's terminal when that is what the user looks at; never over anything else.
@@ -90,7 +104,10 @@ export const serviceGone = (s: HiveState): PromptTab[] =>
 
 /** The prompts once `host`'s link is up, or down: those open there may wait still. */
 export const hostReached = (s: HiveState, host: string, up: boolean): PromptTab[] =>
-  s.prompts.map((p) => (p.host === host && !p.ended && p.away === up ? { ...p, away: !up } : p));
+  s.prompts.map((p) =>
+    // What was sent last may not have arrived: only the service, opening it again, says what did.
+    p.host === host && !p.ended && p.away === up ? { ...p, away: !up, saved: null } : p,
+  );
 
 /**
  * The prompts once `host` is removed: gone with it, but for those typed in, which nothing else may
@@ -112,7 +129,6 @@ const find = (ref: PromptRef) => useHive.getState().prompts.find((p) => sameProm
 
 /** Each prompt's send still to come, by its host and id. */
 const waiting = new Map<string, { ref: PromptRef; timer: ReturnType<typeof setTimeout> }>();
-const keyOf = (ref: PromptRef) => `${ref.host ?? ""}\n${ref.prompt}`;
 
 /** Forgets `ref`'s send still to come; whether there was one. */
 function unsent(ref: PromptRef): boolean {
@@ -137,7 +153,10 @@ function fits(p: PromptTab): boolean {
 function send(ref: PromptRef): void {
   const p = find(ref);
   if (!p || p.ended || !fits(p)) return;
-  transport.setPrompt(p.prompt, promptText(p), p.host).catch(lost(ref));
+  const { doc } = p;
+  const sent = () =>
+    useHive.setState((s) => (find(ref)?.saved ? patched(s, ref, { saved: doc }) : {}));
+  transport.setPrompt(p.prompt, promptText(p), p.host).then(sent, lost(ref));
 }
 
 /** The text of `ref` is now `doc`: sent shortly after the last change. */
@@ -165,7 +184,7 @@ window.addEventListener("pagehide", sendAll);
 /**
  * After message `m`, what is typed goes to a service that is back: a prompt it opened again gets what
  * was typed since, and a host linked again every one open here, which it says when none waits for it.
- * One it opened past the most kept is given back to Claude as it came: nothing shows it.
+ * One it opened past the most kept, or that was discarded meanwhile, is given back to Claude as it came: nothing shows it.
  */
 export function promptAgain(m: HostMessage): void {
   if (m.type === "host_link" && m.state === "connected") {
@@ -174,7 +193,8 @@ export function promptAgain(m: HostMessage): void {
   if (m.type !== "prompt_opened") return;
   const host = m.host ?? null;
   const p = find({ prompt: m.prompt, host });
-  if (!p) void transport.closePrompt(m.prompt, null, host).catch(() => {});
+  const gone = () => void givenUp.delete(keyOf({ prompt: m.prompt, host }));
+  if (!p) void transport.closePrompt(m.prompt, null, host).then(gone, () => {});
   else if (promptText(p) !== m.content) sendSoon(p);
 }
 
@@ -187,6 +207,7 @@ export function closePrompt(ref: PromptRef, discard = false): void {
   const p = find(ref);
   if (!p) return;
   unsent(ref);
+  if (p.away && discard) givenUp.add(keyOf(ref));
   if (p.ended || (p.away && discard)) useHive.setState((s) => dropped(s, ref));
   else if (discard || fits(p))
     transport.closePrompt(p.prompt, discard ? null : promptText(p), p.host).catch(() => {

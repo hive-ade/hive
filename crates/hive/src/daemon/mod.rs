@@ -313,15 +313,17 @@ async fn accept(listener: &mut Listener) -> io::Result<UnixStream> {
     listener.accept().await.map(|(stream, _)| stream)
 }
 
-/// The process at the other end of a connection to the service.
+/// The process at the other end of a connection just made to the service, and when it started: its
+/// pid may be another's later.
 #[cfg(unix)]
-fn peer(stream: &UnixStream) -> Option<i32> {
-    stream.peer_cred().ok()?.pid()
+fn peer(stream: &UnixStream, state: &State) -> Option<crate::resources::Id> {
+    let pid = stream.peer_cred().ok()?.pid()?;
+    Some((pid, state.table.as_ref()?.started(pid)?))
 }
 
 /// None is asked for on native Windows (D17.0).
 #[cfg(windows)]
-fn peer<S>(_: &S) -> Option<i32> {
+fn peer<S>(_: &S, _: &State) -> Option<crate::resources::Id> {
     None
 }
 
@@ -472,7 +474,7 @@ async fn serve(
                 accepted = accept(&mut listener) => {
                     let stream = taken(accepted, &mut accept_logged).await?;
                     if let Some(stream) = stream {
-                        let peer = peer(&stream);
+                        let peer = peer(&stream, &state);
                         let served = connection(stream, peer, state.clone(), app_gone.clone());
                         tokio::spawn(served);
                     }
