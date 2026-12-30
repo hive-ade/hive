@@ -14,17 +14,23 @@ const PAGE = `<!doctype html><style>body{margin:0;height:3000px} input,a,p{displ
 <input id="one"><input id="two"><a href="/next">Next</a><p id="words">Words</p><script>
 const tell = (e) => console.log("KEY " + JSON.stringify([document.title, e.key]));
 addEventListener("keydown", tell, true);
+for (const type of ["focus", "blur"])
+  addEventListener(type, () => console.log("HAS " + JSON.stringify([document.title, type === "focus"])));
 const take = () => {
   window.focus();
   document.activeElement.blur();
   document.getElementById("one").focus();
 };
 </script>`;
-/** How each page takes the keyboard again. */
+/** How each page takes the keyboard, from when the test tells it to (`arm`). */
 const THIEVES = {
-  "on a timer": "setInterval(() => { if (!document.hasFocus()) take(); }, 250);",
-  "as soon as it loses it": `addEventListener("blur", () => { take(); setTimeout(take); });`,
-  "a second at a time, giving it back": `setInterval(() => {
+  "once each time": "onmessage = take;",
+  "on a timer": `onmessage = () => setInterval(() => { if (!document.hasFocus()) take(); }, 250);`,
+  "as soon as it loses it": `onmessage = () => {
+    addEventListener("blur", () => { take(); setTimeout(take); });
+    take();
+  };`,
+  "a second at a time, giving it back": `onmessage = () => setInterval(() => {
     if (document.hasFocus()) return;
     take();
     const start = performance.now();
@@ -39,9 +45,7 @@ const THIEVES = {
     while (performance.now() - start < 3);
     port2.postMessage(0);
   };
-  addEventListener("keydown", (e) => {
-    if (e.key === "e") setTimeout(() => port2.postMessage(0), 500);
-  });`,
+  onmessage = () => port2.postMessage(0);`,
 };
 const thief = (how: string) => `${PAGE}<script>${how}</script>`;
 
@@ -60,7 +64,12 @@ async function start(page: Page, html: string, app = true) {
     addEventListener("mousedown", pressed, true);
   });
   const got = new Map<string, string>();
+  const has = new Map<string, boolean>();
   page.on("console", (m) => {
+    if (m.text().startsWith("HAS ")) {
+      const [title, focused] = JSON.parse(m.text().slice(4)) as [string, boolean];
+      has.set(title, focused);
+    }
     if (!m.text().startsWith("KEY ")) return;
     const [title, key] = JSON.parse(m.text().slice(4)) as [string, string];
     got.set(title, (got.get(title) ?? "") + key);
@@ -81,6 +90,15 @@ async function start(page: Page, html: string, app = true) {
     addEventListener("message", (e) => {
       if (e.data?.pressed) at = e.data.pressed;
     });
+    const turns: string[] = [];
+    Object.assign(w, { turns });
+    const turn = (e: Event) => {
+      if (e.target !== window) {
+        if (e.type === "focus") turns.push((e.target as HTMLElement).tagName);
+      } else if (e.type === "blur") turns.push("taken");
+    };
+    addEventListener("blur", turn, true);
+    addEventListener("focus", turn, true);
     const write = transport.writeTerminal.bind(transport);
     transport.writeTerminal = (id: number, data: string) => {
       w.written += data;
@@ -97,34 +115,68 @@ async function start(page: Page, html: string, app = true) {
   const panel = page.getByRole("complementary", { name: "Side panel" });
   await panel.getByRole("button", { name: "Preview", exact: true }).click();
   await expect(dev(page).locator("#one")).toBeVisible();
+  const written = () => page.evaluate(() => (window as unknown as { written: string }).written);
+  /** What reached the terminal, and the page titled `title`, since it was last asked. */
+  const typed = async (title = "") => {
+    // What a page is given is told a moment later, in Chromium from another process.
+    await page.waitForTimeout(250);
+    const typed = { terminal: await written(), page: got.get(title) ?? "" };
+    await page.evaluate(() => Object.assign(window, { written: "" }));
+    got.delete(title);
+    return typed;
+  };
+  /** They got these keys, waited for, and no others. */
+  const gets = async (keys: { terminal?: string; page: string }, title = "") => {
+    await expect
+      .poll(async () => ({ terminal: await written(), page: got.get(title) ?? "" }))
+      .toMatchObject(keys);
+    expect(await typed(title)).toMatchObject(keys);
+  };
+  /** Forgets who got the focus until now. */
+  const forget = () =>
+    page.evaluate(() => {
+      (window as unknown as { turns: string[] }).turns.length = 0;
+    });
+  /** Who got the focus since, waited for: "taken", by a page, or what of Hive's (a tag name). */
+  const turns = (...who: string[]) =>
+    expect
+      .poll(() => page.evaluate(() => (window as unknown as { turns: string[] }).turns))
+      .toEqual(who);
+  /** The page titled `title` knows it has not the keyboard: the browser's keys are Hive's. */
+  const lost = (title = "") => expect.poll(() => has.get(title)).toBe(false);
   return {
+    typed,
+    gets,
+    forget,
+    turns,
+    lost,
     /**
-     * What reached the terminal, and the page titled `title`, since it was last asked. `keys`: how
-     * many the page should have, waited for, as a busy machine tells of them later still.
+     * The page, told to take the keyboard from `focused` (a tag name; none, nothing of Hive's)
+     * while the user types there, takes it twice, is sent back each time, and is closed. How many
+     * keys it gets meanwhile is up to the machine; it gets none after.
      */
-    typed: async (title = "", keys = 0) => {
-      const until = Date.now() + 2000;
-      while ((got.get(title) ?? "").length < keys && Date.now() < until)
-        await page.waitForTimeout(50);
-      // What a page is given is told a moment later, in Chromium from another process.
-      await page.waitForTimeout(250);
-      const terminal = await page.evaluate(() => {
-        const w = window as unknown as { written: string };
-        const written = w.written;
-        w.written = "";
-        return written;
-      });
-      const typed = { terminal, page: got.get(title) ?? "" };
-      got.delete(title);
-      return typed;
+    robbed: async (focused: string[], within = page.locator("body")) => {
+      await page.keyboard.press("a");
+      await typed();
+      await forget();
+      await arm(page);
+      await expect(within.getByText(CLOSED)).toBeVisible();
+      await turns("taken", ...focused, "taken", ...focused);
     },
   };
 }
 
+/** Not with `Frame.evaluate`, which Chromium takes for the user's own use of the page. */
+const arm = (page: Page) =>
+  page.evaluate(() => {
+    for (let i = 0; i < window.frames.length; i++) window.frames[i]?.postMessage("arm", "*");
+  });
+
+const CLOSED = "This page kept taking the keyboard";
 const terminal = (page: Page) => page.locator(".terminal-pane:visible textarea");
 const frames = (page: Page) => page.locator(".scripts-preview iframe");
 const dev = (page: Page) => page.frameLocator(".scripts-preview iframe");
-const closed = (page: Page) => page.getByText("This page kept taking the keyboard");
+const closed = (page: Page) => page.getByText(CLOSED);
 /** A click by its place: Playwright's own on an element scrolls and waits on the page. */
 async function clickIn(page: Page, selector: string, frame = dev(page)) {
   const box = await frame.locator(selector).boundingBox();
@@ -139,34 +191,34 @@ for (const [how, script] of Object.entries(THIEVES)) {
   test(`a page that takes the keyboard ${how} is closed, and the terminal gets what is typed`, async ({
     page,
   }) => {
-    const { typed } = await start(page, thief(script));
+    const { gets, typed, forget, turns, lost, robbed } = await start(page, thief(script));
     await clickIn(page, "#one");
     await page.keyboard.type("mine", { delay: 20 });
-    expect(await typed("", 4)).toEqual({ terminal: "", page: "mine" });
+    await gets({ terminal: "", page: "mine" });
 
-    await terminal(page).click();
-    await page.keyboard.type(LINE, { delay: 40 });
-    await expect(closed(page)).toBeVisible();
-    await expect(frames(page)).toHaveCount(0);
-    await expect(terminal(page)).toBeFocused();
-    const got = await typed();
-    // The page has few of the keys, and few are lost while neither has the focus.
-    expect(got.terminal.length + got.page.length).toBeGreaterThanOrEqual(LINE.length - 4);
-    expect(got.page.length).toBeLessThanOrEqual(4);
-
-    // Loaded again it is a page the user has not clicked in: WebKit lets it take nothing.
-    // Chromium lets it once, and is told of it from another process, a few keys later; one that
-    // gives the focus back, though it has none, loses Hive a key or two there.
-    await page.getByRole("button", { name: "Load it again" }).click();
-    await expect(dev(page).locator("#one")).toBeVisible();
-    await terminal(page).click();
-    await page.keyboard.type(LINE, { delay: 20 });
-    const again = await typed();
-    if (test.info().project.name === "webkit") {
-      expect(again).toEqual({ terminal: LINE, page: "" });
-    } else {
-      expect(again.page.length).toBeLessThanOrEqual(8);
-      expect(again.terminal.length + again.page.length).toBeGreaterThanOrEqual(LINE.length - 4);
+    // Loaded again it may take it as before, though the user has not clicked in it.
+    for (const again of [false, true]) {
+      if (again) await page.getByRole("button", { name: "Load it again" }).click();
+      await expect(dev(page).locator("#one")).toBeVisible();
+      await terminal(page).click();
+      if (how === "once each time") {
+        await page.keyboard.press("a");
+        await typed();
+        for (const time of [1, 2]) {
+          await forget();
+          await arm(page);
+          await turns("taken", "TEXTAREA");
+          if (time === 1) await lost();
+          else await expect(closed(page)).toBeVisible();
+          await page.keyboard.type(LINE, { delay: 20 });
+          await gets({ terminal: LINE, page: "" });
+        }
+      } else await robbed(["TEXTAREA"]);
+      await expect(frames(page)).toHaveCount(0);
+      await expect(terminal(page)).toBeFocused();
+      await typed();
+      await page.keyboard.type(LINE, { delay: 20 });
+      await gets({ terminal: LINE, page: "" });
     }
   });
 }
@@ -174,24 +226,29 @@ for (const [how, script] of Object.entries(THIEVES)) {
 test("a page that takes the keyboard as the pointer crosses it does not keep it", async ({
   page,
 }) => {
-  const { typed } = await start(
+  const { gets, typed, forget, turns, lost } = await start(
     page,
     thief("addEventListener('mousemove', () => { if (!document.hasFocus()) take(); });"),
   );
   await clickIn(page, "#one");
   await terminal(page).click();
   await typed();
+  await forget();
   const box = await dev(page).locator("#words").boundingBox();
   if (!box) throw new Error("no page");
-  await page.mouse.move(box.x + 20, box.y + 20);
-  await expect(terminal(page)).toBeFocused();
+  const cross = async (by: number) => {
+    await forget();
+    await page.mouse.move(box.x + by, box.y + by);
+    await turns("taken", "TEXTAREA");
+  };
+  await cross(20);
+  await lost();
   await page.keyboard.type(LINE, { delay: 20 });
-  expect(await typed()).toEqual({ terminal: LINE, page: "" });
+  await gets({ terminal: LINE, page: "" });
   // It keeps trying: the first time nothing had been typed for a while.
-  await page.mouse.move(box.x + 25, box.y + 25);
-  await expect(terminal(page)).toBeFocused();
-  await page.waitForTimeout(100);
-  await page.mouse.move(box.x + 30, box.y + 30);
+  await cross(25);
+  await lost();
+  await cross(30);
   await expect(closed(page)).toBeVisible();
 });
 
@@ -199,7 +256,7 @@ for (const app of [true, false]) {
   test(`the user's own use of a page works${app ? "" : ", when the app cannot tell of a press"}`, async ({
     page,
   }) => {
-    const { typed } = await start(page, PAGE, app);
+    const { typed, gets } = await start(page, PAGE, app);
     // Straight from typing in the terminal.
     await terminal(page).click();
     await page.keyboard.type("ls", { delay: 20 });
@@ -216,7 +273,7 @@ for (const app of [true, false]) {
     await clickIn(page, "#words");
     await page.waitForTimeout(100);
     await page.keyboard.press("k");
-    expect(await typed()).toEqual({ terminal: "", page: "k" });
+    await gets({ terminal: "", page: "k" });
 
     // The wheel scrolls it and leaves the keys in the terminal.
     await terminal(page).click();
@@ -228,7 +285,7 @@ for (const app of [true, false]) {
       .poll(async () => (await dev(page).locator("#one").boundingBox())?.y ?? 0)
       .toBeLessThan(box.y - 100);
     await page.keyboard.type("pwd", { delay: 20 });
-    expect(await typed()).toEqual({ terminal: "pwd", page: "" });
+    await gets({ terminal: "pwd", page: "" });
     await page.mouse.wheel(0, -400);
     await expect
       .poll(async () => (await dev(page).locator("#one").boundingBox())?.y ?? 0)
@@ -255,35 +312,34 @@ for (const app of [true, false]) {
 test("where the app cannot tell of a press, a page not under the pointer is closed", async ({
   page,
 }) => {
-  const { typed } = await start(page, thief(THIEVES["on a timer"]), false);
+  const { gets, typed, robbed } = await start(page, thief(THIEVES["on a timer"]), false);
   await clickIn(page, "#one");
   await terminal(page).click();
+  await robbed(["TEXTAREA"]);
   await typed();
-  await page.keyboard.type(LINE, { delay: 40 });
-  await expect(closed(page)).toBeVisible();
-  expect((await typed()).page.length).toBeLessThanOrEqual(4);
+  await page.keyboard.type(LINE, { delay: 20 });
+  await gets({ terminal: LINE, page: "" });
 });
 
 test("a dialog over the preview keeps what is typed in it", async ({ page }) => {
-  const { typed } = await start(page, thief(THIEVES["on a timer"]));
+  const { typed, robbed } = await start(page, thief(THIEVES["on a timer"]));
   await clickIn(page, "#one");
   await terminal(page).click();
-  await typed();
   await page.keyboard.press("ControlOrMeta+Shift+P");
   const search = page.locator("input[role=combobox]");
   await expect(search).toBeFocused();
-  await page.keyboard.type(LINE, { delay: 40 });
-  await expect(closed(page)).toHaveCount(1);
+  await robbed(["INPUT"]);
   await expect(search).toBeFocused();
-  const got = await typed();
-  expect(got.page.length).toBeLessThanOrEqual(4);
-  expect((await search.inputValue()).length).toBe(LINE.length - got.page.length);
+  await typed();
+  await page.keyboard.type(LINE, { delay: 20 });
+  await expect(search).toHaveValue(`a${LINE}`);
+  expect(await typed()).toEqual({ terminal: "", page: "" });
 });
 
 test("left with nothing focused in Hive, the page does not get the keys either", async ({
   page,
 }) => {
-  const { typed } = await start(page, thief(THIEVES["on a timer"]));
+  const { typed, robbed } = await start(page, thief(THIEVES["on a timer"]));
   await clickIn(page, "#one");
   await page.evaluate(() => {
     const field = document.createElement("input");
@@ -293,16 +349,16 @@ test("left with nothing focused in Hive, the page does not get the keys either",
   });
   await page.locator("#gone").click();
   await page.evaluate(() => document.getElementById("gone")?.remove());
+  await robbed([]);
   await typed();
-  await page.keyboard.type(LINE, { delay: 40 });
-  await expect(closed(page)).toBeVisible();
-  expect((await typed()).page.length).toBeLessThanOrEqual(4);
+  await page.keyboard.type(LINE, { delay: 20 });
+  expect((await typed()).page).toBe("");
 });
 
 test("pointing at an element first, then the terminal: one guard follows the other", async ({
   page,
 }) => {
-  await start(page, thief("window.arm = () => setInterval(take, 250);"));
+  const { robbed } = await start(page, thief(THIEVES["on a timer"]));
   await clickIn(page, "#one");
   await page.getByRole("button", { name: "Point at an element" }).click();
   const layer = page.getByRole("button", { name: "Point at an element of the page" });
@@ -310,18 +366,13 @@ test("pointing at an element first, then the terminal: one guard follows the oth
   await page.keyboard.press("Escape");
   await expect(layer).toHaveCount(0);
   await terminal(page).click();
-  await page
-    .frames()
-    .find((f) => f.url().startsWith(DEV))
-    ?.evaluate(() => (window as unknown as { arm: () => void }).arm());
-  await page.keyboard.type(LINE, { delay: 40 });
-  await expect(closed(page)).toBeVisible();
+  await robbed(["TEXTAREA"]);
 });
 
 test("of two previews only the page that takes the keyboard is closed: an HTML file's", async ({
   page,
 }) => {
-  const { typed } = await start(page, `<title>dev</title>${PAGE}`);
+  const { typed, gets, robbed } = await start(page, `<title>dev</title>${PAGE}`);
   await page.route("http://hive-file.localhost/mock/**", (route) =>
     route.fulfill({
       body: `<title>file</title>${thief(THIEVES["on a timer"])}`,
@@ -343,17 +394,17 @@ test("of two previews only the page that takes the keyboard is closed: an HTML f
   await clickIn(page, "#one", view.frameLocator("iframe"));
   await page.waitForTimeout(100);
   await page.keyboard.press("k");
-  expect((await typed("file", 1)).page).toBe("k");
+  await gets({ page: "k" }, "file");
   // The other page is given them by a click, which is no theft; then Hive is.
   await clickIn(page, "#one");
   await page.waitForTimeout(100);
   const search = page.getByRole("button", { name: "Reload the preview" });
   await search.focus();
-  await typed("file");
-  await page.keyboard.type("kkkkkkkkkkkkkkkkkkkk", { delay: 60 });
-  await expect(view.getByText("This page kept taking the keyboard")).toBeVisible();
+  await robbed(["BUTTON"], view);
   await expect(search).toBeFocused();
-  expect((await typed("file")).page.length).toBeLessThanOrEqual(4);
+  await typed("file");
+  await page.keyboard.type("kkkk", { delay: 20 });
+  expect((await typed("file")).page).toBe("");
   await expect(dev(page).locator("#one")).toBeVisible();
 });
 
@@ -408,14 +459,14 @@ test("a page busy for a while after a click keeps the keyboard the click gave it
     const start = performance.now();
     while (performance.now() - start < 1500);
   }));`;
-  const { typed } = await start(page, thief(busy));
+  const { typed, gets } = await start(page, thief(busy));
   for (let i = 0; i < 3; i++) {
     await terminal(page).click();
     await clickIn(page, "#one");
     await page.waitForTimeout(1800);
     await typed();
     await page.keyboard.press("k");
-    expect(await typed()).toEqual({ terminal: "", page: "k" });
+    await gets({ terminal: "", page: "k" });
   }
 });
 
@@ -424,7 +475,7 @@ test("a page loaded again that focuses a field is not closed while nothing is ty
 }) => {
   const field = `setTimeout(() => document.getElementById("two").focus());
     window.again = () => setTimeout(() => location.reload(), 700);`;
-  const { typed } = await start(page, thief(field));
+  const { typed, gets } = await start(page, thief(field));
   await clickIn(page, "#one");
   for (let i = 0; i < 4; i++) {
     await page
@@ -436,7 +487,7 @@ test("a page loaded again that focuses a field is not closed while nothing is ty
   }
   await typed();
   await page.keyboard.type("safe", { delay: 20 });
-  expect(await typed()).toEqual({ terminal: "safe", page: "" });
+  await gets({ terminal: "safe", page: "" });
   await expect(closed(page)).toHaveCount(0);
 });
 
@@ -444,7 +495,7 @@ test("a right click, a double click and a list give a page the keyboard, a dialo
   page,
 }) => {
   const list = `<select id="list" style="display:block;height:40px"><option>a</option><option>b</option></select>`;
-  const { typed } = await start(page, PAGE + list);
+  const { typed, gets } = await start(page, PAGE + list);
   const box = await dev(page).locator("#words").boundingBox();
   if (!box) throw new Error("no page");
   const at = [box.x + 20, box.y + 20] as const;
@@ -455,7 +506,7 @@ test("a right click, a double click and a list give a page the keyboard, a dialo
     await page.waitForTimeout(100);
     await typed();
     await page.keyboard.press("k");
-    expect(await typed()).toEqual({ terminal: "", page: "k" });
+    await gets({ terminal: "", page: "k" });
   };
   await gives(() => page.mouse.dblclick(...at));
   // Its menu is the system's in the app; none shows here.
@@ -488,7 +539,7 @@ test("a right click, a double click and a list give a page the keyboard, a dialo
 test("a click in the page while a menu of Hive's is open gives it the keyboard", async ({
   page,
 }) => {
-  const { typed } = await start(page, PAGE);
+  const { typed, gets } = await start(page, PAGE);
   for (let i = 0; i < 3; i++) {
     await terminal(page).click();
     await page.locator(".terminal-pane:visible .xterm-screen").click({ button: "right" });
@@ -499,7 +550,7 @@ test("a click in the page while a menu of Hive's is open gives it the keyboard",
     await page.waitForTimeout(150);
     await typed();
     await page.keyboard.type("mine", { delay: 20 });
-    expect(await typed()).toEqual({ terminal: "", page: "mine" });
+    await gets({ terminal: "", page: "mine" });
   }
   await expect(closed(page)).toHaveCount(0);
 });

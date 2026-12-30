@@ -187,6 +187,18 @@ export function keepKeys(
   const here = () => {
     if (!framed()) leave();
   };
+  /**
+   * A key sent to Hive's page after a frame took the focus and before it has the keys, for which
+   * nothing here has the focus: it goes to what had it. What is done with a key not handled there
+   * the browser does where the focus then is.
+   */
+  const handed = (e: KeyboardEvent) => {
+    back();
+    if (framed()) return;
+    e.stopImmediatePropagation();
+    const again = new KeyboardEvent("keydown", e);
+    if (!(document.activeElement ?? document.body).dispatchEvent(again)) e.preventDefault();
+  };
   const got = (e: Event) => {
     // When it was made: a page that holds the thread has it handled late.
     input = e.timeStamp;
@@ -194,6 +206,7 @@ export function keepKeys(
     if (key?.length === 1) typed = input;
     tab = key === "Tab" ? e : null;
     lent = lent && dialog();
+    if (key && !e.defaultPrevented && !used && framed()) handed(e as KeyboardEvent);
   };
   const pointed = (e: Event) => {
     over = e.target;

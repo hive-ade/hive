@@ -377,6 +377,47 @@ test("nor is the return of another preview's guard", async () => {
   }
 });
 
+test("a key Hive's page is given as a page takes the focus goes to what had it", async () => {
+  const [frame, note] = [make("iframe"), make("input")];
+  let used = LONG;
+  guardPage(frame, async () => used, 99);
+  const heard: string[] = [];
+  const all = (e: KeyboardEvent) => heard.push(`${(e.target as Element).tagName} ${e.key}`);
+  const own = (e: KeyboardEvent) => {
+    if (e.key === "x") e.preventDefault();
+  };
+  window.addEventListener("keydown", all);
+  note.addEventListener("keydown", own);
+  /** A key sent to the page's body; whether the browser goes on with it. */
+  const press = (name: string) =>
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }),
+    );
+  try {
+    type(note);
+    heard.length = 0;
+    // The focus is already the frame's, and the window has yet to tell.
+    frame.focus();
+    expect(press("x")).toBe(false);
+    expect(document.activeElement).toBe(note);
+    // One nobody took is typed by the browser, where the focus now is.
+    frame.focus();
+    expect(press("y")).toBe(true);
+    expect(document.activeElement).toBe(note);
+    // Once each, and not on the body.
+    expect(heard).toEqual(["INPUT x", "INPUT y"]);
+    // The user's own page is left alone.
+    now += 5000;
+    used = 5;
+    await steal(frame);
+    expect(document.activeElement).toBe(frame);
+    press("x");
+    expect(document.activeElement).toBe(frame);
+  } finally {
+    window.removeEventListener("keydown", all);
+  }
+});
+
 test("a press as old as Hive's own last one is Hive's, whichever clock reads later", async () => {
   const [frame, note] = [make("iframe"), make("input")];
   let ago = 50;
