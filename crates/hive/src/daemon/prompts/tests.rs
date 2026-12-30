@@ -320,6 +320,29 @@ async fn one_that_gave_up_waiting_gets_no_tab() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn one_that_goes_as_its_tab_closes_is_not_said_to_have_ended() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = service(tmp.path(), [7]).await;
+    let (app, mut rx, _out) = test_app(&state, None);
+    app.channels().map(7, 7);
+    let path = written(&tmp, "a", "a");
+    let waiting = edit(&state, 7, &path);
+    let id = shown(&mut rx, 7, "a").await;
+    // The close has it, and has not told `hive edit` yet.
+    let closing = state.prompts.take(&id).unwrap();
+    let Edit {
+        reader,
+        _writer,
+        served,
+    } = waiting;
+    drop((reader, _writer));
+    served.await.unwrap();
+    drop(closing);
+    // The app hears of the close alone.
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn only_the_app_that_drives_the_terminal_saves_its_prompt() {
     let tmp = tempfile::tempdir().unwrap();
     let state = service(tmp.path(), [7]).await;

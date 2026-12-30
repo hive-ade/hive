@@ -114,7 +114,7 @@ async fn ctrl_c_stops_waiting_and_the_app_is_told() {
 
 /// A `claude` of a kind: it runs `hive-edit` on the prompt, dies of a Ctrl+C, and then says whether
 /// the terminal is as it was (but for `pendin`, which macOS sets and clears by itself) and what was
-/// typed that it has not read.
+/// typed that it has not read. It first waits while there is a file `hold`.
 fn parent(env: &Env, path: &Path) -> PathBuf {
     let parent = env.path("home/parent");
     let script = format!(
@@ -123,7 +123,8 @@ fn parent(env: &Env, path: &Path) -> PathBuf {
          echo $$ > parent.pid\n\
          mode() {{ stty -a | sed 's/-*pendin//'; }}\n\
          mode=$(mode); before=$(stty -g)\n\
-         VISUAL=hive-edit EDITOR=false hive-edit '{}'\n\
+         while [ -e hold ]; do echo held; sleep 0.2; done\n\
+         VISUAL=hive-edit EDITOR=/nonexistent/ed hive-edit '{}'\n\
          echo went-on-$?\n\
          [ \"$mode\" = \"$(mode)\" ] && echo same-terminal\n\
          stty -icanon min 0 time 3\n\
@@ -183,6 +184,33 @@ async fn keys_typed_before_the_tab_closes_are_thrown_away() {
     // Not even echoed.
     assert!(!said.contains("yes"), "{said}");
     assert_eq!(read(&path), "typed");
+    stop(daemon);
+}
+
+#[tokio::test]
+async fn one_not_shown_gives_the_terminal_back_with_what_was_typed() {
+    let env = Env::new();
+    let (daemon, mut app) = started(&env).await;
+    let path = prompt(&env, "first");
+    let mut settings = hive::settings::new_install();
+    settings.agents.prompt_in_hive = false;
+    app.send(0, Control::SetSettings { settings }).await;
+    let mark = env.path("data/hive/bin/own-editor");
+    wait_until(|| mark.exists());
+    // Typed ahead, for the editor: still there after `hive edit`, which starts none here.
+    let hold = env.path("home/hold");
+    std::fs::write(&hold, "").unwrap();
+    let line = format!("{}\r", parent(&env, &path).display());
+    app.input(3, &line).await;
+    app.output_until(3, "held\r\n").await;
+    app.input(3, "ahead\r").await;
+    app.output_until(3, "ahead\r\n").await;
+    std::fs::remove_file(hold).unwrap();
+    let said = app.output_until(3, "typed[ahead]").await;
+    let why = "cannot run your editor /nonexistent/ed";
+    assert!(said.contains(why), "{said}");
+    assert!(said.contains("went-on-1"), "{said}");
+    assert!(said.contains("same-terminal"), "{said}");
     stop(daemon);
 }
 
@@ -297,6 +325,15 @@ async fn a_prompt_no_app_can_show_opens_in_the_users_own_editor() {
     // The same of a file that is no prompt.
     let other = run_on(&env.path("home/x"), "/nonexistent/ed".into());
     assert!(!other.status.success());
+    // With no editor named, the system's: none is on this `PATH`.
+    let mut unnamed = env.hive();
+    unnamed.env_remove("VISUAL").env_remove("EDITOR");
+    let out = unnamed
+        .arg("edit")
+        .env("PATH", env.path("nowhere"))
+        .output();
+    let said = String::from_utf8_lossy(&out.unwrap().stderr).into_owned();
+    assert!(said.contains("cannot run your editor vi: "), "{said}");
     // With no file at all, it is still the user's own that runs.
     let none = env.hive().arg("edit").env("VISUAL", "false").output();
     assert_eq!(none.unwrap().status.code(), Some(1));

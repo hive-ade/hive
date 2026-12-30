@@ -119,7 +119,8 @@ pub(super) async fn edit_prompt<R, W>(
 impl State {
     /// Whether the process `peer` runs in `terminal`: under its shell. Any program of the user's may
     /// say so of itself, and the tab it would get takes the keyboard; one that cannot be checked
-    /// does not, nor does one whose pid is another process's by now. How it was started is not looked at: Claude may give it a session of its own.
+    /// does not, nor does one whose pid is another process's by now. How it was started is not
+    /// looked at: Claude may give it a session of its own.
     async fn runs_in(&self, peer: Option<Id>, terminal: u32) -> bool {
         let shell = (self.terminals.lock().await.get(&terminal)).map(|open| open.session);
         let (Some((pid, started)), Some(shell), Some(table)) = (peer, shell, &self.table) else {
@@ -212,10 +213,8 @@ impl State {
         if let Some(refused) = self.save_prompt(session, prompt.clone(), content) {
             return self.reply(session, 0, &refused);
         }
-        if let Some(open) = self.prompts.take(&prompt) {
-            // `hive edit` may have gone this very moment: the text is in the file all the same.
-            let _ = open.done.send(());
-        }
+        // `hive edit` may have gone this very moment: the text is in the file all the same.
+        let _ = (self.prompts.take(&prompt)).map(|open| open.done.send(()));
         self.tell_prompt(&Control::PromptClosed { prompt });
     }
 

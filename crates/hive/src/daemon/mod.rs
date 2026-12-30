@@ -473,11 +473,10 @@ async fn serve(
             tokio::select! {
                 accepted = accept(&mut listener) => {
                     let stream = taken(accepted, &mut accept_logged).await?;
-                    if let Some(stream) = stream {
+                    let _ = stream.map(|stream| {
                         let peer = peer(&stream, &state);
-                        let served = connection(stream, peer, state.clone(), app_gone.clone());
-                        tokio::spawn(served);
-                    }
+                        tokio::spawn(connection(stream, peer, state.clone(), app_gone.clone()))
+                    });
                 }
                 _ = check.tick() => if let Some(bound) = hold.keep()? {
                     listener = bound;

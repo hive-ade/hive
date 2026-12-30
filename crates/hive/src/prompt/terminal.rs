@@ -5,6 +5,7 @@
 use std::future::pending;
 use std::io::{self, ErrorKind, Read};
 
+use futures_util::TryFutureExt;
 use nix::sys::termios::{
     FlushArg, InputFlags, LocalFlags, SetArg, SpecialCharacterIndices, Termios, tcflush, tcgetattr,
     tcsetattr,
@@ -55,22 +56,19 @@ impl Held {
                 let _ = tell.send(());
             }
         });
-        if told.await.is_err() {
-            pending().await
-        }
+        // Without a Ctrl+C, never.
+        let _ = told.or_else(|_| pending::<Result<(), ()>>()).await;
     }
 }
 
 impl Drop for Held {
     /// Gives the terminal back as it was. Once Claude died it is its shell's again, which has set it.
     fn drop(&mut self) {
-        if ours() {
+        let _ = ours().then(|| {
             // Without waiting for the output to be read, which might never happen.
             let _ = tcsetattr(io::stdin(), SetArg::TCSANOW, &self.before);
-            if self.discard {
-                let _ = tcflush(io::stdin(), FlushArg::TCIFLUSH);
-            }
-        }
+            (self.discard).then(|| tcflush(io::stdin(), FlushArg::TCIFLUSH))
+        });
     }
 }
 

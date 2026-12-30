@@ -299,7 +299,7 @@ fn own_editor(
         .map(|value| words(&value))
         .find(|words| !words.is_empty() && !is_hives(words));
     theirs.unwrap_or_else(|| {
-        let editor = cfg!(target_os = "linux") && found("editor");
+        let editor = found("editor") && cfg!(target_os = "linux");
         vec![if editor { "editor" } else { "vi" }.into()]
     })
 }
