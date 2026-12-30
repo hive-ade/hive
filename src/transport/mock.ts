@@ -2287,6 +2287,7 @@ export function createMockTransport(
     listPulls: pulls.listPulls,
     openPull: pulls.openPull,
     pickElement: async (port, ask) => askPage(port, ask),
+    sincePress: async () => null,
     async quoteForAgent(id, quote) {
       later({ type: "quoted", id, paste: mockPaste(quote), error: null });
     },

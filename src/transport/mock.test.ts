@@ -3555,6 +3555,10 @@ test("an agent's resume card, and notes that follow their worktree (36.12)", asy
   });
 });
 
+test("the fake app cannot tell when the mouse was pressed (38.25)", async () => {
+  expect(await createMockTransport().sincePress()).toBeNull();
+});
+
 test("the fake page and the fake service answer about an element (38.14)", async () => {
   const transport = createMockTransport();
   const messages: ServiceMessage[] = [];

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { FileMedia, FileText } from "../protocol";
+import { PreviewFrame } from "../shell/PreviewFrame";
 import { isSvg } from "../store";
 import { hasText } from "./buffer";
 
@@ -24,7 +25,7 @@ export const asMedia = (file: FileText): FileMedia | null =>
  */
 export function MediaView({ media, path }: { media: FileMedia; path: string }) {
   if (media.mime === "application/pdf") {
-    return <iframe className="media-view" title={path} src={media.url} />;
+    return <PreviewFrame className="media-view" title={path} src={media.url} />;
   }
   return (
     <div className="media-view hive-scroll">
@@ -82,7 +83,7 @@ export function SvgPreview(props: { text: string; path: string; deleted?: boolea
  */
 export function PagePreview({ media, path }: { media: FileMedia; path: string }) {
   return (
-    <iframe
+    <PreviewFrame
       className="media-view page-frame"
       sandbox="allow-scripts"
       title={path}

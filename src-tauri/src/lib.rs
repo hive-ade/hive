@@ -5945,6 +5945,16 @@ pub mod commands {
         Ok(())
     }
 
+    /// How long ago (ms) the mouse was pressed (38.25), which tells a click in a preview's page
+    /// from a page that focuses itself. None where the app cannot tell: anywhere but on macOS.
+    #[tauri::command]
+    pub fn since_press() -> Option<f64> {
+        #[cfg(target_os = "macos")]
+        return Some(crate::macos::since_press());
+        #[cfg(not(target_os = "macos"))]
+        None
+    }
+
     /// The menu bar icon (17.22) for what the UI sent: `shown` (the setting), the most urgent
     /// state (and whether it is pending), the pending agents and the usage ring's lines.
     #[tauri::command]

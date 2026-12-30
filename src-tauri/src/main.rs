@@ -433,6 +433,7 @@ fn main() {
             commands::set_tray,
             commands::pasted_files,
             commands::pick_element,
+            commands::since_press,
         ])
         .build(context);
     match result {

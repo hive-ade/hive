@@ -2537,6 +2537,18 @@ div.media-view {
   background: var(--page-bg);
 }
 
+/* A page that kept taking the keyboard (38.25): what was done, and the way to have it back. */
+.page-closed {
+  flex: 1;
+  grid-area: page;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  text-align: center;
+}
+
 /* A table file (23.6, src/viewer/TableView.tsx): its sheets' tabs, then a grid that scrolls
    both ways with the header row kept in view, and the note on the rows not shown. Rows are
    one line of a fixed height (the virtualizer's `ROW`); a long cell is cut, its title whole. */

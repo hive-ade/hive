@@ -463,6 +463,16 @@ test("an element of the page is asked for on a channel of its own (38.14)", asyn
   expect([failed, notice()]).toEqual(["this app cannot point at an element", null]);
 });
 
+test("the app is asked when the mouse was pressed, and a failure shows nothing (38.25)", async () => {
+  mockIPC((cmd) => (cmd === "since_press" ? 12.5 : null));
+  expect(await tauriTransport.sincePress()).toBe(12.5);
+  mockIPC(() => {
+    throw "no such command";
+  });
+  const failed = await tauriTransport.sincePress().catch((error) => error);
+  expect([failed, notice()]).toEqual(["no such command", null]);
+});
+
 test("pull request actions call their commands", async () => {
   const calls = record();
   await tauriTransport.listPulls("/r", true);
@@ -544,6 +554,7 @@ test("a command that fails shows why as an error toast, and rejects already hand
     "findDefinition",
     "outline",
     "pickElement",
+    "sincePress",
   ];
   const methods = Object.entries(tauriTransport).filter(([name]) => !own.includes(name));
   expect(methods.length).toBe(Object.keys(tauriTransport).length - own.length);

@@ -98,6 +98,7 @@ export const tauriTransport: Transport = {
       const onAnswer = new Channel<PickAnswer>(resolve);
       quiet("pick_element", { port, ask, onAnswer }).catch(reject);
     }),
+  sincePress: () => invoke<number | null>("since_press"),
   actOnPull: (project, number, action) => hosted("act_on_pull", { project, number, action }),
   createPull: (worktree, title, body, base, draft, push) =>
     hosted("create_pull", { worktree, form: { title, body, base, draft, push } }),

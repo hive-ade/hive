@@ -58,6 +58,8 @@ unsafe extern "C" {
 unsafe extern "C" {
     /// Whether this process's responsible app holds Screen Recording; never prompts. `bool`.
     fn CGPreflightScreenCaptureAccess() -> u8;
+    /// Seconds since the last event of `kind` in the login session; needs no permission.
+    fn CGEventSourceSecondsSinceLastEventType(state: i32, kind: u32) -> f64;
 }
 
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -90,6 +92,19 @@ fn answered(screen: u8, trusted: u8) -> TerminalPermissions {
         screen_recording: held(screen),
         accessibility: held(trusted),
     }
+}
+
+/// How long ago (ms) a mouse button was last pressed, wherever the pointer was: a click in a
+/// page's frame tells Hive's own page nothing (38.25). Only the time is read, never the place.
+pub fn since_press() -> f64 {
+    /// `kCGEventSourceStateCombinedSessionState`, `kCGEventLeftMouseDown`, `kCGEventRightMouseDown`.
+    const SESSION: i32 = 0;
+    const LEFT_DOWN: u32 = 1;
+    const RIGHT_DOWN: u32 = 3;
+    // SAFETY: both take plain numbers, and only read.
+    let [left, right] = [LEFT_DOWN, RIGHT_DOWN]
+        .map(|kind| unsafe { CGEventSourceSecondsSinceLastEventType(SESSION, kind) });
+    left.min(right) * 1000.0
 }
 
 /// The notification center's class.
@@ -1822,6 +1837,22 @@ mod tests {
         let read = terminal_permissions();
         assert_eq!(read.screen_recording, held(screen));
         assert_eq!(read.accessibility, held(trusted));
+    }
+
+    #[test]
+    fn the_last_press_is_the_later_of_the_two_buttons_in_milliseconds() {
+        // Whatever this machine's mouse did: read before and after, and it may be pressed meanwhile.
+        // SAFETY: both only read.
+        let read = || {
+            [1, 3].map(|kind| unsafe { CGEventSourceSecondsSinceLastEventType(0, kind) } * 1000.0)
+        };
+        let [left, right] = read();
+        let ago = since_press();
+        let after = read();
+        assert!(ago >= 0.0);
+        if after[0] >= left && after[1] >= right {
+            assert!(ago >= left.min(right) && ago <= after[0].min(after[1]), "{ago}");
+        }
     }
 
     #[test]

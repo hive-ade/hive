@@ -934,6 +934,14 @@ macOS, for a worktree of this Mac: the Preview's bar has **Point at an element**
 6. **The service** (`hive::element`, then `hive::quote`) makes the text, which the card shows whole before it is sent. The page's address is kept only at a port of the worktree's block. The hinted file is kept only when it is a regular file git lists in the worktree: by its whole path, or as the one file whose path ends so. The rest is the page's word, on lines marked `> `, the component and the file named as a guess and the file without an `@`. The user's note comes after, unmarked.
 7. **Checked** in a real `WKWebView` that is in no window and cannot reach the window server (`src-tauri/tests/element_picker`, macOS), and the scripts in Chromium and WebKit against honest, hostile and large pages (`e2e/element-picker.e2e.ts`).
 
+### The keyboard and the previews (38.25)
+
+A page the user clicked in once may focus itself at any time (in WebKit for good, in Chromium for 5 s after the click), and would then get what is typed in a terminal. `PreviewFrame` (`src/shell/PreviewFrame.tsx`) draws every frame of a page that is not Hive's (the dev server's, an HTML file's, a PDF's), each with a guard of its own (`keepKeys`). While the user points at an element the layer's guard is the only one of that frame.
+
+1. **Whose the keyboard is.** The page's only when the user gave it: with Tab from Hive, or by pressing the mouse over the frame. Hive's page sees no event of a click in a frame, and neither `:active`, `:hover` nor `navigator.userActivation` tells one (measured). The pointer over the frame is no proof, as the page is told of it too and may take the focus as it passes. So the app is asked: the command `since_press` answers how long ago (ms) a mouse button was pressed, from macOS's own count (the time, never the place; no permission). It counts when the pointer is over that frame, the press is less than 1 s old and later than the last key or press Hive got. Null anywhere but on macOS: the pointer's place is then all there is.
+2. **A page that takes it.** The focus goes back to what had it. The second time since the user last used the page, however far apart, the frame is closed, with a message and "Load it again": a new page, which cannot focus itself until it is clicked.
+3. **What a page can still do.** Get the keys typed between the theft and the return: twice at most, but as many as are typed while it holds the thread, which in WebKit it shares with Hive. Take the focus within a second of a real press over it. Off macOS, take it while the pointer is over it.
+
 ### Commit, push and run CI (27.6)
 
 D27.3 (the human, 2026-11-24) changes 9.31 (b): Hive pushes, as a click of the user's. The agent is never asked to commit or push (#52); nothing merges (#12).

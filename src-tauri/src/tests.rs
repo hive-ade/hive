@@ -7583,3 +7583,20 @@ async fn the_ui_is_told_of_the_element_picker_and_asks_through_its_command() {
     let none = json!("this app cannot point at an element");
     assert_eq!(pick(&app(self::hive())), Err(none));
 }
+
+#[test]
+fn the_ui_asks_how_long_ago_the_mouse_was_pressed() {
+    let app = mock_builder()
+        .invoke_handler(tauri::generate_handler![since_press])
+        .build(mock_context(noop_assets()))
+        .unwrap();
+    let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let told = invoke(&webview, "since_press", json!({})).unwrap();
+    if cfg!(target_os = "macos") {
+        assert!(told.as_f64().is_some_and(|ago| ago >= 0.0), "{told}");
+    } else {
+        assert_eq!(told, Value::Null);
+    }
+}

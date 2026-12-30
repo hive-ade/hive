@@ -9,6 +9,7 @@ import { transport } from "../transport";
 import { Select } from "../ui/Select";
 import { ElementLayer, elementNoteKey } from "./ElementLayer";
 import { RefreshIcon } from "./icons";
+import { PreviewFrame } from "./PreviewFrame";
 import { PanelHead } from "./panelParts";
 import { dropKept, useKept, viewKey } from "./panelPlace";
 
@@ -277,9 +278,10 @@ function DevServer(props: {
       </div>
       <div className="scripts-preview-page">
         {taken === null && (
-          <iframe
+          <PreviewFrame
             key={props.loads}
-            ref={frame}
+            frame={frame}
+            pointing={pointing}
             className="page-frame"
             title={`Dev server at localhost:${shown}`}
             src={`http://localhost:${shown}/`}

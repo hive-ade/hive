@@ -1167,3 +1167,7 @@ Every default the agents took in Stages 1–9, one row per task (reviewed 2026-0
 | 38.16 | A button that asks before it acts ends in "…", as Delete… and Push… did: Merge…, Close… and Cancel run… in the PRs and Actions views, Commit…, End…, Reset all…. The button in the question itself has none. | pending |
 | 38.16 | A toast of one sentence has no full stop; one of more has them. | pending |
 | 38.16 | The service says "Cannot", "color", "folder" and "email" everywhere, as the app does; docs written in British English keep their spelling outside the messages they quote. | pending |
+| 38.25 | A page is closed the second time it takes the keyboard since the user last used it, however far apart. One time is borne, as an honest page that loads again may focus a field; the limit of 38.14 (three within 5 s) would let a page that takes it every few seconds go on for ever. | pending |
+| 38.25 | What tells a click in a page from a page that focuses itself is asked of macOS (`since_press`: how long ago a mouse button was pressed, never where), a small command of the app. Off macOS the app cannot tell, and the pointer being over the page is enough. | pending |
+| 38.25 | A page the user was in when a dialog opened does not get the keyboard back as the dialog closes: a click in it, or Tab, does. | pending |
+| 38.25 | The page closed says "This page kept taking the keyboard, so Hive closed it.", with "Load it again". While the user points at an element it is shown again. | pending |

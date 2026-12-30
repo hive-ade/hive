@@ -226,6 +226,11 @@ export interface Transport {
    */
   pickElement(port: number, ask: PickAsk): Promise<PickAnswer>;
   /**
+   * How long ago a mouse button was pressed (ms, 38.25), wherever it was: the app is asked, as a
+   * page's frame tells of none. Null where it cannot tell (anywhere but on macOS).
+   */
+  sincePress(): Promise<number | null>;
+  /**
    * Answered by `pull_done` (then `pull` and `pulls` again) or `pull_failed`; a checkout by
    * `worktree_created`. Ask before merging or closing.
    */
