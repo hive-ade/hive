@@ -91,11 +91,13 @@ async function start(page: Page, html: string, app = true) {
       if (e.data?.pressed) at = e.data.pressed;
     });
     const turns: string[] = [];
-    Object.assign(w, { turns });
+    const times: number[] = [];
+    Object.assign(w, { turns, times });
     const turn = (e: Event) => {
       if (e.target !== window) {
         if (e.type === "focus") turns.push((e.target as HTMLElement).tagName);
       } else if (e.type === "blur") turns.push("taken");
+      times[turns.length - 1] ??= performance.now();
     };
     addEventListener("blur", turn, true);
     addEventListener("focus", turn, true);
@@ -135,7 +137,8 @@ async function start(page: Page, html: string, app = true) {
   /** Forgets who got the focus until now. */
   const forget = () =>
     page.evaluate(() => {
-      (window as unknown as { turns: string[] }).turns.length = 0;
+      const w = window as unknown as { turns: string[]; times: number[] };
+      w.turns.length = w.times.length = 0;
     });
   /** Who got the focus since, waited for: "taken", by a page, or what of Hive's (a tag name). */
   const turns = (...who: string[]) =>
@@ -153,13 +156,14 @@ async function start(page: Page, html: string, app = true) {
     /**
      * The page, told to take the keyboard from `focused` (a tag name; none, nothing of Hive's)
      * while the user types there, takes it twice, is sent back each time, and is closed. How many
-     * keys it gets meanwhile is up to the machine; it gets none after.
+     * keys it gets meanwhile (of `keys`, typed through it) is up to the machine; it gets none after.
      */
-    robbed: async (focused: string[], within = page.locator("body")) => {
+    robbed: async (focused: string[], within = page.locator("body"), keys = "") => {
       await page.keyboard.press("a");
       await typed();
       await forget();
       await arm(page);
+      await page.keyboard.type(keys, { delay: 40 });
       await expect(within.getByText(CLOSED)).toBeVisible();
       await turns("taken", ...focused, "taken", ...focused);
     },
@@ -554,3 +558,41 @@ test("a click in the page while a menu of Hive's is open gives it the keyboard",
   }
   await expect(closed(page)).toHaveCount(0);
 });
+
+// How long a page has the keyboard at a time, by the clock of Hive's page: the median of six, as a
+// busy machine may be late once, and a guard that is slow is so each time. Measured on a slowed
+// Mac: at most 12 ms with nothing typed, so that under 100 ms a quick typist loses a key at most;
+// Chromium puts Hive's timers off while there are keys to handle, up to 155 ms.
+for (const [when, keys, most] of [
+  ["at once", "", 100],
+  ["soon while the user types, and no key is lost but one the browser drops", LINE, 300],
+] as const) {
+  test(`a page that takes the keyboard is sent back ${when}`, async ({ page }) => {
+    const { typed, robbed } = await start(page, thief(THIEVES["on a timer"]));
+    // The app is asked, as the pointer lies over the page, and answers as fast as it does.
+    await page.evaluate(async () => {
+      const url = "/src/transport/index.ts";
+      (await import(url)).transport.sincePress = async () => 60_000;
+    });
+    await clickIn(page, "#one");
+    const spans: number[] = [];
+    for (let load = 0; load < 3; load++) {
+      if (load > 0) await page.getByRole("button", { name: "Load it again" }).click();
+      await expect(dev(page).locator("#one")).toBeVisible();
+      await terminal(page).click();
+      const box = await frames(page).boundingBox();
+      if (!box) throw new Error("no page");
+      await page.mouse.move(box.x + 60, box.y + 200);
+      await robbed(["TEXTAREA"], undefined, keys);
+      const got = await typed();
+      // One for each theft at most: the one typed as the focus moves, which WebKit gives nobody.
+      const lost = keys.length - got.terminal.length - got.page.length;
+      expect(lost).toBeLessThanOrEqual(2);
+      const times = await page.evaluate(() => (window as unknown as { times: number[] }).times);
+      const [taken = 0, back = 0, again = 0, last = 0] = times;
+      spans.push(back - taken, last - again);
+    }
+    const [, , , median] = spans.sort((a, b) => a - b);
+    expect(median, spans.join(" ")).toBeLessThan(most);
+  });
+}

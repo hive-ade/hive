@@ -377,44 +377,41 @@ test("nor is the return of another preview's guard", async () => {
   }
 });
 
-test("a key Hive's page is given as a page takes the focus goes to what had it", async () => {
+/** A key the browser still sends to Hive's page, just after a frame took the focus. */
+const early = () => key(document.body, "x");
+
+test("a click in a page wins over a key sent to Hive's page before the app answers", async () => {
   const [frame, note] = [make("iframe"), make("input")];
-  let used = LONG;
-  guardPage(frame, async () => used, 99);
-  const heard: string[] = [];
-  const all = (e: KeyboardEvent) => heard.push(`${(e.target as Element).tagName} ${e.key}`);
-  const own = (e: KeyboardEvent) => {
-    if (e.key === "x") e.preventDefault();
-  };
-  window.addEventListener("keydown", all);
-  note.addEventListener("keydown", own);
-  /** A key sent to the page's body; whether the browser goes on with it. */
-  const press = (name: string) =>
-    document.body.dispatchEvent(
-      new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }),
-    );
+  let answer = (_ago: number) => {};
+  guardPage(frame, () => new Promise((done) => (answer = done)), 1);
+  type(note);
+  point(frame);
+  frame.focus();
+  window.dispatchEvent(new Event("blur"));
+  await settle();
+  early();
+  expect(document.activeElement).toBe(frame);
+  answer(0);
+  await settle();
+  expect(taken).toBe(0);
+});
+
+test("a key sent to Hive's page as a page takes the focus counts no theft against another", async () => {
+  const [frame, other, note] = [make("iframe"), make("iframe"), make("input")];
+  let others = 0;
+  guardPage(frame, async () => LONG, 1);
+  const stopFrame = stop;
+  stop = keepKeys(other, { limit: () => 1, taken: () => others++, sincePress: async () => LONG });
   try {
     type(note);
-    heard.length = 0;
-    // The focus is already the frame's, and the window has yet to tell.
     frame.focus();
-    expect(press("x")).toBe(false);
+    window.dispatchEvent(new Event("blur"));
+    early();
+    await settle();
     expect(document.activeElement).toBe(note);
-    // One nobody took is typed by the browser, where the focus now is.
-    frame.focus();
-    expect(press("y")).toBe(true);
-    expect(document.activeElement).toBe(note);
-    // Once each, and not on the body.
-    expect(heard).toEqual(["INPUT x", "INPUT y"]);
-    // The user's own page is left alone.
-    now += 5000;
-    used = 5;
-    await steal(frame);
-    expect(document.activeElement).toBe(frame);
-    press("x");
-    expect(document.activeElement).toBe(frame);
+    expect([taken, others]).toEqual([1, 0]);
   } finally {
-    window.removeEventListener("keydown", all);
+    stopFrame();
   }
 });
 
