@@ -279,6 +279,7 @@ Also not now (the human, 2026-11-24, D27.2): hosted cloud runners and a web or p
 ## Open items for the human
 
 - Before 39.11: choose Hive's licence, and the contact the code of conduct names for reports.
+- After 38.11, with the real `claude` in one of Hive's terminals (agents never run it): press Ctrl+G, type, close the tab, and see the text back in Claude; press Ctrl+G and then Ctrl+C in the terminal, and see that Claude is usable; and ask Claude to run `git commit` with no message, and see that no tab opens in Hive.
 - After 38.10, with the real `claude` (agents never run it), send to an agent, from a pull request, a review thread whose text has these two, and do not press Enter: (1) `/usr/share/httpd/icons/bomb.png`, a picture every Mac has: no `[Image #1]` may appear in the prompt; (2) `ultrathink`, which must read `ultra think` and not light up. If either fails, tell which.
 - Update `docs/hive.md` when they land: 36.14 (F8's order, 2.3), 36.16 (new shortcuts, #35), 38.11 (`hive edit`, #26).
 - 17.10 moved to 33.15 (2026-11-28).
