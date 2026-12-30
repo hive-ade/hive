@@ -171,6 +171,11 @@ async fn hook_connection<R, W>(
             let mut writer = writer;
             let _ = writer.send(Frame::control(0, &reply)).await;
         }
+        // `hive edit` (38.11): held until the user is done with the prompt.
+        #[cfg(unix)]
+        Ok(Control::EditPrompt { path }) => {
+            super::prompts::edit_prompt(state, (frame.channel, &path), reader, writer).await;
+        }
         Ok(Control::Badge { text }) => {
             let channel = frame.channel;
             // Held while sending, so a badge cannot follow the terminal's `terminal_exited`.
@@ -706,6 +711,10 @@ pub(super) async fn app_frame(
             // Trust, languages and limits (30.2a).
             if saved {
                 state.code_settings();
+                #[cfg(unix)]
+                tokio::task::block_in_place(|| {
+                    super::own_editor(&state.bin_dir, &state.settings);
+                });
             }
             // Nothing when the theme shown is the same (a refusal changes nothing).
             state.themes_changed(&mut themes, None).await;
@@ -1361,6 +1370,12 @@ pub(super) async fn app_frame(
         Ok(Control::GetResumeCard { id }) => state.resume_card(session, id),
         Ok(Control::WatchTimeline { id, turn }) => state.watch_timeline(session, id, turn).await,
         Ok(Control::UnwatchTimeline) => session.timeline().close(),
+        #[cfg(unix)]
+        Ok(Control::SetPrompt { prompt, content }) => state.set_prompt(session, prompt, content),
+        #[cfg(unix)]
+        Ok(Control::ClosePrompt { prompt, content }) => {
+            state.close_prompt(session, prompt, content);
+        }
         Ok(Control::SetNote { target, text }) => state.set_note(session, target, text),
         Ok(Control::WatchResources) => state.watch_resources(session),
         Ok(Control::UnwatchResources) => session.watch_resources(None),

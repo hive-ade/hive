@@ -154,7 +154,9 @@ async fn request<S: AsyncRead + AsyncWrite>(stream: S, message: Control) -> io::
 }
 
 /// The next control message; the end of the connection is an error.
-async fn next<R: AsyncRead + Unpin>(reader: &mut FramedRead<R, FrameCodec>) -> io::Result<Control> {
+pub(crate) async fn next<R: AsyncRead + Unpin>(
+    reader: &mut FramedRead<R, FrameCodec>,
+) -> io::Result<Control> {
     let frame = reader.next().await.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::UnexpectedEof,

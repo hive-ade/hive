@@ -1281,6 +1281,24 @@
     "message": "m"
   },
   {
+    "type": "prompt_opened",
+    "prompt": "1",
+    "content": "c"
+  },
+  {
+    "type": "prompt_closed",
+    "prompt": "1"
+  },
+  {
+    "type": "prompt_ended",
+    "prompt": "1"
+  },
+  {
+    "type": "prompt_failed",
+    "prompt": "1",
+    "message": "m"
+  },
+  {
     "type": "archive_plan",
     "path": "/r",
     "changed": 3,
@@ -1752,6 +1770,7 @@
         "long_command_mins": 20,
         "confirm_close": true,
         "keep_awake": true,
+        "prompt_in_hive": true,
         "alert_rules": []
       },
       "worktrees": {

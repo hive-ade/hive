@@ -735,6 +735,21 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             Owner,
         ),
         (Control::PluginDev { folder: w() }, Owner),
+        (Control::EditPrompt { path: w() }, Owner),
+        (
+            Control::SetPrompt {
+                prompt: "1".into(),
+                content: "x".into(),
+            },
+            Owner,
+        ),
+        (
+            Control::ClosePrompt {
+                prompt: "1".into(),
+                content: None,
+            },
+            Owner,
+        ),
         (Control::PluginConfirm { review: 1 }, Owner),
         (Control::PluginCancel { review: 1 }, Owner),
         (Control::PluginRemove { id: "dusk".into() }, Owner),
@@ -1075,6 +1090,11 @@ const SERVICE_MESSAGES: &[&str] = &[
     "ProcessEnded",
     "Notes",
     "NoteFailed",
+    "PromptShown",
+    "PromptOpened",
+    "PromptClosed",
+    "PromptEnded",
+    "PromptFailed",
     "SearchResults",
     "Dirs",
     "File",
@@ -1139,7 +1159,7 @@ fn every_service_message_is_unexpected_from_an_app() {
         "../../../../hive-protocol/tests/app-messages.json"
     ))
     .unwrap();
-    // And `hive agents`' answer, which only the hook socket's CLI receives.
+    // And what only the hook socket's CLI receives: `hive agents`' answer, and `hive edit`'s.
     let agent = serde_json::json!({
         "type": "agent_listed",
         "agent": {"id": "s", "terminal": 2, "project": null, "worktree": null, "cwd": null,
@@ -1149,6 +1169,7 @@ fn every_service_message_is_unexpected_from_an_app() {
     samples.extend([
         serde_json::from_value(agent).unwrap(),
         Control::AgentsListed,
+        Control::PromptShown,
     ]);
     let mut names = Vec::new();
     for message in &samples {

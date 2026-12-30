@@ -65,6 +65,15 @@ enum Command {
         #[arg(long)]
         clear: bool,
     },
+    /// Edit Claude's prompt in a tab of the Hive app, and return once that tab is closed: what
+    /// Ctrl+G runs in Claude Code in Hive's terminals. Any other file, or a prompt no app can
+    /// show, opens in your own editor ($VISUAL, else $EDITOR, else vi).
+    #[cfg(unix)]
+    Edit {
+        /// The file, and whatever else an editor is given.
+        #[arg(required = true, value_name = "FILE")]
+        args: Vec<std::ffi::OsString>,
+    },
     /// Claude Code's statusline in Hive's terminals (JSON on stdin): reports the 5-hour usage
     /// to the service, then runs the user's own statusline and prints what it prints.
     Statusline,
@@ -157,6 +166,15 @@ pub fn run() -> ExitCode {
     if matches!(cli.command, Command::Daemon { .. } | Command::Bridge { .. }) {
         // SAFETY: the process still has one thread.
         unsafe { std::env::remove_var(hive_protocol::TERMINAL_KEY) };
+        // Nor is the editor `claude` was given theirs (38.11): the user's own comes back.
+        #[cfg(unix)]
+        if let Some(visual) = crate::prompt::user_visual(&|name| std::env::var_os(name)) {
+            crate::prompt::restore(visual, |name, value| match value {
+                // SAFETY: as above.
+                Some(value) => unsafe { std::env::set_var(name, value) },
+                None => unsafe { std::env::remove_var(name) },
+            });
+        }
     }
     let paths = Paths::from_env();
     // `hive statusline` exits with the user's statusline's code.
@@ -212,6 +230,20 @@ pub fn run() -> ExitCode {
             };
             // `--clear` leaves `text` empty, which clears the badge.
             block_on(crate::hook::badge(&paths, terminal, text.join(" ")))
+        }
+        #[cfg(unix)]
+        Command::Edit { args } => {
+            let terminal = terminal_id(std::env::var("HIVE_TERMINAL_ID").ok());
+            let shown = match terminal.zip(crate::prompt::prompt(&args)) {
+                Some((terminal, path)) => {
+                    block_on(async { Ok(crate::prompt::edit(&paths, terminal, path).await) })
+                }
+                None => Ok(false),
+            };
+            match shown {
+                Ok(true) => Ok(()),
+                _ => Err(crate::prompt::own(&args)),
+            }
         }
         Command::Statusline => block_on(statusline(&paths)).and_then(|(out, status)| {
             code = status;

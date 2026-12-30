@@ -43,6 +43,11 @@ sort! {
         | AskToDrive
         | FindPaths
         | Hook
+        | SetPrompt
+        | ClosePrompt
+        // Not the app's either way: `hive edit` asks and reads the answer (38.11).
+        | EditPrompt
+        | PromptShown
         | StatuslineUsage
         | ListProjects
         | AddProject
@@ -309,6 +314,10 @@ sort! {
         | ProcessEnded
         | Notes
         | NoteFailed
+        | PromptOpened
+        | PromptClosed
+        | PromptEnded
+        | PromptFailed
         | SearchResults
         | Dirs
         | File
@@ -1292,6 +1301,16 @@ fn samples() -> Vec<Control> {
             }],
         },
         NoteFailed { message: s("m") },
+        PromptOpened {
+            prompt: s("1"),
+            content: s("c"),
+        },
+        PromptClosed { prompt: s("1") },
+        PromptEnded { prompt: s("1") },
+        PromptFailed {
+            prompt: s("1"),
+            message: s("m"),
+        },
         ArchivePlan {
             path: s("/r"),
             changed: 3,
