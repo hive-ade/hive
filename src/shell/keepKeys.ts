@@ -1,3 +1,4 @@
+import { isTauri } from "@tauri-apps/api/core";
 import { watchFocus } from "../window";
 
 /** Thefts of the keyboard count together within this long (ms). */
@@ -8,6 +9,8 @@ const FRAMES = "iframe, object, embed";
 
 /** A press of the mouse gives a page the keyboard within this long, Tab within the shorter (ms). */
 const PRESSED = 1000;
+/** One press is told by two clocks: one this close (ms) to Hive's last input is that input. */
+const APART = 50;
 const TABBED = 100;
 /**
  * The app is waited for this long (ms) to say when the mouse was pressed; then a little more, as
@@ -24,6 +27,12 @@ const TYPING = 250;
 const DOUBT = 0.25;
 /** A page that took the focus and held the thread this long (ms) had keys to read. */
 const HELD = 250;
+
+/**
+ * A guard, any preview's, gives Hive the focus back: that is no input of the user's, or a click in a
+ * page just after would be refused.
+ */
+let returning = false;
 
 const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
@@ -80,7 +89,11 @@ export function keepKeys(
   let input = performance.now();
   /** The last key that types something. */
   let typed = Number.NEGATIVE_INFINITY;
+  let behind = false;
+  /** Out of the app: it was seen without the focus. */
   let away = false;
+  /** The app tells of another in front before the page itself knows. */
+  const inFront = () => !behind && document.hasFocus();
   let tab: Event | null = null;
   const dialog = () => document.querySelector("dialog[open]") !== null;
   const leave = () => {
@@ -91,20 +104,22 @@ export function keepKeys(
     if ((e.target as Element).matches(FRAMES)) return;
     last = e.target as Element;
     leave();
-    input = e.timeStamp;
+    if (!returning) input = e.timeStamp;
     tab = null;
   };
   const back = () => {
     // Left first: else the frame still gets the keys.
     framed()?.blur();
     const to = last?.isConnected && !last.matches(`body, ${FRAMES}`) ? last : options.home?.();
+    returning = true;
     (to as HTMLElement | null | undefined)?.focus();
+    returning = false;
     // With nothing to give it to, WebKit leaves it in the frame.
     if (framed()) window.focus();
   };
   /** Null when the user gave `held`'s page the keyboard, which it got at `at`; else what it counts. */
   const refused = async (held: Element, at: number, ask: () => Promise<number | null>) => {
-    if (!document.hasFocus()) return 1;
+    if (!inFront()) return 1;
     if (lent && !dialog()) return null;
     // Tab in a terminal or the editor is a key of theirs, and leads nowhere.
     if (tab && at - tab.timeStamp < TABBED && !tab.defaultPrevented) return null;
@@ -115,21 +130,21 @@ export function keepKeys(
       ask().catch(() => "failed" as const),
       wait(ASKED).then(() => wait(LATE)),
     ]);
-    // The page has no part in it.
-    if (ago === "failed") return 0;
-    if (ago === undefined) return DOUBT;
-    if (!document.hasFocus()) return 1;
+    if (ago === "failed") return DOUBT;
+    // The page may hold the thread for that, and read what is typed.
+    if (ago === undefined) return at - typed > SPAN ? DOUBT : 1;
+    if (!inFront()) return 1;
     if (ago === null) return at - typed < TYPING ? 1 : over ? null : DOUBT;
     // From when it was asked, so never later than it was: a press in Hive stays Hive's.
     const pressed = asked - ago;
-    return pressed > input && at - pressed < PRESSED ? null : 1;
+    return pressed > input + APART && at - pressed < PRESSED ? null : 1;
   };
   const lost = async (at: number) => {
     if (!frame.isConnected) return;
     const held = framed();
     // Another app has it, or a dialog or menu of the system's; but the page may take its place
     // here meanwhile, for when the user comes back.
-    if (!held && !document.hasFocus()) return;
+    if (!held && !inFront()) return;
     let counts = 1;
     if (held && sincePress) {
       if (used) return;
@@ -165,7 +180,7 @@ export function keepKeys(
       if (!stopped) await lost(at);
       pending = false;
       // Taken again meanwhile.
-      if (sincePress && !used && document.hasFocus() && framed()) left();
+      if (sincePress && !used && inFront() && framed()) left();
     });
   };
   // The keys are Hive's again without a focus of its own: a press on its page.
@@ -198,13 +213,18 @@ export function keepKeys(
   // Taken while the app was not in front, which may tell nothing at the time.
   const unwatch = watchFocus((focused) => {
     if (!focused) {
-      // A frame that takes the focus from Hive is not another app.
-      if (document.hasFocus()) return;
+      // Out of the app the page's own events are all there is, and a frame that takes the focus
+      // from Hive is not another app.
+      if (!isTauri() && document.hasFocus()) return;
+      // There hasFocus() alone tells, as no event may say that Hive is back.
+      behind = isTauri();
       away = true;
       over = null;
       return;
     }
-    if (away) input = performance.now();
+    // There a frame that gives the focus back says so too.
+    if (isTauri() || away) input = performance.now();
+    behind = false;
     away = false;
     if (framed()) left();
   });

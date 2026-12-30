@@ -1,4 +1,11 @@
-import { type ComponentProps, type RefObject, useEffect, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import { transport } from "../transport";
 import { keepKeys } from "./keepKeys";
 
@@ -28,8 +35,11 @@ export function PreviewFrame({
   // The address of the page closed: another one shows.
   const [closed, setClosed] = useState<string | null>(null);
   const shown = pointing || closed !== page.src;
-  const { src } = page;
-  /** The frame that had a guard, or the layer's. */
+  const taken = useEffectEvent(() => setClosed(page.src ?? null));
+  /**
+   * The frame that had a guard, or the layer's. One guard goes on through its addresses: a file
+   * saved has another, and the user is still in its page.
+   */
   const guarded = useRef<HTMLIFrameElement>(null);
   useEffect(() => {
     const first = guarded.current !== ref.current;
@@ -38,10 +48,10 @@ export function PreviewFrame({
     return keepKeys(ref.current, {
       first,
       limit: () => THEFTS,
-      taken: () => setClosed(src ?? null),
+      taken: () => taken(),
       sincePress: () => transport.sincePress(),
     });
-  }, [shown, pointing, ref, src]);
+  }, [shown, pointing, ref]);
   if (shown) return <iframe ref={ref} {...page} />;
   return (
     <div className="hint page-closed">

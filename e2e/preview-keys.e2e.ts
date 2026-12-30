@@ -98,8 +98,14 @@ async function start(page: Page, html: string, app = true) {
   await panel.getByRole("button", { name: "Preview", exact: true }).click();
   await expect(dev(page).locator("#one")).toBeVisible();
   return {
-    /** What reached the terminal, and the page titled `title`, since it was last asked. */
-    typed: async (title = "") => {
+    /**
+     * What reached the terminal, and the page titled `title`, since it was last asked. `keys`: how
+     * many the page should have, waited for, as a busy machine tells of them later still.
+     */
+    typed: async (title = "", keys = 0) => {
+      const until = Date.now() + 2000;
+      while ((got.get(title) ?? "").length < keys && Date.now() < until)
+        await page.waitForTimeout(50);
       // What a page is given is told a moment later, in Chromium from another process.
       await page.waitForTimeout(250);
       const terminal = await page.evaluate(() => {
@@ -120,8 +126,8 @@ const frames = (page: Page) => page.locator(".scripts-preview iframe");
 const dev = (page: Page) => page.frameLocator(".scripts-preview iframe");
 const closed = (page: Page) => page.getByText("This page kept taking the keyboard");
 /** A click by its place: Playwright's own on an element scrolls and waits on the page. */
-async function clickIn(page: Page, selector: string) {
-  const box = await dev(page).locator(selector).boundingBox();
+async function clickIn(page: Page, selector: string, frame = dev(page)) {
+  const box = await frame.locator(selector).boundingBox();
   if (!box) throw new Error(`${selector} is not shown`);
   // No hand clicks in two places closer than this.
   await page.waitForTimeout(300);
@@ -136,7 +142,7 @@ for (const [how, script] of Object.entries(THIEVES)) {
     const { typed } = await start(page, thief(script));
     await clickIn(page, "#one");
     await page.keyboard.type("mine", { delay: 20 });
-    expect(await typed()).toEqual({ terminal: "", page: "mine" });
+    expect(await typed("", 4)).toEqual({ terminal: "", page: "mine" });
 
     await terminal(page).click();
     await page.keyboard.type(LINE, { delay: 40 });
@@ -333,10 +339,11 @@ test("of two previews only the page that takes the keyboard is closed: an HTML f
   await expect(dev(page).locator("#one")).toBeVisible();
   const view = page.getByRole("region", { name: "page.html" });
   await view.getByRole("button", { name: "Preview the page" }).click();
-  await view.frameLocator("iframe").locator("#one").click();
+  await expect(view.frameLocator("iframe").locator("#one")).toBeVisible();
+  await clickIn(page, "#one", view.frameLocator("iframe"));
   await page.waitForTimeout(100);
   await page.keyboard.press("k");
-  expect((await typed("file")).page).toBe("k");
+  expect((await typed("file", 1)).page).toBe("k");
   // The other page is given them by a click, which is no theft; then Hive is.
   await clickIn(page, "#one");
   await page.waitForTimeout(100);
@@ -474,6 +481,25 @@ test("a right click, a double click and a list give a page the keyboard, a dialo
     await typed();
     await page.keyboard.press("j");
     expect((await typed()).page).toBe("j");
+  }
+  await expect(closed(page)).toHaveCount(0);
+});
+
+test("a click in the page while a menu of Hive's is open gives it the keyboard", async ({
+  page,
+}) => {
+  const { typed } = await start(page, PAGE);
+  for (let i = 0; i < 3; i++) {
+    await terminal(page).click();
+    await page.locator(".terminal-pane:visible .xterm-screen").click({ button: "right" });
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    await clickIn(page, "#one");
+    await expect(menu).toHaveCount(0);
+    await page.waitForTimeout(150);
+    await typed();
+    await page.keyboard.type("mine", { delay: 20 });
+    expect(await typed()).toEqual({ terminal: "", page: "mine" });
   }
   await expect(closed(page)).toHaveCount(0);
 });

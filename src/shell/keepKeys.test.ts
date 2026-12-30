@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { emit } from "@tauri-apps/api/event";
+import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { keepKeys, SPAN } from "./keepKeys";
 
 const made: HTMLElement[] = [];
@@ -134,7 +136,7 @@ test("a page that hands the keys on to another frame, to take them from there, i
 /** What the app says of the mouse, in a test that has it silent or failing. */
 type Answer = () => Promise<number | null>;
 /** A guard of a page the user may use: `ago` is how long since the mouse was pressed. */
-function useGuard(frame: HTMLIFrameElement, ago: Answer, limit = 2, first = true) {
+function guardPage(frame: HTMLIFrameElement, ago: Answer, limit = 2, first = true) {
   stop = keepKeys(frame, { limit: () => limit, taken: () => taken++, sincePress: ago, first });
 }
 const LONG = 60_000;
@@ -147,7 +149,7 @@ const key = (at: HTMLElement, name: string, prevent = false) => {
   at.dispatchEvent(e);
 };
 /** Something of Hive's has the keys and is typed in, then the time given goes by. */
-const type = (at: HTMLElement, then = 50) => {
+const type = (at: HTMLElement, then = 100) => {
   at.focus();
   key(at, "a");
   now += then;
@@ -161,7 +163,7 @@ const settle = (ms = 5) => new Promise((done) => setTimeout(done, ms));
 test("a page keeps the keyboard a press over it gave, until Hive has it again (38.25)", async () => {
   const [frame, note] = [make("iframe"), make("input")];
   let ago = 5;
-  useGuard(frame, async () => ago);
+  guardPage(frame, async () => ago);
   type(note);
   point(frame);
   await steal(frame);
@@ -183,11 +185,11 @@ test("a page keeps the keyboard a press over it gave, until Hive has it again (3
 test("a page the user uses again starts from no theft", async () => {
   const [frame, note] = [make("iframe"), make("input")];
   let ago = LONG;
-  useGuard(frame, async () => ago);
+  guardPage(frame, async () => ago);
   type(note);
   await steal(frame);
   ago = 5;
-  now += 50;
+  now += 100;
   await steal(frame);
   expect(document.activeElement).toBe(frame);
   ago = LONG;
@@ -205,7 +207,7 @@ test("a press in Hive, an old one, or one with the pointer elsewhere gives a pag
     asked++;
     return ago;
   };
-  useGuard(frame, answer, 99);
+  guardPage(frame, answer, 99);
   const refused = async () => {
     await steal(frame);
     expect(document.activeElement).toBe(note);
@@ -237,14 +239,14 @@ test("a press in Hive, an old one, or one with the pointer elsewhere gives a pag
   const row = make("button");
   point(row);
   row.remove();
-  now += 50;
+  now += 100;
   await steal(frame);
   expect([document.activeElement, asked]).toEqual([frame, 4]);
 });
 
 test("a press older than the focus Hive has gives a page nothing", async () => {
   const [frame, note] = [make("iframe"), make("input")];
-  useGuard(frame, async () => 100);
+  guardPage(frame, async () => 100);
   now += 1000;
   note.focus();
   now += 50;
@@ -256,7 +258,7 @@ test("a press older than the focus Hive has gives a page nothing", async () => {
 test("a press in another app gives a page nothing; one after Hive is back in front does", async () => {
   const [frame, note] = [make("iframe"), make("input")];
   let ago = 100;
-  useGuard(frame, async () => ago, 99);
+  guardPage(frame, async () => ago, 99);
   type(note);
   point(frame);
   now += 5000;
@@ -278,7 +280,7 @@ test("a press in another app gives a page nothing; one after Hive is back in fro
   type(note);
   point(frame);
   stop();
-  useGuard(frame, async () => {
+  guardPage(frame, async () => {
     spyOn(document, "hasFocus").mockReturnValue(false);
     return 5;
   });
@@ -287,9 +289,110 @@ test("a press in another app gives a page nothing; one after Hive is back in fro
   expect(document.activeElement).toBe(note);
 });
 
+test("in the app its word that Hive is behind or in front counts, before the page knows", async () => {
+  const [frame, note] = [make("iframe"), make("input")];
+  const g = globalThis as { isTauri?: boolean };
+  g.isTauri = true;
+  mockWindows("main");
+  mockIPC(() => {}, { shouldMockEvents: true });
+  let ago = 100;
+  try {
+    guardPage(frame, async () => ago, 99);
+    await settle();
+    type(note);
+    point(frame);
+    now += 5000;
+    // The page still says it has the focus, both times.
+    await emit("tauri://blur");
+    now += 100;
+    ago = 20;
+    // A press in the other app, and the page takes the focus.
+    await steal(frame);
+    expect(document.activeElement).toBe(note);
+    now += 5000;
+    ago = 20;
+    await emit("tauri://focus");
+    // The press that brought Hive back.
+    now += 5;
+    await steal(frame);
+    expect(document.activeElement).toBe(note);
+    // A real click, the pointer not moved.
+    now += 500;
+    await steal(frame);
+    expect(document.activeElement).toBe(frame);
+  } finally {
+    stop();
+    stop = () => {};
+    // The app is told a moment later that nothing listens.
+    await settle();
+    clearMocks();
+    delete g.isTauri;
+  }
+});
+
+test("out of the app a theft counts though only hasFocus() tells Hive is back", async () => {
+  const [frame, note] = [make("iframe"), make("input")];
+  guardPage(frame, async () => LONG, 1);
+  type(note);
+  front(false);
+  await settle();
+  expect(taken).toBe(0);
+  // As the focus goes from one document to another: no event says it is back.
+  spyOn(document, "hasFocus").mockReturnValue(true);
+  await steal(null);
+  expect(taken).toBe(1);
+});
+
+test("a click just after a page's theft gives it the keyboard: the guard's return is no input", async () => {
+  const [frame, note] = [make("iframe"), make("input")];
+  let ago = LONG;
+  guardPage(frame, async () => ago, 99);
+  type(note);
+  await steal(frame);
+  expect(document.activeElement).toBe(note);
+  // As the browser tells the page the focus is back; Hive was in front all along.
+  window.dispatchEvent(new Event("focus"));
+  now += 20;
+  ago = 5;
+  await steal(frame);
+  expect(document.activeElement).toBe(frame);
+});
+
+test("nor is the return of another preview's guard", async () => {
+  const [frame, other, note] = [make("iframe"), make("iframe"), make("input")];
+  let ago = LONG;
+  guardPage(other, async () => ago, 99);
+  const stopOther = stop;
+  guardPage(frame, async () => ago, 99);
+  try {
+    type(note);
+    await steal(frame);
+    expect(document.activeElement).toBe(note);
+    now += 20;
+    ago = 5;
+    await steal(frame);
+    expect(document.activeElement).toBe(frame);
+  } finally {
+    stopOther();
+  }
+});
+
+test("a press as old as Hive's own last one is Hive's, whichever clock reads later", async () => {
+  const [frame, note] = [make("iframe"), make("input")];
+  let ago = 50;
+  guardPage(frame, async () => ago, 99);
+  type(note, 100);
+  await steal(frame);
+  expect(document.activeElement).toBe(note);
+  now += 100;
+  ago = 49;
+  await steal(frame);
+  expect(document.activeElement).toBe(frame);
+});
+
 test("where the app cannot tell of a press the pointer does, but not while the user types", async () => {
   const [frame, note] = [make("iframe"), make("input")];
-  useGuard(frame, async () => null, 1);
+  guardPage(frame, async () => null, 1);
   type(note, 600);
   point(frame);
   await steal(frame);
@@ -308,40 +411,45 @@ test("where the app cannot tell of a press the pointer does, but not while the u
   expect([document.activeElement, taken]).toEqual([note, 1]);
 });
 
-test("a command that fails gives a page nothing, and never closes it", async () => {
+test("a command that fails gives a page nothing, and counts a quarter", async () => {
   const [frame, note] = [make("iframe"), make("input")];
-  useGuard(frame, () => Promise.reject(new Error("no app")), 1);
-  for (let i = 0; i < 9; i++) {
+  guardPage(frame, () => Promise.reject(new Error("no app")), 1);
+  for (let i = 1; i <= 4; i++) {
     type(note);
     await steal(frame);
-    expect([document.activeElement, taken]).toEqual([note, 0]);
+    expect([document.activeElement, taken]).toEqual([note, i < 4 ? 0 : 1]);
   }
 });
 
-test("an app that is silent gives a page nothing, and counts little; one that is late is heard", async () => {
+test("an app that is silent gives a page nothing; one that is late is heard", async () => {
   const [frame, note] = [make("iframe"), make("input")];
   let answer: Answer = () => new Promise(() => {});
-  useGuard(frame, () => answer(), 0.5);
-  type(note);
+  guardPage(frame, () => answer(), 1);
+  note.focus();
   await steal(frame);
   await settle(900);
   expect(document.activeElement).toBe(frame);
   await settle(300);
+  // Nothing was typed: a quarter.
   expect([document.activeElement, taken]).toEqual([note, 0]);
+  type(note);
+  await steal(frame);
+  await settle(1200);
+  expect([document.activeElement, taken]).toEqual([note, 1]);
   // The thread was held for longer than the wait: the answer comes in just after.
   answer = async () => {
     await settle(1020);
     return 5;
   };
-  type(note);
+  type(note, 100);
   await steal(frame);
   await settle(1150);
-  expect([document.activeElement, taken]).toEqual([frame, 0]);
+  expect([document.activeElement, taken]).toEqual([frame, 1]);
 });
 
 test("a page that takes the focus while nothing is typed is closed late, unless it holds the thread", async () => {
   const [frame, note] = [make("iframe"), make("input")];
-  useGuard(frame, async () => LONG);
+  guardPage(frame, async () => LONG);
   note.focus();
   for (let i = 1; i < 8; i++) {
     await steal(frame);
@@ -351,7 +459,7 @@ test("a page that takes the focus while nothing is typed is closed late, unless 
   expect(taken).toBe(1);
   stop();
   taken = 0;
-  useGuard(frame, async () => {
+  guardPage(frame, async () => {
     now += 250;
     return LONG;
   });
@@ -361,7 +469,7 @@ test("a page that takes the focus while nothing is typed is closed late, unless 
   // Typed in 5 s before.
   stop();
   taken = 0;
-  useGuard(frame, async () => LONG);
+  guardPage(frame, async () => LONG);
   type(note, SPAN);
   await steal(frame);
   await steal(frame);
@@ -370,7 +478,7 @@ test("a page that takes the focus while nothing is typed is closed late, unless 
 
 test("a check under way is not put off by a page that takes the focus again and again", async () => {
   const [frame, note] = [make("iframe"), make("input")];
-  useGuard(frame, async () => LONG);
+  guardPage(frame, async () => LONG);
   type(note);
   frame.focus();
   let blurs = 0;
@@ -387,7 +495,7 @@ test("a check under way is not put off by a page that takes the focus again and 
 test("a page that takes the focus again while the app is asked is looked at again", async () => {
   const [frame, note] = [make("iframe"), make("input")];
   let answer = (_: number | null) => {};
-  useGuard(frame, () => new Promise((done) => (answer = done)), 2);
+  guardPage(frame, () => new Promise((done) => (answer = done)), 2);
   type(note);
   await steal(frame);
   // Taken back at once after it was refused, with nothing told of it.
@@ -401,7 +509,7 @@ test("a page that takes the focus again while the app is asked is looked at agai
 
 test("Tab leads into a page, but not one a terminal took, a late one, nor another key", async () => {
   const [frame, note] = [make("iframe"), make("input")];
-  useGuard(frame, async () => LONG, 99);
+  guardPage(frame, async () => LONG, 99);
   const after = async (press: () => void) => {
     note.focus();
     press();
@@ -428,7 +536,7 @@ test("Tab leads into a page, but not one a terminal took, a late one, nor anothe
 test("a page the user was in when its first guard starts keeps the keyboard; at a later one not", async () => {
   const [frame, note] = [make("iframe"), make("input")];
   frame.focus();
-  useGuard(frame, async () => LONG);
+  guardPage(frame, async () => LONG);
   await steal(frame);
   expect(document.activeElement).toBe(frame);
   // A press on Hive's page where nothing takes the focus.
@@ -439,7 +547,7 @@ test("a page the user was in when its first guard starts keeps the keyboard; at 
   // As the pointing ends, by a press just before.
   frame.focus();
   stop();
-  useGuard(frame, async () => 20, 2, false);
+  guardPage(frame, async () => 20, 2, false);
   expect(document.activeElement).not.toBe(frame);
   now += 10;
   await steal(frame);
@@ -450,7 +558,7 @@ test("a page the user was in when its first guard starts keeps the keyboard; at 
 test("the keyboard one page passes to another is still the pages'", async () => {
   const [frame, other, note] = [make("iframe"), make("iframe"), make("input")];
   let ago = 5;
-  useGuard(frame, async () => ago);
+  guardPage(frame, async () => ago);
   type(note);
   await steal(other);
   ago = LONG;
@@ -467,7 +575,7 @@ test("a dialog that closes gives a page the keyboard it had, and no other", asyn
     field.focus();
   };
   frame.focus();
-  useGuard(frame, async () => LONG, 99);
+  guardPage(frame, async () => LONG, 99);
   open();
   key(field, "a");
   await steal(frame);
@@ -483,7 +591,7 @@ test("a dialog that closes gives a page the keyboard it had, and no other", asyn
   expect(document.activeElement).not.toBe(frame);
   stop();
   frame.focus();
-  useGuard(frame, async () => LONG, 99);
+  guardPage(frame, async () => LONG, 99);
   open();
   dialog.removeAttribute("open");
   key(document.body, "a");
@@ -493,7 +601,7 @@ test("a dialog that closes gives a page the keyboard it had, and no other", asyn
 
 test("each preview's guard counts its own page's thefts, and those of no page", async () => {
   const [frame, other, note] = [make("iframe"), make("iframe"), make("input")];
-  useGuard(frame, async () => LONG, 1);
+  guardPage(frame, async () => LONG, 1);
   type(note);
   await steal(other);
   expect([document.activeElement, taken]).toEqual([note, 0]);
@@ -506,14 +614,14 @@ test("a guard that ended while the app was asked, or before, does nothing more",
   let answer = (_: number | null) => {};
   note.focus();
   const ask = () => new Promise<number | null>((done) => (answer = done));
-  useGuard(frame, ask, 0.1);
+  guardPage(frame, ask, 0.1);
   await steal(frame);
   stop();
   answer(LONG);
   await settle();
   expect([document.activeElement, taken]).toEqual([frame, 0]);
   note.focus();
-  useGuard(frame, async () => LONG, 0.1);
+  guardPage(frame, async () => LONG, 0.1);
   frame.focus();
   window.dispatchEvent(new Event("blur"));
   stop();
@@ -525,7 +633,7 @@ test("the user who left a page before the app answered is not brought back to it
   const [frame, note] = [make("iframe"), make("input")];
   let answer = (_: number | null) => {};
   const ask = () => new Promise<number | null>((done) => (answer = done));
-  useGuard(frame, ask);
+  guardPage(frame, ask);
   type(note);
   await steal(frame);
   note.focus();

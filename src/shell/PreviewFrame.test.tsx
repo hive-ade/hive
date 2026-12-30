@@ -51,6 +51,28 @@ test("a page that takes the keyboard twice is closed, and the user can load it a
   expect(page()).toBeNull();
 });
 
+test("a page the user is in keeps the keyboard as its file is saved; not as the pointing ends", async () => {
+  const { rerender } = render(preview("hive-file://localhost/t/a?v=1"));
+  page()?.focus();
+  // Mounted before the page had it: the user gave it, by a press the app tells of.
+  spyOn(transport, "sincePress").mockResolvedValue(0);
+  await new Promise((done) => setTimeout(done, 80));
+  window.dispatchEvent(new Event("blur"));
+  await act(() => new Promise((done) => setTimeout(done, 5)));
+  const frame = page();
+  expect(document.activeElement).toBe(frame);
+  spyOn(transport, "sincePress").mockResolvedValue(60_000);
+  rerender(preview("hive-file://localhost/t/a?v=2"));
+  expect(page()).toBe(frame);
+  expect(document.activeElement).toBe(frame);
+  window.dispatchEvent(new Event("blur"));
+  await act(() => new Promise((done) => setTimeout(done, 5)));
+  expect(document.activeElement).toBe(frame);
+  rerender(preview("hive-file://localhost/t/a?v=2", true));
+  rerender(preview("hive-file://localhost/t/a?v=2"));
+  expect(document.activeElement).not.toBe(frame);
+});
+
 test("another address shows, and so does the page while its elements are pointed at", async () => {
   const { rerender } = render(preview("http://localhost:20000/"));
   screen.getByLabelText("Hive").focus();
