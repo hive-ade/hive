@@ -1849,10 +1849,9 @@ mod tests {
         let [left, right] = read();
         let ago = since_press();
         let after = read();
-        assert!(ago >= 0.0);
-        if after[0] >= left && after[1] >= right {
-            assert!(ago >= left.min(right) && ago <= after[0].min(after[1]), "{ago}");
-        }
+        let pressed = after[0] < left || after[1] < right;
+        let between = ago >= left.min(right) && ago <= after[0].min(after[1]);
+        assert!(ago >= 0.0 && (pressed || between), "{ago}");
     }
 
     #[test]
