@@ -136,6 +136,8 @@ pub trait Table: Send + Sync {
     /// When the process that is `pid` now started ([`Sample::started`]); nothing else of it is
     /// read, and `None` when there is none.
     fn started(&self, pid: i32) -> Option<u64>;
+    /// The process that started `pid`, or that took it over; `None` when there is no `pid`.
+    fn parent(&self, pid: i32) -> Option<i32>;
     /// Asks the process `pid` to end, or kills it: it alone, never a group. The caller has
     /// checked, right before, which process it is.
     fn end(&self, pid: i32, how: End) -> std::io::Result<()>;
@@ -148,6 +150,16 @@ pub enum End {
     Ask,
     /// SIGKILL.
     Kill,
+}
+
+/// The most processes looked at above one, whatever the parents say.
+const ABOVE: usize = 1024;
+
+/// Whether `pid` is the process `top`, or runs under it: started by it, or by one that was.
+pub fn under(table: &dyn Table, pid: i32, top: i32) -> bool {
+    let mut line = std::iter::successors(Some(pid), |pid| table.parent(*pid)).take(ABOVE);
+    // 0 and 1 are the system's: never a terminal's.
+    top > 1 && line.any(|pid| pid == top)
 }
 
 /// This machine's processes.
@@ -171,6 +183,14 @@ impl Table for SystemTable {
         #[cfg(not(target_os = "macos"))]
         let started = started(&Path::new("/proc").join(pid.to_string()));
         started
+    }
+
+    fn parent(&self, pid: i32) -> Option<i32> {
+        #[cfg(target_os = "macos")]
+        let parent = crate::macos::parent(pid);
+        #[cfg(not(target_os = "macos"))]
+        let parent = parent(&Path::new("/proc").join(pid.to_string()));
+        parent
     }
 
     fn end(&self, pid: i32, how: End) -> std::io::Result<()> {
@@ -202,6 +222,14 @@ pub fn started(dir: &Path) -> Option<u64> {
     let stat = text(&dir.join("stat"))?;
     let (_, _, fields) = stat_fields(&stat)?;
     fields.get(STARTED)?.parse().ok()
+}
+
+/// The parent of the process of a `/proc/<pid>` folder.
+#[cfg(unix)]
+pub fn parent(dir: &Path) -> Option<i32> {
+    let stat = text(&dir.join("stat"))?;
+    let (_, _, fields) = stat_fields(&stat)?;
+    fields.get(1)?.parse().ok()
 }
 
 /// The pid namespace of this process, by the `/proc` folder `root`: a container sharing this
@@ -733,6 +761,25 @@ mod tests {
         assert!(mine.mine && mine.memory > 0 && mine.started > 0, "{mine:?}");
         assert_eq!(SystemTable.started(me), Some(mine.started));
         assert_eq!(SystemTable.started(-1), None);
+        assert_eq!(SystemTable.parent(me), Some(mine.ppid));
+        assert_eq!(SystemTable.parent(-1), None);
+        assert!(under(&SystemTable, me, me));
+        assert!(under(&SystemTable, me, mine.ppid));
+        assert!(!under(&SystemTable, mine.ppid, me));
+        // Everything runs under the system's first process: no terminal is it.
+        assert!(!under(&SystemTable, me, 1));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_s_parent_is_read_from_its_stat() {
+        let root = fake_proc(&[
+            ("10", "10 (a b) c) S 7 10 10 0"),
+            ("11", "11 (gone) Z 7 1 1 0"),
+        ]);
+        assert_eq!(parent(&root.path().join("10")), Some(7));
+        assert_eq!(parent(&root.path().join("11")), None);
+        assert_eq!(parent(&root.path().join("12")), None);
     }
 
     #[cfg(unix)]

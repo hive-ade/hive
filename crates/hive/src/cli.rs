@@ -70,8 +70,8 @@ enum Command {
     /// show, opens in your own editor ($VISUAL, else $EDITOR, else vi).
     #[cfg(unix)]
     Edit {
-        /// The file, and whatever else an editor is given.
-        #[arg(required = true, value_name = "FILE")]
+        /// The file, and whatever else an editor is given; none starts your own editor.
+        #[arg(value_name = "FILE")]
         args: Vec<std::ffi::OsString>,
     },
     /// Claude Code's statusline in Hive's terminals (JSON on stdin): reports the 5-hour usage

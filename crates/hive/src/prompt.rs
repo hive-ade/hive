@@ -7,12 +7,14 @@
 //! The prompt's text is private: it is never logged, and kept nowhere but in Claude's own file.
 
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
+use std::pin::pin;
 use std::process::Command;
 use std::time::Duration;
 
@@ -24,6 +26,8 @@ use tokio_util::codec::{FramedRead, FramedWrite};
 
 use crate::VERSION;
 use crate::paths::Paths;
+
+mod terminal;
 
 /// The editor the wrapper gives Claude, in Hive's bin folder: `hive edit` with no argument of its
 /// own, so it works whether or not `VISUAL` is split on spaces.
@@ -58,13 +62,21 @@ fn is_prompt_name(name: &OsStr) -> bool {
 
 /// Claude's file of a prompt, held open: every save goes to the very file that was checked,
 /// whatever its path names by then, and keeps its mode.
-#[derive(Debug)]
 pub struct PromptFile {
     file: File,
     /// The text it came with.
     original: String,
-    /// The text in it now.
+    /// The text last saved.
     text: String,
+    /// Whether the file holds `text`: not once a save failed, maybe halfway.
+    saved: bool,
+}
+
+/// Without its text, which is private.
+impl fmt::Debug for PromptFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        (f.debug_struct("PromptFile").field("file", &self.file)).finish_non_exhaustive()
+    }
 }
 
 impl PromptFile {
@@ -100,6 +112,7 @@ impl PromptFile {
             file,
             original: text.clone(),
             text,
+            saved: true,
         })
     }
 
@@ -115,6 +128,15 @@ impl PromptFile {
 
     /// Saves `text` (`None`: the text it came with); nothing is written when it is there already.
     pub fn save(&mut self, text: Option<String>) -> io::Result<()> {
+        self.save_with(text, |file, bytes| file.write_all_at(bytes, 0))
+    }
+
+    /// [`Self::save`], `write` putting the bytes at the start of the file.
+    fn save_with(
+        &mut self,
+        text: Option<String>,
+        write: impl FnOnce(&File, &[u8]) -> io::Result<()>,
+    ) -> io::Result<()> {
         let text = text.unwrap_or_else(|| self.original.clone());
         if text.len() > PROMPT_LIMIT {
             let most = PROMPT_LIMIT / 1024;
@@ -122,10 +144,12 @@ impl PromptFile {
                 "it is over {most} KiB; shorten it"
             )));
         }
-        if text != self.text {
-            self.file.write_all_at(text.as_bytes(), 0)?;
+        if !self.saved || text != self.text {
+            self.saved = false;
+            write(&self.file, text.as_bytes())?;
             self.file.set_len(text.len() as u64)?;
             self.text = text;
+            self.saved = true;
         }
         Ok(())
     }
@@ -144,23 +168,38 @@ pub fn prompt(args: &[OsString]) -> Option<String> {
 
 /// Has the app show the prompt `path` of `terminal`, and waits until the user is done with it.
 /// `false`: nothing shows it. Once shown it is `true` whatever ends the wait: the file has the
-/// text as last typed.
+/// text as last typed. Asked to end meanwhile, it is `true` too: no other editor starts then.
 pub async fn edit(paths: &Paths, terminal: u32, path: String) -> bool {
+    waited(paths, terminal, path).await.is_some()
+}
+
+async fn waited(paths: &Paths, terminal: u32, path: String) -> Option<()> {
     // Looked at first: Claude may end before the prompt shows.
     let parent = nix::unistd::getppid;
     let started = parent();
+    let mut ending = pin!(terminal::ending().ok()?);
+    let mut held = terminal::Held::take();
     let shown = tokio::time::timeout(ASK_TIME, async {
         ask(paths.connect().await.ok()?, terminal, path).await
     });
-    let Ok(Some(mut reader)) = shown.await else {
-        return false;
+    let mut reader = tokio::select! {
+        shown = shown => shown.ok().flatten()?,
+        () = &mut ending => return Some(()),
     };
     eprintln!("{WAITING}");
+    let ctrl_c = async {
+        match &mut held {
+            Some(held) => held.ctrl_c().await,
+            None => std::future::pending().await,
+        }
+    };
     tokio::select! {
         () = closed(&mut reader) => {}
         () = gone(|| parent() == started, PARENT_CHECK) => {}
+        () = ending => {}
+        () = ctrl_c => {}
     }
-    true
+    Some(())
 }
 
 /// Asks the service on `stream` to show the prompt; where its end is told, once an app does.
@@ -409,14 +448,34 @@ mod tests {
     }
 
     #[test]
-    fn a_save_that_fails_keeps_the_text_as_it_was() {
-        let (_dir, path) = written("x");
+    fn a_save_cut_halfway_is_made_good_by_the_next() {
+        let (_dir, path) = written("first text");
         let mut prompt = PromptFile::open(&path).unwrap();
-        prompt.file = File::open(&path).unwrap();
-        assert!(prompt.save(Some("typed".into())).is_err());
-        assert_eq!(prompt.text(), "x");
-        // The same text needs no write.
-        prompt.save(Some("x".into())).unwrap();
+        // The disk is full after the first half.
+        let cut = |file: &File, bytes: &[u8]| {
+            file.write_all_at(&bytes[..bytes.len() / 2], 0)?;
+            Err(io::ErrorKind::StorageFull.into())
+        };
+        let read = || std::fs::read_to_string(&path).unwrap();
+        assert!(prompt.save_with(Some("TYPED ON IT".into()), cut).is_err());
+        assert_eq!(read(), "TYPED text");
+        assert_eq!(prompt.text(), "first text");
+        // Given up: the text it came with, written though it was the last one saved.
+        prompt.save(None).unwrap();
+        assert_eq!(read(), "first text");
+        // There already: nothing is written.
+        prompt.save_with(None, cut).unwrap();
+        assert!(prompt.save_with(Some("again".into()), cut).is_err());
+        prompt.save(Some("again".into())).unwrap();
+        assert_eq!(read(), "again");
+    }
+
+    #[test]
+    fn a_prompts_text_is_not_in_its_debug_output() {
+        let (_dir, path) = written("SECRET-MARK");
+        let shown = format!("{:?}", PromptFile::open(&path).unwrap());
+        assert!(shown.starts_with("PromptFile"), "{shown}");
+        assert!(!shown.contains("SECRET-MARK"), "{shown}");
     }
 
     #[test]

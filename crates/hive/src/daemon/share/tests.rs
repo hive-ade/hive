@@ -235,7 +235,12 @@ async fn sharing_opens_the_group_socket_and_a_teammate_on_the_list_is_welcomed()
     // The owner's own connections are told the service is shared.
     let (theirs, ours) = UnixStream::pair().unwrap();
     let (gone, _gone_rx) = tokio::sync::mpsc::channel(1);
-    tokio::spawn(crate::daemon::app::connection(ours, state.clone(), gone));
+    tokio::spawn(crate::daemon::app::connection(
+        ours,
+        None,
+        state.clone(),
+        gone,
+    ));
     let (read, write) = theirs.into_split();
     let mut owner = (
         FramedRead::new(read, FrameCodec),
@@ -689,7 +694,12 @@ async fn owner(state: &Arc<State>) -> Client {
 async fn raw_owner(state: &Arc<State>) -> Client {
     let (theirs, ours) = UnixStream::pair().unwrap();
     let (gone, _gone_rx) = tokio::sync::mpsc::channel(1);
-    tokio::spawn(crate::daemon::app::connection(ours, state.clone(), gone));
+    tokio::spawn(crate::daemon::app::connection(
+        ours,
+        None,
+        state.clone(),
+        gone,
+    ));
     let (read, write) = theirs.into_split();
     let mut owner = (
         FramedRead::new(read, FrameCodec),

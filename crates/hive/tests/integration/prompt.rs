@@ -3,7 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
+use hive::procs::Source::System;
 use hive_protocol::{Control, Role};
+use nix::sys::signal::{Signal, kill};
+use nix::unistd::Pid;
 
 use crate::common::{Conn, Env, stop, wait_until};
 
@@ -104,7 +107,134 @@ async fn ctrl_c_stops_waiting_and_the_app_is_told() {
     app.input(3, "\x03").await;
     let ended = Control::PromptEnded { prompt };
     assert_eq!(app.control().await, (0, ended));
+    app.output_until(3, "ended-0").await;
     assert_eq!(read(&path), "first");
+    stop(daemon);
+}
+
+/// A `claude` of a kind: it runs `hive-edit` on the prompt, dies of a Ctrl+C, and then says whether
+/// the terminal is as it was (but for `pendin`, which macOS sets and clears by itself) and what was
+/// typed that it has not read.
+fn parent(env: &Env, path: &Path) -> PathBuf {
+    let parent = env.path("home/parent");
+    let script = format!(
+        "#!/bin/sh\n\
+         trap 'echo hit-by-ctrl-c; exit 9' INT\n\
+         echo $$ > parent.pid\n\
+         mode() {{ stty -a | sed 's/-*pendin//'; }}\n\
+         mode=$(mode); before=$(stty -g)\n\
+         VISUAL=hive-edit EDITOR=false hive-edit '{}'\n\
+         echo went-on-$?\n\
+         [ \"$mode\" = \"$(mode)\" ] && echo same-terminal\n\
+         stty -icanon min 0 time 3\n\
+         echo \"typed[$(dd bs=100 count=1 2>/dev/null)]\"\n\
+         stty \"$before\"\n",
+        path.display()
+    );
+    crate::program::write_program(&parent, &script);
+    parent
+}
+
+/// Runs [`parent`] in terminal 3, up to its prompt shown in the app: its id.
+async fn under_a_parent(env: &Env, app: &mut Conn, path: &Path) -> String {
+    let line = format!("{}\r", parent(env, path).display());
+    app.input(3, &line).await;
+    let prompt = shown(app, "first").await;
+    app.output_until(3, "Close its tab").await;
+    prompt
+}
+
+/// The `hive edit` that waits.
+fn editing(env: &Env) -> Option<i32> {
+    let edits = |pid: &i32| {
+        let args = hive::procs::args(System, *pid).unwrap_or_default();
+        args.get(1).is_some_and(|arg| arg == "edit")
+    };
+    env.processes().iter().map(|p| p.pid).find(edits)
+}
+
+#[tokio::test]
+async fn ctrl_c_and_keys_typed_while_waiting_never_reach_claude() {
+    let env = Env::new();
+    let (daemon, mut app) = started(&env).await;
+    let path = prompt(&env, "first");
+    under_a_parent(&env, &mut app, &path).await;
+    // An Enter here must not send the prompt afterwards.
+    app.input(3, "yes\r").await;
+    app.input(3, "\x03").await;
+    let said = app.output_until(3, "typed[]").await;
+    assert!(said.contains("went-on-0"), "{said}");
+    assert!(said.contains("same-terminal"), "{said}");
+    assert!(!said.contains("hit-by-ctrl-c"), "{said}");
+    stop(daemon);
+}
+
+#[tokio::test]
+async fn keys_typed_before_the_tab_closes_are_thrown_away() {
+    let env = Env::new();
+    let (daemon, mut app) = started(&env).await;
+    let path = prompt(&env, "first");
+    let prompt = under_a_parent(&env, &mut app, &path).await;
+    app.input(3, "yes\r").await;
+    let content = Some("typed".to_owned());
+    app.send(0, Control::ClosePrompt { prompt, content }).await;
+    let said = app.output_until(3, "typed[]").await;
+    assert!(said.contains("same-terminal"), "{said}");
+    // Not even echoed.
+    assert!(!said.contains("yes"), "{said}");
+    assert_eq!(read(&path), "typed");
+    stop(daemon);
+}
+
+#[tokio::test]
+async fn a_signal_gives_the_terminal_back() {
+    let env = Env::new();
+    let (daemon, mut app) = started(&env).await;
+    let path = prompt(&env, "first");
+    under_a_parent(&env, &mut app, &path).await;
+    let waiting = Pid::from_raw(editing(&env).unwrap());
+    kill(waiting, Signal::SIGTERM).unwrap();
+    let said = app.output_until(3, "typed[]").await;
+    assert!(said.contains("went-on-0"), "{said}");
+    assert!(said.contains("same-terminal"), "{said}");
+    stop(daemon);
+}
+
+#[tokio::test]
+async fn hive_edit_ends_with_the_claude_that_ran_it() {
+    let env = Env::new();
+    let (daemon, mut app) = started(&env).await;
+    let path = prompt(&env, "first");
+    let prompt = under_a_parent(&env, &mut app, &path).await;
+    let pid = read(&env.path("home/parent.pid")).trim().parse().unwrap();
+    kill(Pid::from_raw(pid), Signal::SIGKILL).unwrap();
+    loop {
+        let (_, message) = app.control().await;
+        if let Control::PromptEnded { prompt: ended } = message {
+            assert_eq!(ended, prompt);
+            break;
+        }
+    }
+    // The shell has its terminal, as it wants it.
+    app.input(3, "echo back | string upper\r").await;
+    app.output_until(3, "BACK").await;
+    wait_until(|| editing(&env).is_none());
+    stop(daemon);
+}
+
+#[tokio::test]
+async fn one_in_the_background_leaves_the_terminal_alone() {
+    let env = Env::new();
+    let (daemon, mut app) = started(&env).await;
+    let path = prompt(&env, "first");
+    let line = format!("VISUAL=hive-edit hive-edit '{}' &\r", path.display());
+    app.input(3, &line).await;
+    // Changing it would have stopped it before it asked.
+    let prompt = shown(&mut app, "first").await;
+    let content = None;
+    app.send(0, Control::ClosePrompt { prompt, content }).await;
+    let (_, closed) = app.control().await;
+    assert!(matches!(closed, Control::PromptClosed { .. }), "{closed:?}");
     stop(daemon);
 }
 
@@ -147,7 +277,12 @@ async fn a_prompt_no_app_can_show_opens_in_the_users_own_editor() {
     assert_eq!(read(&path), theirs);
     // One whose app does not have the terminal.
     let daemon = env.daemon();
-    let _app = env.app().await;
+    let mut app = env.app().await;
+    std::fs::write(&path, "again").unwrap();
+    assert!(run(mine.clone()).status.success());
+    assert_eq!(read(&path), theirs);
+    // One whose app has it, but which this process does not run in.
+    app.open_terminal(3, &env.path("home")).await;
     std::fs::write(&path, "again").unwrap();
     assert!(run(mine).status.success());
     assert_eq!(read(&path), theirs);
@@ -162,6 +297,25 @@ async fn a_prompt_no_app_can_show_opens_in_the_users_own_editor() {
     // The same of a file that is no prompt.
     let other = run_on(&env.path("home/x"), "/nonexistent/ed".into());
     assert!(!other.status.success());
+    // With no file at all, it is still the user's own that runs.
+    let none = env.hive().arg("edit").env("VISUAL", "false").output();
+    assert_eq!(none.unwrap().status.code(), Some(1));
+    stop(daemon);
+}
+
+#[tokio::test]
+async fn a_mark_that_cannot_be_removed_is_a_warning_and_hive_serves_on() {
+    let env = Env::new();
+    // A folder where the wrapper's mark goes.
+    std::fs::create_dir_all(env.path("data/hive/bin/own-editor")).unwrap();
+    let log = env.path("service.log");
+    let mut hive = env.hive();
+    hive.stderr(std::fs::File::create(&log).unwrap());
+    let daemon = env.daemon_with(&mut hive);
+    let mut app = env.app().await;
+    app.open_terminal(3, &env.path("home")).await;
+    let warned = "hive: warning: cannot set the editor of Claude's prompts: ";
+    assert!(read(&log).contains(warned), "{}", read(&log));
     stop(daemon);
 }
 

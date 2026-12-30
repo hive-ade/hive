@@ -313,6 +313,18 @@ async fn accept(listener: &mut Listener) -> io::Result<UnixStream> {
     listener.accept().await.map(|(stream, _)| stream)
 }
 
+/// The process at the other end of a connection to the service.
+#[cfg(unix)]
+fn peer(stream: &UnixStream) -> Option<i32> {
+    stream.peer_cred().ok()?.pid()
+}
+
+/// None is asked for on native Windows (D17.0).
+#[cfg(windows)]
+fn peer<S>(_: &S) -> Option<i32> {
+    None
+}
+
 /// How long a failed accept on the owner's socket waits before the next.
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
@@ -459,7 +471,11 @@ async fn serve(
             tokio::select! {
                 accepted = accept(&mut listener) => {
                     let stream = taken(accepted, &mut accept_logged).await?;
-                    let _ = stream.map(|s| tokio::spawn(connection(s, state.clone(), app_gone.clone())));
+                    if let Some(stream) = stream {
+                        let peer = peer(&stream);
+                        let served = connection(stream, peer, state.clone(), app_gone.clone());
+                        tokio::spawn(served);
+                    }
                 }
                 _ = check.tick() => if let Some(bound) = hold.keep()? {
                     listener = bound;

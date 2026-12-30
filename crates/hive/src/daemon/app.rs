@@ -41,9 +41,14 @@ struct Client {
     link: super::Link,
 }
 
-/// Serves one connection: a Unix socket's, or a named pipe instance's on Windows.
-pub(super) async fn connection<S>(stream: S, state: Arc<State>, app_gone: mpsc::Sender<Gone>)
-where
+/// Serves one connection: a Unix socket's, or a named pipe instance's on Windows. `peer` is the
+/// process at its other end, when the system says.
+pub(super) async fn connection<S>(
+    stream: S,
+    peer: Option<i32>,
+    state: Arc<State>,
+    app_gone: mpsc::Sender<Gone>,
+) where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
     let (read, write) = tokio::io::split(stream);
@@ -53,7 +58,7 @@ where
         return;
     };
     match client.role {
-        Role::Hook => hook_connection(reader, writer, &state).await,
+        Role::Hook => hook_connection(reader, writer, peer, &state).await,
         Role::App => {
             if let Some(gone) = app_connection(reader, writer, &state, client.link).await {
                 let _ = app_gone.send(gone).await;
@@ -151,11 +156,14 @@ where
 async fn hook_connection<R, W>(
     mut reader: FramedRead<R, FrameCodec>,
     writer: FramedWrite<W, FrameCodec>,
+    peer: Option<i32>,
     state: &Arc<State>,
 ) where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    // Only a prompt's says who asks (38.11), and there is none on Windows.
+    let _ = peer;
     let Some(Ok(frame)) = reader.next().await else {
         return;
     };
@@ -174,7 +182,12 @@ async fn hook_connection<R, W>(
         // `hive edit` (38.11): held until the user is done with the prompt.
         #[cfg(unix)]
         Ok(Control::EditPrompt { path }) => {
-            super::prompts::edit_prompt(state, (frame.channel, &path), reader, writer).await;
+            let asked = super::prompts::Asked {
+                terminal: frame.channel,
+                path: &path,
+                peer,
+            };
+            super::prompts::edit_prompt(state, asked, reader, writer).await;
         }
         Ok(Control::Badge { text }) => {
             let channel = frame.channel;
