@@ -428,7 +428,7 @@ pub(super) async fn drive(state: Arc<State>) {
 }
 
 /// The service as the plugins' host calls reach it: the state, while it lives.
-struct Host {
+pub(super) struct Host {
     state: Weak<State>,
     secrets: Option<Arc<dyn Secrets>>,
 }

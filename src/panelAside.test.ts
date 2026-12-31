@@ -68,6 +68,7 @@ const docker = {
   enabled: true,
   usable: true,
   stopped: null,
+  withdrawn: null,
   commands: [],
   status: [],
   views: [
