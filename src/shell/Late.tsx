@@ -53,7 +53,8 @@ export function Late<T>(props: {
   const there = code !== null;
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the part comes
   useEffect(() => {
-    if (there && retried.current) onRetried?.();
+    // Once every effect ran: React's strict mode makes the part's view twice.
+    if (there && retried.current) queueMicrotask(() => onRetried?.());
   }, [there]);
   if (code !== null) return children(code);
   if (failed) {

@@ -273,9 +273,11 @@ test("the list groups the comments and sends, resolves, reopens and deletes them
   const one = within(first).getByRole("button", { name: "Send" }) as HTMLButtonElement;
   expect([all.disabled, all.title]).toEqual([true, "No agent in this worktree"]);
   expect([one.disabled, one.title]).toEqual([true, "No agent in this worktree"]);
-  // An agent's whose xterm is not there (a closed one kept for Undo close would be).
-  expect(terminal(91)).toBeUndefined();
-  act(() => useHive.setState({ tabs: [{ id: 91, cwd: wt }], agents: { a: agent("a", 91) } }));
+  // An agent's whose xterm is not there (a closed one kept for Undo close would be): an id past
+  // those of the terminals other test files left open.
+  const gone = 9100;
+  expect(terminal(gone)).toBeUndefined();
+  act(() => useHive.setState({ tabs: [{ id: gone, cwd: wt }], agents: { a: agent("a", gone) } }));
   expect([all.disabled, all.title]).toEqual([
     false,
     "Paste the open comments into the agent's terminal, without Enter",
