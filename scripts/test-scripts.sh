@@ -19,6 +19,10 @@
 #   - energy.sh: its argument checks, and finding Hive's processes in and parsing canned `ps` and
 #     `top` output
 #   - release-notes.sh: the notes of a scratch repository's commits since its previous tag
+#   - homebrew-cask.sh: the cask's text, its `zap` against what uninstall.rs removes, and pushing it to
+#     a tap in a scratch repository; and that release.yml gives its token to that push only (39.3)
+#   - the .dmg (39.3): its background against Tauri's configuration, dmg_layout.py on a made-up
+#     volume, and macos-bundle.sh bundle with a fake `bun` (macos.yml's bundle job checks a real one)
 #   - linux-smoke.sh with a fake `hive`: a good one passes, each broken one fails and is stopped
 #     (TODO 26.13)
 #   - macos-bundle.sh check-updater: every macOS key of latest.json has the one tarball (TODO 26.5)
@@ -685,6 +689,214 @@ check "notes: latest.json takes them with --arg, and after they are made" \
   'holds "$publish" "--arg notes \"\$notes\"" "notes: \$notes" &&
    [ "$(grep -n "name: notes" <<<"$publish" | cut -d: -f1)" -lt "$(grep -n "name: latest.json" <<<"$publish" | cut -d: -f1)" ]'
 check "notes: the release takes the same file" 'holds "$publish" "> notes.md" "--notes-file notes.md"'
+
+# --- homebrew-cask.sh ---------------------------------------------------------------------------
+sum=$(printf 'a%.0s' {1..64})
+cask() { scripts/homebrew-cask.sh cask "$@"; }
+cask 1.2.3 "$sum" >"$tmp/hive.rb"
+c=$(cat "$tmp/hive.rb")
+check "cask: the version, the sum and the release's own .dmg" \
+  'holds "$c" "  version \"1.2.3\"" "  sha256 \"$sum\"" "/hive-ade/hive/releases/download/v#{version}/Hive_#{version}_universal.dmg\""'
+check "cask: it updates itself, and asks for the app's oldest macOS" \
+  'holds "$c" "  auto_updates true" "  depends_on macos: :monterey" &&
+   [ "$(jq -r .bundle.macOS.minimumSystemVersion src-tauri/tauri.release.macos.conf.json)" = 12.0 ]'
+check "cask: both architectures, as the one universal .dmg" '! grep -qE "^ *(arch |on_arm|on_intel|depends_on arch)" "$tmp/hive.rb"'
+check "cask: it says how to open an app that is not notarized" 'holds "$c" "  caveats" "not notarized" "Open Anyway"'
+check "cask: it never quits Hive, which would end working agents" '! grep -qE "^ *(uninstall|early_script|launchctl|quit|signal|script)\b" "$tmp/hive.rb"'
+if command -v ruby >/dev/null || [ -n "${GITHUB_ACTIONS:-}" ]; then
+  check "cask: it is Ruby" 'ruby -c "$tmp/hive.rb" >/dev/null'
+else
+  echo "skip  cask: it is Ruby (no ruby here)"
+fi
+for wrong in "v1.2.3 $sum" "1.2 $sum" "1.2.3 ${sum%a}" "1.2.3 ${sum%a}G" '1.2.3"#{x} '"$sum"; do
+  check "cask: refuses '${wrong:0:14}…'" '! cask ${wrong% *} ${wrong##* } >/dev/null 2>&1'
+done
+# What `zap` moves to the Trash is what uninstalling removes, name by name, but for the accounts and
+# the archived worktrees. A file the service newly keeps is added to both.
+check "cask: zap has each of uninstall.rs's names in ~/.hive, and no other path" 'python3 - "$tmp/hive.rb" <<"EOF"
+import re, sys
+cask = open(sys.argv[1]).read()
+rust = open("crates/hive/src/uninstall.rs").read()
+own = set()
+for name in ("PROGRAM", "DATA", "CACHE"):
+    body = re.search(rf"^const {name}: \[&str; \d+\] = \[(.*?)\];", rust, re.S | re.M).group(1)
+    names = re.findall(r"\"([^\"]+)\"", re.sub(r"//.*", "", body))
+    assert names, name
+    own |= {f"~/.hive/{n}" for n in names}
+own -= {"~/.hive/accounts", "~/.hive/archives"}
+app = re.search(r"APP_ID: &str = \"([^\"]+)\"", rust).group(1)
+own |= {f"~/Library/{d}/{app}" for d in ("Application Support", "Caches", "WebKit")}
+own |= {f"~/Library/Preferences/{app}.plist", "~/Library/Logs/Hive"}
+zap = cask[cask.index("  zap trash: ["):cask.index("      ],\n")]
+listed = re.findall(r"\"([^\"]+)\"", zap)
+print("only in uninstall.rs:", sorted(own - set(listed)), "only in zap:", sorted(set(listed) - own))
+sys.exit(set(listed) != own or listed != sorted(listed, key=str.lower))
+EOF'
+# The tap: a bare repository here, empty at first as GitHub makes it.
+tap=$tmp/tap.git
+git init -q --bare -b main "$tap"
+push_cask() { cask "$1" "$sum" >"$tmp/new.rb" && HOMEBREW_TAP_TOKEN=s3cret-token scripts/homebrew-cask.sh push "$tap" "$tmp/new.rb" 2>&1; }
+in_tap() { git -C "$tap" show main:Casks/hive.rb | sed -n 's/^  version "\(.*\)"/\1/p'; }
+o=$(push_cask 0.9.0)
+check "tap: an empty one gets its first cask" '[ "$(in_tap)" = 0.9.0 ] && [ "$(git -C "$tap" log -1 --format=%s main)" = "hive 0.9.0" ]'
+o=$o$(push_cask 0.10.0)
+check "tap: a newer version replaces it" '[ "$(in_tap)" = 0.10.0 ] && [ "$(git -C "$tap" rev-list --count main)" = 2 ]'
+o=$o$(push_cask 0.10.0)
+check "tap: the same cask again changes nothing" 'holds "$o" "already has" && [ "$(git -C "$tap" rev-list --count main)" = 2 ]'
+check "tap: an older version is refused" '! push_cask 0.9.0 >/dev/null && [ "$(in_tap)" = 0.10.0 ]'
+check "tap: the token is not printed" '[[ $o != *s3cret* ]]'
+check "tap: no file, or one with no version, is refused" \
+  '! scripts/homebrew-cask.sh push "$tap" "$tmp/no-such.rb" 2>/dev/null && : >"$tmp/empty.rb" &&
+   ! scripts/homebrew-cask.sh push "$tap" "$tmp/empty.rb" 2>/dev/null'
+# A server that asks for a password gets the token, in that request and not in the address. It
+# answers 401, then writes down what it was sent. A plain TCPServer: HTTPServer looks its own address'
+# name up as it starts (`getfqdn`), which took over 30 s on a macOS runner.
+cat >"$tmp/asking.py" <<'EOF'
+import base64, http.server, socketserver, sys
+class Asking(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        sent = self.headers.get("Authorization", "")
+        with open(sys.argv[1], "a") as log:
+            log.write(f"{self.path} {base64.b64decode(sent[6:]).decode()}\n")
+        self.send_response(403 if sent else 401)
+        self.send_header("WWW-Authenticate", 'Basic realm="tap"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+    def log_message(self, *_):
+        pass
+server = socketserver.TCPServer(("127.0.0.1", 0), Asking)
+server.timeout = 20
+with open(sys.argv[2], "w") as port:
+    port.write(f"{server.server_address[1]}\n")
+for _ in range(2):
+    server.handle_request()
+EOF
+python3 "$tmp/asking.py" "$tmp/asked" "$tmp/port" 2>"$tmp/asking.err" &
+asking=$!
+for _ in $(seq 100); do [ -s "$tmp/port" ] && break; sleep 0.1; done
+if [ -s "$tmp/port" ]; then
+  o=$(HOMEBREW_TAP_TOKEN=s3cret-token scripts/homebrew-cask.sh push "http://127.0.0.1:$(cat "$tmp/port")/tap.git" "$tmp/new.rb" 2>&1)
+  wait $asking
+  check "tap: the token goes to a server that asks, as the password" \
+    '[ "$(tail -1 "$tmp/asked")" = "/tap.git/info/refs?service=git-upload-pack x-access-token:s3cret-token" ]'
+  check "tap: and a refused one is not printed" '[ -n "$o" ] && [[ $o != *s3cret* ]]'
+else
+  kill $asking 2>/dev/null
+  check "tap: the test's own server started within 10 s (else the token's two checks cannot run): $(tail -1 "$tmp/asking.err")" false
+fi
+# The workflow: after the release, only for a pushed tag, and the token in the last step alone, which
+# runs only when there is one.
+homebrew=$(awk '/^  homebrew:/,0' .github/workflows/release.yml)
+check "tap: the job follows the release, for a tag only" \
+  'has "$homebrew" "    needs: publish" "    if: github.event_name == '\''push'\''"'
+check "tap: the token reaches one step, the push" \
+  '[ "$(grep -c "secrets.HOMEBREW_TAP_TOKEN }}" .github/workflows/*.yml | awk -F: "{ n += \$2 } END { print n }")" = 1 ] &&
+   [ "$(grep -A1 "secrets.HOMEBREW_TAP_TOKEN }}" <<<"$homebrew" | tail -1)" = "        run: scripts/homebrew-cask.sh push https://github.com/hive-ade/homebrew-tap.git hive.rb" ] &&
+   [ "$(grep -c "secrets\.[A-Z]" <<<"$homebrew")" = 2 ]'
+
+# --- the .dmg's window --------------------------------------------------------------------------
+# The image: the window's size at 72 dpi and twice it at 144 (sharp on a Retina screen), in the
+# TIFF's own directory entries.
+check "dmg: the background has the window's size, at 1x and 2x" 'python3 - <<"EOF"
+import json, struct, sys
+dmg = json.load(open("src-tauri/tauri.release.macos.conf.json"))["bundle"]["macOS"]["dmg"]
+data = open("src-tauri/" + dmg["background"], "rb").read()
+order = {b"II": "<", b"MM": ">"}[data[:2]]
+images, at = [], struct.unpack(order + "I", data[4:8])[0]
+while at and len(images) < 9:
+    count = struct.unpack(order + "H", data[at:at + 2])[0]
+    tags = {}
+    for n in range(count):
+        tag, kind, _, raw = struct.unpack(order + "HHI4s", data[at + 2 + 12 * n:at + 14 + 12 * n])
+        tags[tag] = struct.unpack(order + ("H2x" if kind == 3 else "I"), raw)[0]
+    dots = struct.unpack(order + "II", data[tags[282]:tags[282] + 8])
+    images.append((tags[256], tags[257], dots[0] / dots[1]))
+    at = struct.unpack(order + "I", data[at + 2 + 12 * count:at + 6 + 12 * count])[0]
+wide, high = dmg["windowSize"]["width"], dmg["windowSize"]["height"]
+print(images)
+sys.exit(images != [(wide, high, 72), (2 * wide, 2 * high, 144)])
+EOF'
+# A volume with the records Finder writes, made here; each case breaks one thing.
+volume() { # [<Python that changes `r`, the records, or `dmg`, the configuration>]
+  rm -rf "$tmp/volume"
+  mkdir -p "$tmp/volume/Hive.app" "$tmp/volume/.background"
+  ln -s /Applications "$tmp/volume/Applications"
+  : >"$tmp/volume/.background/background.tiff"
+  python3 - "$tmp/volume/.DS_Store" "${1:-}" <<'EOF'
+import json, plistlib, struct, sys
+dmg = json.load(open("src-tauri/tauri.release.macos.conf.json"))["bundle"]["macOS"]["dmg"]
+def place(at): return struct.pack(">II", at["x"], at["y"]) + b"\xff" * 6 + b"\0\0"
+r = {
+    ("Applications", b"Iloc"): place(dmg["applicationFolderPosition"]),
+    ("Hive.app", b"Iloc"): place(dmg["appPosition"]),
+    (".", b"bwsp"): {"WindowBounds": "{{200, 500}, {660, 400}}"},
+    (".", b"icvp"): {"backgroundType": 2, "backgroundImageAlias": b"\0.background:\0background.tiff\0"},
+}
+exec(sys.argv[2])
+with open(sys.argv[1], "wb") as store:
+    store.write(b"\0\0\0\1Bud1")
+    for (name, code), blob in r.items():
+        blob = plistlib.dumps(blob, fmt=plistlib.FMT_BINARY) if isinstance(blob, dict) else blob
+        store.write(struct.pack(">I", len(name)) + name.encode("utf-16-be") + code + b"blob")
+        store.write(struct.pack(">I", len(blob)) + blob)
+EOF
+}
+layout() { scripts/dmg_layout.py "$tmp/volume" src-tauri/tauri.release.macos.conf.json 2>&1; }
+volume
+check "dmg: a volume laid out as configured passes" 'layout'
+volume 'r[(".", b"bwsp")]["WindowBounds"] = "{{200, 500}, {660, 372}}"'
+check "dmg: and with the title bar left out of the height" 'layout'
+broken() { volume "$2"; what=$3; o=$(layout); status=$?; check "dmg: $1 fails, by name" '[ $status = 1 ] && [ "$o" = "dmg_layout: $what" ]'; }
+broken "the app elsewhere" 'r[("Hive.app", b"Iloc")] = place({"x": 1, "y": 2})' "Hive.app is at (1, 2), not appPosition"
+broken "Applications with no place" 'del r[("Applications", b"Iloc")]' "Applications is at None, not applicationFolderPosition"
+broken "a wider window" 'r[(".", b"bwsp")]["WindowBounds"] = "{{0, 0}, {700, 400}}"' "the window's bounds are '{{0, 0}, {700, 400}}', not windowSize"
+broken "no window record" 'del r[(".", b"bwsp")]' "the window's bounds are '', not windowSize"
+broken "a record that does not read" 'r[(".", b"icvp")] = b"bplist00"' "the background is not background.tiff"
+broken "a plain background" 'r[(".", b"icvp")]["backgroundType"] = 1' "the background is not background.tiff"
+broken "another image" 'r[(".", b"icvp")]["backgroundImageAlias"] = b"other.png"' "the background is not background.tiff"
+missing() { volume; rm -rf "$tmp/volume/$1"; what=$2; o=$(layout); status=$?; check "dmg: no $1 fails, by name" '[ $status = 1 ] && [ "$o" = "dmg_layout: $what" ]'; }
+missing Hive.app "no Hive.app"
+missing Applications "no link to /Applications"
+missing .background "no .background/background.tiff"
+missing .DS_Store "no .DS_Store: Finder did not lay the window out"
+# Bundling, with a fake `bun` that records how it was asked, and fails or hangs when Finder is to
+# lay the window out, as a runner's may.
+mkdir -p "$tmp/bun"
+cat >"$tmp/bun/bun" <<'EOF'
+#!/bin/sh
+echo "ci=${CI:-} ignore=${TAURI_BUNDLER_DMG_IGNORE_CI:-} $*" >>"$BUN_LOG"
+[ "${TAURI_BUNDLER_DMG_IGNORE_CI:-}" = true ] || exit "${FAKE_PLAIN:-0}"
+case ${FAKE_FINDER:-} in
+  fails) exit 64 ;;
+  hangs) sleep 60 & echo $! >"$BUN_LOG.child"; wait ;;
+esac
+EOF
+chmod +x "$tmp/bun/bun"
+export BUN_LOG=$tmp/bun.log
+bundling() { : >"$BUN_LOG"; CI=true BUNDLE_SECONDS=2 PATH=$tmp/bun:$PATH scripts/macos-bundle.sh bundle --target t --config "a b" 2>/dev/null; }
+laid="ci=true ignore=true tauri bundle --target t --config a b"
+plain="ci=true ignore=false tauri bundle --target t --config a b"
+o=$(bundling); status=$?
+check "bundle: with the layout, once, and no warning" '[ $status = 0 ] && [ -z "$o" ] && [ "$(cat "$BUN_LOG")" = "$laid" ]'
+o=$(FAKE_FINDER=fails bundling); status=$?
+check "bundle: a Finder that fails twice leaves a plain .dmg and a warning" \
+  '[ $status = 0 ] && [[ $o == "::warning "* ]] && [ "$(cat "$BUN_LOG")" = "$(printf "%s\n%s\n%s" "$laid" "$laid" "$plain")" ]'
+o=$(FAKE_FINDER=hangs BUNDLE_TRIES=1 bundling); status=$?
+child_gone() { local _; for _ in $(seq 20); do kill -0 "$1" 2>/dev/null || return 0; sleep 0.1; done; return 1; }
+check "bundle: one that never answers is stopped, with its children" \
+  '[ $status = 0 ] && [ "$(cat "$BUN_LOG")" = "$(printf "%s\n%s" "$laid" "$plain")" ] && child_gone "$(cat "$BUN_LOG.child")"'
+check "bundle: what fails without the layout too is a failure" '! FAKE_FINDER=fails FAKE_PLAIN=1 bundling >/dev/null'
+# The workflows' own lines, a comment being none.
+lines() { grep -E "^ *(- run: )?$2" ".github/workflows/$1.yml"; }
+check "bundle: macos.yml and each signing mode of release.yml bundle with it, never with Tauri alone" \
+  '[ "$(lines macos "scripts/macos-bundle\.sh bundle --target " | wc -l)" -eq 1 ] &&
+   [ "$(lines release "scripts/macos-bundle\.sh bundle --target " | wc -l)" -eq 3 ] &&
+   ! grep -hE "^ *(- run: )?bunx? tauri bundle" .github/workflows/*.yml'
+dmg="target/universal-apple-darwin/release/bundle/dmg/\*\.dmg"
+check "bundle: a .dmg not laid out as configured fails macos.yml, and only warns in release.yml" \
+  'lines macos "scripts/macos-bundle\.sh check-dmg $dmg$" >/dev/null &&
+   lines release "scripts/macos-bundle\.sh check-dmg $dmg \|\|$" >/dev/null &&
+   grep -A1 "check-dmg" .github/workflows/release.yml | tail -1 | grep -qE "^ *echo \"::warning "'
 
 # --- linux-smoke.sh -----------------------------------------------------------------------------
 # A fake `hive` (Python, on both OSes): `--version`, and a `daemon` that listens on the socket
