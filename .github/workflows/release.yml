@@ -226,6 +226,8 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          # Each try waits for Apple's notary service too.
+          BUNDLE_SECONDS: 5400
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
@@ -264,6 +266,10 @@ jobs:
             *) echo "unknown signing mode: '$MODE'" >&2; exit 1 ;;
           esac
           scripts/macos-bundle.sh check target/universal-apple-darwin/release/bundle/macos/Hive.app "${identity[@]}"
+      # The .dmg's window (TODO 39.3). How it looks holds up no release: macos.yml is where it must pass.
+      - run: |
+          scripts/macos-bundle.sh check-dmg target/universal-apple-darwin/release/bundle/dmg/*.dmg ||
+            echo "::warning title=The .dmg is not laid out as configured::What differs is in this step's log. It ships as it is."
       # Each joined dSYM's UUIDs are the bundled binary's (`dwarfdump --uuid`).
       - run: |
           scripts/macos-bundle.sh join-dsyms target/aarch64-apple-darwin/release target/x86_64-apple-darwin/release dsym
@@ -350,13 +356,12 @@ jobs:
         run: gh release create "$TAG" --verify-tag --title "Hive $TAG" --notes-file notes.md out/*
 
   # The cask of `brew install --cask hive-ade/tap/hive` (TODO 39.3), in hive-ade/homebrew-tap. The
-  # release is already out, and nothing here fails it: without the token the job says so and stops,
-  # and a failure (`continue-on-error`) leaves the run green, with the tap one version behind.
+  # release is already out: a failure here only shows that the tap is a version behind, and the job
+  # can run again. Without the token it says so and ends well.
   homebrew:
     needs: publish
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    continue-on-error: true
     timeout-minutes: 15
     # HOMEBREW_TAP_TOKEN: a fine-grained token with contents write on the tap only. Here it is open
     # only to `v*` tags; a secret of the repository's is read too.
@@ -369,7 +374,7 @@ jobs:
         run: |
           echo "there=$THERE" >> "$GITHUB_OUTPUT"
           [ "$THERE" = true ] ||
-            echo "::notice title=The Homebrew tap was not updated::There is no HOMEBREW_TAP_TOKEN secret: a fine-grained token with contents write on hive-ade/homebrew-tap only."
+            echo "::notice title=The Homebrew tap was not updated::There is no HOMEBREW_TAP_TOKEN secret (README, Releasing)."
       - if: steps.token.outputs.there == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:

@@ -32,6 +32,20 @@ minimum_macos() {
 #   accounts   the Claude accounts' folders, which uninstalling keeps unless asked
 #   archives   the archived worktrees: the user's work, with refs in their repositories
 #   ~/.local/bin/hive, ~/.local/share/hive and ~/.config/hive, whose names another tool may use
+#
+# There is no `uninstall quit:`: Homebrew would send it, again and again for 10 s, on every `brew
+# upgrade` too, and Hive takes a second request to quit within 5 s as "quit now" (`quit_decision`,
+# src-tauri/src/lib.rs): working agents would end and unsaved edits be lost. So a running Hive has its
+# app replaced on disk, and the new version runs from its next start. Until then (read in the source):
+#   - its service, terminals and agents go on: they run from ~/.hive/bin, which is written only when
+#     the app connects to the service;
+#   - connecting again after the service ended starts the new version's service, which refuses the old
+#     app ("The app and the Hive service versions differ"); restarting Hive fixes it;
+#   - a remote host that still needs this app's `hive` is sent the new version's, which the host
+#     refuses by its version, changing nothing; it installs once Hive restarted;
+#   - TypeScript's server, if not installed yet, may not be found in the app: Hive offers its download;
+#   - the update check offers the version already on disk, and "Restart to update" installs it again;
+#     an older one downloaded before replaces it when Hive quits, until the next check.
 cask() {
   local version=$1 sha256=$2 macos
   [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "not a version: $version"
@@ -52,8 +66,6 @@ cask "hive" do
   depends_on macos: :$macos
 
   app "Hive.app"
-
-  uninstall quit: "com.lucas.hive"
 
   zap trash: [
         "~/.hive/bin",
@@ -99,6 +111,9 @@ cask "hive" do
     Hive is not notarized by Apple, so macOS 15 and later block its first opening. Open Hive
     once and click Done, then go to System Settings, Privacy & Security, and click Open Anyway
     next to the message about Hive. Later openings and updates need nothing: Hive updates itself.
+
+    Homebrew does not quit Hive, so that no agent ends: after a brew upgrade, restart Hive when
+    it suits you, and quit it yourself before a brew uninstall.
 
     brew uninstall --zap keeps ~/.hive/accounts and ~/.hive/archives, your Claude accounts and
     archived worktrees. To remove those too, use Hive > Uninstall Hive... instead.

@@ -66,8 +66,9 @@
 #       CI only (it drives Finder's windows): `bun tauri bundle`, with the .dmg's window laid out as
 #       bundle.macOS.dmg says (TODO 39.3). Only Finder writes that layout, asked by AppleScript, which
 #       Tauri skips under $CI unless told not to. A runner's Finder can fail or never answer, and a
-#       plain .dmg installs as well: after BUNDLE_TRIES (2) failures, each cut after BUNDLE_SECONDS
-#       (1200), it bundles without the layout, with a warning on the run.
+#       plain .dmg installs as well: after BUNDLE_TRIES (2) failures, whatever failed, each cut after
+#       BUNDLE_SECONDS (1200; more where Apple notarizes), it bundles without the layout, with a
+#       warning on the run.
 #   macos-bundle.sh check-dmg <dmg>
 #       The .dmg holds the app and the link to Applications, and its window is laid out as configured
 #       (scripts/dmg_layout.py). Mounted read-only in a temporary folder, with no window.
@@ -528,12 +529,12 @@ except subprocess.TimeoutExpired:
 }
 
 bundle() {
-  local try
-  for ((try = 1; try <= ${BUNDLE_TRIES:-2}; try++)); do
+  local try tries=${BUNDLE_TRIES:-2}
+  for ((try = 1; try <= tries; try++)); do
     if TAURI_BUNDLER_DMG_IGNORE_CI=true within "${BUNDLE_SECONDS:-1200}" bun tauri bundle "$@"; then return; fi
-    echo "macos-bundle: bundling with the .dmg's layout failed (try $try)" >&2
+    echo "macos-bundle: bundling failed or took too long (try $try of $tries)" >&2
   done
-  echo "::warning title=The .dmg has no layout::Bundling with the window's layout failed, so this .dmg has neither its background nor its icon positions. It installs the same."
+  echo "::warning title=Bundled without the .dmg's layout::Bundling failed $tries times (why is in this step's log), so it was done again without laying the .dmg's window out. A plain .dmg installs the same."
   CI=true TAURI_BUNDLER_DMG_IGNORE_CI=false bun tauri bundle "$@"
 }
 

@@ -696,7 +696,12 @@ check "cask: it updates itself, and asks for the app's oldest macOS" \
    [ "$(jq -r .bundle.macOS.minimumSystemVersion src-tauri/tauri.release.macos.conf.json)" = 12.0 ]'
 check "cask: both architectures, as the one universal .dmg" '! grep -qE "^ *(arch |on_arm|on_intel|depends_on arch)" "$tmp/hive.rb"'
 check "cask: it says how to open an app that is not notarized" 'holds "$c" "  caveats" "not notarized" "Open Anyway"'
-if command -v ruby >/dev/null; then check "cask: it is Ruby" 'ruby -c "$tmp/hive.rb" >/dev/null'; fi
+check "cask: it never quits Hive, which would end working agents" '! grep -qE "^ *(uninstall|early_script|launchctl|quit|signal|script)\b" "$tmp/hive.rb"'
+if command -v ruby >/dev/null || [ -n "${GITHUB_ACTIONS:-}" ]; then
+  check "cask: it is Ruby" 'ruby -c "$tmp/hive.rb" >/dev/null'
+else
+  echo "skip  cask: it is Ruby (no ruby here)"
+fi
 for wrong in "v1.2.3 $sum" "1.2 $sum" "1.2.3 ${sum%a}" "1.2.3 ${sum%a}G" '1.2.3"#{x} '"$sum"; do
   check "cask: refuses '${wrong:0:14}…'" '! cask ${wrong% *} ${wrong##* } >/dev/null 2>&1'
 done
@@ -719,7 +724,7 @@ own |= {f"~/Library/Preferences/{app}.plist", "~/Library/Logs/Hive"}
 zap = cask[cask.index("  zap trash: ["):cask.index("      ],\n")]
 listed = re.findall(r"\"([^\"]+)\"", zap)
 print("only in uninstall.rs:", sorted(own - set(listed)), "only in zap:", sorted(set(listed) - own))
-sys.exit(set(listed) != own or listed != sorted(listed, key=str.lower) or f"quit: \"{app}\"" not in cask)
+sys.exit(set(listed) != own or listed != sorted(listed, key=str.lower))
 EOF'
 # The tap: a bare repository here, empty at first as GitHub makes it.
 tap=$tmp/tap.git
@@ -767,10 +772,11 @@ wait $asking
 check "tap: the token goes to a server that asks, as the password" \
   '[ "$(tail -1 "$tmp/asked")" = "/tap.git/info/refs?service=git-upload-pack x-access-token:s3cret-token" ]'
 check "tap: and a refused one is not printed" '[ -n "$o" ] && [[ $o != *s3cret* ]]'
-# The workflow: after the release, only for a pushed tag, and the token in the last step alone.
+# The workflow: after the release, only for a pushed tag, and the token in the last step alone, which
+# runs only when there is one.
 homebrew=$(awk '/^  homebrew:/,0' .github/workflows/release.yml)
-check "tap: the job follows the release, for a tag only, and cannot fail it" \
-  'holds "$homebrew" "    needs: publish" "    if: github.event_name == '\''push'\''" "    continue-on-error: true"'
+check "tap: the job follows the release, for a tag only" \
+  'has "$homebrew" "    needs: publish" "    if: github.event_name == '\''push'\''"'
 check "tap: the token reaches one step, the push" \
   '[ "$(grep -c "secrets.HOMEBREW_TAP_TOKEN }}" .github/workflows/*.yml | awk -F: "{ n += \$2 } END { print n }")" = 1 ] &&
    [ "$(grep -A1 "secrets.HOMEBREW_TAP_TOKEN }}" <<<"$homebrew" | tail -1)" = "        run: scripts/homebrew-cask.sh push https://github.com/hive-ade/homebrew-tap.git hive.rb" ] &&
@@ -868,9 +874,17 @@ child_gone() { local _; for _ in $(seq 20); do kill -0 "$1" 2>/dev/null || retur
 check "bundle: one that never answers is stopped, with its children" \
   '[ $status = 0 ] && [ "$(cat "$BUN_LOG")" = "$(printf "%s\n%s" "$laid" "$plain")" ] && child_gone "$(cat "$BUN_LOG.child")"'
 check "bundle: what fails without the layout too is a failure" '! FAKE_FINDER=fails FAKE_PLAIN=1 bundling >/dev/null'
-check "bundle: both workflows bundle and only macos.yml, which has no key, checks the layout" \
-  '[ "$(grep -c "macos-bundle.sh bundle " .github/workflows/release.yml)" = 3 ] && ! grep -q "bun tauri bundle" .github/workflows/*.yml &&
-   grep -q "macos-bundle.sh check-dmg" .github/workflows/macos.yml'
+# The workflows' own lines, a comment being none.
+lines() { grep -E "^ *(- run: )?$2" ".github/workflows/$1.yml"; }
+check "bundle: macos.yml and each signing mode of release.yml bundle with it, never with Tauri alone" \
+  '[ "$(lines macos "scripts/macos-bundle\.sh bundle --target " | wc -l)" -eq 1 ] &&
+   [ "$(lines release "scripts/macos-bundle\.sh bundle --target " | wc -l)" -eq 3 ] &&
+   ! grep -hE "^ *(- run: )?bunx? tauri bundle" .github/workflows/*.yml'
+dmg="target/universal-apple-darwin/release/bundle/dmg/\*\.dmg"
+check "bundle: a .dmg not laid out as configured fails macos.yml, and only warns in release.yml" \
+  'lines macos "scripts/macos-bundle\.sh check-dmg $dmg$" >/dev/null &&
+   lines release "scripts/macos-bundle\.sh check-dmg $dmg \|\|$" >/dev/null &&
+   grep -A1 "check-dmg" .github/workflows/release.yml | tail -1 | grep -qE "^ *echo \"::warning "'
 
 # --- linux-smoke.sh -----------------------------------------------------------------------------
 # A fake `hive` (Python, on both OSes): `--version`, and a `daemon` that listens on the socket
