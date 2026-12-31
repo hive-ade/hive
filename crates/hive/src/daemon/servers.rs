@@ -101,7 +101,8 @@ pub(super) async fn drive(state: Arc<State>) {
         state.to_app(0, &told).await;
         // The open files' line and servers follow (38.21d). What is looked for is not waited
         // for: it may itself wait for an install, told here.
-        let _ = state.code.store_changed(change);
+        let _ = state.code.store_changed(change.clone());
+        state.listed_server(change.server).await;
     }
 }
 

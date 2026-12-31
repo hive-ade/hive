@@ -14,8 +14,9 @@
 //! `hive-plugins unpack` checks and unpacks one as `fetch` does what it downloaded, with no
 //! network, the first time the server is needed ([`fetch::Servers::need`]).
 //!
-//! What may be downloaded is the list of [`Pin`]s given to [`fetch::Servers::new`]: today
-//! [`pins`], data inside Hive. Hive's signed list (39.12) gives them from there.
+//! What may be downloaded is what Hive's signed list names (39.12f, [`crate::plugins::listed`]),
+//! read anew for each click; [`pins`], data inside Hive, is what the app itself carries and what a
+//! plugin that comes with Hive has while the list says nothing this Hive can use.
 
 pub mod archive;
 pub mod fetch;

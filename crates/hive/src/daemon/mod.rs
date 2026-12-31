@@ -19,6 +19,7 @@ mod conflicts;
 mod drive;
 mod history;
 mod hold;
+mod listing;
 mod notes;
 mod paths;
 mod plugins;
@@ -431,6 +432,7 @@ async fn serve(
         [watch, tokio::spawn(plugins::drive(state.clone())), timers]
     });
     let servers = tokio::spawn(servers::drive(state.clone()));
+    let listing = tokio::spawn(listing::drive(state.clone()));
     let themes = match state.themes_dir() {
         Ok(dir) => {
             let watch = crate::theme::folder::Watch::new(&dir);
@@ -514,11 +516,13 @@ async fn serve(
     state.plugin_hosts.shutdown();
     // And every download (38.21a): nothing is written in Hive's folder any more.
     tokio::task::block_in_place(|| state.server_store.leave());
+    state.server_store.lists().leave();
     let files = watches_left(&state).await;
     let dev_plugins = std::mem::take(&mut *state.plugin_watches.lock().await).into_values();
     state.radar.stop();
     let tasks = [
         watcher, health, radar, registry, logs, provenance, texts, code, usage, plugins, servers,
+        listing,
     ];
     for task in tasks
         .into_iter()
@@ -831,6 +835,9 @@ struct State {
     server_store: crate::servers::fetch::Servers,
     /// Each change of one, until [`serve`] takes them.
     servers_changed: Mutex<Option<mpsc::UnboundedReceiver<crate::servers::fetch::Changed>>>,
+    /// What an app was told of Hive's list of plugins, and its installs (39.12f); the list itself
+    /// is `server_store`'s.
+    listing: listing::Listing,
     /// The plugins turned off for their crashes, until [`serve`] takes them.
     plugins_off: std::sync::Mutex<Option<mpsc::UnboundedReceiver<crate::plugins::host::TurnedOff>>>,
     /// The followed worktree the owner's app shows, for the plugins' events (31.2g).
@@ -889,9 +896,13 @@ impl State {
         let program = program.unwrap_or_default();
         let (plugin_hosts, plugins_off) =
             crate::plugins::host::Hosts::new(crate::plugins::host::Config::new(program.clone()));
+        // The list the plugins and their servers follow (39.12f), read by the same program.
+        let list = crate::plugins::listed::lists::file(settings.file());
+        let (lists, lists_changed) =
+            crate::plugins::listed::lists::Lists::new(list, program.clone());
         let (server_store, servers_changed) = crate::servers::fetch::Servers::new(
             crate::servers::store::Store::new(crate::servers::store::dir(settings.file())),
-            crate::servers::pins(),
+            lists,
             crate::servers::fetch::Config::new(program),
         );
         #[cfg(unix)]
@@ -1007,6 +1018,7 @@ impl State {
             code_driver: std::sync::Mutex::new(Some((code_driver, code_statuses))),
             plugin_hosts,
             server_store,
+            listing: listing::Listing::new(lists_changed),
             servers_changed: Mutex::new(Some(servers_changed)),
             plugins_off: std::sync::Mutex::new(Some(plugins_off)),
             plugin_shown: Default::default(),
@@ -1073,8 +1085,10 @@ impl State {
             crate::servers::fetch::Servers,
             mpsc::UnboundedReceiver<crate::servers::fetch::Changed>,
         ),
+        lists: mpsc::UnboundedReceiver<crate::plugins::listed::lists::Changed>,
     ) -> Self {
         self.server_store = servers;
+        self.listing = listing::Listing::new(lists);
         self.servers_changed = Mutex::new(Some(changed));
         self
     }
@@ -1645,6 +1659,9 @@ impl State {
     async fn send_plugins(&self, session: &Session) {
         let sent = self.plugins.lock().await;
         let local = self.plugins_dir.is_some();
+        if local {
+            self.reply(session, 0, &self.withdrawals());
+        }
         for message in sent.messages().into_iter().filter(|_| local) {
             self.reply(session, 0, message);
         }
@@ -1664,6 +1681,8 @@ impl State {
         let servers = self.server_store.clone();
         let read = tokio::task::spawn_blocking(move || {
             let (installed, _) = crate::plugins::store::Installed::load(&file);
+            // Those the list installed may have a server of it too (39.12f).
+            servers.follow(installed.listed());
             let offers = (
                 servers.all(),
                 installed.offered,
@@ -1699,6 +1718,7 @@ impl State {
         // Its dev plugins' folders are watched, so their edits are read again (31.2i).
         self.watch_dev_plugins(catalog.watched()).await;
         catalog.set_stopped(&self.plugin_hosts.turned_off());
+        catalog.set_withdrawn(&self.server_store.lists().list());
         let (themes, servers) = (catalog.themes(), catalog.servers());
         let languages = catalog.languages().clone();
         let mut sent = self.plugins.lock().await;

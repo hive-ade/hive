@@ -18,6 +18,7 @@ fn entry(source: PluginSource) -> Entry {
         source,
         granted: Permissions::default(),
         secrets: BTreeSet::new(),
+        from_list: false,
     }
 }
 
@@ -58,6 +59,7 @@ fn it_is_saved_private_and_read_back() {
             source: git("https://example.com/dusk"),
             granted,
             secrets: BTreeSet::from(["token".to_owned(), "api-key".to_owned()]),
+            from_list: false,
         },
     );
     installed.plugins.insert(
@@ -288,6 +290,7 @@ fn too_much_is_never_saved() {
             source: folder("/p"),
             granted,
             secrets: BTreeSet::new(),
+            from_list: false,
         },
     );
     let err = installed.save(&file).unwrap_err();

@@ -486,6 +486,7 @@ async fn a_remote_service_has_no_plugins() {
                 message @ (Control::Plugins { .. }
                 | Control::PluginProblems { .. }
                 | Control::PluginGrammars { .. }
+                | Control::PluginWithdrawals { .. }
                 | Control::Layout { .. }),
             ) => {
                 panic!("a remote service sent {message:?}")
@@ -704,6 +705,43 @@ fn hive_plugin_check_says_what_it_found() {
     assert!(
         text.ends_with("problem: dusk is already installed from https://x.com/dusk: remove it first\n1 problem\n"),
         "{text}"
+    );
+}
+
+/// As `hive-ade/plugins` checks what it is about to sign (39.12f): a folder may say what only a
+/// listed plugin may, and a file is the list itself.
+#[test]
+fn hive_plugin_check_listed_takes_what_only_the_list_may_say() {
+    let env = Env::new();
+    let folder = env.path("src/zig");
+    let server = json!({"name": "zls", "access": "read", "existing": ["zls"]});
+    let language = json!({"id": "zig", "name": "Zig", "files": ["*.zig"], "server": server});
+    let manifest = json!({"schema": 1, "api": "1.1", "id": "zig", "name": "Zig",
+        "version": "1.0.0", "languages": [language], "permissions": {"process": ["zls"]}});
+    plugin(&folder, manifest.clone());
+    let check = |args: &[&str], path: &Path| {
+        let out = (env.hive().args(["plugin", "check"]).args(args).arg(path)).output();
+        let out = out.unwrap();
+        (out.status.code(), String::from_utf8(out.stdout).unwrap())
+    };
+    let (code, said) = check(&["--listed"], &folder);
+    assert_eq!((code, said.ends_with("\nok\n")), (Some(0), true), "{said}");
+    let (code, said) = check(&[], &folder);
+    assert_eq!(code, Some(1), "{said}");
+    let list = env.path("index.json");
+    let entry = json!({"id": "zig", "kind": "language", "added": "2026-12-01", "notes": "",
+        "manifest": manifest.to_string()});
+    let whole =
+        |plugins| json!({"schema": 1, "serial": 1, "made": "2026-12-30", "plugins": plugins});
+    std::fs::write(&list, whole(vec![entry.clone()]).to_string()).unwrap();
+    let (code, said) = check(&["--listed"], &list);
+    assert_eq!((code, said.ends_with("\nok\n")), (Some(0), true), "{said}");
+    std::fs::write(&list, whole(vec![entry.clone(), entry]).to_string()).unwrap();
+    let (code, said) = check(&["--listed"], &list);
+    assert_eq!(
+        (code, said.ends_with("\n1 problem\n")),
+        (Some(1), true),
+        "{said}"
     );
 }
 
@@ -1101,6 +1139,77 @@ async fn a_remote_service_installs_no_plugin() {
     assert!(daemon.wait_exit().success());
 }
 
+/// `hive`, a copy of it, as the program of the tests' environment.
+fn copied(env: &Env, hive: &Path) -> std::process::Command {
+    let mut copied = std::process::Command::new(hive);
+    for (key, value) in env.hive().get_envs() {
+        match value {
+            Some(value) => copied.env(key, value),
+            None => copied.env_remove(key),
+        };
+    }
+    copied
+}
+
+/// Hive's list of plugins (39.12f) by the service itself: what came with it at once, read by the
+/// `hive-plugins` beside it, and nobody's unsigned list in its place. No network: the child is a
+/// stand-in.
+#[tokio::test]
+async fn an_unsigned_list_is_refused_and_nothing_is_installed_with_it() {
+    use hive_protocol::plugin::list::ListRead;
+    let env = Env::new();
+    let bin = env.path("installed/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let hive = bin.join("hive");
+    let built = std::fs::read(env!("CARGO_BIN_EXE_hive")).unwrap();
+    crate::program::write_program(&hive, built);
+    let list = r#"{"schema":1,"serial":9,"made":"2026-12-30","plugins":[]}"#;
+    let script = format!("#!/bin/sh\n[ \"$1\" = list ] && printf '%s\\n' signature '{list}'\n");
+    crate::program::write_program(&bin.join("hive-plugins"), script);
+    let mut daemon = env.daemon_with(&mut copied(&env, &hive));
+    let mut app = env.connect(Role::App).await;
+    app.send(
+        0,
+        Control::ReadPluginList {
+            why: ListRead::Again,
+        },
+    )
+    .await;
+    let refused = loop {
+        if let (0, Control::PluginList { list }) = app.control().await {
+            // Never the one read.
+            let ids: Vec<_> = list.plugins.iter().map(|p| p.id.clone()).collect();
+            assert_eq!(ids, ["deno", "go", "python", "rust", "typescript"]);
+            if let Some(why) = list.problem.clone().filter(|_| !list.reading) {
+                break (list, why.message);
+            }
+        }
+    };
+    assert_eq!(
+        refused.1,
+        "The new list is not signed by Hive, so it was not used."
+    );
+    assert!(!env.path("data/hive/plugin-list.json").exists());
+    let rust = refused.0.plugins.into_iter().find(|p| p.id == "rust");
+    let install = Control::InstallListed {
+        id: "rust".into(),
+        shown: rust.unwrap().shown,
+    };
+    app.send(0, install).await;
+    let failed = loop {
+        if let (0, Control::ListedPlugin { plugin }) = app.control().await
+            && let Some(why) = plugin.failed
+        {
+            break why.message;
+        }
+    };
+    let why = "Hive could not check that Rust is still in its list. ";
+    assert!(failed.starts_with(why), "{failed}");
+    assert!(!env.path("data/hive/servers/rust").exists());
+    drop(app);
+    assert!(daemon.wait_exit().success());
+}
+
 /// The installed layout (31.2f): the app's bridge copies `hive` and `hive-plugins` into Hive's
 /// `bin` folder, and the service runs from that copy; it finds `hive-plugins` beside it there.
 #[tokio::test]
@@ -1138,15 +1247,7 @@ async fn a_service_run_from_its_installed_copy_runs_hive_plugins_beside_it() {
     let entry = json!({"enabled": true, "source": {"kind": "folder", "path": "/p"}});
     let installed = json!({"plugins": {"docker": entry}});
     std::fs::write(env.path("data/hive/plugins.json"), installed.to_string()).unwrap();
-    // The tests' environment, the copy as the program.
-    let mut copied = std::process::Command::new(&hive);
-    for (key, value) in env.hive().get_envs() {
-        match value {
-            Some(value) => copied.env(key, value),
-            None => copied.env_remove(key),
-        };
-    }
-    let mut daemon = env.daemon_with(&mut copied);
+    let mut daemon = env.daemon_with(&mut copied(&env, &hive));
     let mut app = env.handshake(Role::App).await;
     let run = Control::RunPluginCommand {
         plugin: "docker".into(),

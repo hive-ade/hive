@@ -10,6 +10,7 @@ use tokio::sync::mpsc;
 
 use super::*;
 use crate::daemon::{test_app, test_state};
+use crate::plugins::listed::lists::Lists;
 use crate::program::write_program;
 use crate::servers::fetch::{Config, Servers};
 use crate::servers::store::Store;
@@ -31,9 +32,10 @@ fn state_with(dir: &Path, script: &str, change: impl FnOnce(&mut Config)) -> Arc
         ..Config::new(program)
     };
     change(&mut config);
-    let servers = Servers::new(Store::new(dir.join("servers")), pins(), config);
+    let (lists, changed) = Lists::none(dir, pins());
+    let servers = Servers::new(Store::new(dir.join("servers")), lists, config);
     let state = Arc::try_unwrap(test_state(dir)).ok().unwrap();
-    Arc::new(state.with_servers(servers))
+    Arc::new(state.with_servers(servers, changed))
 }
 
 /// The next control message of `queue`, within 20 s.

@@ -125,7 +125,13 @@ enum PluginCommand {
     /// Check a plugin's folder as installing it would: its manifest, every file it declares,
     /// its size and file count, no links. Prints what it adds and asks for, and each problem;
     /// exits 1 when it has one.
-    Check { folder: std::path::PathBuf },
+    Check {
+        folder: std::path::PathBuf,
+        /// As Hive's own list of plugins takes it (a listed plugin may name a server to
+        /// download); a file is the list itself, before it is signed.
+        #[arg(long)]
+        listed: bool,
+    },
     /// Load a plugin in place from its folder, for developing it: the running Hive asks for
     /// its permissions, then reads it again whenever its files change. Exits 1 when it has a
     /// problem.
@@ -263,14 +269,18 @@ pub fn run() -> ExitCode {
             }),
         Command::Worktree { command } => run_worktree(command, &paths),
         Command::Plugin {
-            command: PluginCommand::Check { folder },
+            command: PluginCommand::Check { folder, listed },
         } => {
             let installed = crate::plugins::file(&paths.settings());
             // `hive-plugins` beside this program checks the component (31.2f).
             let checker = crate::plugins::host::program();
             let checker = checker.unwrap_or_default();
             let mut out = io::stdout();
-            match crate::plugins::check_command(&folder, &installed, &checker, &mut out) {
+            let check = match listed {
+                true => crate::plugins::check_listed,
+                false => crate::plugins::check_command,
+            };
+            match check(&folder, &installed, &checker, &mut out) {
                 Ok(false) => return ExitCode::FAILURE,
                 done => done.map(drop),
             }

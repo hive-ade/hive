@@ -1,0 +1,201 @@
+//! What an app is told of the list (39.12f): each plugin as its page shows it, worked out from its
+//! manifest with the words of the install dialog, and against what is installed.
+
+use std::collections::BTreeMap;
+
+use hive_protocol::plugin::PluginSource;
+use hive_protocol::plugin::list::{ListedPlugin, ListedServer, ListedUpdate};
+use hive_protocol::servers::{ServerFailure, ServerVersion, StoredServer};
+
+use super::{Entry, List, Withdrawn, reads};
+use crate::plugins::install::{minus, rank};
+use crate::plugins::manifest::language::Access;
+use crate::plugins::{Catalog, Manifest, Plugin, adds, describe};
+use crate::servers::Platform;
+
+/// What the page of a plugin is worked out against.
+pub struct Here<'a> {
+    pub catalog: &'a Catalog,
+    /// The servers of the store, by plugin.
+    pub servers: &'a BTreeMap<String, StoredServer>,
+    /// The installs from the list on their way (`None`), and why the last ones failed.
+    pub installs: &'a BTreeMap<String, Option<ServerFailure>>,
+    /// This computer's platform, when Hive can download for it.
+    pub platform: Option<Platform>,
+}
+
+/// Every plugin of `list`, by id: one that was withdrawn, only while it is installed.
+pub fn plugins(list: &List, here: &Here) -> Vec<ListedPlugin> {
+    let mut plugins: Vec<_> = list
+        .entries()
+        .iter()
+        .filter_map(|entry| plugin(entry, here))
+        .collect();
+    plugins.sort_by(|a, b| a.id.cmp(&b.id));
+    plugins
+}
+
+/// The plugin of `entry` as its page shows it; `None` for one withdrawn that is not installed.
+pub fn plugin(entry: &Entry, here: &Here) -> Option<ListedPlugin> {
+    let manifest = entry.manifest.as_ref().ok();
+    let server = here.servers.get(&entry.id);
+    let there = here
+        .catalog
+        .find(&entry.id)
+        .filter(|plugin| match &plugin.info.source {
+            Some(PluginSource::List {}) => true,
+            Some(PluginSource::Git { url, .. }) => entry.of(url),
+            _ => false,
+        });
+    let installed = match entry.shipped() {
+        true => server.and_then(|server| Some(server.installed.as_ref()?.version.clone())),
+        false => there.map(|plugin| plugin.info.version.clone()),
+    };
+    let off = there.and_then(|plugin| plugin.info.withdrawn.clone());
+    let withdrawn = off.or_else(|| server?.withdrawn.clone());
+    let taken = taken(entry);
+    if taken.is_some() && installed.is_none() {
+        return None;
+    }
+    let refused = match &entry.manifest {
+        Err(why) => Some(why.clone()),
+        Ok(_) => taken.or_else(|| unbuilt(entry, here.platform)),
+    };
+    let update = match (&refused, manifest) {
+        (None, Some(manifest)) => update(entry, manifest, (there, server)),
+        _ => None,
+    };
+    let install = here.installs.get(&entry.id);
+    let empty = |text: fn(&Manifest) -> &String| manifest.map(text).cloned().unwrap_or_default();
+    Some(ListedPlugin {
+        id: entry.id.clone(),
+        name: manifest.map_or(&entry.id, |m| &m.name).clone(),
+        version: empty(|m| &m.version),
+        description: empty(|m| &m.description),
+        authors: manifest.map(|m| m.authors.clone()).unwrap_or_default(),
+        kind: entry.kind,
+        notes: entry.notes.clone(),
+        added: entry.added.clone(),
+        repository: entry.source.as_ref().map(|source| source.url.clone()),
+        tag: entry.source.as_ref().map(|source| source.tag.clone()),
+        adds: manifest.map(|m| adds(m, m.has_logic())).unwrap_or_default(),
+        asks: manifest
+            .map(|m| describe(&m.permissions))
+            .unwrap_or_default(),
+        server: manifest.and_then(|manifest| listed_server(entry, manifest, here.platform)),
+        refused,
+        withdrawn,
+        update: update.filter(|_| installed.is_some()),
+        installed,
+        installing: matches!(install, Some(None)) || server.is_some_and(|s| s.download.is_some()),
+        failed: install
+            .cloned()
+            .flatten()
+            .or_else(|| server?.failed.clone()),
+        shown: entry.digest(),
+    })
+}
+
+/// Why the version `entry` offers was withdrawn.
+pub fn taken(entry: &Entry) -> Option<String> {
+    let version = entry.manifest.as_ref().ok().map(|m| &m.version);
+    let server = entry.pin.as_ref().map(|pin| &pin.version);
+    let covers = |withdrawn: &&Withdrawn| {
+        // One this Hive cannot read is all of it.
+        version.is_none_or(|version| withdrawn.covers(version))
+            || server.is_some_and(|version| withdrawn.covers(version))
+    };
+    let withdrawn = entry.withdrawn.as_ref().filter(covers)?;
+    Some(withdrawn.says())
+}
+
+/// Why there is nothing to install of `entry` on this computer.
+pub fn unbuilt(entry: &Entry, platform: Option<Platform>) -> Option<String> {
+    let Some(pin) = &entry.pin else {
+        // One of Hive's own is there already; only a server would be installed.
+        return (entry.shipped()).then(|| "Hive has no server of it to download".to_owned());
+    };
+    let build = platform.and_then(|platform| pin.get.get(&platform));
+    build
+        .is_none()
+        .then(|| format!("{} has no build for this computer", pin.name))
+}
+
+/// What installing `entry` now would change of what is installed: the plugin `there`, and its
+/// `server` in the store.
+fn update(
+    entry: &Entry,
+    manifest: &Manifest,
+    (there, server): (Option<&Plugin>, Option<&StoredServer>),
+) -> Option<ListedUpdate> {
+    let served = entry.pin.is_some()
+        && server.is_none_or(|server| server.update || server.installed.is_none());
+    if entry.shipped() {
+        return served.then(|| ListedUpdate {
+            version: entry
+                .pin
+                .as_ref()
+                .map(|pin| pin.version.clone())
+                .unwrap_or_default(),
+            asks: Vec::new(),
+            alone: false,
+        });
+    }
+    let there = there?;
+    let another = !same(entry, there);
+    // Back to an older one only for what the list installed: the user's own Git plugin may be past it.
+    let newer = there.listed || rank(&manifest.version) > rank(&there.info.version);
+    if !(another && newer || served) {
+        return None;
+    }
+    let asks = describe(&minus(&manifest.permissions, &there.info.permissions));
+    let was = there.manifest.as_ref().is_none_or(reads);
+    Some(ListedUpdate {
+        version: manifest.version.clone(),
+        alone: !asks.is_empty() || (was && !reads(manifest)),
+        asks,
+    })
+}
+
+/// Whether the plugin `there` is `entry`'s very one, as the list installs it.
+pub fn same(entry: &Entry, there: &Plugin) -> bool {
+    let commit = match &there.info.source {
+        Some(PluginSource::Git { commit, .. }) => Some(commit),
+        _ => None,
+    };
+    let named = entry.source.as_ref().map(|source| &source.commit);
+    there.listed && commit == named && there.manifest.as_ref() == entry.manifest.as_ref().ok()
+}
+
+/// The first server of `manifest`'s languages, as Hive downloads it for `platform`.
+fn listed_server(
+    entry: &Entry,
+    manifest: &Manifest,
+    platform: Option<Platform>,
+) -> Option<ListedServer> {
+    let server = &manifest.languages.first()?.server;
+    let pin = entry.pin.as_ref();
+    let build = pin.and_then(|pin| Some((pin, pin.get.get(&platform?)?)));
+    let platforms = pin.map(|pin| pin.get.keys()).into_iter().flatten();
+    Some(ListedServer {
+        name: server.name.clone(),
+        license: server.license.clone(),
+        home: server.home.clone(),
+        reads: server.access == Access::Read,
+        offered: build.map(|(pin, download)| ServerVersion {
+            version: pin.version.clone(),
+            bytes: download.size,
+        }),
+        platforms: platforms
+            .map(|platform| platform.name().to_owned())
+            .collect(),
+        needs: server
+            .needs
+            .iter()
+            .map(|need| need.program.clone())
+            .collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests;

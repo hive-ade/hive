@@ -869,11 +869,11 @@ impl Manager {
     }
 
     /// Hive's own copy of `language`'s server, to start with its own arguments. Only of a language
-    /// that comes with Hive: another author's plugin never runs one, whatever its id. Nor one of
+    /// that may have one ([`Plugged::stored`]). Nor one of
     /// another server than its manifest names (what another version of Hive installed for the
     /// plugin): the arguments are not its own.
     fn stored(&self, language: &Plugged) -> Result<(discover::Server, Arc<Stored>), NoCopy> {
-        if !language.shipped {
+        if !language.stored() {
             return Err(NoCopy::NotInstalled);
         }
         let stored = (self.host().stored)(&language.plugin)?;

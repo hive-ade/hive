@@ -844,6 +844,11 @@ pub(super) async fn app_frame(
         Ok(Control::InstallServer { plugin }) => state.install_server(session, &plugin),
         Ok(Control::CancelServer { plugin }) => state.server_store.cancel(&plugin),
         Ok(Control::RemoveServer { plugin }) => state.remove_server(session, &plugin),
+        Ok(Control::ReadPluginList { why }) => state.read_plugin_list(session, why).await,
+        Ok(Control::InstallListed { id, shown }) => {
+            state.install_listed(session, id, shown).await;
+        }
+        Ok(Control::PluginWithdrawals { withdrawals }) => state.withdrawn_there(withdrawals),
         Ok(Control::PluginConfirm { review }) => {
             state.plugin_change(session, Change::Confirm(review)).await;
         }
@@ -2699,7 +2704,7 @@ mod tests {
         let (mine, theirs) = tokio::io::split(client);
         let mut frames = FramedRead::new(mine, FrameCodec);
         let mut to_service = FramedWrite::new(theirs, FrameCodec);
-        let got = controls(&mut frames, 15).await;
+        let got = controls(&mut frames, 16).await;
         let idle = |id: &str| Control::AgentState {
             id: id.into(),
             state: hive_protocol::AgentState::Idle,
@@ -2771,21 +2776,25 @@ mod tests {
         // service reads the folder with the settings in use as it starts).
         let built_ins = crate::theme::folder::Sent::default();
         let [list, theme] = built_ins.messages().map(|m| (0, m.clone()));
-        // Then the plugins, their problems (31.2a), their grammars (31.2b) and the layout
+        // Then what Hive's list withdrew (39.12f), the plugins, their problems (31.2a), their grammars (31.2b) and the layout
         // (31.2e).
+        let withdrawals = Control::PluginWithdrawals {
+            withdrawals: Vec::new(),
+        };
         let none = crate::plugins::Sent::default();
         let [plugins, problems, grammars, layout] = none.messages().map(|m| (0, m.clone()));
         let after_settings = [
             (0, settings),
             list,
             theme,
+            (0, withdrawals),
             plugins,
             problems,
             grammars,
             layout,
         ];
-        assert_eq!(got[1..7], after_settings[1..]);
-        check(&got[7..]);
+        assert_eq!(got[1..8], after_settings[1..]);
+        check(&got[8..]);
         // A reloaded UI (18.21) gets all of it again, without the settings.
         let resync = Frame::control(0, &Control::Resync);
         to_service.send(resync).await.unwrap();
@@ -2793,7 +2802,7 @@ mod tests {
         // It asks for the settings again (`replay`): the themes and plugins come with them.
         let get = Frame::control(0, &Control::GetSettings);
         to_service.send(get).await.unwrap();
-        assert_eq!(controls(&mut frames, 7).await, after_settings);
+        assert_eq!(controls(&mut frames, 8).await, after_settings);
         drop((frames, to_service));
         assert_eq!(serving.await.unwrap(), Some(Gone::End));
     }

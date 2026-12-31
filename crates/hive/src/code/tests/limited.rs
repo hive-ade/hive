@@ -183,6 +183,7 @@ fn installed() -> StoredServer {
         download: None,
         failed: None,
         left: 0,
+        withdrawn: None,
     }
 }
 

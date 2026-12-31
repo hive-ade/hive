@@ -30,11 +30,12 @@ use hive_protocol::plugin::{
     PluginUpdate,
 };
 
+use super::listed::Entry as Listed;
 use super::manifest::SettingKind;
 use super::store::SECRETS_LIMIT;
 use super::{
-    DEPTH_LIMIT, FILE_COUNT, FOLDER_LIMIT, Installed, Origin, WASM, WASM_LIMIT, adds, check,
-    check_from, clip, describe, is_id, manifest,
+    DEPTH_LIMIT, FILE_COUNT, FOLDER_LIMIT, Installed, Origin, WASM, WASM_LIMIT, adds, check_from,
+    clip, describe, is_id, manifest,
 };
 use crate::git::{self, Stdout};
 
@@ -319,6 +320,7 @@ struct Fetched {
     folder: PathBuf,
     temporary: Option<PathBuf>,
     source: PluginSource,
+    origin: Origin,
 }
 
 /// Fetches `from` into `dir` (`~/.hive/plugins`): a folder is taken as it is; a Git URL is
@@ -334,6 +336,7 @@ fn fetch(dir: &Path, from: &PluginFrom, git: &dyn Runner) -> Result<Fetched, Str
                 },
                 folder,
                 temporary: None,
+                origin: Origin::Outside,
             })
         }
         PluginFrom::Git { url, reference } => {
@@ -353,6 +356,7 @@ fn fetch(dir: &Path, from: &PluginFrom, git: &dyn Runner) -> Result<Fetched, Str
                         reference,
                         commit,
                     },
+                    origin: Origin::Outside,
                 }),
                 Err(why) => {
                     let _ = git.remove(&into);
@@ -416,6 +420,8 @@ pub struct Pending {
     pub off: Permissions,
     /// The keys of the `secret` settings its manifest declares: recorded when confirmed.
     pub secrets: BTreeSet<String>,
+    /// Whether Hive's list names it (39.12f): recorded when confirmed.
+    pub from_list: bool,
 }
 
 /// The installs waiting for the user's answer, by review number.
@@ -459,7 +465,7 @@ impl Reviews {
 }
 
 /// Removes a review's copy, if any.
-fn drop_staged(pending: &Pending) {
+pub fn drop_staged(pending: &Pending) {
     if let Some(staged) = &pending.staged {
         let _ = fs::remove_dir_all(staged);
     }
@@ -574,8 +580,91 @@ pub fn review_dev(
         },
         folder,
         temporary: None,
+        origin: Origin::Dev,
     };
     examine(dir, file, &fetched, before, (review, checker))
+}
+
+/// What a review `made`, refused, its copy removed, when `list` withdrew that very plugin: its Git
+/// address does not bring it back.
+pub fn unless_withdrawn(
+    list: &super::listed::List,
+    (mut review, pending): (PluginReview, Option<Pending>),
+) -> (PluginReview, Option<Pending>) {
+    let withdrawn = list.withdrawn(&review.id, &review.version, &review.source);
+    let Some(withdrawn) = withdrawn else {
+        return (review, pending);
+    };
+    review.problems.push(withdrawn.says());
+    pending.iter().for_each(drop_staged);
+    (review, None)
+}
+
+/// Fetches and checks the plugin `entry` of Hive's list (39.12f), to install at once: its page said
+/// what [`review`]'s dialog says. Its files must be at the listed commit, and its manifest the very
+/// bytes of the listed one; else nothing is kept, with why. `entry` was found right by the list.
+pub fn review_listed(
+    dir: &Path,
+    file: &Path,
+    entry: &Listed,
+    before: &dyn Fn(&str) -> Option<Before>,
+    (review, checker): (u64, &Path),
+    git: &dyn Runner,
+) -> Result<Pending, String> {
+    let into = hidden(dir, FETCHING);
+    let done = listed(dir, file, entry, &into, git).and_then(|source| {
+        let fetched = Fetched {
+            folder: into.clone(),
+            temporary: None,
+            source,
+            origin: Origin::Listed,
+        };
+        let (shown, pending) = examine(dir, file, &fetched, before, (review, checker))?;
+        pending.ok_or_else(|| shown.problems.first().cloned().unwrap_or_default())
+    });
+    let _ = git.remove(&into);
+    done
+}
+
+/// Writes the listed plugin `entry`'s files in the new folder `into`: where they are from.
+fn listed(
+    dir: &Path,
+    file: &Path,
+    entry: &Listed,
+    into: &Path,
+    git: &dyn Runner,
+) -> Result<PluginSource, String> {
+    let Some(source) = &entry.source else {
+        let made = crate::mode::folder(&mut fs::DirBuilder::new(), 0o700)
+            .create(into)
+            .and_then(|()| fs::write(into.join(manifest::FILE), &entry.text));
+        made.map_err(|e| format!("Cannot write the plugin: {e}"))?;
+        return Ok(PluginSource::List {});
+    };
+    let commit = clone(dir, &source.url, &source.tag, into, git)?;
+    if commit != source.commit {
+        return Err(format!(
+            "{} is not the commit Hive's list names any more, so it was not installed",
+            clip(&source.tag)
+        ));
+    }
+    let manifest = super::read(&into.join(manifest::FILE), super::MANIFEST_LIMIT);
+    if manifest.ok().as_deref() != Some(entry.text.as_bytes()) {
+        let why = "Its manifest is not the one in Hive's list, so it was not installed";
+        return Err(why.into());
+    }
+    // The same repository, as it was written when it was installed: this is its next update.
+    let (installed, _) = Installed::load(file);
+    let was = installed.plugins.get(&entry.id).map(|entry| &entry.source);
+    let url = match was {
+        Some(PluginSource::Git { url, .. }) if entry.of(url) => url.clone(),
+        _ => source.url.clone(),
+    };
+    Ok(PluginSource::Git {
+        url,
+        reference: source.tag.clone(),
+        commit,
+    })
 }
 
 /// [`review`] of what was fetched.
@@ -587,7 +676,7 @@ fn examine(
     (number, checker): (u64, &Path),
 ) -> Result<(PluginReview, Option<Pending>), String> {
     let dev = matches!(fetched.source, PluginSource::Dev { .. });
-    let origin = if dev { Origin::Dev } else { Origin::Outside };
+    let origin = fetched.origin;
     let checked = check_from(&fetched.folder, origin);
     let Some(manifest) = checked.manifest.clone() else {
         let why = checked.problems.first().cloned().unwrap_or_default();
@@ -628,7 +717,12 @@ fn examine(
     let mut staged = None;
     if problems.is_empty() && !dev {
         let into = hidden(dir, STAGING);
-        problems.extend(stage(&fetched.folder, &manifest, checked.code, &into));
+        problems.extend(stage(
+            (&fetched.folder, origin),
+            &manifest,
+            checked.code,
+            &into,
+        ));
         staged = Some(into);
     }
     // The code last, in the folder installed (31.2f): it compiles the component.
@@ -647,6 +741,7 @@ fn examine(
         newly: minus(&asked, &previous),
         off,
         asked,
+        from_list: origin == Origin::Listed,
     };
     if shown.problems.is_empty() {
         Ok((shown, Some(pending)))
@@ -667,8 +762,13 @@ fn copied_by_hand(dir: &Path, installed: &Installed, id: &str) -> Option<String>
 
 /// Copies the plugin `manifest` declares from `folder` into `into` and checks the copy again:
 /// its problems, and one when it is not what was checked (`folder` changed meanwhile).
-fn stage(folder: &Path, manifest: &manifest::Manifest, code: bool, into: &Path) -> Vec<String> {
-    match copy(folder, manifest, code, into).map(|()| check(into)) {
+fn stage(
+    (folder, origin): (&Path, Origin),
+    manifest: &manifest::Manifest,
+    code: bool,
+    into: &Path,
+) -> Vec<String> {
+    match copy(folder, manifest, code, into).map(|()| check_from(into, origin)) {
         Ok(again) if again.manifest.as_ref() == Some(manifest) => again.problems,
         Ok(_) => vec!["the plugin changed while it was copied: try again".into()],
         Err(e) => vec![format!("cannot copy the plugin: {e}")],
@@ -761,6 +861,7 @@ pub fn confirm(dir: &Path, file: &Path, pending: &Pending) -> Result<BTreeSet<St
         secrets,
         enabled: previous.is_none_or(|entry| entry.enabled),
         source: pending.source.clone(),
+        from_list: pending.from_list,
         granted: except(
             &union(&had, &pending.newly).within(&pending.asked),
             &pending.off,

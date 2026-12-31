@@ -29,6 +29,7 @@ use crate::plugins::host::{Code, TurnedOff};
 use crate::plugins::install::{self, Before};
 use crate::plugins::manifest::{Events, Setting, SettingKind};
 use crate::plugins::secrets::{Keychain, SECURITY, Secrets};
+use crate::plugins::store::Installed;
 use crate::states::Agent;
 
 mod views;
@@ -37,7 +38,7 @@ mod views;
 const TIMER_TICK: Duration = Duration::from_secs(1);
 
 /// The system's git, with nothing added to its environment.
-const SYSTEM: install::System<'static> = install::System { env: &[] };
+pub(super) const SYSTEM: install::System<'static> = install::System { env: &[] };
 
 /// Why a remote service does nothing for plugins.
 const REMOTE: &str = "Plugins are this Mac's: a remote host has none";
@@ -173,7 +174,11 @@ impl State {
             }
         });
         match made {
-            Ok((review, pending)) => {
+            Ok(made) => {
+                // Withdrawn from Hive's list, its own Git address does not bring it back (39.12f).
+                let list = self.server_store.lists().list();
+                let (review, pending) =
+                    tokio::task::block_in_place(|| install::unless_withdrawn(&list, made));
                 if let Some(pending) = pending {
                     let mut changes = self.plugin_changes.lock().await;
                     tokio::task::block_in_place(|| changes.keep(number, pending));
@@ -226,6 +231,17 @@ impl State {
                 Err(message) => return Some(failed(message)),
             }
         };
+        self.plugin_replaced(file, id, dropped).await
+    }
+
+    /// The plugin `id` was installed or updated: deletes its secrets `dropped`, which it no longer
+    /// declares, and reads the plugins again.
+    pub(super) async fn plugin_replaced(
+        self: &Arc<Self>,
+        file: &Path,
+        id: String,
+        dropped: BTreeSet<String>,
+    ) -> Option<Control> {
         let left = self.forget_secrets(&id, &dropped);
         let deleted = (dropped.into_iter())
             .filter(|key| !left.contains_key(key))
@@ -247,6 +263,8 @@ impl State {
     async fn plugin_removed(self: &Arc<Self>, places: [&Path; 3], id: &str) -> Option<Control> {
         let [dir, file, data] = places;
         let mut keys = self.plugin_secret_keys(id).await;
+        let (installed, _) = tokio::task::block_in_place(|| Installed::load(file));
+        let listed = installed.listed().contains(id);
         let removed = {
             let _changing = self.plugin_changes.lock().await;
             tokio::task::block_in_place(|| install::remove(dir, file, data, id))
@@ -257,6 +275,12 @@ impl State {
         }
         let left = self.forget_secrets(id, &keys);
         self.reload_plugins().await;
+        // The server the list gave it goes with it; one of Hive's own languages keeps its own.
+        let own = crate::plugins::shipped::ids().iter().any(|own| own == id);
+        if listed && !own && tokio::task::block_in_place(|| self.server_store.holds(id)) {
+            // One that could not be deleted is still in the servers' list, to remove there.
+            tokio::spawn(self.server_store.remove(id));
+        }
         let what = format!("{id} is removed, but not its secrets in the Keychain");
         still_there(&what, &left).map(failed)
     }
@@ -305,7 +329,7 @@ impl State {
 
     /// What each plugin was, for an update's dialog: what its manifest asked, or, for a dev
     /// plugin (whose folder is already the new one), what it was granted.
-    async fn plugin_befores(&self) -> BTreeMap<String, Before> {
+    pub(super) async fn plugin_befores(&self) -> BTreeMap<String, Before> {
         let sent = self.plugins.lock().await;
         let plugins = sent.catalog().plugins().iter();
         plugins
@@ -520,7 +544,7 @@ impl State {
 
     /// What the host calls reach: this state, and the Keychain through `security` when it is
     /// there (macOS's only: Windows is frozen, D17.0, and gets none).
-    fn plugin_service(self: &Arc<Self>, security: &std::path::Path) -> Host {
+    pub(super) fn plugin_service(self: &Arc<Self>, security: &std::path::Path) -> Host {
         let found = Keychain::found(security.to_path_buf());
         Host {
             state: Arc::downgrade(self),

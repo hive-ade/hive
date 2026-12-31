@@ -49,6 +49,17 @@ pub struct Entry {
     /// Removing the plugin deletes each, whatever its manifest says then.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub secrets: BTreeSet<String>,
+    /// Whether Hive's list installed this version, from its Git address (39.12f): its manifest may
+    /// say what only the list's may. Gone with an update from anywhere else.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_list: bool,
+}
+
+impl Entry {
+    /// Whether Hive's list installed it (39.12f).
+    pub fn listed(&self) -> bool {
+        self.from_list || self.source == PluginSource::List {}
+    }
 }
 
 /// The file's content.
@@ -66,6 +77,12 @@ pub struct Installed {
 }
 
 impl Installed {
+    /// The plugins Hive's list installed (39.12f).
+    pub fn listed(&self) -> BTreeSet<String> {
+        let listed = self.plugins.iter().filter(|(_, entry)| entry.listed());
+        listed.map(|(id, _)| id.clone()).collect()
+    }
+
     /// Reads `file`: a missing one is empty; one that cannot be used is empty too, with why.
     /// Each entry is read on its own: one that is not right (its shape, its id, its source, a
     /// grant) is dropped with a problem, the others kept.
@@ -94,10 +111,14 @@ impl Installed {
     /// another one. The same place again (a folder, a dev folder, a Git URL) is an update.
     pub fn taken(&self, id: &str, source: &PluginSource) -> Option<String> {
         let entry = self.plugins.get(id)?;
+        let from = match place(&entry.source) {
+            "" => "Hive's list",
+            place => place,
+        };
         (place(&entry.source) != place(source)).then(|| {
             format!(
                 "{id} is already installed from {}: remove it first",
-                clip(place(&entry.source))
+                clip(from)
             )
         })
     }
@@ -186,9 +207,10 @@ fn write(file: &Path, json: &[u8]) -> io::Result<()> {
     write_atomic(file, json, 0o600)
 }
 
-/// The folder or URL a source names.
+/// The folder or URL a source names; none for Hive's list, which holds all of such a plugin.
 pub fn place(source: &PluginSource) -> &str {
     match source {
+        PluginSource::List {} => "",
         PluginSource::Folder { path } | PluginSource::Dev { path } => path,
         PluginSource::Git { url, .. } => url,
     }
@@ -278,6 +300,7 @@ fn check(id: &str, entry: &Entry) -> Result<(), String> {
             reference,
             commit,
         } => text(url) && url.starts_with("https://") && text(reference) && text(commit),
+        PluginSource::List {} => true,
     };
     if !source_ok {
         return Err("its source is not an absolute folder or an https URL".into());

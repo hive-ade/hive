@@ -307,6 +307,10 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::InstallServer { .. }
         | Control::CancelServer { .. }
         | Control::RemoveServer { .. }
+        // Hive's list (39.12f): the owner's, as what it installs.
+        | Control::ReadPluginList { .. }
+        | Control::InstallListed { .. }
+        | Control::PluginWithdrawals { .. }
         | Control::PluginCheckUpdates
         | Control::GetPluginLog { .. }
         | Control::PluginDev { .. }
@@ -490,6 +494,8 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::PluginLog { .. }
         | Control::StoredServers { .. }
         | Control::StoredServer { .. }
+        | Control::PluginList { .. }
+        | Control::ListedPlugin { .. }
         | Control::Layout { .. }
         | Control::PluginGrammars { .. }
         | Control::PluginCommandFailed { .. }
@@ -656,6 +662,7 @@ tables! {
             // The programs on the owner's machine (38.21a).
             | ListStoredServers | StoredServers | InstallServer | CancelServer | RemoveServer
             | StoredServer
+            | ReadPluginList | PluginList | InstallListed | ListedPlugin | PluginWithdrawals
             | ListUninstall | Uninstall | ListAgents | AgentListed | AgentsListed | TerminalsKept
             | WatchTerminal | UnwatchTerminal
             // Every worktree of a repository, a space's not shared too (37.11).

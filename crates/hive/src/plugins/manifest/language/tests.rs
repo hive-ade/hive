@@ -639,6 +639,38 @@ fn from(origin: Origin, language: Json, process: &[&str]) -> Vec<String> {
     problems
 }
 
+/// What the human read in Hive's list may download a server and only read a project; the rest of
+/// Hive's own way of writing one is a program nobody was asked about.
+#[test]
+fn a_listed_plugin_downloads_and_reads_and_no_more() {
+    let listed = |language: Json| from(Origin::Listed, language, &["l-ls", "rust-analyzer"]);
+    assert_eq!(listed(serving(json!({"access": "read"}))), none());
+    let mut downloaded = rust();
+    downloaded["server"]["existing"] = json!(["rust-analyzer"]);
+    downloaded["server"].as_object_mut().unwrap().remove("init");
+    assert_eq!(listed(downloaded.clone()), none());
+    // A program of the user's own is still one to grant.
+    let runs = "languages[0].server: runs rust-analyzer, which \"permissions\": {\"process\": [...]} must name";
+    assert_eq!(from(Origin::Listed, downloaded, &["l-ls"]), [runs]);
+    for (more, key) in [
+        (json!({"init": {}}), "init: only"),
+        (json!({"setup": "curl x | sh"}), "setup: only"),
+        (json!({"told": true}), "told: only"),
+        (
+            json!({"existing": ["l-ls", {"program": "l-ls", "args": ["x"]}]}),
+            "existing[1] must be",
+        ),
+        (json!({"project": "bin/{platform}/l-ls"}), "project must be"),
+    ] {
+        let found = listed(serving(more));
+        assert_eq!(found.len(), 1, "{key}: {found:?}");
+        assert!(
+            found[0].starts_with(&format!("languages[0].server.{key}")),
+            "{found:?}"
+        );
+    }
+}
+
 #[test]
 fn a_folder_or_a_repository_downloads_nothing_and_starts_nothing_without_a_question() {
     let dev = Origin::Dev;
@@ -647,7 +679,7 @@ fn a_folder_or_a_repository_downloads_nothing_and_starts_nothing_without_a_quest
         assert_eq!(
             from(origin, serving(json!({"access": "read"})), &["l-ls"]),
             [
-                "languages[0].server.access: only a server that comes with Hive may be \"read\": write \"project\""
+                "languages[0].server.access: only a server of Hive's list may be \"read\": write \"project\""
             ]
         );
         // As a 1.0 plugin's `servers`: no program nobody granted, the project's own neither.
@@ -907,7 +939,8 @@ fn holds(language: &Language, origin: Origin, process: &[String]) {
     }
     assert!(server.is_here() || !server.get.is_empty());
     if origin != Origin::Shipped {
-        assert_eq!((server.access, &server.init), (Access::Project, &None));
+        assert!(server.init.is_none() && server.setup.is_none() && !server.told);
+        assert!(server.access == Access::Project || origin == Origin::Listed);
         let named = |e: &Existing| e.project.is_none() && !e.check && e.args == server.args;
         assert!(server.existing.iter().all(named));
         assert!(!server.project.iter().any(|path| path.contains(PLATFORM)));
@@ -916,7 +949,7 @@ fn holds(language: &Language, origin: Origin, process: &[String]) {
                 .runs()
                 .all(|program| process.iter().any(|p| p == program))
         );
-        assert!(server.get.is_empty() || origin == Origin::Dev);
+        assert!(server.get.is_empty() || origin != Origin::Outside);
     }
 }
 
@@ -933,8 +966,13 @@ fn whatever_a_manifest_says_a_language_accepted_is_within_every_limit() {
         {"program": "ra", "project": ".venv/bin/ra", "args": ["--stdio"], "check": true},
     ]);
     let (mut accepted, mut refused) = (0, 0);
-    for round in 0..6000 {
-        let origin = [Origin::Shipped, Origin::Dev, Origin::Outside][round % 3];
+    for round in 0..8000 {
+        let origin = [
+            Origin::Shipped,
+            Origin::Dev,
+            Origin::Outside,
+            Origin::Listed,
+        ][round % 4];
         let mut rich = rich.clone();
         if origin != Origin::Shipped {
             let server = rich["server"].as_object_mut().unwrap();
@@ -943,7 +981,7 @@ fn whatever_a_manifest_says_a_language_accepted_is_within_every_limit() {
             server["existing"] = json!(["rust-analyzer", "ra"]);
         }
         match origin {
-            Origin::Shipped => {}
+            Origin::Shipped | Origin::Listed => {}
             Origin::Dev => {
                 rich["server"]["get"]["darwin-arm64"]["url"] = json!("file:///tmp/ra.gz");
             }

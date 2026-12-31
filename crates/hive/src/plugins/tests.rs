@@ -1589,6 +1589,7 @@ fn only_dev_plugins_whose_folder_was_walked_whole_are_watched() {
         },
         granted: Permissions::default(),
         secrets: Default::default(),
+        from_list: false,
     };
     let folder = Entry {
         enabled: true,
@@ -1597,6 +1598,7 @@ fn only_dev_plugins_whose_folder_was_walked_whole_are_watched() {
         },
         granted: Permissions::default(),
         secrets: Default::default(),
+        from_list: false,
     };
     let mut installed = Installed::default();
     installed.plugins.insert("small".into(), dev(&small));
@@ -1935,6 +1937,59 @@ fn a_check_past_the_memory_a_plugin_may_use_is_ended_with_its_group() {
         ..Watch::default()
     };
     assert_eq!(check_code_within(&fits, &wasm, &at_most), Ok(()));
+}
+
+/// `hive plugin check --listed` (39.12f): what the repository of Hive's list runs.
+#[test]
+fn a_plugin_is_checked_as_the_list_takes_it() {
+    use super::listed::tests::{body, entry_of, zig};
+    let hive = Hive::new();
+    let src = temp();
+    let run = |path: &Path, listed: bool| {
+        let mut out = Vec::new();
+        let none = Path::new("/nonexistent/hive-plugins");
+        let check = if listed { check_listed } else { check_command };
+        let ok = check(path, &hive.file, none, &mut out).unwrap();
+        (ok, String::from_utf8(out).unwrap())
+    };
+    let folder = src.path().join("zig");
+    write(&folder, &[(manifest::FILE, &zig("1.0.0").to_string())]);
+    let right = "zig 1.0.0: Zig\nadds: 1 language\nok\n";
+    assert_eq!(run(&folder, true), (true, right.to_owned()));
+    let (ok, out) = run(&folder, false);
+    assert!(
+        !ok && out.contains("Only plugins of Hive's list may download"),
+        "{out}"
+    );
+
+    let file = src.path().join("index.json");
+    let list = |plugins: &[Json]| {
+        std::fs::write(&file, body(1, plugins)).unwrap();
+        run(&file, true)
+    };
+    let zig_is = entry_of(&zig("1.0.0"), json!({}));
+    assert_eq!(
+        list(std::slice::from_ref(&zig_is)),
+        (true, right.to_owned())
+    );
+    let mut newer = zig("1.0.0");
+    (newer["id"], newer["name"], newer["api"]) = (json!("ada"), json!("Ada"), json!("1.99"));
+    let (ok, out) = list(&[zig_is.clone(), entry_of(&newer, json!({}))]);
+    let end = "problem: ada: It needs a newer Hive\n1 problem\n";
+    assert!(
+        !ok && out.starts_with("zig 1.0.0") && out.ends_with(end),
+        "{out}"
+    );
+    // What Hive would refuse whole.
+    let (ok, out) = list(&[zig_is.clone(), zig_is]);
+    assert!(
+        !ok && out.starts_with("problem: ") && out.ends_with("\n1 problem\n"),
+        "{out}"
+    );
+    std::fs::write(&file, " ".repeat(super::listed::LIMIT - 100)).unwrap();
+    assert!(!run(&file, true).0);
+    std::fs::remove_file(&file).unwrap();
+    assert!(!run(&file, true).0);
 }
 
 #[cfg(unix)]

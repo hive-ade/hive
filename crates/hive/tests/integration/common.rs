@@ -515,7 +515,7 @@ impl Conn {
     /// Next control frame, skipping terminal output, `worktree_status`, the themes (30.5c:
     /// `themes` and `theme`, sent after `settings` and whenever the themes folder changes; see
     /// [`Conn::theme_control`]), the plugins (31.2a: `plugins` and `plugin_problems`, and
-    /// 31.2b's `plugin_grammars`, sent after the themes; see [`Conn::plugin_control`]) and the
+    /// 31.2b's `plugin_grammars`, sent after the themes, 39.12f's `plugin_withdrawals` first; see [`Conn::plugin_control`]) and the
     /// layout (31.2e: after them, and when saved settings change it; see
     /// [`Conn::layout_control`]), and `conflicts` (37.11: sent by itself, seconds after a
     /// worktree of a project with others changed; `daemon::conflicts` tests what it says).
@@ -531,6 +531,7 @@ impl Conn {
                     | Control::Plugins { .. }
                     | Control::PluginProblems { .. }
                     | Control::PluginGrammars { .. }
+                    | Control::PluginWithdrawals { .. }
                     | Control::Layout { .. },
                 )
                 | Err(_) => {}

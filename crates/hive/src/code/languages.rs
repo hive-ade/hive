@@ -21,6 +21,8 @@ pub struct Plugged {
     pub plugin_name: String,
     /// Whether it comes with Hive.
     pub shipped: bool,
+    /// Whether Hive's list installed it, and says where its server is downloaded from (39.12f).
+    pub listed: bool,
     pub language: Language,
 }
 
@@ -28,6 +30,12 @@ impl Plugged {
     /// Whether its server only reads the project, so it may start limited to it (38.21b2).
     pub fn reads(&self) -> bool {
         self.language.server.access == Access::Read
+    }
+
+    /// Whether Hive may keep a copy of its server: it comes with Hive, or from Hive's list.
+    /// Another author's plugin never runs one, whatever its id.
+    pub fn stored(&self) -> bool {
+        self.shipped || self.listed
     }
 }
 
@@ -45,6 +53,7 @@ static SHIPPED: LazyLock<Languages> = LazyLock::new(|| {
                 plugin: plugin.clone(),
                 plugin_name: plugin_name.clone(),
                 shipped: true,
+                listed: false,
                 language,
             })
         })

@@ -59,6 +59,11 @@ pub enum Origin {
     /// A folder loaded in place by its author (`hive plugin dev`): a `get` names a file
     /// already on this disk.
     Dev,
+    /// Hive's signed list (39.12f), where the human read it: it may have its server downloaded
+    /// (`get`) and say that it only reads its project (`access`: `read`). Nothing else of Hive's
+    /// own: options (`init`), another program's arguments or place (`existing`'s objects), a command
+    /// to paste (`setup`) and `told` are for the manifests inside Hive alone.
+    Listed,
     /// A folder or a Git repository: no `get`, and every program granted by `process`.
     Outside,
 }
@@ -268,9 +273,9 @@ impl Reader {
             _ => Access::Project,
         };
         // It could start without a question (spike §4.2).
-        if access == Access::Read && origin != Origin::Shipped {
+        if access == Access::Read && !matches!(origin, Origin::Shipped | Origin::Listed) {
             self.problem(format!(
-                "{at}.access: only a server that comes with Hive may be \"read\": write \"project\""
+                "{at}.access: only a server of Hive's list may be \"read\": write \"project\""
             ));
         }
         let project = self.inner(&format!("{at}.project"), map.get("project"), origin);

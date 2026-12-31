@@ -19,6 +19,7 @@ fn plugin(id: &str, extra: Json, enabled: bool) -> Plugin {
         manifest,
         grammars: Vec::new(),
         bounded: true,
+        listed: false,
         info: PluginInfo {
             id: id.into(),
             name: id.into(),
@@ -34,6 +35,7 @@ fn plugin(id: &str, extra: Json, enabled: bool) -> Plugin {
             asks: Vec::new(),
             commands: Vec::new(),
             stopped: None,
+            withdrawn: None,
             views: Vec::new(),
             status: Vec::new(),
         },

@@ -792,6 +792,25 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
         (Control::GetPluginLog { id: "dusk".into() }, Owner),
         (Control::ListStoredServers, Owner),
         (
+            Control::ReadPluginList {
+                why: hive_protocol::plugin::list::ListRead::Again,
+            },
+            Owner,
+        ),
+        (
+            Control::InstallListed {
+                id: "zig".into(),
+                shown: "1f".into(),
+            },
+            Owner,
+        ),
+        (
+            Control::PluginWithdrawals {
+                withdrawals: Vec::new(),
+            },
+            Owner,
+        ),
+        (
             Control::InstallServer {
                 plugin: "rust".into(),
             },
@@ -1121,6 +1140,8 @@ const SERVICE_MESSAGES: &[&str] = &[
     "PluginLog",
     "StoredServers",
     "StoredServer",
+    "PluginList",
+    "ListedPlugin",
     "Layout",
     "PluginGrammars",
     "PluginCommandFailed",

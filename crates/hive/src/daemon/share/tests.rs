@@ -677,6 +677,10 @@ async fn owner(state: &Arc<State>) -> Client {
     assert!(matches!(next(&mut owner).await, Control::Settings { .. }));
     assert!(matches!(next(&mut owner).await, Control::Themes { .. }));
     assert!(matches!(next(&mut owner).await, Control::Theme { .. }));
+    assert!(matches!(
+        next(&mut owner).await,
+        Control::PluginWithdrawals { .. }
+    ));
     assert!(matches!(next(&mut owner).await, Control::Plugins { .. }));
     assert!(matches!(
         next(&mut owner).await,

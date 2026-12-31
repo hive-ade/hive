@@ -109,6 +109,7 @@ struct Held {
 pub struct Lease {
     store: Store,
     name: String,
+    version: String,
     folder: PathBuf,
     program: PathBuf,
 }
@@ -117,6 +118,11 @@ impl Lease {
     /// The server's name.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Its version.
+    pub fn version(&self) -> &str {
+        &self.version
     }
 
     /// Its folder: all that it may read of the store.
@@ -252,6 +258,7 @@ impl Store {
         Ok(Lease {
             store: self.clone(),
             name: installed.name,
+            version: installed.version,
             folder,
             program,
         })

@@ -18,6 +18,7 @@ pub mod grammar;
 pub mod host;
 pub mod install;
 pub mod layout;
+pub mod listed;
 pub mod manifest;
 pub mod secrets;
 pub mod shipped;
@@ -400,13 +401,15 @@ pub struct Plugin {
     pub bounded: bool,
     /// Its grammars, when it is usable (31.2b).
     pub grammars: Vec<PluginGrammar>,
+    /// Whether Hive's list installed it (39.12f), so its server may be downloaded.
+    pub listed: bool,
 }
 
 impl Plugin {
     /// The manifest of a plugin in use: switched on, usable (`manifest` is there only for a
-    /// usable one) and not turned off for its crashes (31.2f).
+    /// usable one), not turned off for its crashes (31.2f) and not withdrawn (39.12f).
     pub fn enabled(&self) -> Option<&Manifest> {
-        let on = self.info.enabled && self.info.stopped.is_none();
+        let on = self.info.enabled && self.info.stopped.is_none() && self.info.withdrawn.is_none();
         self.manifest.as_ref().filter(|_| on)
     }
 
@@ -623,11 +626,14 @@ impl Catalog {
             for language in declared.flatten() {
                 let mut language = language.clone();
                 language.server.keep(&plugin.granted().process);
-                if language.server.is_here() {
+                // One of Hive's list may have its server downloaded (39.12f).
+                let listed = plugin.listed && !language.server.get.is_empty();
+                if language.server.is_here() || listed {
                     theirs.push(Plugged {
                         plugin: plugin.info.id.clone(),
                         plugin_name: plugin.info.name.clone(),
                         shipped: false,
+                        listed,
                         language,
                     });
                 }
@@ -642,8 +648,10 @@ impl Catalog {
 
     /// The plugin `id` of `dir`, checked, as `entry` installed it (none: copied by hand).
     fn plugin(&mut self, id: &str, dir: PathBuf, entry: Option<&Entry>) -> Plugin {
+        let listed = entry.is_some_and(Entry::listed);
         let origin = match entry.map(|entry| &entry.source) {
             Some(PluginSource::Dev { .. }) => Origin::Dev,
+            _ if listed => Origin::Listed,
             _ => Origin::Outside,
         };
         let checked = check_from(&dir, origin);
@@ -693,6 +701,7 @@ impl Catalog {
                 })
                 .collect(),
             stopped: None,
+            withdrawn: None,
             views: (read.views.iter()).map(view_info).collect(),
             status: (read.status.iter()).map(status_info).collect(),
         };
@@ -704,6 +713,7 @@ impl Catalog {
             info,
             bounded: checked.bounded,
             grammars,
+            listed,
         }
     }
 
@@ -732,6 +742,17 @@ impl Catalog {
     pub fn set_stopped(&mut self, stopped: &BTreeMap<String, String>) {
         for plugin in &mut self.plugins {
             plugin.info.stopped = stopped.get(&plugin.info.id).cloned();
+        }
+        self.in_use();
+    }
+
+    /// Turns off each plugin whose version `list` withdrew, saying why (39.12f).
+    pub fn set_withdrawn(&mut self, list: &listed::List) {
+        for plugin in &mut self.plugins {
+            let info = &mut plugin.info;
+            let source = info.source.as_ref();
+            let withdrawn = source.and_then(|from| list.withdrawn(&info.id, &info.version, from));
+            info.withdrawn = withdrawn.map(listed::Withdrawn::says);
         }
         self.in_use();
     }
@@ -1228,7 +1249,58 @@ pub fn check_command(
     checker: &Path,
     out: &mut dyn Write,
 ) -> io::Result<bool> {
-    let checked = check(folder);
+    check_as(folder, Origin::Outside, (installed, checker), out)
+}
+
+/// `hive plugin check --listed <path>` (39.12f), for the repository of Hive's list: `path` as the
+/// list takes it. A folder is a plugin that may say what only a listed one may; a file is the list
+/// itself, not signed yet, read as Hive reads it, each plugin with what it adds and asks.
+pub fn check_listed(
+    path: &Path,
+    installed: &Path,
+    checker: &Path,
+    out: &mut dyn Write,
+) -> io::Result<bool> {
+    if path.is_dir() {
+        return check_as(path, Origin::Listed, (installed, checker), out);
+    }
+    let list = read(path, listed::LIMIT as u64).map_err(|e| e.to_string());
+    let list = list.and_then(|body| listed::List::unsigned(&body).map_err(|e| e.to_string()));
+    let (mut lines, mut problems) = (Vec::new(), Vec::new());
+    match &list {
+        Ok(list) => {
+            for entry in list.entries() {
+                match &entry.manifest {
+                    Ok(manifest) => lines.append(&mut says(manifest, false)),
+                    Err(why) => problems.push(format!("{}: {why}", entry.id)),
+                }
+            }
+        }
+        Err(why) => problems.push(why.clone()),
+    }
+    conclude(lines, &problems, out)
+}
+
+/// What a check says of a plugin: its name, what it adds and what it asks for.
+fn says(manifest: &Manifest, code: bool) -> Vec<String> {
+    let (id, version, name) = (&manifest.id, &manifest.version, &manifest.name);
+    let mut lines = vec![
+        format!("{id} {version}: {name}"),
+        format!("adds: {}", adds(manifest, code)),
+    ];
+    let asks = describe(&manifest.permissions).into_iter();
+    lines.extend(asks.map(|line| format!("asks: {line}")));
+    lines
+}
+
+/// [`check_command`] of a folder from `origin`.
+fn check_as(
+    folder: &Path,
+    origin: Origin,
+    (installed, checker): (&Path, &Path),
+    out: &mut dyn Write,
+) -> io::Result<bool> {
+    let checked = check_from(folder, origin);
     let mut problems = checked.problems.clone();
     // Where `hive-plugins` is not installed (an author's CI without Hive's app), the code is
     // not checked, and that is said, not counted as a problem.
@@ -1249,13 +1321,14 @@ pub fn check_command(
     if let Some(manifest) = &checked.manifest {
         let (installed, _) = Installed::load(installed);
         problems.extend(installed.taken(&manifest.id, &source));
-        let (id, version, name) = (&manifest.id, &manifest.version, &manifest.name);
-        lines.push(format!("{id} {version}: {name}"));
-        lines.push(format!("adds: {}", adds(manifest, checked.code)));
-        let asks = describe(&manifest.permissions).into_iter();
-        lines.extend(asks.map(|line| format!("asks: {line}")));
+        lines.append(&mut says(manifest, checked.code));
     }
     lines.append(&mut notes);
+    conclude(lines, &problems, out)
+}
+
+/// Writes a check's `lines`, its `problems` and how many there are; `false` when there is one.
+fn conclude(mut lines: Vec<String>, problems: &[String], out: &mut dyn Write) -> io::Result<bool> {
     lines.extend(problems.iter().map(|line| format!("problem: {line}")));
     lines.push(match problems.len() {
         0 => "ok".to_owned(),

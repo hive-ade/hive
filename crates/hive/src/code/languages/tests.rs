@@ -23,6 +23,7 @@ fn plugged(plugin: &str, id: &str, files: &[&str], markers: &[&str]) -> Plugged 
         plugin: manifest.id,
         plugin_name: manifest.name,
         shipped: false,
+        listed: false,
         language: manifest.languages.remove(0),
     }
 }

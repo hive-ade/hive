@@ -2835,6 +2835,7 @@ fn plug(fixture: &Fixture) -> Languages {
         plugin: "p".into(),
         plugin_name: "P".into(),
         shipped: false,
+        listed: false,
         language: manifest.unwrap().languages.remove(0),
     };
     let (languages, refused) = Languages::new(vec![plugged]);

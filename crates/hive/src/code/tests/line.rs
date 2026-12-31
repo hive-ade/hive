@@ -58,6 +58,7 @@ impl Line {
             plugin: "p".into(),
             plugin_name: "P".into(),
             shipped: true,
+            listed: false,
             language: manifest.unwrap().languages.remove(0),
         };
         fixture
@@ -98,6 +99,7 @@ impl Line {
             download: None,
             failed: None,
             left: 0,
+            withdrawn: None,
         };
         let line = Self {
             fixture,

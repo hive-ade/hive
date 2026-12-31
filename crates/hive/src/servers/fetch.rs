@@ -8,6 +8,8 @@
 //! change is told as the whole [`StoredServer`] of its plugin.
 //!
 //! Nothing here is downloaded by itself: only by [`Servers::install`], called for a user's click.
+//! Each click reads Hive's signed list anew first (39.12f, [`Lists::anew`]): what it names then is
+//! what is installed, and without it nothing is, but what the app itself carries.
 //! What the app carries (38.21c, [`Config::carried`]) is installed from there, by the same steps
 //! but the download: by that click, or by [`Servers::need`] when the server is first needed.
 
@@ -27,6 +29,7 @@ use tokio::sync::{Semaphore, mpsc, watch};
 use super::publisher::{Codesign, Publisher, Unsigned};
 use super::store::{Installed, Lease, Missing, Store};
 use super::{Download, FILES, Pin, Platform, Said, archive, failure, older};
+use crate::plugins::listed::lists::Lists;
 
 /// The most downloads at a time.
 pub const AT_ONCE: usize = 2;
@@ -94,7 +97,9 @@ pub struct Servers {
 
 struct Inner {
     store: Store,
-    pins: Vec<Pin>,
+    lists: Lists,
+    /// The plugins its list installed.
+    followed: Mutex<BTreeSet<String>>,
     config: Config,
     turns: Semaphore,
     jobs: Mutex<Jobs>,
@@ -145,6 +150,19 @@ impl Drop for Removing {
     }
 }
 
+/// Why an install starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum By {
+    /// The user's click: Hive's list is read anew first.
+    Click,
+    /// The user's click on a page of the list, which was just read anew for it.
+    Listed,
+    /// That click when the list could not be read: only what the app carries.
+    Carried,
+    /// The server is needed: only what the app carries, with no network.
+    Need,
+}
+
 /// How an install ended without a server.
 enum Ended {
     Cancelled,
@@ -158,17 +176,18 @@ impl From<ServerFailure> for Ended {
 }
 
 impl Servers {
-    /// The servers of `pins` (Hive's own [`super::pins`]; the signed list's with 39.12), kept in
-    /// `store`; each change is told on the receiver.
+    /// The servers `lists` names (and Hive's own [`super::pins`]), kept in `store`; each change is
+    /// told on the receiver.
     pub fn new(
         store: Store,
-        pins: Vec<Pin>,
+        lists: Lists,
         config: Config,
     ) -> (Self, mpsc::UnboundedReceiver<Changed>) {
         let (changed, told) = mpsc::unbounded_channel();
         let inner = Inner {
             store,
-            pins,
+            lists,
+            followed: Mutex::default(),
             config,
             turns: Semaphore::new(AT_ONCE),
             jobs: Mutex::default(),
@@ -188,8 +207,58 @@ impl Servers {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn pin(&self, plugin: &str) -> Option<&Pin> {
-        self.inner.pins.iter().find(|pin| pin.plugin == plugin)
+    /// The server of `plugin` Hive would download now, and whether the signed list names it: only
+    /// of its own plugins and of those its list installed, never of another author's plugin that has
+    /// the id of a listed one.
+    fn named(&self, plugin: &str) -> Option<(Pin, bool)> {
+        let lists = &self.inner.lists;
+        let there = lists.own(plugin).is_some() || self.followed().contains(plugin);
+        lists.pin(plugin).filter(|_| there)
+    }
+
+    fn pin(&self, plugin: &str) -> Option<Pin> {
+        self.named(plugin).map(|(pin, _)| pin)
+    }
+
+    /// The kind of computer it downloads for.
+    pub fn platform(&self) -> Option<Platform> {
+        self.inner.config.platform
+    }
+
+    /// Whether `plugin` has a server here, or one on its way. Blocks on the disk.
+    pub fn holds(&self, plugin: &str) -> bool {
+        let installing = self.jobs().running.contains_key(plugin);
+        installing || self.inner.store.installed(plugin).is_some()
+    }
+
+    /// Whether `plugin`'s server is installed as it would be now, and right. Blocks on the disk.
+    pub fn has(&self, plugin: &str) -> bool {
+        let named = self.pin(plugin).and_then(|pin| {
+            let (platform, download) = self.build(&pin)?;
+            Some(download.folder(platform))
+        });
+        let is = self.inner.store.installed(plugin).map(|is| is.folder);
+        is.is_some() && is == named && self.lease(plugin).is_ok()
+    }
+
+    /// The list these servers follow.
+    pub fn lists(&self) -> &Lists {
+        &self.inner.lists
+    }
+
+    fn followed(&self) -> MutexGuard<'_, BTreeSet<String>> {
+        let followed = self.inner.followed.lock();
+        followed.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The plugins Hive's list installed are now `plugins`: only they have a server of it.
+    pub fn follow(&self, plugins: BTreeSet<String>) {
+        *self.followed() = plugins;
+    }
+
+    /// Why version `version` of `plugin`'s server is not to be used any more.
+    fn withdrawn(&self, plugin: &str, version: &str) -> Option<String> {
+        self.inner.lists.withdrawn_server(plugin, version)
     }
 
     /// `pin`'s build for this computer; none where Hive has no `hive-plugins` to download it
@@ -205,11 +274,14 @@ impl Servers {
         self.inner.store.sweep();
     }
 
-    /// Every server, by plugin: those Hive can download, and one installed whose plugin it no
-    /// longer lists, which can only be removed. Blocks on the disk.
+    /// Every server, by plugin: those Hive can download for its own plugins and for those its list
+    /// installed, and one installed whose plugin is there no more, which can only be removed.
+    /// Blocks on the disk.
     pub fn all(&self) -> Vec<StoredServer> {
         let mut installed = self.inner.store.all();
-        let pins = self.inner.pins.iter();
+        let mut plugins = self.followed().clone();
+        plugins.extend(self.inner.lists.owned().map(str::to_owned));
+        let pins = plugins.iter().filter_map(|plugin| self.pin(plugin));
         let mut all: Vec<_> = pins
             .map(|pin| self.stored((&pin.plugin, &pin.name), installed.remove(&pin.plugin)))
             .collect();
@@ -223,9 +295,13 @@ impl Servers {
 
     /// `plugin`'s server, named `name`, as it is now.
     fn stored(&self, (plugin, name): (&str, &str), installed: Option<Installed>) -> StoredServer {
-        let pin = self.pin(plugin);
-        let build = pin.and_then(|pin| Some((pin, self.build(pin)?)));
+        let (pin, signed) = self.named(plugin).unzip();
+        let build = pin.as_ref().and_then(|pin| Some((pin, self.build(pin)?)));
+        // One withdrawn is not offered.
+        let build = build.filter(|(pin, _)| self.withdrawn(plugin, &pin.version).is_none());
         let named = build.map(|(_, (platform, download))| download.folder(platform));
+        let withdrawn =
+            (installed.as_ref()).and_then(|installed| self.withdrawn(plugin, &installed.version));
         let left = self.inner.store.left(plugin);
         let jobs = self.jobs();
         let job = jobs.running.get(plugin);
@@ -236,10 +312,14 @@ impl Servers {
                 version: pin.version.clone(),
                 bytes: download.size,
             }),
-            // Never back to an older one (an older app, opened after a newer).
-            update: (installed.as_ref().zip(pin).zip(named)).is_some_and(|((is, pin), named)| {
-                is.folder != named && !older(&pin.version, &is.version)
-            }),
+            // Back to an older one only when Hive's list says so, never by the list inside an older
+            // app, opened after a newer.
+            update: (installed.as_ref().zip(pin.as_ref()).zip(named)).is_some_and(
+                |((is, pin), named)| {
+                    let back = signed == Some(true) || !older(&pin.version, &is.version);
+                    is.folder != named && back
+                },
+            ),
             installed: installed.map(|installed| ServerVersion {
                 version: installed.version,
                 bytes: installed.bytes,
@@ -250,6 +330,7 @@ impl Servers {
             }),
             failed: jobs.failed.get(plugin).cloned(),
             left,
+            withdrawn,
         }
     }
 
@@ -264,16 +345,29 @@ impl Servers {
         let _ = self.inner.changed.send(Changed { server, removed });
     }
 
-    /// `plugin`'s server, to start it: its files stay while the lease is held. Blocks on the
-    /// disk.
+    /// The list changed: tells every server again, one whose version was withdrawn as removed, so
+    /// what runs from it stops. Blocks on the disk.
+    pub fn listed(&self) {
+        for server in self.all() {
+            let withdrawn = server.withdrawn.is_some();
+            self.tell((&server.plugin, &server.name), withdrawn);
+        }
+    }
+
+    /// `plugin`'s server, to start it: its files stay while the lease is held. Never one that was
+    /// withdrawn. Blocks on the disk.
     pub fn lease(&self, plugin: &str) -> Result<Lease, Missing> {
-        self.inner.store.lease(plugin)
+        let lease = self.inner.store.lease(plugin)?;
+        match self.withdrawn(plugin, lease.version()) {
+            Some(why) => Err(Missing::Refused(why)),
+            None => Ok(lease),
+        }
     }
 
     /// `plugin`'s server, to start it now: [`Servers::lease`], the one the app carries installed
     /// first when it is due ([`Servers::due`]). Blocks on that, at most [`Config::need`].
     pub fn need(&self, plugin: &str) -> Result<Lease, Missing> {
-        if self.due(plugin).is_some() && self.begin(plugin, false).is_ok() {
+        if self.due(plugin).is_some() && self.begin(plugin, By::Need).is_ok() {
             let deadline = Instant::now() + self.inner.config.need;
             while self.jobs().running.contains_key(plugin) && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(10));
@@ -290,12 +384,10 @@ impl Servers {
 
     /// The archive the app carries of `plugin`'s server when it is to be installed without a click,
     /// none being installed, or an older version, or a damaged one (`true`, once). Never one
-    /// the user removed, nor again after a failure or a cancel ([`Jobs::asks`]). Blocks on the
-    /// disk.
+    /// the user removed, one withdrawn, nor again after a failure or a cancel ([`Jobs::asks`]).
+    /// Blocks on the disk.
     fn due(&self, plugin: &str) -> Option<(PathBuf, bool)> {
-        let pin = self.pin(plugin)?;
-        let (platform, download) = self.build(pin)?;
-        let carried = self.carried((pin, platform, download))?;
+        let (pin, carried) = self.own(plugin)?;
         let store = &self.inner.store;
         if self.jobs().asks(plugin) || store.removed(plugin) {
             return None;
@@ -310,6 +402,26 @@ impl Servers {
         (again && damaged()).then_some((carried, true))
     }
 
+    /// Hive's own server for `plugin` and the archive of it the app carries, unless it was withdrawn:
+    /// the one thing that is installed without reading the list anew. Blocks on the disk.
+    fn own(&self, plugin: &str) -> Option<(Pin, PathBuf)> {
+        let pin = self.inner.lists.own(plugin)?;
+        if self.withdrawn(plugin, &pin.version).is_some() {
+            return None;
+        }
+        let (platform, download) = self.build(pin)?;
+        let carried = self.carried((pin, platform, download))?;
+        Some((pin.clone(), carried))
+    }
+
+    /// The server a click on `plugin` installs although the list cannot be read: the one the app
+    /// carries, never in the place of a newer one. Blocks on the disk.
+    pub fn offline(&self, plugin: &str) -> Option<Pin> {
+        let (pin, _) = self.own(plugin)?;
+        let is = self.inner.store.installed(plugin);
+        (!is.is_some_and(|is| older(&pin.version, &is.version))).then_some(pin)
+    }
+
     /// The archive of `download` the app carries; one of another size is another file.
     fn carried(&self, (pin, platform, download): (&Pin, Platform, &Download)) -> Option<PathBuf> {
         let name = carried_name(&pin.plugin, platform);
@@ -318,22 +430,39 @@ impl Servers {
         (meta.is_file() && meta.len() == download.size).then_some(path)
     }
 
-    /// Installs or updates `plugin`'s server in the background, for a user's click; one on its
-    /// way already is joined. Why not, when there is nothing to install.
+    /// Installs or updates `plugin`'s server in the background, for a user's click, as Hive's list
+    /// names it once read anew; one on its way already is joined. Why not, when there is nothing
+    /// to install.
     pub fn install(&self, plugin: &str) -> Result<(), String> {
-        self.begin(plugin, true)
+        self.begin(plugin, By::Click)
     }
 
-    /// [`Servers::install`], `clicked` or not: only a click downloads.
-    fn begin(&self, plugin: &str, clicked: bool) -> Result<(), String> {
-        let Some(pin) = self.pin(plugin).cloned() else {
+    /// [`Servers::install`] for a click on the list's own page, right after the list was read anew
+    /// for it.
+    pub fn install_listed(&self, plugin: &str) -> Result<(), String> {
+        self.begin(plugin, By::Listed)
+    }
+
+    /// [`Servers::install_listed`] when the list could not be read: what the app itself carries
+    /// ([`Servers::offline`]), and nothing else.
+    pub fn install_carried(&self, plugin: &str) -> Result<(), String> {
+        self.begin(plugin, By::Carried)
+    }
+
+    /// [`Servers::install`], started `by` that: only a click downloads.
+    fn begin(&self, plugin: &str, by: By) -> Result<(), String> {
+        let clicked = by != By::Need;
+        let pin = match by {
+            By::Need | By::Carried => self.inner.lists.own(plugin).cloned(),
+            By::Click | By::Listed => self.pin(plugin),
+        };
+        let Some(pin) = pin else {
             let shown = crate::plugins::clip(plugin);
             return Err(format!("No plugin {shown:?} has a server to download"));
         };
-        let Some((platform, download)) = self.build(&pin) else {
+        let Some((_, download)) = self.build(&pin) else {
             return Err(format!("{} has no build for this computer", pin.name));
         };
-        let download = download.clone();
         let cancelled = {
             let mut jobs = self.jobs();
             if jobs.removing.contains(plugin) {
@@ -363,9 +492,8 @@ impl Servers {
         self.tell((&pin.plugin, &pin.name), false);
         let servers = self.clone();
         tokio::spawn(async move {
-            let ended = servers
-                .run((&pin, platform, &download), clicked, cancelled)
-                .await;
+            let mut pin = pin;
+            let ended = servers.run(&mut pin, by, cancelled).await;
             // Its version and how it ended; never its address, nor what the child said.
             let how = match &ended {
                 Ok(()) => "installed".to_owned(),
@@ -464,15 +592,38 @@ impl Servers {
         }
     }
 
-    /// One install: of what the app carries, which waits for no download, else, for a click, from
-    /// its turn to download.
+    /// One install, of `pin` as the list has it once read anew for a click: of what the app carries,
+    /// which waits for no download, else, for a click, from its turn to download.
     async fn run(
         &self,
-        what: (&Pin, Platform, &Download),
-        clicked: bool,
+        pin: &mut Pin,
+        by: By,
         mut cancelled: watch::Receiver<bool>,
     ) -> Result<(), Ended> {
-        let plugin = &what.0.plugin;
+        // Whether the list was read for this install: without that nothing is downloaded.
+        let mut read = by == By::Listed;
+        if by == By::Click {
+            tokio::select! {
+                anew = self.inner.lists.anew() => {
+                    read = anew.is_ok();
+                    self.again(pin, anew)?;
+                }
+                () = asked(&mut cancelled) => return Err(Ended::Cancelled),
+            }
+        }
+        let (pin, plugin) = (&*pin, &pin.plugin);
+        if let Some(why) = self.withdrawn(plugin, &pin.version) {
+            return Err(failure(Kind::Other, why).into());
+        }
+        let none = || {
+            failure(
+                Kind::Other,
+                format!("{} has no build for this computer.", pin.name),
+            )
+        };
+        let (platform, download) = self.build(pin).ok_or_else(none)?;
+        let what = (pin, platform, download);
+        let clicked = by != By::Need;
         let carried = if clicked {
             tokio::task::block_in_place(|| self.carried(what))
         } else {
@@ -489,15 +640,45 @@ impl Servers {
             let done = self.made(what, Some(&carried), &mut cancelled).await;
             // Not the file the pin names, or not to be read: a click downloads that one.
             let unusable = matches!(&done, Err(Ended::Failed(why)) if why.kind == Kind::Mismatch);
-            if !(clicked && unusable) {
+            if !(read && unusable) {
                 return done;
             }
+        }
+        if !read {
+            let gone = format!("Hive's own copy of {} is not there any more.", pin.name);
+            return Err(failure(Kind::Disk, gone).into());
         }
         let _turn = tokio::select! {
             turn = self.inner.turns.acquire() => turn,
             () = asked(&mut cancelled) => return Err(Ended::Cancelled),
         };
         self.made(what, None, &mut cancelled).await
+    }
+
+    /// `pin` as the list, just `read` anew, names it now; as Hive itself does when it could not be
+    /// read and the app carries the server; else why nothing is installed.
+    fn again(&self, pin: &mut Pin, read: Result<(), ServerFailure>) -> Result<(), ServerFailure> {
+        let now = match &read {
+            Ok(()) => self.pin(&pin.plugin),
+            Err(_) => tokio::task::block_in_place(|| self.offline(&pin.plugin)),
+        };
+        let Some(now) = now else {
+            return Err(match read {
+                Ok(()) => failure(
+                    Kind::Other,
+                    format!("{} is not in Hive's list any more.", pin.name),
+                ),
+                Err(why) => unchecked(&pin.name, why),
+            });
+        };
+        *pin = now;
+        let size = self.build(pin).map(|(_, download)| download.size);
+        let mut jobs = self.jobs();
+        let job = jobs.running.get_mut(&pin.plugin);
+        if let Some((job, size)) = job.zip(size) {
+            job.size = size;
+        }
+        Ok(())
     }
 
     /// The install of the archive `carried`, or of the one downloaded, to its place. Its hidden
@@ -609,10 +790,23 @@ impl Servers {
         if *cancelled.borrow() {
             return Err(Ended::Cancelled);
         }
+        // Another read of the list may have withdrawn it meanwhile.
+        if let Some(why) = self.withdrawn(&pin.plugin, &pin.version) {
+            return Err(failure(Kind::Other, why).into());
+        }
         let what = (pin, platform, download);
         let placed = self.inner.store.place(what, files, bytes);
         placed.map_err(|e| archive::unwritten(download, &e).into())
     }
+}
+
+/// Why `name` is not installed when the list could not be read anew.
+pub fn unchecked(name: &str, why: ServerFailure) -> ServerFailure {
+    let message = format!(
+        "Hive could not check that {name} is still in its list. {}",
+        why.message
+    );
+    failure(why.kind, message)
 }
 
 /// The name of the archive of `plugin`'s server for `platform` that the app carries.

@@ -109,7 +109,7 @@ impl Offers {
     /// and the server its manifest names.
     fn installable(&self, language: &Plugged) -> Option<(&StoredServer, u64)> {
         let server = (self.store.get(&language.plugin))
-            .filter(|s| language.shipped && s.name == language.language.server.name)?;
+            .filter(|s| language.stored() && s.name == language.language.server.name)?;
         Some((server, server.offered.as_ref()?.bytes))
     }
 }
@@ -501,7 +501,7 @@ impl Manager {
             }
             let language = languages.get(&settings.code, id);
             language.is_some_and(|l| {
-                let limits = self.state().confines && l.shipped && l.reads();
+                let limits = self.state().confines && l.stored() && l.reads();
                 limits && (self.installed(&l.plugin) || (host.carried)(&l.plugin))
             }) && discover::own(&settings.code, id).is_none()
         };

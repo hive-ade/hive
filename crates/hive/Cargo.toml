@@ -12,6 +12,7 @@ csv = "1.4.0"
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
 hive-protocol = { version = "0.1.0", path = "../hive-protocol" }
+minisign-verify = "0.3.2"
 notify = "9.0.1"
 regex-syntax = "0.8.11"
 serde = { version = "1.0.229", features = ["derive"] }

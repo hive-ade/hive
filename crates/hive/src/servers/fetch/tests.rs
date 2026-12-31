@@ -79,9 +79,15 @@ impl Fixture {
         }
     }
 
+    /// Hive's own servers are `pins`; its list, read anew at each click, has none.
     fn servers(&self, pins: Vec<Pin>, config: Config) -> Running {
+        let (lists, _) = Lists::none(self.tmp.path(), pins);
+        self.following(lists, config)
+    }
+
+    fn following(&self, lists: Lists, config: Config) -> Running {
         let store = Store::new(self.path("servers"));
-        let (servers, told) = Servers::new(store, pins, config);
+        let (servers, told) = Servers::new(store, lists, config);
         Running { servers, told }
     }
 
@@ -152,6 +158,7 @@ async fn a_click_downloads_checks_and_installs_a_server() {
         download: None,
         failed: None,
         left: 0,
+        withdrawn: None,
     };
     assert_eq!(on.servers.all(), std::slice::from_ref(&new));
     // Nothing is downloaded, nor made, by asking.
@@ -524,6 +531,7 @@ async fn a_server_hive_no_longer_lists_can_only_be_removed() {
         download: None,
         failed: None,
         left: 0,
+        withdrawn: None,
     };
     assert_eq!(all[1], kept);
     assert!(on.servers.install("rust").is_err());
@@ -680,7 +688,7 @@ async fn a_removed_server_comes_back_only_by_a_click_and_without_the_network() {
     assert_eq!(needed(&on.servers), Err(Missing::NotInstalled));
     assert!(!on.servers.carries("rust"));
     // Nor one found due just before it was removed.
-    on.servers.begin("rust", false).unwrap();
+    on.servers.begin("rust", By::Need).unwrap();
     assert_eq!(on.ended().await.installed, None);
     assert_eq!(at.ran(), "unpack\n");
     on.servers.install("rust").unwrap();
@@ -768,7 +776,7 @@ async fn a_first_install_stopped_by_a_removal_stays_removed() {
     let at = Fixture::new();
     at.carry("app's own.");
     let mut on = at.carrying("1", &waiting(&at));
-    on.servers.begin("rust", false).unwrap();
+    on.servers.begin("rust", By::Need).unwrap();
     on.servers.remove("rust").await.unwrap();
     std::fs::write(at.path("go"), "").unwrap();
     on.until(|server| server.download.is_none()).await;
@@ -789,14 +797,14 @@ async fn a_cancelled_install_starts_again_by_a_click_or_at_the_next_start() {
     let mut on = at.carrying("1", &waiting(&at));
     // With none on its way there is nothing to cancel.
     on.servers.cancel("rust");
-    on.servers.begin("rust", false).unwrap();
+    on.servers.begin("rust", By::Need).unwrap();
     on.servers.cancel("rust");
     let ended = on.ended().await;
     assert_eq!((ended.installed, ended.failed), (None, None));
     std::fs::write(at.path("go"), "").unwrap();
     assert_eq!(needed(&on.servers), Err(Missing::NotInstalled));
     // Nor for one found due just before.
-    let refused = on.servers.begin("rust", false);
+    let refused = on.servers.begin("rust", By::Need);
     assert_eq!(refused, Err("rust-server is installed by a click".into()));
     assert_eq!(at.ran(), "");
     on.servers.install("rust").unwrap();
@@ -806,7 +814,7 @@ async fn a_cancelled_install_starts_again_by_a_click_or_at_the_next_start() {
     let at = Fixture::new();
     at.carry("app's own.");
     let mut on = at.carrying("1", &waiting(&at));
-    on.servers.begin("rust", false).unwrap();
+    on.servers.begin("rust", By::Need).unwrap();
     on.servers.cancel("rust");
     on.ended().await;
     std::fs::write(at.path("go"), "").unwrap();
@@ -847,7 +855,7 @@ async fn a_damaged_server_is_repaired_once_from_the_app() {
     needed(&on.servers).unwrap();
     // Put there for another file since it was found due: its folder is left alone.
     on.ended().await;
-    on.servers.begin("rust", false).unwrap();
+    on.servers.begin("rust", By::Need).unwrap();
     on.ended().await;
     assert_eq!(at.ran(), "unpack\n");
 
@@ -891,4 +899,258 @@ async fn a_removal_is_told_as_one_and_nothing_else_is() {
     on.servers.remove("rust").await.unwrap();
     let told = next(&mut on).await;
     assert_eq!((told.server.installed, told.removed), (None, true));
+}
+
+/// A list (serial `serial`) that has a server for `zig` in version `version`, with `more` in its entry.
+fn listing(serial: u64, version: &str, more: serde_json::Value) -> String {
+    use crate::plugins::listed::tests::{body, entry_of, zig};
+    let mut manifest = zig("1.0.0");
+    let server = &mut manifest["languages"][0]["server"];
+    server["version"] = version.into();
+    // Another build for each version: its SHA-256 is its folder's name.
+    let last = version.chars().last().unwrap().to_string();
+    server["get"]["darwin-arm64"]["sha256"] = last.repeat(64).into();
+    server["get"]["darwin-arm64"]["program"] = "bin/server".into();
+    body(serial, &[entry_of(&manifest, more)])
+}
+
+impl Fixture {
+    /// The next read of the list gives `list`.
+    fn serves(&self, list: &str) {
+        std::fs::write(self.path("list"), format!("signature\n{list}")).unwrap();
+    }
+
+    /// The servers of a list that reads what it [`Fixture::serves`], and of `pins`; `zig` came from it.
+    fn listed(&self, pins: Vec<Pin>, config: Config) -> Running {
+        let none = crate::plugins::listed::tests::body(1, &[]);
+        let read = format!("cat '{}'", self.path("list").display());
+        let (lists, _) = Lists::test(self.tmp.path(), (&none, pins), &read);
+        let on = self.following(lists, config);
+        on.servers.follow(["zig".to_owned()].into());
+        on
+    }
+}
+
+const GONE: &str = "Withdrawn from Hive's list on 2026-12-30: Bad.";
+
+fn gone(versions: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "withdrawn": { "date": "2026-12-30", "reason": "Bad.", "versions": versions },
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_installs_what_the_list_names_once_it_is_read_anew() {
+    let at = Fixture::new();
+    let mut on = at.listed(Vec::new(), at.config(UNPACK));
+    let nothing = "No plugin \"zig\" has a server to download";
+    assert_eq!(on.servers.install("zig").unwrap_err(), nothing);
+    let none = serde_json::json!({});
+    at.serves(&listing(2, "1.1", none.clone()));
+    on.servers.lists().anew().await.unwrap();
+    assert!(!on.servers.has("zig"));
+    // What it names when it is read, not what it named when it was clicked.
+    at.serves(&listing(3, "1.2", none.clone()));
+    on.servers.install("zig").unwrap();
+    let done = on.ended().await;
+    assert_eq!((done.installed, done.update), (version("1.2", 3), false));
+    assert!(on.servers.has("zig") && on.servers.holds("zig"));
+
+    // The signed list may go back to an older one.
+    at.serves(&listing(4, "1.1", none.clone()));
+    on.servers.lists().anew().await.unwrap();
+    assert!(on.servers.all()[0].update && !on.servers.has("zig"));
+    on.servers.install("zig").unwrap();
+    assert_eq!(on.ended().await.installed, version("1.1", 3));
+
+    // It left the list meanwhile: it stays, to remove or keep.
+    at.serves(&crate::plugins::listed::tests::body(5, &[]));
+    on.servers.install("zig").unwrap();
+    let ended = on.ended().await;
+    let left = failure(Kind::Other, "zls is not in Hive's list any more.");
+    assert_eq!(
+        (ended.failed, ended.installed),
+        (Some(left), version("1.1", 3))
+    );
+
+    // One its list did not install has none of it, whatever its id.
+    at.serves(&listing(6, "1.1", none));
+    on.servers.lists().anew().await.unwrap();
+    on.servers.follow(BTreeSet::new());
+    assert_eq!(on.servers.install("zig").unwrap_err(), nothing);
+    assert_eq!(on.servers.all()[0].offered, None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_no_list_nothing_is_downloaded() {
+    let at = Fixture::new();
+    let runs = at.path("runs");
+    let script = format!("echo run >> '{}'\n{UNPACK}", runs.display());
+    let own = || vec![pin("rust", "1", None)];
+    let mut on = at.listed(own(), at.config(&script));
+    on.servers.install("rust").unwrap();
+    let why = "Hive could not check that rust-server is still in its list. \
+               Reading it ended before it was done.";
+    assert_eq!(on.ended().await.failed, Some(failure(Kind::Other, why)));
+    assert!(!runs.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_no_list_a_click_installs_what_the_app_carries_and_nothing_else() {
+    let at = Fixture::new();
+    at.carry("app's own.");
+    // The network is gone: nothing is served.
+    let offline = |digit: &str, script: &str| {
+        let config = Config {
+            carried: at.path("app"),
+            ..at.config(script)
+        };
+        at.listed(vec![pin("rust", digit, None)], config)
+    };
+    let mut on = offline("2", EITHER);
+    assert_eq!(on.servers.offline("rust").unwrap().version, "2");
+    on.servers.install("rust").unwrap();
+    assert_eq!(on.ended().await.installed, version("2", 3));
+    assert!(on.servers.has("rust"));
+    // For a page of the list, whose own read failed.
+    on.servers.install_carried("rust").unwrap();
+    assert_eq!(on.ended().await.installed, version("2", 3));
+    assert_eq!(at.ran(), "unpack\nunpack\n");
+    let why = on.servers.install_carried("zig").unwrap_err();
+    assert_eq!(why, "No plugin \"zig\" has a server to download");
+
+    // Never in the place of a newer one.
+    let mut older = offline("1", EITHER);
+    assert_eq!(older.servers.offline("rust"), None);
+    older.servers.install("rust").unwrap();
+    let ended = older.ended().await;
+    let why = "Hive could not check that rust-server is still in its list. ";
+    assert!(ended.failed.unwrap().message.starts_with(why));
+    assert_eq!(ended.installed, version("2", 3));
+
+    // Not the file it should be: without the list, the right one is not downloaded.
+    let refuse = "echo \"$1\" >> \"$0.log\"; \
+        echo '{\"failed\":{\"kind\":\"mismatch\",\"message\":\"Not it.\"}}'; exit 1";
+    let mut on = offline("3", refuse);
+    on.servers.install("rust").unwrap();
+    assert_eq!(
+        on.ended().await.failed,
+        Some(failure(Kind::Mismatch, "Not it."))
+    );
+    // Gone since the click.
+    std::fs::remove_file(at.path("app/rust-darwin-arm64.tgz")).unwrap();
+    on.servers.install_carried("rust").unwrap();
+    let gone = "Hive's own copy of rust-server is not there any more.";
+    assert_eq!(on.ended().await.failed, Some(failure(Kind::Disk, gone)));
+    assert_eq!(at.ran(), "unpack\nunpack\nunpack\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_withdrawn_server_is_neither_started_nor_installed() {
+    let at = Fixture::new();
+    let mut on = at.listed(Vec::new(), at.config(UNPACK));
+    let none = serde_json::json!({});
+    at.serves(&listing(2, "1.1", none.clone()));
+    on.servers.lists().anew().await.unwrap();
+    on.servers.install("zig").unwrap();
+    on.ended().await;
+    // One that runs keeps its files; only the next start is refused.
+    let running = on.servers.lease("zig").unwrap();
+    at.serves(&listing(3, "1.1", gone(serde_json::json!(["1.1"]))));
+    on.servers.lists().anew().await.unwrap();
+    assert_eq!(
+        on.servers.lease("zig").err(),
+        Some(Missing::Refused(GONE.into()))
+    );
+    assert_eq!(
+        on.servers.need("zig").err(),
+        Some(Missing::Refused(GONE.into()))
+    );
+    assert!(running.program().exists() && !on.servers.has("zig"));
+    let server = on.servers.all().remove(0);
+    assert_eq!(
+        (server.withdrawn.as_deref(), server.offered),
+        (Some(GONE), None)
+    );
+    // Told as removed, so what runs from it stops.
+    on.servers.listed();
+    let told = on.told.recv().await.unwrap();
+    assert_eq!((told.server.plugin.as_str(), told.removed), ("zig", true));
+    on.servers.install("zig").unwrap();
+    assert_eq!(on.ended().await.failed, Some(failure(Kind::Other, GONE)));
+
+    // The next version of it is another server.
+    at.serves(&listing(4, "1.2", gone(serde_json::json!(["1.1"]))));
+    on.servers.install("zig").unwrap();
+    let done = on.ended().await;
+    assert_eq!((done.installed, done.withdrawn), (version("1.2", 3), None));
+    on.servers.listed();
+    assert!(!on.told.recv().await.unwrap().removed);
+
+    // Hive's own copy, carried or not, neither.
+    let at = Fixture::new();
+    at.carry("app's own.");
+    let on = at.carrying("1", EITHER);
+    assert!(on.servers.carries("rust") && on.servers.offline("rust").is_some());
+    let told = hive_protocol::plugin::list::Withdrawal {
+        id: "rust".into(),
+        versions: None,
+        why: GONE.into(),
+    };
+    on.servers.lists().told(vec![told]);
+    assert!(!on.servers.carries("rust") && on.servers.offline("rust").is_none());
+    assert_eq!(needed(&on.servers), Err(Missing::NotInstalled));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_withdrawn_while_it_is_downloaded_is_not_installed() {
+    let at = Fixture::new();
+    let go = at.path("go");
+    let wait = format!("while [ ! -e '{}' ]; do sleep 0.02; done", go.display());
+    let mut on = at.listed(Vec::new(), at.config(&format!("{wait}\n{UNPACK}")));
+    at.serves(&listing(2, "1.1", serde_json::json!({})));
+    on.servers.lists().anew().await.unwrap();
+    on.servers.install_listed("zig").unwrap();
+    wait_for(|| at.hidden() == 1).await;
+    at.serves(&listing(3, "1.1", gone(serde_json::json!("all"))));
+    on.servers.lists().anew().await.unwrap();
+    std::fs::write(go, "").unwrap();
+    let ended = on.ended().await;
+    assert_eq!(
+        (ended.failed, ended.installed),
+        (Some(failure(Kind::Other, GONE)), None)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_the_list_no_longer_builds_for_this_mac_is_not_installed() {
+    let at = Fixture::new();
+    let mut on = at.listed(Vec::new(), at.config(UNPACK));
+    at.serves(&listing(2, "1.1", serde_json::json!({})));
+    on.servers.lists().anew().await.unwrap();
+    let newer = listing(3, "1.2", serde_json::json!({}));
+    let linux = newer.replace("darwin-arm64", "linux-arm64");
+    assert_ne!(newer, linux);
+    at.serves(&linux);
+    on.servers.install("zig").unwrap();
+    let why = "zls has no build for this computer.";
+    let ended = on.ended().await;
+    assert_eq!(
+        (ended.failed, ended.installed),
+        (Some(failure(Kind::Other, why)), None)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_install_is_cancelled_while_the_list_is_read() {
+    let at = Fixture::new();
+    let none = crate::plugins::listed::tests::body(1, &[]);
+    let what = (&*none, vec![pin("rust", "1", None)]);
+    let (lists, _) = Lists::test(at.tmp.path(), what, "exec sleep 60");
+    let mut on = at.following(lists, at.config(UNPACK));
+    on.servers.install("rust").unwrap();
+    assert!(on.next().await.download.is_some());
+    on.servers.cancel("rust");
+    let ended = on.ended().await;
+    assert_eq!((ended.failed, ended.installed), (None, None));
 }

@@ -218,6 +218,10 @@ impl GuestClient {
         assert!(matches!(owner.next().await, Control::Settings { .. }));
         assert!(matches!(owner.next().await, Control::Themes { .. }));
         assert!(matches!(owner.next().await, Control::Theme { .. }));
+        assert!(matches!(
+            owner.next().await,
+            Control::PluginWithdrawals { .. }
+        ));
         assert!(matches!(owner.next().await, Control::Plugins { .. }));
         assert!(matches!(owner.next().await, Control::PluginProblems { .. }));
         assert!(matches!(owner.next().await, Control::PluginGrammars { .. }));

@@ -5,6 +5,7 @@ use std::process::Command;
 use hive_protocol::plugin::Permissions;
 use serde_json::{Value as Json, json};
 
+use super::super::listed::List;
 use super::*;
 
 /// No `hive-plugins` there: the code is not checked, as `hive plugin check` without it.
@@ -889,16 +890,21 @@ fn a_copy_that_is_not_what_was_checked_is_refused() {
     let home = home();
     let source = home.root.join("src").join("dusk");
     plugin(&source, "dusk", "1.0.0", json!({}));
-    let manifest = check(&source).manifest.unwrap();
+    let manifest = crate::plugins::check(&source).manifest.unwrap();
     let into = home.dir.join(".install-a");
     assert_eq!(
-        stage(&source, &manifest, false, &into),
+        stage((&source, Origin::Outside), &manifest, false, &into),
         Vec::<String>::new()
     );
     // The manifest read differs from the one copied: as if it changed in between.
     let mut changed = manifest.clone();
     changed.version = "9.9.9".into();
-    let problems = stage(&source, &changed, false, &home.dir.join(".install-b"));
+    let problems = stage(
+        (&source, Origin::Outside),
+        &changed,
+        false,
+        &home.dir.join(".install-b"),
+    );
     assert_eq!(
         problems,
         texts(&["the plugin changed while it was copied: try again"])
@@ -906,13 +912,18 @@ fn a_copy_that_is_not_what_was_checked_is_refused() {
     // A copy that can't be made: its folder is taken by a file.
     let blocked = home.dir.join(".install-c");
     fs::write(&blocked, "").unwrap();
-    let problems = stage(&source, &manifest, false, &blocked);
+    let problems = stage((&source, Origin::Outside), &manifest, false, &blocked);
     assert!(
         problems[0].starts_with("cannot copy the plugin: "),
         "{problems:?}"
     );
     // A declared file gone since the check.
-    let problems = stage(&source, &manifest, true, &home.dir.join(".install-d"));
+    let problems = stage(
+        (&source, Origin::Outside),
+        &manifest,
+        true,
+        &home.dir.join(".install-d"),
+    );
     assert!(
         problems[0].starts_with("cannot copy the plugin: "),
         "{problems:?}"
@@ -1188,6 +1199,7 @@ fn a_repository_with_no_version_tag_or_out_of_reach_is_a_problem() {
             },
             granted: Permissions::default(),
             secrets: BTreeSet::new(),
+            from_list: false,
         },
     );
     installed.plugins.insert(
@@ -1197,6 +1209,7 @@ fn a_repository_with_no_version_tag_or_out_of_reach_is_a_problem() {
             source: PluginSource::Folder { path: "/p".into() },
             granted: Permissions::default(),
             secrets: BTreeSet::new(),
+            from_list: false,
         },
     );
     installed.save(&home.file).unwrap();
@@ -1283,7 +1296,7 @@ fn a_folder_of_the_copy_that_cannot_be_made_stops_it() {
     let home = home();
     let source = home.root.join("src").join("dusk");
     plugin(&source, "dusk", "1.0.0", json!({}));
-    let manifest = check(&source).manifest.unwrap();
+    let manifest = crate::plugins::check(&source).manifest.unwrap();
     // Where its grammars go, a file.
     let into = home.dir.join(".install-a");
     write(&into, &[("grammars", "")]);
@@ -1833,4 +1846,187 @@ fn a_plugins_code_is_checked_last_in_the_folder_installed() {
     let (shown, _) = review_dev(&home.dir, &home.file, &folder, &none, (5, &refusing)).unwrap();
     assert_eq!(shown.problems, Vec::<String>::new());
     assert!(!tools.join("checked").exists());
+}
+
+/// The entry `id` of a list whose manifest is `text`, at `source`; withdrawn when `gone`.
+fn listed_as(id: &str, text: &str, source: Option<(&str, &str, &str)>, gone: bool) -> List {
+    let source = source
+        .map(|(url, tag, commit)| json!({"source": {"url": url, "tag": tag, "commit": commit}}));
+    let mut more = source.unwrap_or(json!({}));
+    if gone {
+        let versions = json!(["1.0.0"]);
+        let why = json!({"date": "2026-12-30", "reason": "Bad.", "versions": versions});
+        more["withdrawn"] = why;
+    }
+    let mut entry = json!({"id": id, "kind": "theme", "added": "2026-12-01", "manifest": text});
+    let more = more.as_object().unwrap().clone();
+    entry.as_object_mut().unwrap().extend(more);
+    let body = super::super::listed::tests::body(1, &[entry]);
+    List::read(format!("signature\n{body}").as_bytes(), |_, _| Ok(())).unwrap()
+}
+
+/// `id` of `list` installed from it: what is recorded, or why not.
+fn install_from(home: &Home, list: &List, id: &str, git: &dyn Runner) -> Result<Pending, String> {
+    let entry = list.find(id).unwrap();
+    assert!(entry.manifest.is_ok(), "{:?}", entry.manifest);
+    let review = (1, Path::new(NO_CHECKER));
+    let pending = review_listed(&home.dir, &home.file, entry, &none, review, git)?;
+    confirm(&home.dir, &home.file, &pending)?;
+    Ok(pending)
+}
+
+/// The commit `tag` of `remote` is.
+fn commit_of(remote: &Remote, tag: &str) -> String {
+    let mut git = Command::new("git");
+    let git = git.arg("-C").arg(&remote.work).args(["rev-parse", tag]);
+    let out = git.output().unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+fn a_listed_plugin_is_installed_at_its_commit_with_its_very_manifest() {
+    let remote = remote(&["v1.0.0", "v1.1.0"]);
+    let env = remote.env();
+    let git = System { env: &env };
+    let first = commit_of(&remote, "v1.0.0");
+    let text = |version: &str| {
+        let extra = json!({"grammars": ["grammars/prisma.json"], "permissions": {"notify": true}});
+        manifest_text("dusk", version, &extra)
+    };
+    let home = home();
+    // The tag was moved, or its manifest is another: nothing is installed, nor left behind.
+    let moved = "v1.1.0 is not the commit Hive's list names any more, so it was not installed";
+    let changed = "Its manifest is not the one in Hive's list, so it was not installed";
+    let spaced = text("1.0.0").replacen('{', "{ ", 1);
+    assert_ne!(spaced, text("1.0.0"));
+    for (tag, commit, text, why) in [
+        ("v1.1.0", first.as_str(), text("1.1.0"), moved),
+        ("v1.0.0", &first, spaced, changed),
+        ("v1.0.0", &first, text("1.0.1"), changed),
+    ] {
+        let list = listed_as("dusk", &text, Some((URL, tag, commit)), false);
+        assert_eq!(install_from(&home, &list, "dusk", &git).unwrap_err(), why);
+        assert_eq!(listed(&home.dir), texts(&[]));
+        assert!(!home.file.exists());
+    }
+
+    let list = listed_as("dusk", &text("1.0.0"), Some((URL, "v1.0.0", &first)), false);
+    install_from(&home, &list, "dusk", &git).unwrap();
+    let source = |reference: &str, commit: &str| PluginSource::Git {
+        url: URL.into(),
+        reference: reference.into(),
+        commit: commit.into(),
+    };
+    let entry = |home: &Home| Installed::load(&home.file).0.plugins["dusk"].clone();
+    assert_eq!(entry(&home).source, source("v1.0.0", &first));
+    assert!(entry(&home).listed());
+    // Told as granted: its page said what it asks.
+    assert!(entry(&home).granted.notify);
+
+    // Updated by hand from its Git address, it is the list's no more; and the list's again next, at
+    // the address it was installed from.
+    let from = PluginFrom::Git {
+        url: URL.into(),
+        reference: None,
+    };
+    let (_, pending) = review_with(&home, &from, (2, Path::new(NO_CHECKER)), &git);
+    confirm(&home.dir, &home.file, &pending.unwrap()).unwrap();
+    assert!(!entry(&home).listed());
+    let second = commit_of(&remote, "v1.1.0");
+    let other = "https://Plugins.test/dusk.git";
+    let list = listed_as(
+        "dusk",
+        &text("1.1.0"),
+        Some((other, "v1.1.0", &second)),
+        false,
+    );
+    // Its files are fetched from the list's address, which this test's git does not serve.
+    assert!(install_from(&home, &list, "dusk", &git).is_err());
+    assert_eq!(entry(&home).source, source("v1.1.0", &second));
+    let (mut installed, _) = Installed::load(&home.file);
+    let written = PluginSource::Git {
+        url: other.into(),
+        reference: "v1.1.0".into(),
+        commit: second.clone(),
+    };
+    installed.plugins.get_mut("dusk").unwrap().source = written.clone();
+    installed.save(&home.file).unwrap();
+    let source = Some((URL, "v1.1.0", second.as_str()));
+    let list = listed_as("dusk", &text("1.1.0"), source, false);
+    install_from(&home, &list, "dusk", &git).unwrap();
+    assert_eq!(entry(&home).source, written);
+    assert!(entry(&home).listed());
+}
+
+#[test]
+fn a_listed_plugin_with_no_files_is_its_manifest() {
+    let home = home();
+    let zig = super::super::listed::tests::zig("1.0.0").to_string();
+    let list = listed_as("zig", &zig, None, false);
+    let offline = System { env: &[] };
+    install_from(&home, &list, "zig", &offline).unwrap();
+    assert_eq!(listed(&home.dir), texts(&["zig", "zig/hive-plugin.json"]));
+    let (installed, problems) = Installed::load(&home.file);
+    assert_eq!(problems, texts(&[]));
+    assert_eq!(installed.plugins["zig"].source, PluginSource::List {});
+    assert_eq!(installed.listed(), ["zig".to_owned()].into());
+    // Loaded again, what only the list may say is still right.
+    let catalog = super::super::Catalog::read(&home.dir, &home.file);
+    let plugin = catalog.find("zig").unwrap();
+    assert!(plugin.listed && plugin.enabled().is_some(), "{catalog:?}");
+    let languages = catalog.languages();
+    let zig = languages.iter().find(|l| l.plugin == "zig").unwrap();
+    assert!(zig.stored() && !zig.shipped && zig.reads());
+
+    // The same id from anywhere else is another plugin.
+    let elsewhere = home.root.join("src");
+    plugin_of(&elsewhere, "zig");
+    let (shown, pending) = review_folder(&home, &elsewhere, &none, 3);
+    let taken = "zig is already installed from Hive's list: remove it first";
+    assert_eq!((shown.problems, pending), (texts(&[taken]), None));
+    // Where nothing can be written.
+    fs::remove_dir_all(&home.dir).unwrap();
+    let why = install_from(&home, &list, "zig", &offline).unwrap_err();
+    assert!(why.starts_with("Cannot write the plugin: "), "{why}");
+}
+
+/// The plugin `id` with nothing asked in the folder `dir`.
+fn plugin_of(dir: &Path, id: &str) {
+    plugin(dir, id, "1.0.0", json!({}));
+}
+
+#[test]
+fn a_withdrawn_plugin_is_not_installed_from_its_git_address() {
+    let remote = remote(&["v1.0.0", "v1.1.0"]);
+    let env = remote.env();
+    let home = home();
+    let text = manifest_text("dusk", "1.0.0", &json!({}));
+    let source = ("https://Plugins.test/dusk.git", "v1.0.0", &*"0".repeat(40));
+    let list = listed_as("dusk", &text, Some(source), true);
+    let made = |tag: &str| {
+        let from = PluginFrom::Git {
+            url: URL.into(),
+            reference: Some(tag.into()),
+        };
+        let review = (1, Path::new(NO_CHECKER));
+        let git = System { env: &env };
+        let made = review_with(&home, &from, review, &git);
+        unless_withdrawn(&list, made)
+    };
+    let (shown, pending) = made("v1.0.0");
+    let why = "Withdrawn from Hive's list on 2026-12-30: Bad.";
+    assert_eq!((shown.problems, pending), (texts(&[why]), None));
+    assert_eq!(listed(&home.dir), texts(&[]));
+    // Another version of it was not.
+    let (shown, pending) = made("v1.1.0");
+    assert!(shown.problems.is_empty() && pending.is_some());
+}
+
+fn review_with(
+    home: &Home,
+    from: &PluginFrom,
+    at: (u64, &Path),
+    git: &dyn Runner,
+) -> (PluginReview, Option<Pending>) {
+    review(&home.dir, &home.file, from, &none, at, git).unwrap()
 }
