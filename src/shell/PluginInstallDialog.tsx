@@ -16,7 +16,7 @@ export function reviewSource(review: PluginReview): string {
   if (source.kind === "git")
     return `${source.url} at ${source.ref} (${source.commit.slice(0, 12)})`;
   if (source.kind === "dev") return `${source.path}, loaded in place for development`;
-  return source.path;
+  return source.kind === "list" ? "Hive's list" : source.path;
 }
 
 /** Answers the dialog shown: the next one waiting shows, else Settings → Plugins. */

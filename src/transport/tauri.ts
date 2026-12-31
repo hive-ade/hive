@@ -269,6 +269,8 @@ export const tauriTransport: Transport = {
   installServer: (plugin) => send("install_server", { plugin }),
   cancelServer: (plugin) => send("cancel_server", { plugin }),
   removeServer: (plugin) => send("remove_server", { plugin }),
+  readPluginList: (why) => send("read_plugin_list", { why }),
+  installListed: (id, shown) => send("install_listed", { id, shown }),
   runPluginCommand: (plugin, command, host, worktree) =>
     send("run_plugin_command", { plugin, command, shownHost: host, worktree }),
   showPluginViews: (shown) => send("show_plugin_views", { shown }),

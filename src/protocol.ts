@@ -58,6 +58,12 @@ export type ServiceMessage =
   // changes (its download goes, ends, or it is removed).
   | { type: "stored_servers"; servers: StoredServer[] }
   | { type: "stored_server"; server: StoredServer }
+  // 39.12f: Hive's signed list of plugins, answering `read_plugin_list` and again whenever it or
+  // what is installed of it changes; one plugin of it, whose install starts, ends or fails; and
+  // everything withdrawn, which the app side gives to each remote host (39.12h).
+  | { type: "plugin_list"; list: PluginList }
+  | { type: "listed_plugin"; plugin: ListedPlugin }
+  | { type: "plugin_withdrawals"; withdrawals: Withdrawal[] }
   // 31.2b: the grammars of the plugins in use, for the editor's languages.
   | { type: "plugin_grammars"; grammars: PluginGrammar[] }
   // 31.2h: what a plugin's view or status item shows at a place (its tree, its status, or why
@@ -528,12 +534,17 @@ export type StoredServer = {
   /** The download on its way; `received` is 0 while it waits for its turn. */
   download: { received: number; size: number } | null;
   /** Why the last install failed. */
-  failed: { kind: ServerFailureKind; message: string } | null;
+  failed: ServerFailure | null;
   /** The bytes a removal could not delete (tried again when the service starts). */
   left: number;
+  /** Why the version installed was withdrawn (39.12f): Hive starts it no more. */
+  withdrawn: string | null;
 };
 
 export type ServerVersion = { version: string; bytes: number };
+
+/** Why an install, or a read of Hive's list, failed. */
+export type ServerFailure = { kind: ServerFailureKind; message: string };
 
 /** What kind of failure an install had (38.21a): which actions fit it. */
 export type ServerFailureKind = "network" | "mismatch" | "archive" | "publisher" | "disk" | "other";
@@ -2182,7 +2193,81 @@ export type PluginPermissions = {
 export type PluginSource =
   | { kind: "folder"; path: string }
   | { kind: "git"; url: string; ref: string; commit: string }
-  | { kind: "dev"; path: string };
+  | { kind: "dev"; path: string }
+  // 39.12f: Hive's signed list, which holds all of it.
+  | { kind: "list" };
+
+/** Why the app asks for Hive's list (39.12f): `opened` reads it at most once an hour, `again` now. */
+export type ListRead = "opened" | "again";
+
+/** Hive's signed list of plugins as the service has it (39.12f), and how reading it goes. */
+export type PluginList = {
+  serial: number;
+  /** The day it was made (`2026-12-30`). */
+  made: string;
+  /** Made more than 14 days ago. */
+  old: boolean;
+  /** Being read from the network now. */
+  reading: boolean;
+  /** Why the last read gave no new list: this is the copy Hive has. */
+  problem: ServerFailure | null;
+  /** By id; one withdrawn only while it is installed. */
+  plugins: ListedPlugin[];
+};
+
+/** One plugin of Hive's list (39.12f): its texts are lines of text, never Markdown or HTML. */
+export type ListedPlugin = {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  authors: string[];
+  kind: "language" | "theme" | "tool";
+  /** One line about this version. */
+  notes: string;
+  /** The day it was added. */
+  added: string;
+  /** Where its files come from, at which tag; null: it has none. */
+  repository: string | null;
+  tag: string | null;
+  adds: string;
+  /** Each permission it asks for, in the install dialog's words. */
+  asks: string[];
+  server: ListedServer | null;
+  /** Why it cannot be installed. */
+  refused: string | null;
+  /** Why the version installed was withdrawn: it is off, and only Remove is left. */
+  withdrawn: string | null;
+  installed: string | null;
+  /** What installing now would replace it with. */
+  update: ListedUpdate | null;
+  /** Being installed, its server's download too. */
+  installing: boolean;
+  failed: ServerFailure | null;
+  /** What this page says, given back by `installListed`. */
+  shown: string;
+};
+
+/** The language server of a listed plugin (39.12f). */
+export type ListedServer = {
+  name: string;
+  license: string | null;
+  home: string | null;
+  /** It only reads the project, limited to it; else it may run programs and use the network. */
+  reads: boolean;
+  /** What Hive downloads on this computer; null: nothing. */
+  offered: ServerVersion | null;
+  /** The kinds of computer Hive has a build for (`darwin-arm64`). */
+  platforms: string[];
+  /** The programs it needs. */
+  needs: string[];
+};
+
+/** What an update from the list changes; `alone`: "Update all" leaves it out. */
+export type ListedUpdate = { version: string; asks: string[]; alone: boolean };
+
+/** A plugin withdrawn from the list, or some versions of it (null: all). */
+export type Withdrawal = { id: string; versions: string[] | null; why: string };
 
 /** A plugin of the list (31.2a), checked by the service. */
 export type PluginInfo = {
@@ -2217,6 +2302,8 @@ export type PluginInfo = {
   commands: PluginCommand[];
   /** Why Hive turned it off for its crashes (31.2f); `null` while it may run. */
   stopped: string | null;
+  /** Why it was withdrawn from Hive's list (39.12f): it is off, and cannot be turned on. */
+  withdrawn: string | null;
   /** Its views (31.2h), in the manifest's order: the rail's and the tabs'. */
   views: PluginViewInfo[];
   /** Its status items (31.2h), in the manifest's order. */

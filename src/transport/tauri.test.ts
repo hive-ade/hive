@@ -254,6 +254,8 @@ test("terminal and project actions call their commands", async () => {
   await tauriTransport.grantPlugin("dusk", "notify", true);
   await tauriTransport.checkPluginUpdates();
   await tauriTransport.getPluginLog("docker");
+  await tauriTransport.readPluginList("opened");
+  await tauriTransport.installListed("zig", "0f");
   await tauriTransport.listStoredServers();
   await tauriTransport.installServer("rust");
   await tauriTransport.cancelServer("rust");
@@ -416,6 +418,8 @@ test("terminal and project actions call their commands", async () => {
     ["plugin_grant", { id: "dusk", permission: "notify", granted: true }],
     ["plugin_check_updates", {}],
     ["get_plugin_log", { id: "docker" }],
+    ["read_plugin_list", { why: "opened" }],
+    ["install_listed", { id: "zig", shown: "0f" }],
     ["list_stored_servers", {}],
     ["install_server", { plugin: "rust" }],
     ["cancel_server", { plugin: "rust" }],

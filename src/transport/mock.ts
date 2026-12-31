@@ -55,6 +55,7 @@ import { mockPage } from "./mockElement";
 import { createMockGit } from "./mockGit";
 import grammarsFixture from "./mockGrammars.json";
 import { createMockHunks } from "./mockHunks";
+import { mockList } from "./mockList";
 import { MOCK_MOVED, movedBlocks, movedTexts } from "./mockMoved";
 import { MOCK_EXAMPLE, mockPlugins } from "./mockPlugins";
 import { createMockPulls } from "./mockPulls";
@@ -1294,6 +1295,7 @@ export const MOCK_TIDY: PluginInfo = {
   asks: [],
   commands: [],
   stopped: null,
+  withdrawn: null,
   views: [],
   status: [],
 };
@@ -1794,7 +1796,7 @@ export function createMockTransport(
   /** The plugins in use (31.2d): enabled, usable and not stopped (31.2f), as the service's
    * `Catalog::enabled`. */
   const pluginsInUse = (options.plugins ?? []).filter(
-    (p) => p.enabled && p.usable && p.stopped === null,
+    (p) => p.enabled && p.usable && p.stopped === null && p.withdrawn === null,
   );
   /** Their commands as the keymap names them, `<plugin>.<id>`. */
   const pluginCommands = pluginsInUse.flatMap((p) => p.commands.map((c) => `${p.id}.${c.id}`));
@@ -1827,6 +1829,8 @@ export function createMockTransport(
     // The open files' line and servers follow (38.21d).
     if (message.type === "stored_server") code.storeChanged(message.server.plugin);
   }, options.wait);
+  /** Hive's signed list of plugins (39.12f). */
+  const list = mockList(later, options.wait);
   /** Whether the example plugin (31.2k) is in use, as last sent. */
   let example = false;
   /** The plugins' grammars: Dusk's, then the example's while it is in use. */
@@ -2531,6 +2535,12 @@ export function createMockTransport(
     },
     async removeServer(plugin) {
       servers.remove(plugin);
+    },
+    async readPluginList(why) {
+      list.read(why);
+    },
+    async installListed(id, shown) {
+      list.install(id, shown);
     },
     async getDiagnostics() {
       later({ type: "diagnostics", ...MOCK_DIAGNOSTICS });

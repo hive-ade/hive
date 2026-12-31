@@ -49,6 +49,7 @@ export function sourceText(plugin: PluginInfo): string {
   }
   if (source.kind === "folder") return `From ${source.path}`;
   if (source.kind === "dev") return `Loaded from ${source.path}`;
+  if (source.kind === "list") return "From Hive's list";
   return `From ${source.url} at ${source.ref}`;
 }
 
@@ -248,11 +249,13 @@ function PluginRow(props: {
         {plugin.source?.kind === "dev" && <span className="badge">dev</span>}
         {!plugin.usable && <span className="badge">cannot be used</span>}
         {plugin.stopped !== null && <span className="badge">turned off</span>}
+        {plugin.withdrawn !== null && <span className="badge">withdrawn</span>}
         <label className="checkbox plugin-switch">
           <input
             type="checkbox"
             checked={plugin.enabled}
-            disabled={!installed}
+            // One withdrawn (39.12f) can only be removed.
+            disabled={!installed || plugin.withdrawn !== null}
             onChange={() => void transport.enablePlugin(plugin.id, !plugin.enabled)}
           />
           On
@@ -285,8 +288,11 @@ function PluginRow(props: {
           ))}
         </fieldset>
       )}
-      {problems.length + stops.length > 0 || plugin.stopped !== null ? (
+      {problems.length + stops.length > 0 ||
+      plugin.stopped !== null ||
+      plugin.withdrawn !== null ? (
         <ul className="plugin-problems" aria-label={`Problems of ${plugin.name}`}>
+          {plugin.withdrawn !== null && <li>{plugin.withdrawn}</li>}
           {plugin.stopped !== null && <li>Hive turned its code off: {plugin.stopped}</li>}
           {problems.map((p) => (
             <li key={p.message}>{p.message}</li>
@@ -298,7 +304,7 @@ function PluginRow(props: {
       ) : null}
       {plugin.contributes.code && <PluginLog id={plugin.id} />}
       <div className="plugin-buttons">
-        {plugin.stopped !== null && installed && (
+        {plugin.stopped !== null && plugin.withdrawn === null && installed && (
           <button
             type="button"
             className="secondary"

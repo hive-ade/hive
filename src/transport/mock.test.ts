@@ -61,6 +61,7 @@ import {
   mockVersion,
   sharedHere,
 } from "./mock";
+import { MOCK_LIST } from "./mockList";
 import { MOCK_EXAMPLE, mockPlugins } from "./mockPlugins";
 import { MOCK_SERVERS } from "./mockServers";
 import { MOCK_SHARED_TERMINALS, mockSharedOutput } from "./mockShared";
@@ -3407,6 +3408,18 @@ test("the servers' store answers its requests (38.21a)", async () => {
     { type: "stored_server", server: { plugin: "rust", download: { received: 0 } } },
     { type: "stored_server", server: { plugin: "rust", download: null } },
     { type: "plugin_failed", message: "rust-analyzer is not installed" },
+  ]);
+});
+
+test("Hive's list answers its requests (39.12f)", async () => {
+  const { transport, messages } = await connected();
+  messages.length = 0;
+  await transport.readPluginList("opened");
+  await transport.installListed("x", "");
+  await tick();
+  expect(messages).toMatchObject([
+    { type: "plugin_list", list: MOCK_LIST },
+    { type: "plugin_failed", message: 'No plugin "x" in Hive\'s list' },
   ]);
 });
 

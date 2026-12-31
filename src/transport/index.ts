@@ -11,6 +11,7 @@ import type {
   DiffBase,
   GhAccount,
   LineSide,
+  ListRead,
   NoteTarget,
   PluginFrom,
   PluginPermission,
@@ -798,6 +799,16 @@ export interface Transport {
   cancelServer(plugin: string): Promise<void>;
   /** Removes plugin `plugin`'s server; told by `stored_server`, or `plugin_failed`. */
   removeServer(plugin: string): Promise<void>;
+  /**
+   * Hive's signed list of plugins (39.12f); answered by `plugin_list` as Hive has it, and again once
+   * read from the network, when it is due (`opened`: at most once an hour; `again`: now).
+   */
+  readPluginList(why: ListRead): Promise<void>;
+  /**
+   * Installs, or updates, the plugin `id` of the list, whose page said `shown`; only for a user's
+   * click. `listed_plugin` tells how it goes, `plugin_failed` why it did not start.
+   */
+  installListed(id: string, shown: string): Promise<void>;
   /**
    * Runs the command `command` of the plugin `plugin` (31.2d), the local service's (plugins are
    * this Mac's), with where the user is as its context: `host` the shown host (null: this Mac)

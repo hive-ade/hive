@@ -19,6 +19,7 @@ const rust: StoredServer = {
   download: null,
   failed: null,
   left: 0,
+  withdrawn: null,
 };
 const download = { received: 1, size: 14_628_291 };
 const installed = { version: "2026-12-21", bytes: 9 };

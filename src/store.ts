@@ -76,6 +76,7 @@ import type {
   Occurrences,
   PluginGrammar,
   PluginInfo,
+  PluginList,
   PluginProblem,
   PluginReview,
   PluginUpdate,
@@ -948,6 +949,8 @@ export type HiveState = {
   theme: Omit<Extract<ServiceMessage, { type: "theme" }>, "type"> | null;
   /** Settings → Plugins (31.2a, 31.2i). */
   plugins: PluginsState;
+  /** Hive's signed list of plugins (39.12f); null until the Plugins window asked for it. */
+  pluginList: PluginList | null;
   /**
    * The plugin grammars the app stopped (31.2b): too slow on a line, or a pattern the worker
    * could not use. Each is off, its files plain, until the grammar changes (`stopKey`); for the
@@ -1311,6 +1314,7 @@ export const initialState: HiveState = {
   themes: { themes: [], problems: [] },
   theme: null,
   plugins: NO_PLUGINS,
+  pluginList: null,
   grammarStops: [],
   layout: DEFAULT_LAYOUT,
   visible: true,

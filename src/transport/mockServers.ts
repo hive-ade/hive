@@ -18,6 +18,7 @@ const server = (plugin: string, name: string, version: string, bytes: number): S
   download: null,
   failed: null,
   left: 0,
+  withdrawn: null,
 });
 
 /** The store at first, by plugin id. */

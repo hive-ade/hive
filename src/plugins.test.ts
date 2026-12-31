@@ -1,7 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
-import type { PluginGrammar, PluginInfo, PluginProblem, PluginReview } from "./protocol";
+import type {
+  ListedPlugin,
+  PluginGrammar,
+  PluginInfo,
+  PluginProblem,
+  PluginReview,
+} from "./protocol";
 import { apply } from "./reduce";
 import { hostKey, initialState, NO_PLUGINS, stopGrammar, stopKey, useHive } from "./store";
+import { MOCK_LIST } from "./transport/mockList";
 
 // 31.2a: the store keeps the service's `plugins` and `plugin_problems` for Settings → Plugins;
 // 31.2b its `plugin_grammars` for the editor, and the grammars the app stopped.
@@ -35,6 +42,7 @@ const dusk: PluginInfo = {
   asks: [{ permission: "process", text: "Run docker", granted: "nothing" }],
   commands: [],
   stopped: null,
+  withdrawn: null,
   views: [],
   status: [],
 };
@@ -194,4 +202,22 @@ test("this Mac's plugins are the app's: taken while a remote host is shown (31.2
   expect(local).toBeDefined();
   expect(local).not.toHaveProperty("plugins");
   expect(local).not.toHaveProperty("grammarStops");
+});
+
+test("Hive's list is kept, and one plugin of it replaced as it changes (39.12f)", () => {
+  const [docker, zig] = [MOCK_LIST.plugins[0], MOCK_LIST.plugins[4]] as [
+    ListedPlugin,
+    ListedPlugin,
+  ];
+  // Before the window asked for the list there is none to change.
+  apply({ type: "listed_plugin", plugin: zig });
+  expect(useHive.getState().pluginList).toBeNull();
+  apply({ type: "plugin_list", list: { ...MOCK_LIST, plugins: [docker, zig] } });
+  const installing = { ...docker, installing: true };
+  apply({ type: "listed_plugin", plugin: installing });
+  expect(useHive.getState().pluginList).toEqual({ ...MOCK_LIST, plugins: [installing, zig] });
+  // What is withdrawn is for the remote hosts: nothing here changes.
+  const before = useHive.getState();
+  apply({ type: "plugin_withdrawals", withdrawals: [{ id: "zig", versions: null, why: "w" }] });
+  expect(useHive.getState()).toEqual(before);
 });

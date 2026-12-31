@@ -1229,6 +1229,19 @@ function reduce(s: HiveState, m: Exclude<HostMessage, PromptMessage>): Partial<H
         ...(ended && withNotice(s, ended.kind, ended.text)),
       };
     }
+    // Hive's list of plugins (39.12f), for the Plugins window.
+    case "plugin_list":
+      return { pluginList: m.list };
+    case "listed_plugin": {
+      const list = s.pluginList;
+      if (!list) return {};
+      const others = list.plugins.filter((plugin) => plugin.id !== m.plugin.id);
+      const plugins = [...others, m.plugin].sort((a, b) => (a.id < b.id ? -1 : 1));
+      return { pluginList: { ...list, plugins } };
+    }
+    // For the remote hosts, told by the app side (39.12h): each plugin says its own already.
+    case "plugin_withdrawals":
+      return {};
     case "code_languages":
       return { codeLanguages: { available: m.available, projects: m.projects } };
     // The editor's plugin languages (31.2b); a stop is kept while its grammar is unchanged.

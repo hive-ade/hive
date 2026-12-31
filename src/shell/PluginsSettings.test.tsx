@@ -39,6 +39,7 @@ const docker: PluginInfo = {
   ],
   commands: [],
   stopped: null,
+  withdrawn: null,
   views: [],
   status: [],
 };
@@ -174,6 +175,20 @@ test("a plugin Hive turned off for its crashes says why, and may be turned on ag
   show([docker]);
   expect(screen.queryByText("turned off")).toBeNull();
   expect(screen.queryByRole("list", { name: "Problems of Docker" })).toBeNull();
+});
+
+test("a plugin withdrawn from Hive's list says why, and can only be removed (39.12f)", () => {
+  render(<PluginsSettings />);
+  const why = "Withdrawn from Hive's list on 2026-12-30: it sent files away";
+  show([{ ...docker, source: { kind: "list" }, withdrawn: why, stopped: "it crashed" }]);
+  const row = screen.getByRole("listitem", { name: "Docker" });
+  expect(within(row).getByText("withdrawn")).toBeDefined();
+  expect(within(row).getByText(/From Hive's list/)).toBeDefined();
+  const problems = within(row).getByRole("list", { name: "Problems of Docker" });
+  expect(within(problems).getByText(why)).toBeDefined();
+  expect(within(row).getByRole<HTMLInputElement>("checkbox", { name: /^On/ }).disabled).toBe(true);
+  expect(within(row).queryByRole("button", { name: "Turn on again" })).toBeNull();
+  expect(within(row).getByRole("button", { name: /^Remove/ })).toBeDefined();
 });
 
 test("a kind partly granted is neither on nor off; a click grants all of it", () => {

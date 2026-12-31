@@ -78,6 +78,7 @@ const INSTALLED: Kept[] = [
     contributes: COUNTS,
     commands: [],
     stopped: null,
+    withdrawn: null,
     views: [],
     status: [],
   },
@@ -94,6 +95,7 @@ const INSTALLED: Kept[] = [
     contributes: { ...COUNTS, commands: 2, views: 2, status: 1, code: true },
     commands: DOCKER_COMMANDS,
     stopped: null,
+    withdrawn: null,
     views: DOCKER_VIEWS,
     status: DOCKER_STATUS,
   },
@@ -110,6 +112,7 @@ const INSTALLED: Kept[] = [
     contributes: { ...COUNTS, themes: 1 },
     commands: [],
     stopped: null,
+    withdrawn: null,
     views: [],
     status: [],
   },
@@ -247,7 +250,9 @@ export function mockPlugins(given?: Kept[]) {
     messages: (): ServiceMessage[] => [list(), { type: "plugin_problems", problems }],
     /** Whether plugin `id` is in use (switched on, usable, not stopped), as `Catalog::enabled`. */
     inUse: (id: string) =>
-      plugins.some((p) => p.id === id && p.enabled && p.usable && p.stopped === null),
+      plugins.some(
+        (p) => p.id === id && p.enabled && p.usable && p.stopped === null && p.withdrawn === null,
+      ),
     install(from: PluginFrom): ServiceMessage[] {
       if (from.kind === "git") {
         if (!from.url.startsWith("https://"))
@@ -344,6 +349,7 @@ function newPlugin(name: string, source: PluginInfo["source"]): Kept {
     contributes: { ...COUNTS, grammars: 1, themes: 1 },
     commands: [],
     stopped: null,
+    withdrawn: null,
     views: [],
     status: [],
   };

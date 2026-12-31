@@ -25,7 +25,8 @@ export const viewKey = (p: ShownView) =>
   `${viewId(p.plugin, p.view)}\n${p.host ?? ""}\n${p.worktree ?? ""}`;
 
 /** Whether `p` is in use: switched on, usable, and not turned off for its crashes. */
-export const inUse = (p: PluginInfo) => p.enabled && p.usable && p.stopped === null;
+export const inUse = (p: PluginInfo) =>
+  p.enabled && p.usable && p.stopped === null && p.withdrawn === null;
 
 /** Whether the panel view `view` is a plugin's (`<plugin>.<id>`; Hive's have no `.`). */
 export const isPluginView = (view: PanelView) => view.includes(".");

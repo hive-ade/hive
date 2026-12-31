@@ -42,6 +42,7 @@ afterEach(() => {
 test("where it comes from, in words", () => {
   expect(reviewSource(review)).toBe("https://x.com/docker at v1.1.0 (0123456789ab)");
   expect(reviewSource({ ...review, source: { kind: "folder", path: "/p" } })).toBe("/p");
+  expect(reviewSource({ ...review, source: { kind: "list" } })).toBe("Hive's list");
   expect(reviewSource({ ...review, source: { kind: "dev", path: "/d" } })).toBe(
     "/d, loaded in place for development",
   );
