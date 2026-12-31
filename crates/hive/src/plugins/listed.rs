@@ -339,13 +339,9 @@ impl Entry {
         source.is_some_and(|source| repository(&source.url) == repository(url))
     }
 
-    /// Whether a plugin from `from` is its: from the list, or its repository.
+    /// Whether `from` is its repository.
     pub fn at(&self, from: &PluginSource) -> bool {
-        match from {
-            PluginSource::List {} => true,
-            PluginSource::Git { url, .. } => self.of(url),
-            _ => false,
-        }
+        matches!(from, PluginSource::Git { url, .. } if self.of(url))
     }
 }
 

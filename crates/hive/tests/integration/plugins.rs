@@ -1184,7 +1184,14 @@ async fn an_unsigned_list_is_refused_and_nothing_is_installed_with_it() {
     let built = std::fs::read(env!("CARGO_BIN_EXE_hive")).unwrap();
     crate::program::write_program(&hive, built);
     let list = r#"{"schema":1,"serial":9,"made":"2026-12-30","plugins":[]}"#;
-    let script = format!("#!/bin/sh\n[ \"$1\" = list ] && printf '%s\\n' signature '{list}'\n");
+    // Read at once, or once the file `wait` is gone.
+    let wait = bin.join("wait");
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" = list ] || exit 1\n\
+         while [ -e '{}' ]; do /bin/sleep 0.05; done\n\
+         printf '%s\\n' signature '{list}'\n",
+        wait.display()
+    );
     crate::program::write_program(&bin.join("hive-plugins"), script);
     let mut daemon = env.daemon_with(&mut copied(&env, &hive));
     let mut app = env.connect(Role::App).await;
@@ -1211,11 +1218,12 @@ async fn an_unsigned_list_is_refused_and_nothing_is_installed_with_it() {
     );
     assert!(!env.path("data/hive/plugin-list.json").exists());
     let rust = refused.0.plugins.into_iter().find(|p| p.id == "rust");
-    let install = Control::InstallListed {
+    let shown = rust.unwrap().shown;
+    let install = || Control::InstallListed {
         id: "rust".into(),
-        shown: rust.unwrap().shown,
+        shown: shown.clone(),
     };
-    app.send(0, install).await;
+    app.send(0, install()).await;
     let failed = loop {
         if let (0, Control::ListedPlugin { plugin }) = app.control().await
             && let Some(why) = plugin.failed
@@ -1225,6 +1233,25 @@ async fn an_unsigned_list_is_refused_and_nothing_is_installed_with_it() {
     };
     let why = "Hive could not check that Rust is still in its list. ";
     assert!(failed.starts_with(why), "{failed}");
+
+    // Cancelled while the list is read: over at once, with no failure.
+    std::fs::write(&wait, "").unwrap();
+    app.send(0, install()).await;
+    let cancel = Control::CancelListed { id: "rust".into() };
+    let mut begun = false;
+    let ended = loop {
+        if let (0, Control::ListedPlugin { plugin }) = app.control().await {
+            if begun && !plugin.installing {
+                break plugin;
+            }
+            if plugin.installing && !begun {
+                begun = true;
+                app.send(0, cancel.clone()).await;
+            }
+        }
+    };
+    assert_eq!((ended.failed, ended.installed), (None, None));
+    std::fs::remove_file(&wait).unwrap();
     assert!(!env.path("data/hive/servers/rust").exists());
     drop(app);
     assert!(daemon.wait_exit().success());
