@@ -16,7 +16,14 @@
       "signingIdentity": "-",
       "hardenedRuntime": true,
       "entitlements": "Entitlements.plist",
-      "minimumSystemVersion": "12.0"
+      "minimumSystemVersion": "12.0",
+      "dmg": {
+        "background": "dmg/background.tiff",
+        "windowPosition": { "x": 200, "y": 120 },
+        "windowSize": { "width": 660, "height": 400 },
+        "appPosition": { "x": 180, "y": 196 },
+        "applicationFolderPosition": { "x": 480, "y": 196 }
+      }
     }
   }
 }
