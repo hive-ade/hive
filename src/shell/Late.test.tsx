@@ -96,14 +96,18 @@ test("one that cannot be loaded says so, and “Try again” loads it", async ()
 
 test("one that failed in the background is tried again as it is needed, and moves no focus", async () => {
   const { editor, come, fail } = late();
-  void editor.load();
-  await fail();
+  // Twice: its button was not pressed, so the first message is still "could not".
+  for (let i = 0; i < 2; i++) {
+    void editor.load();
+    await fail();
+  }
   const onRetried = mock(() => {});
   const { container } = render(
     <Late part={editor} onRetried={onRetried}>
       {(code) => <p>{code.label}</p>}
     </Late>,
   );
+  expect(screen.getByRole("alert").textContent).toStartWith("Hive could not load the editor.");
   await come();
   expect(container.textContent).toBe("the code");
   expect(onRetried).not.toHaveBeenCalled();
@@ -112,8 +116,8 @@ test("one that failed in the background is tried again as it is needed, and move
 test("Markdown shows once its code came", () => {
   const { container, rerender } = render(<Markdown text="**bold**" />);
   expect(container.querySelector("strong")?.textContent).toBe("bold");
-  spyOn(markdownPart, "state").mockReturnValue(NONE);
+  const none = { code: null, failed: false };
+  spyOn(markdownPart, "state").mockReturnValue(none);
   rerender(<Markdown text="*other*" />);
   expect(container.textContent).toBe("Loading…");
 });
-const NONE = { code: null, failed: 0 };

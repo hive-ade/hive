@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { markdownPart, type Part, usePart } from "../parts";
 import type { Markdown as MarkdownView } from "./Markdown";
 
@@ -47,6 +47,8 @@ export function Late<T>(props: {
 }) {
   const { part, children, takesFocus, onRetried } = props;
   const { code, failed } = usePart(part);
+  // The tries the user asked for that failed too.
+  const [again, setAgain] = useState(0);
   const retried = useRef(false);
   const there = code !== null;
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, as the part comes
@@ -54,12 +56,12 @@ export function Late<T>(props: {
     if (there && retried.current) onRetried?.();
   }, [there]);
   if (code !== null) return children(code);
-  if (failed > 0) {
-    const retry = () => {
+  if (failed) {
+    const retry = async () => {
       retried.current = true;
-      void part.load();
+      if (!(await part.load())) setAgain((n) => n + 1);
     };
-    return <Failed part={part.name} times={failed} retry={retry} />;
+    return <Failed part={part.name} times={again + 1} retry={() => void retry()} />;
   }
   return takesFocus ? <Held /> : LOADING;
 }

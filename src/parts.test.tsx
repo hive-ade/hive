@@ -35,29 +35,29 @@ test("a part is fetched once, whoever asks, and is then there without a wait", a
   calls[0]?.come("code");
   expect(await Promise.all(asked)).toEqual(["code", "code"]);
   expect(editor.now()).toBe("code");
-  expect(editor.state()).toEqual({ code: "code", failed: 0 });
+  expect(editor.state()).toEqual({ code: "code", failed: false });
   expect(told).toHaveBeenCalledTimes(1);
   expect(await editor.load()).toBe("code");
   expect(fetch).toHaveBeenCalledTimes(1);
   stop();
 });
 
-test("a part that fails says how many times, and is fetched again when asked again", async () => {
+test("a part that fails says so, and is fetched again when asked again", async () => {
   const { fetch, calls } = byHand<string>();
   const editor = part("the editor", fetch);
   const told = mock(() => {});
   const stop = editor.subscribe(told);
-  for (const failed of [1, 2]) {
+  for (let i = 0; i < 2; i++) {
     const asked = editor.load();
     calls.at(-1)?.fail();
     expect(await asked).toBeNull();
-    expect(editor.state()).toEqual({ code: null, failed });
+    expect(editor.state()).toEqual({ code: null, failed: true });
   }
   const asked = editor.load();
   stop();
   calls.at(-1)?.come("code");
   expect(await asked).toBe("code");
-  expect(editor.state()).toEqual({ code: "code", failed: 0 });
+  expect(editor.state()).toEqual({ code: "code", failed: false });
   // Not told once it listens no more.
   expect(told).toHaveBeenCalledTimes(2);
 });

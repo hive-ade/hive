@@ -5,8 +5,8 @@ import { useHive } from "./store";
 // in the background once that screen is painted (`loadParts`), or at once when something needs it
 // sooner. Loaded, a part is there to use without a wait: `now()` in code, `Late` in the UI.
 
-/** A part's code once it came, and how many times it failed to since something asked for it. */
-export type PartState<T> = { code: T | null; failed: number };
+/** A part's code once it came; until then, whether the last try to load it failed. */
+export type PartState<T> = { code: T | null; failed: boolean };
 
 export type Part<T> = {
   /** As the message of a failed load names it ("Hive could not load the editor."). */
@@ -21,7 +21,7 @@ export type Part<T> = {
 };
 
 export function part<T>(name: string, fetch: () => Promise<T>): Part<T> {
-  let state: PartState<T> = { code: null, failed: 0 };
+  let state: PartState<T> = { code: null, failed: false };
   let coming: Promise<T | null> | null = null;
   const tells = new Set<() => void>();
   const set = (next: PartState<T>) => {
@@ -34,13 +34,13 @@ export function part<T>(name: string, fetch: () => Promise<T>): Part<T> {
     load() {
       coming ??= fetch().then(
         (code) => {
-          set({ code, failed: 0 });
+          set({ code, failed: false });
           return code;
         },
         () => {
           // Asked again, it is fetched again.
           coming = null;
-          set({ code: null, failed: state.failed + 1 });
+          set({ code: null, failed: true });
           return null;
         },
       );

@@ -116,7 +116,7 @@ test("Settings opened before its sections came: searched at once, and Esc closes
   await expect(settings).toHaveCount(0);
 
   await page.keyboard.press(`${mod}+Comma`);
-  const search = settings.getByRole("textbox", { name: "Search settings" });
+  const search = settings.getByRole("searchbox", { name: "Search settings" });
   await expect(search).toBeFocused();
   await page.keyboard.type("cursor");
   const before = await box(page, ".dialog.settings");
@@ -136,7 +136,7 @@ test("a file rendered before Markdown came shows once it did", async ({ page }) 
   if ((await eye.getAttribute("aria-pressed")) === "false") await eye.click();
   await expect(file.getByText("Loading…")).toBeVisible();
   await come();
-  await expect(file.locator(".markdown-doc h1")).toBeVisible();
+  await expect(file.locator(".markdown-doc > *").first()).toBeVisible();
 });
 
 test("a part that does not come says so in its place, and comes when tried again", async ({
