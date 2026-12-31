@@ -418,6 +418,8 @@ fn main() {
             commands::plugin_grant,
             commands::plugin_check_updates,
             commands::get_plugin_log,
+            commands::read_plugin_list,
+            commands::install_listed,
             commands::list_stored_servers,
             commands::install_server,
             commands::cancel_server,

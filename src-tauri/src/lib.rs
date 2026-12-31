@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use futures_util::{FutureExt, SinkExt, Stream, StreamExt};
 use hive_protocol::keymap::Keymap;
 use hive_protocol::multiplayer::ViewAt;
+use hive_protocol::plugin::list::ListRead;
 use hive_protocol::plugin::view::ShownView;
 use hive_protocol::plugin::{PluginFrom, PluginPermission};
 use hive_protocol::{
@@ -3543,6 +3544,17 @@ impl Host {
         self.opens()?.send(0, &Control::GetPluginLog { id })
     }
 
+    /// Hive's signed list of plugins (39.12f); the answer arrives as `plugin_list`, or
+    /// `plugin_failed`.
+    pub fn read_plugin_list(&self, why: ListRead) -> Result<(), String> {
+        self.opens()?.send(0, &Control::ReadPluginList { why })
+    }
+
+    /// Told by `listed_plugin` as it goes; refused by `plugin_failed` (39.12f).
+    pub fn install_listed(&self, id: String, shown: String) -> Result<(), String> {
+        self.opens()?.send(0, &Control::InstallListed { id, shown })
+    }
+
     /// The answer arrives as `stored_servers`, or `plugin_failed` (38.21a).
     pub fn list_stored_servers(&self) -> Result<(), String> {
         self.opens()?.send(0, &Control::ListStoredServers)
@@ -5822,6 +5834,25 @@ pub mod commands {
         id: String,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.get_plugin_log(id)
+    }
+
+    #[tauri::command]
+    pub fn read_plugin_list(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        why: ListRead,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.read_plugin_list(why)
+    }
+
+    #[tauri::command]
+    pub fn install_listed(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: String,
+        shown: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.install_listed(id, shown)
     }
 
     #[tauri::command]

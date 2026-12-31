@@ -13,6 +13,7 @@ use std::sync::atomic::Ordering::SeqCst;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use hive_protocol::plugin::list::ListRead;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_updater::{Update, Updater};
@@ -607,6 +608,9 @@ impl Hive {
                 },
             }
             self.check_update(updater(), false).await;
+            // Hive's list of plugins too (39.12f): the service reads it if a day went by. Without
+            // one the next check asks.
+            let _ = self.read_plugin_list(ListRead::Daily);
             next = tokio::time::Instant::now() + self.check_every;
         }
     }

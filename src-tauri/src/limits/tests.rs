@@ -855,6 +855,9 @@ fn a_remote_host_s_link_asks_for_nothing_the_app_would_open() {
     assert_eq!(host.plugin_grant("d".into(), files, true), refused);
     assert_eq!(host.plugin_check_updates(), refused);
     assert_eq!(host.get_plugin_log("d".into()), refused);
+    let why = hive_protocol::plugin::list::ListRead::Again;
+    assert_eq!(host.read_plugin_list(why), refused);
+    assert_eq!(host.install_listed("d".into(), "0".into()), refused);
     assert_eq!(host.list_stored_servers(), refused);
     assert_eq!(host.install_server("d".into()), refused);
     assert_eq!(host.cancel_server("d".into()), refused);

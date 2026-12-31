@@ -2325,6 +2325,17 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
     hive.get_plugin_log("dusk".into()).unwrap();
     let log = Control::GetPluginLog { id: "dusk".into() };
     assert_eq!(service.control().await, (0, log));
+    // Hive's list (39.12f).
+    let why = hive_protocol::plugin::list::ListRead::Opened;
+    hive.read_plugin_list(why).unwrap();
+    let read = Control::ReadPluginList { why };
+    assert_eq!(service.control().await, (0, read));
+    hive.install_listed("zig".into(), "0f".into()).unwrap();
+    let install = Control::InstallListed {
+        id: "zig".into(),
+        shown: "0f".into(),
+    };
+    assert_eq!(service.control().await, (0, install));
     // The servers' store (38.21a).
     hive.list_stored_servers().unwrap();
     assert_eq!(service.control().await, (0, Control::ListStoredServers));
@@ -3121,6 +3132,9 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     assert_eq!(hive.plugin_grant("d".into(), files, true), not_connected);
     assert_eq!(hive.plugin_check_updates(), not_connected);
     assert_eq!(hive.get_plugin_log("d".into()), not_connected);
+    let why = hive_protocol::plugin::list::ListRead::Again;
+    assert_eq!(hive.read_plugin_list(why), not_connected);
+    assert_eq!(hive.install_listed("d".into(), "0".into()), not_connected);
     assert_eq!(hive.list_stored_servers(), not_connected);
     assert_eq!(hive.install_server("d".into()), not_connected);
     assert_eq!(hive.cancel_server("d".into()), not_connected);
@@ -3615,6 +3629,8 @@ fn commands_reach_the_managed_hive() {
             plugin_grant,
             plugin_check_updates,
             get_plugin_log,
+            read_plugin_list,
+            install_listed,
             list_stored_servers,
             install_server,
             cancel_server,
@@ -3954,6 +3970,8 @@ fn commands_reach_the_managed_hive() {
         ),
         ("plugin_check_updates", &json!({})),
         ("get_plugin_log", &json!({"id": "dusk"})),
+        ("read_plugin_list", &json!({"why": "opened"})),
+        ("install_listed", &json!({"id": "zig", "shown": "0f"})),
         ("list_stored_servers", &json!({})),
         ("install_server", &json!({"plugin": "rust"})),
         ("cancel_server", &json!({"plugin": "rust"})),
@@ -4872,6 +4890,31 @@ async fn a_running_app_looks_for_an_update_again_unasked() {
         looked = tokio::time::timeout(WAIT, checks) => looked.unwrap(),
     }
     assert!(server.downloads() >= 1);
+}
+
+/// Hive's list of plugins (39.12f): the service is asked with each look, and says itself whether a
+/// day went by.
+#[tokio::test]
+async fn each_look_for_an_update_asks_for_the_daily_read_of_the_list() {
+    let server = ReleaseServer::new("0.0.1");
+    let (mut hive, mut service, _rx) = welcomed().await;
+    hive.check_every = Duration::from_millis(50);
+    let app = updater_app(&server.url, hive);
+    use tauri_plugin_updater::UpdaterExt;
+    let state = app.state::<Hive>();
+    let looking = state.check_regularly(|| app.updater());
+    let asked = async {
+        let why = hive_protocol::plugin::list::ListRead::Daily;
+        for _ in 0..2 {
+            let read = Control::ReadPluginList { why };
+            assert_eq!(service.control().await, (0, read));
+        }
+    };
+    tokio::select! {
+        () = looking => unreachable!("it looks until the app ends"),
+        asked = tokio::time::timeout(WAIT, asked) => asked.unwrap(),
+    }
+    assert!(server.manifests() >= 2);
 }
 
 #[tokio::test]
