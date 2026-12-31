@@ -64,6 +64,12 @@ async fn fixture_with(
     change(&mut state);
     let state = Arc::new(state);
     std::fs::create_dir_all(dir.path().join("plugins")).unwrap();
+    // The settings were changed (38.21e): that is recorded, and told, in the background else.
+    std::fs::write(
+        dir.path().join("plugins.json"),
+        json!({"languages_changed": true}).to_string(),
+    )
+    .unwrap();
     state.reload_plugins().await;
     let drives = [
         tokio::spawn(drive(state.clone())),
@@ -420,7 +426,10 @@ async fn a_second_click_joins_the_first() {
     at.state.listing.installs().insert("zig".into(), None);
     at.state.install_listed(&at.app, "zig".into(), shown).await;
     // Told of nothing: the first one tells.
-    assert!(at.told.try_recv().is_err());
+    while let Ok(frame) = at.told.try_recv() {
+        let control = frame.to_control().unwrap();
+        assert!(!matches!(control, Control::ListedPlugin { .. }));
+    }
     assert_eq!(at.state.listing.installs()["zig"], None);
 }
 

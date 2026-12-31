@@ -1180,6 +1180,9 @@ fn every_service_message_is_unexpected_from_an_app() {
         "../../../../hive-protocol/tests/app-messages.json"
     ))
     .unwrap();
+    // The one that goes both ways (39.12f): from the owner's app to a remote service, its row is
+    // among the requests.
+    samples.retain(|message| !matches!(message, Control::PluginWithdrawals { .. }));
     // And what only the hook socket's CLI receives: `hive agents`' answer, and `hive edit`'s.
     let agent = serde_json::json!({
         "type": "agent_listed",
