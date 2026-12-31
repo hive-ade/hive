@@ -75,6 +75,8 @@ async fn fixture_with(
         tokio::spawn(drive(state.clone())),
         tokio::spawn(crate::daemon::servers::drive(state.clone())),
     ];
+    // The list's changes are taken by its own drive, before a test starts another.
+    crate::waiting::wait_for(|| state.listing.changed.lock().unwrap().is_none()).await;
     let (app, told, data) = test_app(&state, None);
     Fixture {
         dir,
