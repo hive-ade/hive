@@ -177,8 +177,10 @@ impl State {
             Ok(made) => {
                 // Withdrawn from Hive's list, its own Git address does not bring it back (39.12f).
                 let list = self.server_store.lists().list();
-                let (review, pending) =
-                    tokio::task::block_in_place(|| install::unless_withdrawn(&list, made));
+                let (review, pending) = tokio::task::block_in_place(|| {
+                    let (installed, _) = Installed::load(file);
+                    install::unless_withdrawn(&list, &installed.listed(), made)
+                });
                 if let Some(pending) = pending {
                     let mut changes = self.plugin_changes.lock().await;
                     tokio::task::block_in_place(|| changes.keep(number, pending));

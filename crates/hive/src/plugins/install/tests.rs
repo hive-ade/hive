@@ -2030,7 +2030,7 @@ fn a_withdrawn_plugin_is_not_installed_from_its_git_address() {
         let review = (1, Path::new(NO_CHECKER));
         let git = System { env: &env };
         let made = review_with(&home, &from, review, &git);
-        unless_withdrawn(&list, made)
+        unless_withdrawn(&list, &BTreeSet::new(), made)
     };
     let (shown, pending) = made("v1.0.0");
     let why = "Withdrawn from Hive's list on 2026-12-30: Bad.";
@@ -2039,6 +2039,77 @@ fn a_withdrawn_plugin_is_not_installed_from_its_git_address() {
     // Another version of it was not.
     let (shown, pending) = made("v1.1.0");
     assert!(shown.problems.is_empty() && pending.is_some());
+}
+
+/// `remote`'s git, which serves it at `url` too.
+fn also_at(remote: &Remote, url: &str) {
+    let config = fs::read_to_string(&remote.config).unwrap();
+    let served = format!("\tinsteadOf = {URL}\n");
+    let both = config.replace(&served, &format!("{served}\tinsteadOf = {url}\n"));
+    assert_ne!(config, both);
+    fs::write(&remote.config, both).unwrap();
+}
+
+#[test]
+fn a_listed_plugin_follows_the_list_to_another_address() {
+    let moved = "https://moved.test/dusk";
+    let remote = remote(&["v1.0.0", "v1.1.0"]);
+    also_at(&remote, moved);
+    let env = remote.env();
+    let git = System { env: &env };
+    let home = home();
+    let list = |url: &str, version: &str, gone: bool| {
+        let text = manifest_text(
+            "dusk",
+            version,
+            &json!({"grammars": ["grammars/prisma.json"], "permissions": {"notify": true}}),
+        );
+        let tag = format!("v{version}");
+        let commit = commit_of(&remote, &tag);
+        listed_as("dusk", &text, Some((url, &tag, &commit)), gone)
+    };
+    install_from(&home, &list(URL, "1.0.0", false), "dusk", &git).unwrap();
+    let withdrawn = |list: &List| {
+        let mut catalog = super::super::Catalog::read(&home.dir, &home.file);
+        catalog.set_withdrawn(list);
+        catalog.find("dusk").unwrap().info.withdrawn.clone()
+    };
+    // Taken back since it moved: off, wherever it came from; and its first address does not bring
+    // it back.
+    let why = "Withdrawn from Hive's list on 2026-12-30: Bad.";
+    let gone = list(moved, "1.1.0", true);
+    assert_eq!(withdrawn(&gone).as_deref(), Some(why));
+    let from = PluginFrom::Git {
+        url: URL.into(),
+        reference: Some("v1.0.0".into()),
+    };
+    let review = |listed: BTreeSet<String>| {
+        let made = review_with(&home, &from, (1, Path::new(NO_CHECKER)), &git);
+        unless_withdrawn(&gone, &listed, made).0.problems
+    };
+    assert_eq!(review(["dusk".to_owned()].into()), texts(&[why]));
+    assert_eq!(review(BTreeSet::new()), texts(&[]));
+
+    // Its next version is installed from there.
+    install_from(&home, &gone, "dusk", &git).unwrap();
+    let (installed, _) = Installed::load(&home.file);
+    let there = installed.plugins["dusk"].source.clone();
+    assert!(matches!(there, PluginSource::Git { url, .. } if url == moved));
+    assert_eq!(withdrawn(&gone), None);
+
+    // One the user installed is never moved by the list.
+    let mine = home_with(&from, &git);
+    let why = "dusk is already installed from https://plugins.test/dusk: remove it first";
+    let refused = install_from(&mine, &gone, "dusk", &git).unwrap_err();
+    assert_eq!(refused, why);
+}
+
+/// A home where the user installed `from`.
+fn home_with(from: &PluginFrom, git: &dyn Runner) -> Home {
+    let home = home();
+    let (_, pending) = review_with(&home, from, (1, Path::new(NO_CHECKER)), git);
+    confirm(&home.dir, &home.file, &pending.unwrap()).unwrap();
+    home
 }
 
 fn review_with(

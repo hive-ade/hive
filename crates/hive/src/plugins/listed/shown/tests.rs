@@ -232,6 +232,40 @@ fn an_update_says_what_it_asks_more() {
 }
 
 #[test]
+fn one_the_list_installed_is_its_entrys_whatever_address_that_has_since() {
+    let mut home = Home::new();
+    let none = json!({});
+    let from = json!({"from_list": true, "source": git("v1", COMMIT)});
+    home.has(&dusk("1.0.0", none.clone()), from);
+    let moved = |version: &str, gone: Json| {
+        let mut entry = entry_of(&dusk(version, none.clone()), at("v2"));
+        entry["source"]["url"] = json!("https://gitlab.com/y/dusk");
+        entry["withdrawn"] = gone;
+        home.page(entry)
+    };
+    let gone = |versions: Json| {
+        let day = "2026-12-30";
+        json!({"date": day, "reason": "Bad.", "versions": versions})
+    };
+    let why = Some("Withdrawn from Hive's list on 2026-12-30: Bad.");
+    let page = moved("1.0.0", gone(json!("all")));
+    assert_eq!(
+        (page.withdrawn.as_deref(), page.refused.as_deref()),
+        (why, why)
+    );
+    assert_eq!(
+        (page.installed.as_deref(), page.listed),
+        (Some("1.0.0"), true)
+    );
+    // Its next version is at the new address: asked about, though it asks for nothing more.
+    let page = moved("1.1.0", gone(json!(["1.0.0"])));
+    assert_eq!((page.withdrawn.as_deref(), page.refused), (why, None));
+    let update = page.update.unwrap();
+    assert_eq!((update.version.as_str(), update.alone), ("1.1.0", true));
+    assert_eq!(update.asks, Vec::<String>::new());
+}
+
+#[test]
 fn a_server_that_only_read_and_no_longer_does_updates_alone() {
     let mut home = Home::new();
     home.has(&zig("1.0.0"), json!({"source": {"kind": "list"}}));

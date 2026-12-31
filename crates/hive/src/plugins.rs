@@ -749,7 +749,10 @@ impl Catalog {
         for plugin in &mut self.plugins {
             let info = &mut plugin.info;
             let source = info.source.as_ref();
-            let withdrawn = source.and_then(|from| list.withdrawn(&info.id, &info.version, from));
+            let withdrawn = source.and_then(|from| {
+                let from = (from, info.listed);
+                list.withdrawn(&info.id, &info.version, from)
+            });
             info.withdrawn = withdrawn.map(listed::Withdrawn::says);
         }
         self.in_use();
@@ -1318,7 +1321,7 @@ fn check_as(
     let mut lines = Vec::new();
     if let Some(manifest) = &checked.manifest {
         let (installed, _) = Installed::load(installed);
-        problems.extend(installed.taken(&manifest.id, &source));
+        problems.extend(installed.taken(&manifest.id, (&source, false)));
         lines.append(&mut says(manifest, checked.code));
     }
     lines.append(&mut notes);

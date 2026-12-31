@@ -151,8 +151,8 @@ pub struct ListedUpdate {
     pub version: String,
     /// What it asks that the installed one did not, in words.
     pub asks: Vec<String>,
-    /// Whether "Update all" leaves it out: it asks for something new, or its server only read the
-    /// project and no longer does.
+    /// Whether "Update all" leaves it out: it asks for something new, its server only read the
+    /// project and no longer does, or its files come from another address.
     pub alone: bool,
 }
 

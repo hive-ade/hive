@@ -616,12 +616,16 @@ pub fn review_dev(
 }
 
 /// What a review `made`, refused, its copy removed, when `list` withdrew that very plugin: its Git
-/// address does not bring it back.
+/// address does not bring it back, nor the one it had when the list installed it (`listed`: the
+/// plugins it did).
 pub fn unless_withdrawn(
     list: &super::listed::List,
+    listed: &BTreeSet<String>,
     (mut review, pending): (PluginReview, Option<Pending>),
 ) -> (PluginReview, Option<Pending>) {
-    let withdrawn = list.withdrawn(&review.id, &review.version, &review.source);
+    let git = matches!(review.source, PluginSource::Git { .. });
+    let from = (&review.source, git && listed.contains(&review.id));
+    let withdrawn = list.withdrawn(&review.id, &review.version, from);
     let Some(withdrawn) = withdrawn else {
         return (review, pending);
     };
@@ -722,7 +726,8 @@ fn examine(
         ));
     }
     let (installed, _) = Installed::load(file);
-    problems.extend(installed.taken(&id, &fetched.source));
+    let from = (&fetched.source, origin == Origin::Listed);
+    problems.extend(installed.taken(&id, from));
     problems.extend(copied_by_hand(dir, &installed, &id).filter(|_| !dev));
     let entry = installed.plugins.get(&id);
     // An installed one not in the catalog: what it was granted stands for what it asked.
@@ -868,7 +873,8 @@ pub fn confirm(dir: &Path, file: &Path, pending: &Pending) -> Result<BTreeSet<St
     let (mut installed, _) = Installed::load(file);
     let dev = matches!(pending.source, PluginSource::Dev { .. });
     let by_hand = copied_by_hand(dir, &installed, &pending.id).filter(|_| !dev);
-    if let Some(why) = installed.taken(&pending.id, &pending.source).or(by_hand) {
+    let from = (&pending.source, pending.from_list);
+    if let Some(why) = installed.taken(&pending.id, from).or(by_hand) {
         drop_staged(pending);
         return Err(why);
     }

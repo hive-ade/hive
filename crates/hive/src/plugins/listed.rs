@@ -306,17 +306,18 @@ impl List {
         day(&self.made).is_none_or(|made| today - made > OLD_DAYS)
     }
 
-    /// Why the plugin `id` at `version` from `source` was withdrawn: one that came from the list,
-    /// or from the Git address the list has for it, however that is written. One from anywhere
-    /// else is not the list's to speak of.
-    pub fn withdrawn(&self, id: &str, version: &str, source: &PluginSource) -> Option<&Withdrawn> {
+    /// Why the plugin `id` at `version` from `source` was withdrawn: one the list installed
+    /// (`listed`), whatever address it has for it since, or one from that Git address, however it
+    /// is written. One from anywhere else is not the list's to speak of.
+    pub fn withdrawn(
+        &self,
+        id: &str,
+        version: &str,
+        (source, listed): (&PluginSource, bool),
+    ) -> Option<&Withdrawn> {
         let entry = self.find(id)?;
-        let listed = match source {
-            PluginSource::List {} => true,
-            PluginSource::Git { url, .. } => entry.of(url),
-            _ => false,
-        };
-        let withdrawn = entry.withdrawn.as_ref().filter(|_| listed)?;
+        let theirs = listed || entry.at(source);
+        let withdrawn = entry.withdrawn.as_ref().filter(|_| theirs)?;
         withdrawn.covers(version).then_some(withdrawn)
     }
 
@@ -333,20 +334,37 @@ impl Entry {
         let source = self.source.as_ref();
         source.is_some_and(|source| repository(&source.url) == repository(url))
     }
+
+    /// Whether a plugin from `from` is its: from the list, or its repository.
+    pub fn at(&self, from: &PluginSource) -> bool {
+        match from {
+            PluginSource::List {} => true,
+            PluginSource::Git { url, .. } => self.of(url),
+            _ => false,
+        }
+    }
 }
 
 /// A Git address as the one repository it is: in any case, with or without `.git`, a port, `www.`, a
-/// last `/`, a doubled one, a query, or an escape for a letter.
+/// last `/`, a doubled one, a `.` or `..` folder, a query, or an escape for a letter.
 fn repository(url: &str) -> String {
     let url = unescaped(url).to_lowercase();
     let url = url.split(['?', '#']).next().unwrap_or_default();
     let url = url.strip_prefix("https://").unwrap_or(url);
-    let mut parts = url.split('/').filter(|part| !matches!(*part, "" | "."));
-    let host = parts.next().unwrap_or_default();
+    let (host, rest) = url.split_once('/').unwrap_or((url, ""));
     let host = host.strip_suffix(":443").unwrap_or(host);
     let host = host.strip_prefix("www.").unwrap_or(host);
     let host = host.strip_suffix('.').unwrap_or(host);
-    let path = parts.collect::<Vec<_>>().join("/");
+    let mut parts = Vec::new();
+    for part in rest.split('/') {
+        match part {
+            "" | "." => {}
+            // As the program that asks for it does: never above the host.
+            ".." => drop(parts.pop()),
+            part => parts.push(part),
+        }
+    }
+    let path = parts.join("/");
     let path = path.strip_suffix(".git").unwrap_or(&path);
     format!("{host}/{path}")
 }

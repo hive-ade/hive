@@ -108,9 +108,13 @@ impl Installed {
     }
 
     /// Why `id` cannot be installed from `source` (spike §7.1): it is already installed from
-    /// another one. The same place again (a folder, a dev folder, a Git URL) is an update.
-    pub fn taken(&self, id: &str, source: &PluginSource) -> Option<String> {
+    /// another one. The same place again (a folder, a dev folder, a Git URL) is an update, and so
+    /// is what Hive's list names now (`listed`) of a plugin it installed, wherever that is.
+    pub fn taken(&self, id: &str, (source, listed): (&PluginSource, bool)) -> Option<String> {
         let entry = self.plugins.get(id)?;
+        if listed && entry.listed() {
+            return None;
+        }
         let from = match place(&entry.source) {
             "" => "Hive's list",
             place => place,

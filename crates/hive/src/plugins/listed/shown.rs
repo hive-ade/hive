@@ -52,14 +52,11 @@ pub fn plugins(list: &List, here: &Here) -> Vec<ListedPlugin> {
 pub fn plugin(entry: &Entry, here: &Here) -> Option<ListedPlugin> {
     let manifest = entry.manifest.as_ref().ok();
     let server = here.servers.get(&entry.id);
-    let there = here
-        .catalog
-        .find(&entry.id)
-        .filter(|plugin| match &plugin.info.source {
-            Some(PluginSource::List {}) => true,
-            Some(PluginSource::Git { url, .. }) => entry.of(url),
-            _ => false,
-        });
+    let there = here.catalog.find(&entry.id).filter(|plugin| {
+        // One the list installed is its entry's, whatever address that has since.
+        let source = plugin.info.source.as_ref();
+        plugin.info.listed || source.is_some_and(|source| entry.at(source))
+    });
     let installed = match entry.shipped() {
         true => server.and_then(|server| Some(server.installed.as_ref()?.version.clone())),
         false => there.map(|plugin| plugin.info.version.clone()),
@@ -170,9 +167,11 @@ fn update(
     }
     let asks = describe(&minus(&manifest.permissions, &there.info.permissions));
     let was = there.manifest.as_ref().is_none_or(reads);
+    // Its files come from somewhere else than those the user said yes to.
+    let moved = matches!(&there.info.source, Some(PluginSource::Git { url, .. }) if !entry.of(url));
     Some(ListedUpdate {
         version: manifest.version.clone(),
-        alone: !asks.is_empty() || (was && !reads(manifest)),
+        alone: !asks.is_empty() || (was && !reads(manifest)) || moved,
         asks,
     })
 }

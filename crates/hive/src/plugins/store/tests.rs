@@ -341,22 +341,29 @@ fn an_id_is_taken_by_another_source_only() {
     installed
         .plugins
         .insert("dev".into(), entry(PluginSource::Dev { path: "/d".into() }));
-    assert_eq!(installed.taken("other", &folder("/x")), None);
+    assert_eq!(installed.taken("other", (&folder("/x"), false)), None);
     // An update from the same place.
     assert_eq!(
-        installed.taken("dusk", &git("https://example.com/dusk")),
+        installed.taken("dusk", (&git("https://example.com/dusk"), false)),
         None
     );
-    assert_eq!(installed.taken("dev", &folder("/d")), None);
+    assert_eq!(installed.taken("dev", (&folder("/d"), false)), None);
     assert_eq!(
-        installed.taken("dusk", &folder("/x")),
+        installed.taken("dusk", (&folder("/x"), false)),
         Some("dusk is already installed from https://example.com/dusk: remove it first".into())
     );
     assert_eq!(
-        installed.taken("dev", &git("https://example.com/dev")),
+        installed.taken("dev", (&git("https://example.com/dev"), false)),
         Some("dev is already installed from /d: remove it first".into())
     );
     assert_eq!(place(&folder("/f")), "/f");
+    // What the list installed follows the list, and nobody else.
+    let moved = git("https://example.com/moved");
+    let taken = Some("dusk is already installed from https://example.com/dusk: remove it first");
+    assert_eq!(installed.taken("dusk", (&moved, true)).as_deref(), taken);
+    installed.plugins.get_mut("dusk").unwrap().from_list = true;
+    assert_eq!(installed.taken("dusk", (&moved, true)), None);
+    assert_eq!(installed.taken("dusk", (&moved, false)).as_deref(), taken);
 }
 
 use serde_json::Value as Json;

@@ -468,7 +468,7 @@ fn a_withdrawal_reaches_the_plugin_however_its_address_is_written() {
         commit: COMMIT.into(),
     };
     let says = list
-        .withdrawn("dusk", "9.9.9", &PluginSource::List {})
+        .withdrawn("dusk", "9.9.9", (&PluginSource::List {}, true))
         .unwrap()
         .says();
     assert!(
@@ -484,9 +484,13 @@ fn a_withdrawal_reaches_the_plugin_however_its_address_is_written() {
         "https://www.github.com/x/dusk",
         "https://github.com./x/dusk?a=1",
         "https://github.com/x/d%75sk#a",
+        "https://github.com/y/../x/dusk",
+        "https://github.com/../../x/dusk/z/..",
+        "https://github.com/x/z/%2E%2e/dusk",
     ] {
         assert!(
-            list.withdrawn("dusk", "1.0.0", &git(url)).is_some(),
+            list.withdrawn("dusk", "1.0.0", (&git(url), false))
+                .is_some(),
             "{url}"
         );
     }
@@ -495,19 +499,31 @@ fn a_withdrawal_reaches_the_plugin_however_its_address_is_written() {
         "https://gitlab.com/x/dusk",
         "https://github.com/x/dusk2",
         "https://github.com/x/%zz",
+        "https://github.com/x/dusk/..",
+        "https://github.com/x/dusk/../dusk2",
     ] {
         assert!(
-            list.withdrawn("dusk", "1.0.0", &git(url)).is_none(),
+            list.withdrawn("dusk", "1.0.0", (&git(url), false))
+                .is_none(),
             "{url}"
         );
     }
+    // One the list installed, whatever address it has for it since.
+    let before = git("https://gitlab.com/y/dusk");
+    assert!(list.withdrawn("dusk", "1.0.0", (&before, true)).is_some());
     // Not the list's to speak of: another id, or the user's own folder.
-    assert!(list.withdrawn("dawn", "1.0.0", &git(URL_OF)).is_none());
+    assert!(
+        list.withdrawn("dawn", "1.0.0", (&git(URL_OF), false))
+            .is_none()
+    );
     let folder = PluginSource::Dev { path: "/x".into() };
-    assert!(list.withdrawn("dusk", "1.0.0", &folder).is_none());
+    assert!(list.withdrawn("dusk", "1.0.0", (&folder, false)).is_none());
 
     let some = gone(json!(["1.0.0", "1.0.1"]));
-    let of = |version: &str| some.withdrawn("dusk", version, &git(URL_OF)).is_some();
+    let of = |version: &str| {
+        some.withdrawn("dusk", version, (&git(URL_OF), false))
+            .is_some()
+    };
     assert_eq!((of("1.0.0"), of("1.0.1"), of("1.0.2")), (true, true, false));
     assert!(some.withdrawn_server("dusk", "1.0.1").is_some());
     assert!(some.withdrawn_server("dusk", "2").is_none());
