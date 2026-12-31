@@ -572,6 +572,12 @@ export class Marks {
     this.closed = true;
   }
 
+  /** What is written next is Hive's (39.14): a command left open ends before it. */
+  sealed(): void {
+    if (this.running) this.safely(() => this.ended(this.running as Block));
+    this.running = null;
+  }
+
   /** The block whose bar `target` is, or null. */
   at(target: Element): Block | null {
     return this.bars.get(target) ?? null;

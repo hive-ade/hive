@@ -18,7 +18,15 @@ import { OutputDialog } from "./shell/CommandOutput";
 import { TerminalArea } from "./shell/TerminalArea";
 import { COMMANDS, commandHolds } from "./shortcuts";
 import { activateTab, initialState, openModal, select, useHive } from "./store";
-import { closeTerminal, commandAt, marksOf, onExited, openTerminal, terminal } from "./terminals";
+import {
+  closeTerminal,
+  commandAt,
+  EXIT_QUIET_MS,
+  marksOf,
+  onExited,
+  openTerminal,
+  terminal,
+} from "./terminals";
 import { transport } from "./transport";
 import type { Quote } from "./viewer/quote";
 import { savedPick, savePick } from "./viewer/target";
@@ -105,6 +113,11 @@ test("without an output, each action says why, and nothing is copied, opened or 
   // Its shell ended with it: what it printed is there.
   act(() => onExited(id));
   await act(async () => copyOutput(id));
+  expect(copied).toHaveBeenLastCalledWith("so far");
+  // Nor is the line that says it ended (39.14) a part of it.
+  await act(() => new Promise((resolve) => setTimeout(resolve, EXIT_QUIET_MS + 40)));
+  await act(async () => copyOutput(id));
+  expect(copied).toHaveBeenCalledTimes(2);
   expect(copied).toHaveBeenLastCalledWith("so far");
   // A terminal that is gone.
   expect(outputOf(id + 1000)).toBe("unmarked");

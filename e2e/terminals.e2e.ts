@@ -116,6 +116,8 @@ test("terminals: tabs, typing, switching, copy and paste, exit and close", async
   await page.keyboard.type("exit");
   await page.keyboard.press("Enter");
   await expect(tabs.getByRole("tab", { name: "refactor-auth exited" })).toBeVisible();
+  // Its last line says so too (39.14).
+  await expect.poll(() => screen(page, 2)).toMatch(/exit\n\[exited with code 0\]$/);
 
   await page.getByRole("button", { name: "Close terminal refactor-auth" }).click();
   await expect(tabs.getByRole("tab")).toHaveCount(0);

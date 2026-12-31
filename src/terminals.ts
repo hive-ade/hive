@@ -216,6 +216,8 @@ type Entry = {
   watched?: SharedTerminal;
   /** The host of the service it watches on (null: this Mac's), whose `terminals` it follows. */
   watchedOn?: string | null;
+  /** Its program ended: the timer that writes so (`sayExit`), until it has. */
+  ending?: ReturnType<typeof setTimeout>;
 };
 
 const entries = new Map<number, Entry>();
@@ -319,10 +321,43 @@ function settle(id: number, why: string | null): boolean {
  * "exited"; its cursor goes (DECTCEM off), so the pane no longer looks like it waits for input.
  * Output comes on its own channel and may land after this: an exited terminal ignores a request to
  * show the cursor again (`startTerminal`'s CSI handler). A command left open ends there (38.12).
+ * Its last line says so (`sayExit`).
  */
 export function onExited(id: number): void {
-  entries.get(id)?.marks.exited();
-  entries.get(id)?.term.write("\x1b[?25l");
+  const entry = entries.get(id);
+  if (!entry) return;
+  entry.marks.exited();
+  entry.term.write("\x1b[?25l");
+  sayExit(entry);
+}
+
+/** How long an ended terminal prints nothing before its last line: its output can land late. */
+export const EXIT_QUIET_MS = 100;
+
+/**
+ * Writes "[exited with code 1]" (39.14; "[exited]" when a signal ended it, or its driver closed
+ * it) as the last line of the ended terminal, below all its text: a program killed in the middle
+ * leaves its cursor anywhere, with its colours and modes, which are reset. After what still comes.
+ */
+function sayExit(entry: Entry): void {
+  clearTimeout(entry.ending);
+  entry.ending = setTimeout(() => {
+    entry.ending = undefined;
+    const { id, term, marks } = entry;
+    // Once what was written is parsed: only then is it known where the text ends.
+    term.write("", () => {
+      if (entries.get(id) !== entry) return;
+      marks.sealed();
+      const buffer = term.buffer.active;
+      const empty = (row: number) =>
+        !buffer.getLine(buffer.baseY + row)?.translateToString(true).length;
+      let row = term.rows - 1;
+      while (row > buffer.cursorY && empty(row)) row--;
+      const code = useHive.getState().terminals[id]?.code ?? null;
+      const said = code === null ? "[exited]" : `[exited with code ${code}]`;
+      term.write(`\x1b[!p\x1b[${row + 1};1H${empty(row) ? "" : "\r\n"}${said}\x1b[?25l`);
+    });
+  }, EXIT_QUIET_MS);
 }
 
 /**
@@ -480,7 +515,11 @@ async function startTerminal(
     unacked = 0;
   };
   try {
-    id = await connect(term, (bytes) => term.write(bytes, () => written(bytes.length)));
+    id = await connect(term, (bytes) => {
+      term.write(bytes, () => written(bytes.length));
+      const entry = entries.get(id);
+      if (entry?.ending) sayExit(entry);
+    });
   } catch (error) {
     term.dispose();
     throw error;
