@@ -8,25 +8,18 @@ import { type Part, part } from "../src/parts";
  */
 export function holdPart<T>(real: Part<T>) {
   const code = real.now() as T;
-  let come = (_: T) => {};
-  let fail = () => {};
-  const held = part(
-    real.name,
-    () =>
-      new Promise<T>((yes, no) => {
-        come = yes;
-        fail = () => no(new Error("chunk failed"));
-      }),
-  );
+  let load = Promise.withResolvers<T>();
+  const held = part(real.name, () => {
+    load = Promise.withResolvers<T>();
+    return load.promise;
+  });
   spyOn(real, "now").mockImplementation(held.now);
   spyOn(real, "load").mockImplementation(held.load);
   spyOn(real, "state").mockImplementation(held.state);
   spyOn(real, "subscribe").mockImplementation(held.subscribe);
-  const said = spyOn(console, "error").mockImplementation(() => {});
+  spyOn(console, "error").mockImplementation(() => {});
   return {
-    come: () => act(async () => come(code)),
-    fail: () => act(async () => fail()),
-    /** What the failed loads wrote to the console. */
-    said,
+    come: () => act(async () => load.resolve(code)),
+    fail: () => act(async () => load.reject(new Error("chunk failed"))),
   };
 }
