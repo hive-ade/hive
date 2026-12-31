@@ -48,6 +48,21 @@ test("palette: Ctrl+Shift+P runs commands, goes to worktrees and opens files", a
     "true",
   );
 
+  // The search of the files' text (39.14): the Files view on Contents, the keyboard in its field,
+  // where the palette gave the focus back to what had it.
+  await page.keyboard.press(`${mod}+Shift+P`);
+  await page.keyboard.type("search in files");
+  await page.keyboard.press("Enter");
+  await expect(palette).toBeHidden();
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await expect(panel.getByRole("searchbox", { name: "Find files" })).toBeFocused();
+  await expect(panel.getByRole("button", { name: "Contents" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.keyboard.type("rememberMe");
+  await expect(panel.getByText(/session\.ts/).first()).toBeVisible();
+
   // Nothing matches: said so; Esc closes.
   await page.keyboard.press(`${mod}+Shift+P`);
   await page.keyboard.type("zzzqqqxxx");

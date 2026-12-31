@@ -768,6 +768,8 @@ export type HiveState = {
   elementPicker: boolean | null;
   /** The worktree whose preview is to start pointing at its elements (38.14), until it does. */
   pointAsked: string | null;
+  /** "Search in files" was run (39.14): the Files view takes the keyboard for its search. */
+  searchAsked: boolean;
   /** Whether the OS lets Hive notify (17.19), as the app last said (`notification_permission`). */
   notificationPermission: NotificationPermission;
   /** What macOS lets programs in Hive's terminals do (25.5), as the app last said. */
@@ -1256,6 +1258,7 @@ export const initialState: HiveState = {
   translocated: false,
   elementPicker: null,
   pointAsked: null,
+  searchAsked: false,
   notificationPermission: "unknown",
   terminalPermissions: { screenRecording: "unknown", accessibility: "unknown" },
   rightPanel: "files",
@@ -2258,6 +2261,14 @@ export function bringBack(s: HiveState = useHive.getState()): void {
 export const toggleSidebar = () => useHive.setState((s) => ({ sidebarShown: !s.sidebarShown }));
 /** Has the Scripts tab of `pointAsked` point at an element of its page (38.14); null: it does. */
 export const askToPoint = (pointAsked: string | null) => useHive.setState({ pointAsked });
+/**
+ * "Search in files" (39.14): the Files view, on its Contents search with the keyboard in the field
+ * (`searchAsked`, which the view takes).
+ */
+export function searchFiles(): void {
+  showPanelView("files");
+  useHive.setState({ searchAsked: true });
+}
 
 export const setPanelView = (panelView: PanelView) =>
   useHive.setState({ panelView, panelViewOpened: panelView });

@@ -616,6 +616,13 @@ export const COMMAND_TABLE: readonly Bindable[] = [
     defaults: { windows: none, mac: none },
   },
   {
+    // 39.14: no default on either platform.
+    id: "search-files",
+    label: "Search in files",
+    context: "any",
+    defaults: { windows: none, mac: none },
+  },
+  {
     // 37.7: no default on either platform.
     id: "resources",
     label: "CPU and memory",

@@ -802,6 +802,19 @@ export function FilesView({ worktree }: { worktree: string }) {
   const host = useHive((s) => s.host);
   const [query, setQuery] = useKept(viewKey("files-query", host, worktree), "");
   const [mode, setMode] = useKept<SearchMode>(viewKey("files-mode", host, worktree), "names");
+  const search = useRef<HTMLDivElement>(null);
+  const asked = useHive((s) => s.searchAsked);
+  useEffect(() => {
+    if (!asked) return;
+    useHive.setState({ searchAsked: false });
+    setMode("contents");
+    // Once the palette it was run from is closed, which gives the focus back to what had it.
+    requestAnimationFrame(() => {
+      const field = search.current?.querySelector("input");
+      field?.focus();
+      field?.select();
+    });
+  }, [asked, setMode]);
   const q = query.trim();
   const tab = (value: SearchMode, label: string) => (
     <button type="button" aria-pressed={mode === value} onClick={() => setMode(value)}>
@@ -810,7 +823,7 @@ export function FilesView({ worktree }: { worktree: string }) {
   );
   return (
     <>
-      <div className="files-search">
+      <div className="files-search" ref={search}>
         <SearchField
           aria-label="Find files"
           placeholder={mode === "names" ? "Find files" : "Search in files"}

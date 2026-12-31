@@ -8,7 +8,15 @@ import { App } from "../App";
 import type { ChangedFile, CodeSymbol, Project } from "../protocol";
 import { apply } from "../reduce";
 import { COMMANDS } from "../shortcuts";
-import { codeKey, DEFAULT_SETTINGS, initialState, NO_SCRIPTS, openModal, useHive } from "../store";
+import {
+  codeKey,
+  DEFAULT_SETTINGS,
+  initialState,
+  NO_SCRIPTS,
+  openModal,
+  select,
+  useHive,
+} from "../store";
 import { closeTerminal } from "../terminals";
 import { transport } from "../transport";
 import { agentStatus, MOCK_FOLDER, MOCK_GROUP, MOCK_NOISE, MOCK_REPOS } from "../transport/mock";
@@ -74,6 +82,32 @@ test("fuzzy matches a subsequence in any case, favouring runs and word starts", 
   expect(ranked.map((i) => i.label)).toEqual(["Open", "some extra tail"]);
 });
 
+test("Search in files opens the Files view on its contents search, the keyboard in it (39.14)", async () => {
+  render(<App />);
+  act(() => apply({ type: "projects", projects: [shop, api] }));
+  const search = () =>
+    paletteCommands(useHive.getState()).find((c) => c.label === "Search in files");
+  // No place shown: no files to search.
+  expect(search()).toBeUndefined();
+  act(() => select(fixLogin.id));
+  expect(search()?.keys).toBeUndefined();
+  act(() => search()?.run());
+  const field = screen.getByRole("searchbox", { name: "Find files" }) as HTMLInputElement;
+  expect(screen.getByRole("button", { name: "Contents" }).getAttribute("aria-pressed")).toBe(
+    "true",
+  );
+  await waitFor(() => expect(document.activeElement).toBe(field));
+  // Run again over another view, or over a search by name: what was typed is selected.
+  fireEvent.change(field, { target: { value: "token" } });
+  fireEvent.click(screen.getByRole("button", { name: "Names" }));
+  act(() => search()?.run());
+  expect(screen.getByRole("button", { name: "Contents" }).getAttribute("aria-pressed")).toBe(
+    "true",
+  );
+  await waitFor(() => expect([field.selectionStart, field.selectionEnd]).toEqual([0, 5]));
+  expect(useHive.getState().searchAsked).toBe(false);
+});
+
 test("lists every command with its keys but itself, then agents and worktrees", () => {
   const dialog = open();
   expect(dialog.open).toBe(true);
@@ -84,11 +118,13 @@ test("lists every command with its keys but itself, then agents and worktrees", 
       // No Markdown file shown: its toggle (11.2) is not offered.
       // Nor macOS' own commands, off macOS.
       // No tab shown: nothing to pin (29.2); none closed: none to reopen (36.20).
+      // No place selected yet, nor files to search (39.14).
       // No agent shown nor in a place: none of the places' (36.16).
       ...COMMANDS.filter(
         (c) =>
-          !["palette", "next-unseen-file", "pin-tab", "undo-close"].includes(c.id) &&
-          c.context === "any",
+          !["palette", "next-unseen-file", "search-files", "pin-tab", "undo-close"].includes(
+            c.id,
+          ) && c.context === "any",
       )
         .filter((c) => !c.id.includes("-place-"))
         .map((c) => c.label),

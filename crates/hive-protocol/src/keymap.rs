@@ -54,6 +54,7 @@ pub const COMMAND_IDS: &[&str] = &[
     "open-output",
     "paste-output",
     "next-unseen-file",
+    "search-files",
     "resources",
     "toggle-markdown",
     "close-tab",

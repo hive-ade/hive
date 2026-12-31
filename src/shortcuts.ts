@@ -34,8 +34,10 @@ import {
   openTimeline,
   owner,
   panelOpen,
+  panelWorktree,
   pendingAgents,
   renderedShown,
+  searchFiles,
   selectedPlace,
   setOpenFile,
   setRendered,
@@ -258,6 +260,8 @@ const NEEDS: Partial<Record<string, (s: HiveState) => boolean>> = {
   // So what it did (37.8).
   timeline: (s) => cardAgent(s) !== null,
   "next-unseen-file": unseenAhead,
+  // Only a place shown has files.
+  "search-files": (s) => panelWorktree(s) !== null,
   // The owner's agents take the owner's words only (38.10, D29.4).
   "paste-output": mayOwn,
   // The owner's processes, never a teammate's to see (37.7).
@@ -311,6 +315,7 @@ const RUNS: Record<string, () => void> = {
     if (agent) openTimeline(agent.id);
   },
   "next-unseen-file": goToUnseen,
+  "search-files": searchFiles,
   "copy-output": () => copyOutput(shownTerminal()),
   "open-output": () => openOutput(shownTerminal()),
   "paste-output": () => pasteOutput(shownTerminal()),
