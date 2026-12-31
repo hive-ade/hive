@@ -302,6 +302,11 @@ impl State {
                 ..self.offer(&key.1, name, (server, refused))
             };
         }
+        // Its copy is there, and what it may not be used for is known: it was withdrawn, and Hive
+        // has no other.
+        if let Some(why) = refused {
+            return unusable(name, why);
+        }
         match &language.language.server.setup {
             Some(command) => Status {
                 help: Some(CodeHelp::Command {
@@ -333,8 +338,7 @@ impl State {
             return Status::new(CodeState::Failed, failed.message.clone());
         }
         if let Some(why) = refused {
-            let message = format!("Hive cannot use its copy of {name}'s server: {why}");
-            return Status::new(CodeState::Failed, message);
+            return unusable(name, why);
         }
         if server.installed.is_some() {
             return Status::new(CodeState::Damaged, format!("{name}'s files are damaged"));
@@ -349,6 +353,12 @@ impl State {
             ),
         }
     }
+}
+
+/// Hive's own copy of `name`'s server is there and is not to be used: why.
+fn unusable(name: &str, why: &str) -> Status {
+    let message = format!("Hive cannot use its copy of {name}'s server: {why}");
+    Status::new(CodeState::Failed, message)
 }
 
 /// Whether a failure is of the file itself, which another try will not mend.
@@ -406,6 +416,8 @@ impl Manager {
             state.removals += u64::from(gone);
             let changed = was.is_none_or(|was| {
                 gone || was.installed != server.installed
+                    // Withdrawn no more, it may be used again.
+                    || was.withdrawn != server.withdrawn
                     || (was.download.is_some() && server.download.is_none())
             });
             let of = |language: &Option<Arc<Plugged>>| {

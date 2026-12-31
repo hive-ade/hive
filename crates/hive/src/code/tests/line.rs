@@ -20,6 +20,8 @@ struct Line {
     fixture: Fixture,
     /// The program of Hive's own copy, when it has one.
     copy: Arc<Mutex<Option<PathBuf>>>,
+    /// Why that copy is not to be used, when it is not.
+    refused: Arc<Mutex<Option<String>>>,
     /// The followed projects' folders and their worktrees'.
     folders: Arc<Mutex<Vec<PathBuf>>>,
     store: StoredServer,
@@ -66,10 +68,15 @@ impl Line {
             .set_languages(Languages::new(vec![plugged]).0);
         let copy: Arc<Mutex<Option<PathBuf>>> = Arc::default();
         let kept = copy.clone();
+        let refused: Arc<Mutex<Option<String>>> = Arc::default();
+        let why = refused.clone();
         let folders: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
         let followed = folders.clone();
         fixture.manager.set_host(Host {
             stored: Box::new(move |plugin| {
+                if let Some(why) = lock(&why).clone() {
+                    return Err(NoCopy::Refused(why));
+                }
                 let program = lock(&kept).clone().filter(|_| plugin == "p");
                 let program = program.ok_or(NoCopy::NotInstalled)?;
                 let folder = program.parent().unwrap().to_owned();
@@ -104,6 +111,7 @@ impl Line {
         let line = Self {
             fixture,
             copy,
+            refused,
             folders,
             store,
         };
@@ -437,6 +445,45 @@ async fn a_copy_whose_program_is_gone_is_damaged() {
     line.stored(|s| s.installed = s.offered.clone());
     let damaged = of_store(CodeState::Damaged, Some("Plug's files are damaged"), false);
     assert_eq!(line.open(), damaged);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_withdrawn_says_why_and_is_used_again_once_it_is_not() {
+    for more in [json!({}), json!({"setup": "get plug-ls"})] {
+        let mut line = Line::offered(more);
+        line.install();
+        line.answer(true);
+        line.changed();
+        assert_eq!(line.open().state, CodeState::Starting);
+        line.wait(CodeState::Ready).await;
+        line.told();
+        // Taken back, and Hive has no other: its server stops, as for a removal.
+        let offered = line.store.offered.take();
+        line.store.withdrawn = Some("Taken back.".into());
+        *lock(&line.refused) = line.store.withdrawn.clone();
+        let tell = |line: &Line, removed: bool| {
+            let server = line.store.clone();
+            let _ = (line.manager().store_changed(Changed { server, removed })).recv();
+        };
+        tell(&line, true);
+        let why = "Hive cannot use its copy of Plug's server: Taken back.";
+        let gone = Status::new(CodeState::Failed, why.to_owned());
+        assert_eq!(line.told().last(), Some(&gone));
+        assert_eq!(line.manager().pids(), Vec::<u32>::new());
+        // Told again with nothing new, nothing is looked for.
+        tell(&line, false);
+        assert_eq!(line.told(), []);
+        // A mistake, put right.
+        line.store.offered = offered;
+        line.store.withdrawn = None;
+        *lock(&line.refused) = None;
+        tell(&line, false);
+        assert_eq!(
+            line.told().last().map(|s| s.state),
+            Some(CodeState::Starting)
+        );
+        line.wait(CodeState::Ready).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
