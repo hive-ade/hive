@@ -4,6 +4,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 GlobalRegistrator.register();
 // Loaded once the DOM is there: React looks for it as it loads.
 const { forgetViewPlaces } = await import("../src/shell/panelPlace");
+const { initialState, useHive } = await import("../src/store");
 const storage = Object.getOwnPropertyDescriptor(window, "localStorage") ?? {};
 
 // Every test starts with happy-dom's own (Linux) user agent, whatever `asMac` (mac.ts) set,
@@ -18,4 +19,6 @@ afterEach(() => {
   document.head.replaceChildren();
   // And no right-panel view's place kept by an earlier test (28.19).
   forgetViewPlaces();
+  // Nor the store's state: a notice left by a file's last test was the next file's first (39.15).
+  useHive.setState(initialState, true);
 });
