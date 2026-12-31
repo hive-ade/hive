@@ -77,6 +77,7 @@ cask "hive" do
         "~/.hive/offered-pulls.json",
         "~/.hive/open-sessions.json",
         "~/.hive/plain.git",
+        "~/.hive/plugin-list.json",
         "~/.hive/plugins",
         "~/.hive/plugins-data",
         "~/.hive/ports.json",
