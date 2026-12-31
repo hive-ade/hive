@@ -70,7 +70,8 @@
     "moved": "#55575c",
     "moved-line": "#55575c1c",
     "hunk": "#3377be12",
-    "hunk-text": "#1c63a9"
+    "hunk-text": "#1c63a9",
+    "comment": "#4e4f52"
   },
   "colorblind": {
     "diff": {

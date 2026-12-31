@@ -156,6 +156,31 @@ for (const [palette, themes] of Object.entries(PALETTES)) {
 }
 
 for (const [palette, themes] of Object.entries(PALETTES)) {
+  test(`a comment reads on the ${palette} diff's changed lines and words in Hive's themes, One's as they were (39.14)`, () => {
+    for (const [id, t] of Object.entries(themes)) {
+      if (id.startsWith("one-")) {
+        expect([id, t["--diff-comment"]]).toEqual([id, t["--syn-comment"]]);
+        continue;
+      }
+      for (const kind of ["added", "removed"]) {
+        for (const tints of [
+          [`--diff-${kind}-line`],
+          [`--diff-${kind}-line`, `--diff-${kind}-text`],
+        ]) {
+          const line = layered(t["--bg"], ...tints.map((v) => t[v]));
+          const passes = passesAA(t["--diff-comment"], line);
+          expect({ id, tints, passes }).toEqual({ id, tints, passes: true });
+        }
+      }
+      // Still quieter than the code around it.
+      const quiet = (v: string) =>
+        contrast(parseHex(t[v])?.rgb as Rgb, parseHex(t["--bg"])?.rgb as Rgb);
+      expect(quiet("--diff-comment")).toBeLessThan(quiet("--syn-plain"));
+    }
+  });
+}
+
+for (const [palette, themes] of Object.entries(PALETTES)) {
   for (const [theme, t] of Object.entries(themes)) {
     test(`the ${palette} diff's collapsed row passes AA, at rest and under the pointer, in ${theme} (35.1)`, () => {
       const ink = t["--diff-hunk-text"];
@@ -221,8 +246,9 @@ test("a moved line is a grey, neither added nor removed, in every palette (37.16
       if (!id.startsWith("hive-")) continue;
       // Its code stays readable, as on Hive's added and removed lines.
       for (const ink of Object.keys(t).filter((v) => /^--syn-[a-z]+$/.test(v))) {
-        if (ink === "--syn-comment") continue;
-        const passes = contrast(parseHex(t[ink])?.rgb as Rgb, moved) >= 4.5;
+        // A comment takes its own ink there (39.14).
+        const shown = ink === "--syn-comment" ? "--diff-comment" : ink;
+        const passes = contrast(parseHex(t[shown])?.rgb as Rgb, moved) >= 4.5;
         expect({ id, ink, passes }).toEqual({ id, ink, passes: true });
       }
     }

@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expectNoAxeViolations } from "./axe";
 import { mod } from "./host";
 import { pickTheme } from "./theme";
 
@@ -159,3 +160,34 @@ test("the diff's collapsed lines pass AA and react to the pointer, in every buil
     expect(hovered.backgroundColor).not.toBe(rest.backgroundColor);
   }
 });
+
+for (const theme of ["hive-dark", "hive-light"]) {
+  test(`a comment on an added line, and on its changed words, passes AA in ${theme} (39.14)`, async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page
+      .getByRole("navigation", { name: "Projects" })
+      .getByRole("button", { name: "fix-login" })
+      .click();
+    await pickTheme(page, theme);
+    const panel = page.getByRole("complementary", { name: "Side panel" });
+    await panel.getByRole("tablist", { name: "Panel" }).getByRole("tab", { name: "Diff" }).click();
+    for (const name of ["src", "auth"]) {
+      await panel
+        .getByRole("treeitem")
+        .filter({ has: page.getByText(name, { exact: true }) })
+        .click();
+    }
+    await panel.getByRole("treeitem", { name: /session\.ts/ }).click();
+    const view = page.getByRole("region", { name: "src/auth/session.ts" });
+    const comment = view.locator(".cm-changedLine .tok-comment").first();
+    await expect(comment).toHaveText("// 30 days");
+    await expect(comment).toHaveCSS("color", await color(page, "--diff-comment"));
+    // One on a line that did not change keeps its own.
+    const plain = view.locator(".cm-line:not(.cm-changedLine) .tok-comment").first();
+    await expect(plain).toHaveCSS("color", await color(page, "--syn-comment"));
+    expect(await color(page, "--diff-comment")).not.toBe(await color(page, "--syn-comment"));
+    await expectNoAxeViolations(page, [".cm-changedLine"]);
+  });
+}

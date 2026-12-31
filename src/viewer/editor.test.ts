@@ -478,6 +478,20 @@ test("the editor's theme has no fixed colour or size: every one is a theme token
   expect(theme.find((r) => r.includes(".cm-cursor"))).toContain("var(--accent)");
 });
 
+test("a comment on an added, removed or moved line takes the diff's own ink, elsewhere the theme's (39.14)", async () => {
+  viewer = createViewer(document.body, "src/a.ts");
+  const { view } = viewer;
+  // Its language loaded, as the lines removed are coloured with it when they are drawn.
+  viewer.show({ content: "// one\n", original: null });
+  await until(() => view.contentDOM.querySelector(".tok-comment") !== null);
+  viewer.show({ content: "a(); // new\nb(); // same\n", original: "a(); // old\nb(); // same\n" });
+  const rule = rulesFor(view, "var(--diff-comment)");
+  expect(rule).toHaveLength(1);
+  const selector = rule[0]?.split(" {")[0] ?? "";
+  const inked = [...document.querySelectorAll(selector)].map((el) => el.textContent);
+  expect(inked.join("")).toBe("// old// new");
+});
+
 test("the editor and the viewer paint code with `tok-*` classes and the theme's plain text (30.5a)", async () => {
   const { view } = editing("const a = 1;\n", "src/a.ts");
   viewer = createViewer(document.body, "src/b.ts");

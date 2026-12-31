@@ -192,6 +192,7 @@
   --diff-removed-text: #f98e8f3d;
   --diff-moved: #b9bdc6;
   --diff-moved-line: #b9bdc628;
+  --diff-comment: #d1d2d4; /* a comment on a changed line (39.14) */
   --diff-hunk: #82b5ef12; /* the diff's collapsed lines, in both themes */
   --diff-hunk-text: #88bcf6;
 

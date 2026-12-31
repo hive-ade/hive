@@ -39,6 +39,9 @@ export type Doc = { content: string; original: string | null };
 /** The code's colours: `tok-*` classes, coloured by the theme in src/styles.css (30.5a). */
 const codeColors = syntaxHighlighting(codeHighlighter);
 
+/** What takes the ink of comments (`--syn-comment`): on a changed line, `diff.comment` (39.14). */
+const QUIET = ".tok-comment, .tok-link";
+
 /** The left edge of the lines that moved (37.16). */
 const MOVED_EDGE =
   "linear-gradient(to right, var(--diff-moved) var(--space-1), transparent var(--space-1))";
@@ -80,6 +83,10 @@ const theme = Prec.highest(
     ".cm-deletedChunk .cm-deletedText": { background: "var(--diff-removed-text)" },
     "&.cm-merge-b .cm-changedLineGutter": { background: "var(--diff-added)" },
     ".cm-deletedLineGutter": { background: "var(--diff-removed)" },
+    // A comment on any of them, whose own ink their tints leave too quiet in Hive's themes (39.14).
+    [`&.cm-merge-b .cm-changedLine :is(${QUIET}), .cm-deletedChunk :is(${QUIET})`]: {
+      color: "var(--diff-comment)",
+    },
     // The lines that moved (37.16): the grey of `diff.moved` in place of both colours, and an edge
     // of it, since a pale tint is near the other two; each block's label is a row as high as a line.
     "&.cm-merge-b .cm-changedLine.cm-movedLine, .cm-movedLabel": {

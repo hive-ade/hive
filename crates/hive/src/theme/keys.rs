@@ -182,7 +182,7 @@ const CELL: [Key; 5] = [
     follows("states.error-ink", "--error-ink", "presence.ink"),
 ];
 
-const DIFF: [Key; 28] = [
+const DIFF: [Key; 29] = [
     color("diff.added", "--diff-added"),
     color("diff.modified", "--diff-modified"),
     color("diff.removed", "--diff-removed"),
@@ -195,6 +195,8 @@ const DIFF: [Key; 28] = [
     color("diff.moved-line", "--diff-moved-line"),
     color("diff.hunk", "--diff-hunk"),
     color("diff.hunk-text", "--diff-hunk-text"),
+    // On the changed lines' backgrounds a comment's own ink can be too quiet to read (39.14).
+    follows("diff.comment", "--diff-comment", "syntax.comment"),
     blind("colorblind.diff.added", "--diff-added"),
     blind("colorblind.diff.modified", "--diff-modified"),
     blind("colorblind.diff.removed", "--diff-removed"),
