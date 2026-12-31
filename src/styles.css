@@ -1272,8 +1272,9 @@ button.presence-chip:focus-visible {
   margin-left: var(--space-3);
 }
 
-/* The shown host's link is down (26.18): its last tree, dimmed, under a note with Reconnect. */
-.sidebar-tree[data-dimmed] {
+/* The shown host's link is down (26.18): its last tree, under a note with Reconnect. Its icons
+   dim alone (39.14): the names are still read, at their own contrast. */
+.sidebar-tree[data-dimmed] svg {
   opacity: 0.5;
 }
 
@@ -6006,11 +6007,14 @@ input[type="checkbox"]:focus-visible {
   padding-left: var(--space-5);
 }
 
-.space-list [data-dimmed] {
+/* A down host's (39.14, as its tree): the icons dim, and the spaces, which cannot be picked, take
+   the quietest ink that is still read. Its dot keeps its colour: it says the link is down. */
+.space-list [data-dimmed] svg {
   opacity: 0.5;
 }
 
 .space-list [role="option"][aria-disabled="true"] {
+  color: var(--text-3);
   cursor: default;
 }
 

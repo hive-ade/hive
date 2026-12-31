@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { expectNoAxeViolations } from "./axe";
 import { mod } from "./host";
 import { pickTheme } from "./theme";
 
@@ -276,5 +277,27 @@ for (const theme of ["one-dark", "one-light"]) {
     expect(hintBox.height).toBeGreaterThan(22);
     expect(hintBox.x + hintBox.width).toBeLessThanOrEqual(menu.x + menu.width);
     await page.screenshot({ path: `target/e2e/hosts-switcher-older-remote-${theme}.png` });
+  });
+}
+
+for (const theme of ["hive-dark", "hive-light"]) {
+  test(`a lost host's names keep their contrast, its icons alone dim (${theme}, 39.14)`, async ({
+    page,
+  }) => {
+    const tree = await open(page, theme);
+    await pick(page, "Default · gpu-box");
+    await newTerminal(page);
+    await type(page, "drop-link");
+    await expect(page.locator(".hosts-item")).toHaveText("1 host down");
+    const icon = page.locator(".sidebar-tree svg").first();
+    await expect(icon).toHaveCSS("opacity", "0.5");
+    await expect(page.locator(".sidebar-tree")).toHaveCSS("opacity", "1");
+    await expectNoAxeViolations(page, [".sidebar-tree"]);
+    // The switcher's list: the host's spaces, not to be picked, still read.
+    await tree.getByRole("combobox", { name: "Space" }).click();
+    const space = page.getByRole("option", { name: "Default · gpu-box", exact: true });
+    await expect(space).toHaveAttribute("aria-disabled", "true");
+    await expect(space).toHaveCSS("opacity", "1");
+    await expectNoAxeViolations(page, [".space-list"]);
   });
 }
