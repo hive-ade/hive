@@ -430,6 +430,18 @@ test("a worktree without terminals says so and opens one", () => {
   open.mockRestore();
 });
 
+test("a worktree without terminals opens a chat too: a terminal with claude typed in it", async () => {
+  const open = spyOn(transport, "openTerminal").mockResolvedValue(5);
+  const write = spyOn(transport, "writeTerminal");
+  show();
+  act(() => select(fixLogin.id));
+  fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+  expect(open.mock.calls[0]?.[0]).toBe(fixLogin.path);
+  await waitFor(() => expect(write.mock.calls).toEqual([[5, "claude\r"]]));
+  open.mockRestore();
+  write.mockRestore();
+});
+
 test("unsaved edits put a dot in place of the file tab's ×, named for screen readers", () => {
   show();
   act(() => setOpenFile({ worktree: shopMain.path, path: "src/app.ts" }));

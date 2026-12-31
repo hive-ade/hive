@@ -175,6 +175,7 @@ test("a teammate edits no space, a Viewer opens no tab, touches no file, resumes
   act(() => select(login.id));
   expect(screen.queryByRole("button", { name: "New terminal or file" })).toBeNull();
   expect(screen.queryByRole("button", { name: "New terminal" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
   act(() => openFileMenu({ worktree: login.path, folder: "", path: "a.ts", x: 1, y: 1 }));
   expect(screen.queryByRole("menu")).toBeNull();
   const [session] = MOCK_SESSIONS;

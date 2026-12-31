@@ -86,6 +86,7 @@ import {
   commandAt,
   inTerminal,
   mountTerminals,
+  openClaude,
   openTerminal,
   showOpenFailure,
   showTerminals,
@@ -888,13 +889,23 @@ function NoTerminals({ worktree }: { worktree: string }) {
         <TerminalWindowIcon size={28} weight="light" aria-hidden="true" />
         <p>No terminal in {name}</p>
         {change && (
-          <button
-            type="button"
-            className="primary"
-            onClick={() => showOpenFailure(openTerminal(worktree))}
-          >
-            New terminal
-          </button>
+          <div className="empty-state-actions">
+            <button
+              type="button"
+              className="primary"
+              onClick={() => showOpenFailure(openTerminal(worktree))}
+            >
+              New terminal
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              title="New chat: a terminal running claude"
+              onClick={() => showOpenFailure(openClaude(worktree))}
+            >
+              New chat
+            </button>
+          </div>
         )}
       </div>
     </div>

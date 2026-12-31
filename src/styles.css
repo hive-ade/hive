@@ -4371,6 +4371,18 @@ button.chevron:hover {
   text-wrap: pretty;
 }
 
+/* A worktree's two ways to begin, one under the other where the area is too narrow for both. */
+.empty-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-4);
+}
+
+.empty-state .secondary {
+  height: 30px;
+}
+
 .empty-state .primary {
   height: 30px;
   padding: 0 var(--space-5) 0 var(--space-6);

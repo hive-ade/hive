@@ -207,6 +207,7 @@ Labels are lowercase in rows (as in the prototype), sentence case in headings an
 |---|---|
 | Novo terminal (Alt+T) | New terminal (Ctrl+Shift+T) |
 | Fechar terminal | Close terminal |
+| (new) Nenhum terminal na worktree (its two buttons, 39.14) | No terminal in \<worktree\> · New terminal · New chat |
 
 ### Worktree picker (Ctrl+Shift+T)
 
