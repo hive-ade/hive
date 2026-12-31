@@ -982,6 +982,8 @@ struct Link {
     queue: Arc<limits::Queue>,
     /// Replayed to a reloaded UI.
     welcome: Option<Value>,
+    /// Tells [`Hive::check_regularly`] of each `welcome`.
+    greeted: Arc<tokio::sync::Notify>,
     /// Every open terminal, by frame channel.
     terminals: HashMap<u32, Term>,
     /// The WebContent process died (18.21, D18.5): the next `connect` is its reloaded UI,
@@ -3853,6 +3855,7 @@ async fn pump(link: &Mutex<Link>, mut frames: FramedRead<Reader<'_>, FrameCodec>
                     remote::welcomed(&mut link);
                     continue;
                 }
+                link.greeted.notify_one();
             }
             // An error before the welcome is a remote service's refusal (29.12: a teammate not
             // on its Sharing list): its link's state, not a toast.

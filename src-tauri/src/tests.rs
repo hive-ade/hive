@@ -4911,7 +4911,8 @@ async fn each_look_for_an_update_asks_for_the_daily_read_of_the_list() {
     let looking = state.check_regularly(|| app.updater());
     let asked = async {
         let why = hive_protocol::plugin::list::ListRead::Daily;
-        for _ in 0..2 {
+        // Once for the connection.
+        for _ in 0..3 {
             let read = Control::ReadPluginList { why };
             assert_eq!(service.control().await, (0, read));
         }
@@ -4921,6 +4922,26 @@ async fn each_look_for_an_update_asks_for_the_daily_read_of_the_list() {
         asked = tokio::time::timeout(WAIT, asked) => asked.unwrap(),
     }
     assert!(server.manifests() >= 2);
+}
+
+/// Hive may be open for less than the time between two looks, each day.
+#[tokio::test]
+async fn a_connection_asks_for_the_daily_read_of_the_list_at_once() {
+    let server = ReleaseServer::new("0.0.1");
+    let (mut hive, mut service, _rx) = welcomed().await;
+    hive.check_every = Duration::from_secs(3600);
+    let app = updater_app(&server.url, hive);
+    use tauri_plugin_updater::UpdaterExt;
+    let state = app.state::<Hive>();
+    let looking = state.check_regularly(|| app.updater());
+    let why = hive_protocol::plugin::list::ListRead::Daily;
+    tokio::select! {
+        () = looking => unreachable!("it looks until the app ends"),
+        asked = tokio::time::timeout(WAIT, service.control()) => {
+            assert_eq!(asked.unwrap(), (0, Control::ReadPluginList { why }));
+        }
+    }
+    assert_eq!(server.manifests(), 0);
 }
 
 #[tokio::test]

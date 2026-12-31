@@ -599,6 +599,7 @@ impl Hive {
         F: Fn() -> tauri_plugin_updater::Result<Updater>,
     {
         let mut next = tokio::time::Instant::now() + self.check_every;
+        let greeted = self.link().greeted.clone();
         loop {
             tokio::select! {
                 () = self.ending.notified() => return,
@@ -606,13 +607,22 @@ impl Hive {
                 () = self.woken.notified() => if !self.due() {
                     continue;
                 },
+                // Hive may be open for less than that each day.
+                () = greeted.notified() => {
+                    self.look_at_list();
+                    continue;
+                }
             }
             self.check_update(updater(), false).await;
-            // Hive's list of plugins too (39.12f): the service reads it if a day went by. Without
-            // one the next check asks.
-            let _ = self.read_plugin_list(ListRead::Daily);
+            self.look_at_list();
             next = tokio::time::Instant::now() + self.check_every;
         }
+    }
+
+    /// Hive's list of plugins too (39.12f): the service reads it if a day went by. Without one the
+    /// next check asks, and the next connection.
+    fn look_at_list(&self) {
+        let _ = self.read_plugin_list(ListRead::Daily);
     }
 
     /// Whether [`CHECK_EVERY`] passed since the last check started, by the wall clock (one set
