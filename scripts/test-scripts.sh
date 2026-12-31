@@ -743,9 +743,10 @@ check "tap: no file, or one with no version, is refused" \
   '! scripts/homebrew-cask.sh push "$tap" "$tmp/no-such.rb" 2>/dev/null && : >"$tmp/empty.rb" &&
    ! scripts/homebrew-cask.sh push "$tap" "$tmp/empty.rb" 2>/dev/null'
 # A server that asks for a password gets the token, in that request and not in the address. It
-# answers 401, then writes down what it was sent.
+# answers 401, then writes down what it was sent. A plain TCPServer: HTTPServer looks its own address'
+# name up as it starts (`getfqdn`), which took over 30 s on a macOS runner.
 cat >"$tmp/asking.py" <<'EOF'
-import base64, http.server, sys
+import base64, http.server, socketserver, sys
 class Asking(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         sent = self.headers.get("Authorization", "")
@@ -757,21 +758,26 @@ class Asking(http.server.BaseHTTPRequestHandler):
         self.end_headers()
     def log_message(self, *_):
         pass
-server = http.server.HTTPServer(("127.0.0.1", 0), Asking)
+server = socketserver.TCPServer(("127.0.0.1", 0), Asking)
 server.timeout = 20
 with open(sys.argv[2], "w") as port:
-    port.write(f"{server.server_port}\n")
+    port.write(f"{server.server_address[1]}\n")
 for _ in range(2):
     server.handle_request()
 EOF
-python3 "$tmp/asking.py" "$tmp/asked" "$tmp/port" &
+python3 "$tmp/asking.py" "$tmp/asked" "$tmp/port" 2>"$tmp/asking.err" &
 asking=$!
 for _ in $(seq 100); do [ -s "$tmp/port" ] && break; sleep 0.1; done
-o=$(HOMEBREW_TAP_TOKEN=s3cret-token scripts/homebrew-cask.sh push "http://127.0.0.1:$(cat "$tmp/port")/tap.git" "$tmp/new.rb" 2>&1)
-wait $asking
-check "tap: the token goes to a server that asks, as the password" \
-  '[ "$(tail -1 "$tmp/asked")" = "/tap.git/info/refs?service=git-upload-pack x-access-token:s3cret-token" ]'
-check "tap: and a refused one is not printed" '[ -n "$o" ] && [[ $o != *s3cret* ]]'
+if [ -s "$tmp/port" ]; then
+  o=$(HOMEBREW_TAP_TOKEN=s3cret-token scripts/homebrew-cask.sh push "http://127.0.0.1:$(cat "$tmp/port")/tap.git" "$tmp/new.rb" 2>&1)
+  wait $asking
+  check "tap: the token goes to a server that asks, as the password" \
+    '[ "$(tail -1 "$tmp/asked")" = "/tap.git/info/refs?service=git-upload-pack x-access-token:s3cret-token" ]'
+  check "tap: and a refused one is not printed" '[ -n "$o" ] && [[ $o != *s3cret* ]]'
+else
+  kill $asking 2>/dev/null
+  check "tap: the test's own server started within 10 s (else the token's two checks cannot run): $(tail -1 "$tmp/asking.err")" false
+fi
 # The workflow: after the release, only for a pushed tag, and the token in the last step alone, which
 # runs only when there is one.
 homebrew=$(awk '/^  homebrew:/,0' .github/workflows/release.yml)
