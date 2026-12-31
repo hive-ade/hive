@@ -183,4 +183,6 @@ Production builds served by a static server, `/?mock`, a fresh context each time
 | the same: Markdown | 145 [141-149] → 148 [144-149] | 114 [91-133] → 148 [99-150] |
 | the same: Settings | 101 [101-102] → 89 [89-93] | 99 [83-118] → 131 [119-146] |
 
-The code loaded at start: 2,781 → 2,002 kB (JavaScript and CSS), kept by `scripts/start_size.py`. Chromium's frames come irregularly in a headless page, hence its spread.
+WebKit has both parts 33 ms after the first paint, sooner than a person can click: 100 ms after the rows a click costs what it did (file 50 → 51, Markdown 14 → 14, Settings 11 → 11). In the instant the rows are made, a click waits for the code (file 31 → 36, Markdown 13 → 26 from the click), but it can come 14 ms sooner, so what it opens shows when it did.
+
+The code loaded at start: 2,781 → 2,002 kB (JavaScript and CSS), kept by `scripts/start_size.py`. Chromium's frames come irregularly in a headless page (Settings long after the start: 36 to 119 ms with both builds), so its clicks near the start (100 ms after the rows: Settings 9 [6-12] → 99 [8-128], file 29 [19-118] → 98 [18-119], Markdown 10 → 11) say little; a WebView2 on Windows was not measured.
