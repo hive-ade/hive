@@ -188,7 +188,7 @@ test("an element is pointed at, picked with a note and pasted into the agent, wi
   await expectNoAxeViolations(page, [".scripts-preview-bar", ".element-status", ".element-card"]);
   await note.fill("make it full width");
   // Enter held on the button: it sends once, and what is left of the key reaches no terminal.
-  await page.getByRole("button", { name: "Send to agent" }).focus();
+  await page.getByRole("button", { name: "Paste into agent" }).focus();
   const before = (await written()).length;
   for (let i = 0; i < 25; i++) {
     await page.keyboard.down("Enter");
@@ -232,7 +232,7 @@ test("an Enter held from the layer on writes nothing to the agent; Esc gives it 
   for (let i = 0; i < 10; i++) await page.keyboard.down("Enter");
   await page.keyboard.up("Enter");
   await expect(note).toBeFocused();
-  await expect(page.getByRole("button", { name: "Send to agent" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Paste into agent" })).toBeEnabled();
   expect(await written()).toEqual([]);
   await page.keyboard.press("Escape");
   await expect(terminal).toBeFocused();
@@ -281,7 +281,7 @@ test("the keyboard alone goes to an element, picks it and leaves", async ({ page
   await page.keyboard.press("Enter");
   // Svelte says where it is written; the fake service names the file as it is said.
   await expect(text(page)).toContainText("Its file, a guess: src/Two.svelte");
-  await expect(page.getByRole("button", { name: "Send to agent" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Paste into agent" })).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(layer).toHaveCount(0);
   // Nothing the user typed in the page is ever read.

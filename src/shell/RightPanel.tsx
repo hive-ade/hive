@@ -2090,8 +2090,8 @@ export function FileView(props: {
           worktree={worktree}
           why={unsendable}
           className="ghost"
-          label="Send to agent"
-          title={withKeys("Send the selected lines' reference to the agent", "send-reference")}
+          label="Paste into agent"
+          title={withKeys("Paste the selected lines' reference into the agent", "send-reference")}
           onSend={sendReference}
         >
           <TerminalIcon />

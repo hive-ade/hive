@@ -209,6 +209,7 @@ Labels are lowercase in rows (as in the prototype), sentence case in headings an
 | Novo terminal (Alt+T) | New terminal (Ctrl+Shift+T) |
 | Fechar terminal | Close terminal |
 | (new) Nenhum terminal na worktree (its two buttons, 39.14) | No terminal in \<worktree\> · New terminal · New chat |
+| (new) Claude sem os hooks do Hive (a note on its tab, 39.14) | not followed |
 | (new) Terminal encerrado (its last line; its tab says "exited", 39.14) | [exited with code 1] · [exited] |
 
 ### Worktree picker (Ctrl+Shift+T)

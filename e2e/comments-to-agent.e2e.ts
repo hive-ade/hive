@@ -62,11 +62,13 @@ test("review comments go to the agent picked, never the active dev server's term
     .getByRole("tablist", { name: "Panel" })
     .getByRole("tab", { name: "Comments" })
     .click();
-  const send = panel.getByRole("region", { name: "Open" }).getByRole("button", { name: "Send" });
+  const send = panel
+    .getByRole("region", { name: "Open" })
+    .getByRole("button", { name: "Paste into agent" });
 
   // Two agents: a menu by the button lists them, with their state; the dev server is not there.
   await send.click();
-  const menu = page.getByRole("menu", { name: "Send to agent" });
+  const menu = page.getByRole("menu", { name: "Paste into agent" });
   // The title line set each one working, as a prompt would.
   await expect(menu.getByRole("menuitem")).toHaveText([
     /fix the login.*working · title fix the login/,

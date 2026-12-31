@@ -537,7 +537,7 @@ export const COMMAND_TABLE: readonly Bindable[] = [
   },
   {
     id: "send-reference",
-    label: "Send the selected lines' reference to the agent",
+    label: "Paste the selected lines' reference into the agent",
     context: "any",
     defaults: { windows: ["Ctrl+Shift+L"], mac: ["Shift+Cmd+L"] },
   },

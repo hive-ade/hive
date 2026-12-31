@@ -25,7 +25,7 @@ const since = (iso: string) => {
 };
 
 /**
- * One review thread: its file and lines, then its comments and Send to agent. Resolved, or on
+ * One review thread: its file and lines, then its comments and Paste into agent. Resolved, or on
  * code that changed since, it is folded and says so.
  */
 function Thread(props: {
@@ -75,7 +75,7 @@ function Thread(props: {
               worktree={worktree ?? ""}
               why={worktree ? null : props.none}
               className="ghost text"
-              label={`Send to agent: ${where}`}
+              label={`Paste into agent: ${where}`}
               title="Paste the thread into the agent's terminal, without Enter"
               onSend={(chosen) =>
                 sendQuote(
@@ -85,7 +85,7 @@ function Thread(props: {
                 )
               }
             >
-              Send to agent
+              Paste into agent
             </SendButton>
           )}
           {url && (

@@ -91,7 +91,7 @@ test("comments a program would run line by line stay unsent, and it says why", a
       await transport.addComment(worktree, "src/auth/session.ts", line, line, `rename ${line}`);
   });
   await icon(page, "Comments").click();
-  const send = side(page).getByRole("button", { name: "Send all open (2)" });
+  const send = side(page).getByRole("button", { name: "Paste all open (2)" });
   await send.click();
   await expect(page.getByText(/so that program could run each line on its own/)).toBeVisible();
   const screen = await page.evaluate(async () => {

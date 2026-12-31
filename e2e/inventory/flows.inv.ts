@@ -696,7 +696,7 @@ flow(
     const open = panel.getByRole("region", { name: "Open" });
     await expect(open.locator(".comment-body")).toHaveText(["keep the total in cents"]);
     await walk("comments-listed", rightTo(360));
-    await panel.getByRole("button", { name: "Send all open (1)" }).click();
+    await panel.getByRole("button", { name: "Paste all open (1)" }).click();
     await expect(page.locator(".terminal-pane:visible textarea")).toBeFocused();
     await expect.poll(() => screen(page, 1)).toContain("keep the total in cents");
     await walk("sent-to-the-agent", centreTo(300));

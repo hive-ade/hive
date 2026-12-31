@@ -119,7 +119,7 @@ test("a text that cannot be pasted safely says why", async () => {
   };
   // Its program takes no bracketed paste: a line would be an Enter.
   expect(answered()).toBe(
-    "Cannot send to the agent: Hive has not seen the program in its terminal ask for pasted text, so that program could run each line on its own",
+    "Cannot paste into the agent: Hive has not seen the program in its terminal ask for pasted text, so that program could run each line on its own",
   );
   // Outside text of one line too: only the user's own words are let through (38.15).
   sendQuote(wt, quote, one);
@@ -137,7 +137,7 @@ test("a text that cannot be pasted safely says why", async () => {
   useHive.setState({ host: "gpu-box" });
   quoteAnswered(asked);
   expect(useHive.getState().notices.at(-1)?.text).toBe(
-    "Cannot send to the agent: another host is shown now",
+    "Cannot paste into the agent: another host is shown now",
   );
   useHive.setState({ host: null });
   // No `claude` runs in it any more, which the service saw: its shell would run the text, though
@@ -147,16 +147,16 @@ test("a text that cannot be pasted safely says why", async () => {
   const id = ask.mock.lastCall?.[0] ?? 0;
   quoteAnswered({ type: "quoted", id, paste: "", error: "Claude Code is not running" });
   expect(useHive.getState().notices.at(-1)?.text).toBe(
-    "Cannot send to the agent: Claude Code is not running",
+    "Cannot paste into the agent: Claude Code is not running",
   );
   // The agent ended meanwhile.
   const ends = () => useHive.setState({ agents: { b: agent("b", two) } });
-  expect(answered(ends)).toBe("Cannot send to the agent: That agent has ended");
+  expect(answered(ends)).toBe("Cannot paste into the agent: That agent has ended");
   // Before the click: nothing is asked, and it says so at once.
   const before = ask.mock.calls.length;
   useHive.setState({ notices: [] });
   sendQuote(wt, quote, one);
-  expect(notice()).toBe("Cannot send to the agent: That agent has ended");
+  expect(notice()).toBe("Cannot paste into the agent: That agent has ended");
   expect(ask.mock.calls).toHaveLength(before);
   expect(write.mock.calls).toEqual([]);
   write.mockRestore();
@@ -170,7 +170,7 @@ test("a click never ends in silence, and says why once", async () => {
   await parsed(one, "\x1b[?2004h");
   const write = spyOn(transport, "writeTerminal");
   const texts = () => useHive.getState().notices.map((n) => n.text);
-  const LATE = "Cannot send to the agent: the service took too long to answer";
+  const LATE = "Cannot paste into the agent: the service took too long to answer";
   jest.useFakeTimers();
   try {
     // A second click takes the first one's place: one wait, from it.

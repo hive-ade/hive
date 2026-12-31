@@ -174,7 +174,7 @@ test("sending pastes the comments without Enter, shows the terminal and keeps th
     sendComments(wt, comments);
     expect(useHive.getState()).toMatchObject({ fileShown: true, activeTab: plain });
     expect(refused()).toBe(
-      "Cannot send to the agent: Hive has not seen the program in its terminal ask for pasted text, so that program could run each line on its own",
+      "Cannot paste into the agent: Hive has not seen the program in its terminal ask for pasted text, so that program could run each line on its own",
     );
   }
   // The user's own of one line runs nothing.
@@ -187,7 +187,7 @@ test("sending pastes the comments without Enter, shows the terminal and keeps th
   // Another person's comment may hold what ends the paste, then an Enter.
   sendComments(wt, [a, comment({ id: 9, body: "x\x1b[201~\nrm -rf ." })]);
   expect(refused()).toBe(
-    "Cannot send to the agent: the text holds a control character, which the program would take for a key",
+    "Cannot paste into the agent: the text holds a control character, which the program would take for a key",
   );
   expect(write).not.toHaveBeenCalled();
   expect(useHive.getState().comments).toEqual({ [wt]: [a, b, resolved, outdated] });
@@ -264,13 +264,13 @@ test("the list groups the comments and sends, resolves, reopens and deletes them
   expect(
     within(group("Open")).getAllByRole("listitem")[1]?.querySelector(".comment-code"),
   ).toBeNull();
-  expect(within(group("Outdated")).queryByRole("button", { name: "Send" })).toBeNull();
-  expect(within(group("Resolved")).queryByRole("button", { name: "Send" })).toBeNull();
+  expect(within(group("Outdated")).queryByRole("button", { name: "Paste into agent" })).toBeNull();
+  expect(within(group("Resolved")).queryByRole("button", { name: "Paste into agent" })).toBeNull();
 
   // Only a plain terminal in the worktree: Send says why.
   act(() => useHive.setState({ tabs: ready.tabs, activeTab: 2 }));
-  const all = screen.getByRole("button", { name: "Send all open (2)" }) as HTMLButtonElement;
-  const one = within(first).getByRole("button", { name: "Send" }) as HTMLButtonElement;
+  const all = screen.getByRole("button", { name: "Paste all open (2)" }) as HTMLButtonElement;
+  const one = within(first).getByRole("button", { name: "Paste into agent" }) as HTMLButtonElement;
   expect([all.disabled, all.title]).toEqual([true, "No agent in this worktree"]);
   expect([one.disabled, one.title]).toEqual([true, "No agent in this worktree"]);
   // An agent's whose xterm is not there (a closed one kept for Undo close would be).
@@ -312,7 +312,7 @@ test("the list groups the comments and sends, resolves, reopens and deletes them
   expect(write).toHaveBeenCalledTimes(1);
   expect(write).toHaveBeenLastCalledWith(beta, pasted([a, b]));
   // The last pick is listed first; picking the other sends the one comment there.
-  fireEvent.click(within(first).getByRole("button", { name: "Send" }));
+  fireEvent.click(within(first).getByRole("button", { name: "Paste into agent" }));
   expect(labels()).toEqual(["beta", "alpha"]);
   fireEvent.click(screen.getByRole("menuitem", { name: /alpha/ }));
   expect(write).toHaveBeenCalledTimes(2);

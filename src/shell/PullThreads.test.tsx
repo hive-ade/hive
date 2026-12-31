@@ -68,7 +68,7 @@ test("a thread goes to an agent of the pull request's worktree, by a click", () 
   const view = render(<PullThreads open={found([first])} worktree={null} />);
   const send = () =>
     screen.getByRole<HTMLButtonElement>("button", {
-      name: "Send to agent: src/auth/login.ts:12–14",
+      name: "Paste into agent: src/auth/login.ts:12–14",
     });
   // Its branch is in no worktree, then no agent runs there.
   expect([send().disabled, send().title]).toEqual([true, "No worktree is on its branch"]);
@@ -99,7 +99,7 @@ test("a teammate reads the threads and sends none", () => {
   });
   render(<PullThreads open={found(threads)} worktree={wt} />);
   expect(items()).toHaveLength(4);
-  expect(screen.queryByRole("button", { name: /^Send to agent/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Paste into agent/ })).toBeNull();
 });
 
 test("loading, none, more than are shown, and why there are none", () => {

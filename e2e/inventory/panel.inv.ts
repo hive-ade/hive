@@ -752,7 +752,7 @@ panel("comments: sent to an agent, or to one of two", "/", async (page, shot, ho
   await terminal(page, "claude", "title fix the login");
   await comment(page, "src/auth/session.ts", 39, 39, "rename this");
   await rail(page).getByRole("tab", { name: "Comments" }).click();
-  const all = side(page).getByRole("button", { name: "Send all open (1)" });
+  const all = side(page).getByRole("button", { name: "Paste all open (1)" });
   await expect(all).toBeEnabled();
   await shot("comments-send-enabled", side(page).locator(".comments-bar"), 4);
   await all.hover();
@@ -760,9 +760,9 @@ panel("comments: sent to an agent, or to one of two", "/", async (page, shot, ho
   await terminal(page, "claude", "title write the tests");
   const send = side(page)
     .getByRole("region", { name: "Open" })
-    .getByRole("button", { name: "Send" });
+    .getByRole("button", { name: "Paste into agent" });
   await send.click();
-  const menu = page.getByRole("menu", { name: "Send to agent" });
+  const menu = page.getByRole("menu", { name: "Paste into agent" });
   await expect(menu.getByRole("menuitem")).toHaveCount(2);
   await shot("comments-send-menu", await around(page, send, menu), 24);
 });

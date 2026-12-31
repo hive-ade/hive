@@ -187,7 +187,7 @@ test("by keyboard: the palette acts on the command the user is at", async ({ pag
   const paste = dialog(page).getByRole("button", { name: "Paste into agent" });
   await paste.focus();
   await page.keyboard.press("Enter");
-  const menu = page.getByRole("menu", { name: "Send to agent" });
+  const menu = page.getByRole("menu", { name: "Paste into agent" });
   await expect(menu.getByRole("menuitem")).toHaveCount(2);
   await expect(menu).toBeInViewport({ ratio: 1 });
   await page.keyboard.press("ArrowDown");

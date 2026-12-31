@@ -506,7 +506,7 @@ test("pointing at an element is offered where there is a preview, and opens it (
   expect(screen.getByRole("button", { name: "Point at an element of the page" })).toBeTruthy();
 });
 
-test("Send open comments shows once the shown worktree has some and an agent", () => {
+test("Paste open comments into agent shows once the shown worktree has some and an agent", () => {
   open();
   const comment = {
     id: 1,
@@ -530,16 +530,16 @@ test("Send open comments shows once the shown worktree has some and an agent", (
       comments: { [fixLogin.path]: [{ ...comment, resolved: true }] },
     }),
   );
-  type("send open comments");
-  expect(screen.queryByRole("option", { name: /^Send open comments/ })).toBeNull();
+  type("paste open comments");
+  expect(screen.queryByRole("option", { name: /^Paste open comments into agent/ })).toBeNull();
   // Open comments, but only a plain terminal: still nothing to send them to.
   act(() => useHive.setState({ comments: { [fixLogin.path]: [comment] } }));
-  type("send open comment");
-  expect(screen.queryByRole("option", { name: /^Send open comments/ })).toBeNull();
+  type("paste open comment");
+  expect(screen.queryByRole("option", { name: /^Paste open comments into agent/ })).toBeNull();
   const agent = { id: "a", terminal: 3, project: shop.id, worktree: fixLogin.id, cwd: null };
   act(() => useHive.setState({ agents: { a: agent } }));
-  type("send open comments");
-  fireEvent.click(screen.getByRole("option", { name: /^Send open comments/ }));
+  type("paste open comments");
+  fireEvent.click(screen.getByRole("option", { name: /^Paste open comments into agent/ }));
   expect(useHive.getState().modal).toBeNull();
 });
 

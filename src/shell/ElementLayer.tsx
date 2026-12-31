@@ -82,7 +82,7 @@ function Status(props: { answer: PickAnswer | null; port: number; taken: boolean
 export const elementNoteKey = (host: string | null, worktree: string) =>
   viewKey("element-note", host, worktree);
 
-/** The element picked: the text for the agent, whole, the user's note, and Send to agent. */
+/** The element picked: the text for the agent, whole, the user's note, and Paste into agent. */
 function PickedCard(props: { worktree: string; picked: Picked; onLeave: () => void }) {
   const { worktree, picked, onLeave } = props;
   const host = useHive((s) => s.host);
@@ -131,7 +131,7 @@ function PickedCard(props: { worktree: string; picked: Picked; onLeave: () => vo
             sendQuote(worktree, elementQuote(worktree, picked, note), chosen, onLeave)
           }
         >
-          Send to agent
+          Paste into agent
         </SendButton>
       </div>
     </section>

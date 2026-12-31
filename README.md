@@ -214,7 +214,7 @@ The shortcuts below are Windows'; on macOS **Ctrl+Shift** is **⇧⌘**.
 | New worktree | Ctrl+Shift+N | ⌘N or ⇧⌘N |
 | Show or hide the side panel's view | Ctrl+Shift+B | ⇧⌘B |
 | Add project | Ctrl+Shift+O | ⇧⌘O |
-| Send the selected lines to the terminal | Ctrl+Shift+L | ⇧⌘L |
+| Paste the selected lines' reference into the agent | Ctrl+Shift+L | ⇧⌘L |
 | Comment on the selected lines | Ctrl+Shift+M | ⇧⌘M |
 | Settings / keyboard shortcuts | Ctrl+, / Ctrl+Shift+/ | ⌘, / ⌘/ |
 | Copy / paste in the terminal | Ctrl+Shift+C / Ctrl+Shift+V | ⌘C / ⌘V |

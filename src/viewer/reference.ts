@@ -25,7 +25,7 @@ export const noSelection = (s: Pick<HiveState, "openFile" | "selectedLines">) =>
   s.openFile && s.selectedLines ? null : NO_SELECTION;
 
 /**
- * Where and what "Send to agent" writes, or why it cannot: it needs selected lines and an agent
+ * Where and what "Paste into agent" writes, or why it cannot: it needs selected lines and an agent
  * of the file's worktree (`chosen`, a terminal picked in the menu, else the target, 28.21).
  */
 export function referenceTarget(
@@ -52,7 +52,7 @@ export function showAgentTerminal(id: number): void {
 
 /** Says why nothing was sent to an agent. */
 export const refuseSend = (why: string) => {
-  showNotice("error", "Cannot send to the agent", why);
+  showNotice("error", "Cannot paste into the agent", why);
 };
 
 /** What a program reads as keys, even in a paste (an escape sequence ends one): all control

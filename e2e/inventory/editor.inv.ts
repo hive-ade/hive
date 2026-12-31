@@ -1394,7 +1394,7 @@ state(AREA, "comments sent to an agent: one agent, several, none", "/", async (p
   await addComment(page, 39, 39, "rename this");
   await panelTab(page, "Comments");
   const bar = side(page).locator(".comments-bar");
-  const all = bar.getByRole("button", { name: "Send all open (1)" });
+  const all = bar.getByRole("button", { name: "Paste all open (1)" });
   await expect(all).toBeDisabled();
   await park(page);
   // No agent in the worktree: nothing to send to.
@@ -1406,13 +1406,13 @@ state(AREA, "comments sent to an agent: one agent, several, none", "/", async (p
   await all.hover();
   await shot("comments-send-enabled-hover", await part(page, side(page), { height: 240 }), 0);
   await all.click();
-  const menu = page.getByRole("menu", { name: "Send to agent" });
+  const menu = page.getByRole("menu", { name: "Paste into agent" });
   await expect(menu.getByRole("menuitem")).toHaveCount(2);
   await menu.getByRole("menuitem").nth(1).hover();
   await shot("comments-send-menu", menu, 44);
 });
 
-state(AREA, "the file header's Send to agent with lines selected", "/", async (page, shot) => {
+state(AREA, "the file header's Paste into agent with lines selected", "/", async (page, shot) => {
   await worktree(page, "fix-login");
   await terminal(page, "claude");
   await expect(tree(page).locator(".tree-row.agent")).toHaveCount(1);
@@ -1421,7 +1421,7 @@ state(AREA, "the file header's Send to agent with lines selected", "/", async (p
   await added.nth(1).click();
   await page.keyboard.press(`${mod}+ArrowLeft`);
   await added.nth(3).click({ modifiers: ["Shift"] });
-  const send = shown.getByRole("button", { name: "Send to agent" });
+  const send = shown.getByRole("button", { name: "Paste into agent" });
   await expect(send).toBeEnabled();
   await send.hover();
   await shot("send-reference-enabled-hover", shown.locator(".file-view-bar"));

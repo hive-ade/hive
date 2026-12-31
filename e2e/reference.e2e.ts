@@ -35,7 +35,7 @@ test("selected lines of the diff go to the agent as a reference", async ({ page 
   }
   await panel.getByRole("treeitem", { name: /session\.ts/ }).click();
   const view = page.getByRole("region", { name: "src/auth/session.ts" });
-  const send = view.getByRole("button", { name: "Send to agent" });
+  const send = view.getByRole("button", { name: "Paste into agent" });
   await expect(send).toBeDisabled();
   await expect(send).toHaveAttribute("title", "Select lines to send their reference");
 
@@ -84,7 +84,7 @@ test("selected lines of the diff go to the agent as a reference", async ({ page 
   const other = page.getByRole("region", { name: "src/auth/token.ts" });
   await other.locator(".cm-line").first().click();
   await page.keyboard.press(`Shift+${HOME}`);
-  const blocked = other.getByRole("button", { name: "Send to agent" });
+  const blocked = other.getByRole("button", { name: "Paste into agent" });
   await expect(blocked).toBeDisabled();
   await expect(blocked).toHaveAttribute("title", "No agent in this worktree");
 });

@@ -246,7 +246,7 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
   }
   const open = openComments(s);
   if (!("why" in commentsTarget(s, open.worktree, open.comments))) {
-    extra.push({ label: "Send open comments", run: sendOpenComments });
+    extra.push({ label: "Paste open comments into agent", run: sendOpenComments });
   }
   // The cursor's line of the editor shown (27.5); no shortcut (Q8).
   const line = s.openFile && s.fileShown ? cursorAsk(s.openFile) : null;

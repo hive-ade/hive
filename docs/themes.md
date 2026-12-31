@@ -166,6 +166,7 @@ The state colors are the icons and dots of the agents everywhere but the menu ba
 | `diff.moved-line` | `--diff-moved-line` | A moved line's background, on the side it left and on the one it came to |
 | `diff.hunk` | `--diff-hunk` | The collapsed unchanged lines' background |
 | `diff.hunk-text` | `--diff-hunk-text` | Their text |
+| `diff.comment` | `--diff-comment` | A comment on an added, removed or moved line, where `syntax.comment` can be too quiet. Unset, `syntax.comment` |
 
 ### `colorblind`
 

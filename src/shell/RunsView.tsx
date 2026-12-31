@@ -348,7 +348,7 @@ function Job({ project, run, job }: { project: string; run: RunSummary; job: Run
                     sendQuote(worktree ?? "", { kind: "job_log", ...of }, chosen);
                   }}
                 >
-                  Send to agent
+                  Paste into agent
                 </SendButton>
               )}
             </div>

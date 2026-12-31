@@ -57,7 +57,7 @@ test("a failed job's log goes to the agent as quoted text, without Enter", async
   await row(page).locator(".run-badge").click();
   const panel = page.getByRole("region", { name: "Actions" });
   // Sent as it is shown: nothing to send before the log is there.
-  const send = panel.getByRole("button", { name: "Send to agent" });
+  const send = panel.getByRole("button", { name: "Paste into agent" });
   await expect(send).toHaveCount(0);
   await panel.getByRole("button", { name: "Show the end of its log" }).click();
   await expect(panel.locator(".run-log")).toContainText("##[error]");
@@ -83,11 +83,11 @@ test("a review thread goes to the agent picked in the menu, by keyboard", async 
   await expect(threads.locator(".pull-thread details[open]")).toHaveCount(2);
   const where = "src/auth/login.ts:12–14";
   await threads
-    .getByRole("button", { name: `Send to agent: ${where}` })
+    .getByRole("button", { name: `Paste into agent: ${where}` })
     .first()
     .focus();
   await page.keyboard.press("Enter");
-  const menu = page.getByRole("menu", { name: "Send to agent" });
+  const menu = page.getByRole("menu", { name: "Paste into agent" });
   await expect(menu.getByRole("menuitem")).toHaveCount(2);
   await expect(menu.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.press("ArrowDown");
@@ -135,11 +135,11 @@ for (const [how, enter] of [
       const writes = await recordWrites(page);
       await row(page).locator(".pull-badge").click();
       const threads = page.getByRole("region", { name: "Review threads (4)" });
-      await threads.getByRole("button", { name: "Send to agent: README.md" }).focus();
+      await threads.getByRole("button", { name: "Paste into agent: README.md" }).focus();
       if (agents === 2) {
         // Held, it opens the menu and picks nothing in it.
         await holdEnter(page);
-        await expect(page.getByRole("menu", { name: "Send to agent" })).toBeVisible();
+        await expect(page.getByRole("menu", { name: "Paste into agent" })).toBeVisible();
         await expect(page.getByRole("menuitem").first()).toBeFocused();
         expect(await writes()).toEqual([]);
       }
@@ -164,9 +164,9 @@ test("an agent not at a prompt gets nothing, and Hive says why", async ({ page }
   const writes = await recordWrites(page);
   await row(page).locator(".pull-badge").click();
   const threads = page.getByRole("region", { name: "Review threads (4)" });
-  await threads.getByRole("button", { name: "Send to agent: README.md" }).click();
+  await threads.getByRole("button", { name: "Paste into agent: README.md" }).click();
   await expect(
-    page.getByText(/Cannot send to the agent: Hive has not seen the program/),
+    page.getByText(/Cannot paste into the agent: Hive has not seen the program/),
   ).toBeVisible();
   expect((await writes()).filter(([, text]) => text.includes("quoted by Hive"))).toEqual([]);
 });
@@ -176,7 +176,7 @@ test("no worktree, no thread, and a GitHub that has none to give each say so", a
   await row(page).locator(".pull-badge").click();
   const panel = page.getByRole("region", { name: "PRs" });
   // No agent runs there yet.
-  const send = panel.getByRole("button", { name: "Send to agent: README.md" });
+  const send = panel.getByRole("button", { name: "Paste into agent: README.md" });
   await expect(send).toBeDisabled();
   await expect(send).toHaveAttribute("title", "No agent in this worktree");
   await panel.getByRole("button", { name: "Pull requests" }).click();

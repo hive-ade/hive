@@ -76,7 +76,7 @@ export function SendButton(props: {
       {menu && (
         <ContextMenu
           at={menu}
-          label="Send to agent"
+          label="Paste into agent"
           onClose={close}
           anchor={button}
           className="send-menu"

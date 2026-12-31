@@ -85,7 +85,7 @@ const VIEWER_PALETTE = [
   "Open settings",
   "Keyboard shortcuts",
   "Show or hide the side panel's view",
-  "Send the selected lines' reference to the agent",
+  "Paste the selected lines' reference into the agent",
   "Comment on the selected lines",
   "Go to the next pending agent",
   "Go back to where you were before visiting agents",

@@ -442,7 +442,7 @@ for (const by of ["its button", "Send"]) {
     const { button, layer } = await pointAt(page);
     if (by === "Send") {
       await layer.click();
-      const send = page.getByRole("button", { name: "Send to agent" }).last();
+      const send = page.getByRole("button", { name: "Paste into agent" }).last();
       await expect(send).toBeEnabled();
       await send.click();
     } else {

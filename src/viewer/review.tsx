@@ -82,7 +82,7 @@ export function sendComments(worktree: string, comments: ReviewComment[], chosen
   if (why) refuseSend(why);
 }
 
-/** The palette's "Send open comments". */
+/** The palette's "Paste open comments into agent". */
 export function sendOpenComments(): void {
   const { worktree, comments } = openComments(useHive.getState());
   sendComments(worktree, comments);
@@ -259,7 +259,7 @@ function CommentItem({ worktree, comment: c }: { worktree: string; comment: Revi
             title="Paste the comment into the agent's terminal, without Enter"
             onSend={(chosen) => sendComments(worktree, [c], chosen)}
           >
-            Send
+            Paste into agent
           </SendButton>
         )}
         <button
@@ -315,7 +315,7 @@ const NONE: ReviewComment[] = [];
 
 /**
  * The right panel's Comments view (27.3): the worktree's comments under Open, Outdated and
- * Resolved, and "Send all open".
+ * Resolved, and "Paste all open".
  */
 export function CommentsView({ worktree }: { worktree: string }) {
   // Its tooltips name the keymap's chords (28.7).
@@ -351,7 +351,7 @@ export function CommentsView({ worktree }: { worktree: string }) {
           title="Paste the open comments into the agent's terminal, without Enter"
           onSend={(chosen) => sendComments(worktree, open, chosen)}
         >
-          {`Send all open (${open.length})`}
+          {`Paste all open (${open.length})`}
         </SendButton>
       </div>
       <Group title="Open" worktree={worktree} comments={open} />

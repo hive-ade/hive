@@ -1745,9 +1745,9 @@ state(AREA, "menus: a line's, a table's and the agents to send to", "/", async (
   await panelTab(page, "Comments").click();
   const send = panel(page)
     .getByRole("region", { name: "Open" })
-    .getByRole("button", { name: "Send" });
+    .getByRole("button", { name: "Paste into agent" });
   await send.click();
-  menu = page.getByRole("menu", { name: "Send to agent" });
+  menu = page.getByRole("menu", { name: "Paste into agent" });
   await expect(menu).toBeVisible();
   await park(page);
   await shot("menu-send-to-agent", await around(page, menu, send), HANGS);

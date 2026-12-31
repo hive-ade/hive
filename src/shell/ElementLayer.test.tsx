@@ -132,7 +132,7 @@ test("a click picks what is under it, Enter what is outlined; the whole text sho
   expect((button as HTMLButtonElement).disabled).toBe(true);
   const text = screen.getByRole("region", { name: "Text for the agent" });
   expect(text.textContent).toBe("Preparing the text…");
-  const send = screen.getByRole<HTMLButtonElement>("button", { name: "Send to agent" });
+  const send = screen.getByRole<HTMLButtonElement>("button", { name: "Paste into agent" });
   expect(send.title).toBe("Preparing the text…");
   const [[id, quote]] = quotes as [[number, Quote]];
   expect(quote).toEqual({ kind: "element", worktree: "/w", picked: save, note: "" });
@@ -159,7 +159,7 @@ test("the note goes with the element to the worktree's agent", async () => {
   act(() => quoteShown({ type: "quote_shown", id: quotes[0]?.[0] ?? 0, text: "> a\n" }));
   const note = screen.getByRole("textbox", { name: "Note for the agent" });
   fireEvent.change(note, { target: { value: "wider" } });
-  fireEvent.click(screen.getByRole("button", { name: "Send to agent" }));
+  fireEvent.click(screen.getByRole("button", { name: "Paste into agent" }));
   const noted = { kind: "element" as const, worktree: "/w", picked: save, note: "wider" };
   expect(sent.map(([, ...ask]) => ask)).toEqual([[noted, 1]]);
 });

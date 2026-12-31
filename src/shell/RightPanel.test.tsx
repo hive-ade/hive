@@ -395,7 +395,7 @@ test("clicking a file opens it in a tab; folders collapse; the tab's close close
   );
   expect(view.textContent).not.toContain("No changes in this file.");
   // Nothing selected yet: the reference cannot be sent, and the button says why.
-  const send = screen.getByRole("button", { name: "Send to agent" }) as HTMLButtonElement;
+  const send = screen.getByRole("button", { name: "Paste into agent" }) as HTMLButtonElement;
   expect(send.disabled).toBe(true);
   expect(send.title).toBe("Select lines to send their reference");
   act(() => useHive.setState({ selectedLines: { from: 1, to: 1 } }));

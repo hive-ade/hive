@@ -87,9 +87,9 @@ test("review comments on the diff are kept, listed, pasted into the agent and re
   await page.screenshot({ path: "target/e2e/review.png" });
 
   // Before its program asks for pasted text, two comments are refused, and the file stays (38.15).
-  const all = panel.getByRole("button", { name: "Send all open (2)" });
+  const all = panel.getByRole("button", { name: "Paste all open (2)" });
   await all.click();
-  await expect(page.getByText(/Cannot send to the agent: Hive has not seen/)).toBeVisible();
+  await expect(page.getByText(/Cannot paste into the agent: Hive has not seen/)).toBeVisible();
   await expect(view).toBeVisible();
   // It asks, as Claude Code does, its terminal out of sight.
   await page.evaluate(async () => {
@@ -111,7 +111,7 @@ test("review comments on the diff are kept, listed, pasted into the agent and re
 
   // Sent, they stay open; one sent alone, then resolved: it leaves the open ones and its mark.
   const second = open.getByRole("listitem").nth(1);
-  await second.getByRole("button", { name: "Send" }).click();
+  await second.getByRole("button", { name: "Paste into agent" }).click();
   await expect
     .poll(async () => (await writes()).at(-1))
     .toBe("\x1b[200~@src/auth/session.ts (line 39) — rename this\x1b[201~");

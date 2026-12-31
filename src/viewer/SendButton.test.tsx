@@ -86,7 +86,7 @@ test("with several a menu lists them, the last picked first, and the pick is rem
   expect(b.getAttribute("aria-haspopup")).toBe("menu");
   expect(b.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(b);
-  const menu = screen.getByRole("menu", { name: "Send to agent" });
+  const menu = screen.getByRole("menu", { name: "Paste into agent" });
   const items = () =>
     screen
       .getAllByRole("menuitem")
