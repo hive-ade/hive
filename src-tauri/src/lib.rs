@@ -3555,6 +3555,11 @@ impl Host {
         self.opens()?.send(0, &Control::InstallListed { id, shown })
     }
 
+    /// Told by `listed_plugin` once it has ended (39.12f).
+    pub fn cancel_listed(&self, id: String) -> Result<(), String> {
+        self.opens()?.send(0, &Control::CancelListed { id })
+    }
+
     /// The answer arrives as `stored_servers`, or `plugin_failed` (38.21a).
     pub fn list_stored_servers(&self) -> Result<(), String> {
         self.opens()?.send(0, &Control::ListStoredServers)
@@ -5853,6 +5858,15 @@ pub mod commands {
         shown: String,
     ) -> Result<(), String> {
         hive.on(host.as_deref())?.install_listed(id, shown)
+    }
+
+    #[tauri::command]
+    pub fn cancel_listed(
+        hive: State<'_, Hive>,
+        host: Option<String>,
+        id: String,
+    ) -> Result<(), String> {
+        hive.on(host.as_deref())?.cancel_listed(id)
     }
 
     #[tauri::command]

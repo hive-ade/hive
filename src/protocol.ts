@@ -63,7 +63,7 @@ export type ServiceMessage =
   // everything withdrawn, which the app side gives to each remote host (39.12h).
   | { type: "plugin_list"; list: PluginList }
   | { type: "listed_plugin"; plugin: ListedPlugin }
-  | { type: "plugin_withdrawals"; withdrawals: Withdrawal[] }
+  | { type: "plugin_withdrawals"; serial: number; withdrawals: Withdrawal[] }
   // 31.2b: the grammars of the plugins in use, for the editor's languages.
   | { type: "plugin_grammars"; grammars: PluginGrammar[] }
   // 31.2h: what a plugin's view or status item shows at a place (its tree, its status, or why
@@ -2223,6 +2223,10 @@ export type ListedPlugin = {
   description: string;
   authors: string[];
   kind: "language" | "theme" | "tool";
+  /** The ids of its languages, as `code.off` and a project's answers name them. */
+  languages: string[];
+  /** It comes with Hive: only its server is installed. */
+  bundled: boolean;
   /** One line about this version. */
   notes: string;
   /** The day it was added. */
@@ -2236,9 +2240,16 @@ export type ListedPlugin = {
   server: ListedServer | null;
   /** Why it cannot be installed. */
   refused: string | null;
-  /** Why the version installed was withdrawn: it is off, and only Remove is left. */
+  /**
+   * Why the version installed was withdrawn: it is off and cannot be turned on; it can be removed, or
+   * updated when the list has another version.
+   */
   withdrawn: string | null;
   installed: string | null;
+  /** Hive's list installed it: not from its Git address, nor with Hive. */
+  listed: boolean;
+  /** What is installed is not all there: installing it again puts it right. */
+  damaged: boolean;
   /** What installing now would replace it with. */
   update: ListedUpdate | null;
   /** Being installed, its server's download too. */
@@ -2259,9 +2270,24 @@ export type ListedServer = {
   offered: ServerVersion | null;
   /** The kinds of computer Hive has a build for (`darwin-arm64`). */
   platforms: string[];
+  /** The bytes of that once unpacked; 0: nothing. */
+  unpacked: number;
   /** The programs it needs. */
-  needs: string[];
+  needs: ListedNeed[];
+  /** The one this computer already has: the settings' own, else one on the login `PATH`. */
+  mac: ListedMac | null;
+  /** The command that installs it, where Hive downloads none: to copy, never run. */
+  setup: string | null;
 };
+
+/** A program a listed server needs: what it comes with, how to install that, and whether it is there. */
+export type ListedNeed = { program: string; name: string; url: string; found: boolean };
+
+/**
+ * A language server this computer has of its own; `settings`: the settings name it (`code.servers`).
+ * Its `version` is null for now: only running it would say.
+ */
+export type ListedMac = { name: string; path: string; version: string | null; settings: boolean };
 
 /** What an update from the list changes; `alone`: "Update all" leaves it out. */
 export type ListedUpdate = { version: string; asks: string[]; alone: boolean };
@@ -2302,8 +2328,13 @@ export type PluginInfo = {
   commands: PluginCommand[];
   /** Why Hive turned it off for its crashes (31.2f); `null` while it may run. */
   stopped: string | null;
-  /** Why it was withdrawn from Hive's list (39.12f): it is off, and cannot be turned on. */
+  /**
+   * Why it was withdrawn from Hive's list (39.12f): it is off and cannot be turned on; it can be
+   * removed, or updated when the list has another version.
+   */
   withdrawn: string | null;
+  /** Hive's list installed it (39.12f): not from a folder, nor from its Git address. */
+  listed: boolean;
   /** Its views (31.2h), in the manifest's order: the rail's and the tabs'. */
   views: PluginViewInfo[];
   /** Its status items (31.2h), in the manifest's order. */

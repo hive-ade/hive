@@ -582,3 +582,45 @@ fn a_server_is_looked_for_in_its_tools_own_folder_of_the_home_last() {
     let first = script(&bin, "gopls", "v0.24.0", 0);
     assert_eq!(look("go"), Some(first));
 }
+
+#[test]
+fn this_computers_own_server_is_the_settings_then_one_on_the_path_and_none_is_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (bin, home) = (tmp.path().join("bin"), tmp.path().join("home"));
+    let hive = Languages::default();
+    let of = |settings: &CodeSettings, id: &str| {
+        let language = hive.iter().find(|l| l.language.id == id).unwrap();
+        of_this_computer(settings, &language.language, bin.as_os_str(), Some(&home))
+    };
+    let mut settings = CodeSettings::default();
+    assert_eq!(of(&settings, "rust"), None);
+    // Its `--version` fails: only running it would tell.
+    let ran = tmp.path().join("ran");
+    let found = bin.join("rust-analyzer");
+    std::fs::create_dir_all(&bin).unwrap();
+    let script = format!("#!/bin/sh\ntouch '{}'\nexit 1\n", ran.display());
+    crate::program::write_program(&found, script);
+    assert_eq!(of(&settings, "rust"), Some((found.clone(), false)));
+    // In its tools' own folder of the home; TypeScript's `tsc` is only a project's.
+    let gopls = script_in(&home.join("go/bin"), "gopls");
+    assert_eq!(of(&settings, "go"), Some((gopls, false)));
+    script_in(&bin, "tsc");
+    assert_eq!(of(&settings, "typescript"), None);
+
+    // A plugin's entry of the settings is not the user's; one of theirs that is gone is none.
+    let mine = script_in(tmp.path(), "my-server");
+    let mut entry = own("rust", &["*.rs"], mine.to_str().unwrap());
+    entry.plugin = true;
+    settings.servers = vec![entry.clone()];
+    assert_eq!(of(&settings, "rust"), Some((found, false)));
+    entry.plugin = false;
+    settings.servers.push(entry);
+    assert_eq!(of(&settings, "rust"), Some((mine.clone(), true)));
+    std::fs::remove_file(mine).unwrap();
+    assert_eq!(of(&settings, "rust"), None);
+    assert!(!ran.exists());
+}
+
+fn script_in(dir: &Path, name: &str) -> PathBuf {
+    script(dir, name, "1", 0)
+}

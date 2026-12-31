@@ -241,6 +241,28 @@ impl Servers {
         is.is_some() && is == named && self.lease(plugin).is_ok()
     }
 
+    /// Whether `plugin`'s server is recorded as installed, but its files are not all there. Blocks on
+    /// the disk.
+    pub fn damaged(&self, plugin: &str) -> bool {
+        matches!(self.inner.store.lease(plugin), Err(Missing::Damaged))
+    }
+
+    /// `plugin`'s last failure is no longer told: the user clicked again. It is still installed by
+    /// a click alone ([`Jobs::asks`]). Blocks on the disk.
+    pub fn forget_failure(&self, plugin: &str) {
+        let forgot = {
+            let mut jobs = self.jobs();
+            let forgot = jobs.failed.remove(plugin).is_some();
+            if forgot {
+                jobs.cancelled.insert(plugin.to_owned());
+            }
+            forgot
+        };
+        if let Some(pin) = self.pin(plugin).filter(|_| forgot) {
+            self.tell((plugin, &pin.name), false);
+        }
+    }
+
     /// The list these servers follow.
     pub fn lists(&self) -> &Lists {
         &self.inner.lists
@@ -815,7 +837,7 @@ pub(super) fn carried_name(plugin: &str, platform: Platform) -> String {
 }
 
 /// Returns once `cancelled` was asked. Its sender lives until the install ends.
-async fn asked(cancelled: &mut watch::Receiver<bool>) {
+pub async fn asked(cancelled: &mut watch::Receiver<bool>) {
     let _ = cancelled.wait_for(|asked| *asked).await;
 }
 

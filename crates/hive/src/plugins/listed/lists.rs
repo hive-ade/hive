@@ -18,7 +18,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use hive_protocol::plugin::list::{ListRead, WITHDRAWALS, Withdrawal};
+use hive_protocol::plugin::list::{
+    ListRead, WITHDRAWALS, WITHDRAWN_VERSION, WITHDRAWN_VERSIONS, Withdrawal,
+};
 use hive_protocol::servers::{ServerFailure, ServerFailureKind as Kind};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
@@ -91,8 +93,9 @@ struct Kept {
     tried: Option<u64>,
     problem: Option<ServerFailure>,
     reading: bool,
-    /// What a remote service was told is withdrawn.
+    /// What a remote service was told is withdrawn, and the serial of the list that says so.
     told: Vec<Withdrawal>,
+    told_serial: u64,
     /// Hive is being uninstalled: nothing is written any more.
     closed: bool,
 }
@@ -145,6 +148,7 @@ impl Lists {
             problem: None,
             reading: false,
             told: Vec::new(),
+            told_serial: 0,
             closed: false,
         };
         let inner = Inner {
@@ -213,8 +217,8 @@ impl Lists {
         kept.told.iter().find(covers).map(|told| told.why.clone())
     }
 
-    /// Everything withdrawn, as a remote host is told it.
-    pub fn withdrawals(&self) -> Vec<Withdrawal> {
+    /// The list's serial and everything withdrawn, as a remote host is told it.
+    pub fn withdrawals(&self) -> (u64, Vec<Withdrawal>) {
         let list = self.list();
         let withdrawn = |entry: &Entry| {
             let withdrawn = entry.withdrawn.as_ref()?;
@@ -227,23 +231,35 @@ impl Lists {
                 why: withdrawn.says(),
             })
         };
-        list.entries().iter().filter_map(withdrawn).collect()
+        let withdrawals = list.entries().iter().filter_map(withdrawn).collect();
+        (list.serial, withdrawals)
     }
 
-    /// Takes what the app says is withdrawn, on a remote service: the whole of it, as untrusted as
-    /// any message, so only what an entry of a list could say is kept.
-    pub fn told(&self, withdrawals: Vec<Withdrawal>) {
+    /// Takes what the app says the list `serial` withdrew, on a remote service: the whole of it, as
+    /// untrusted as any message, so only what an entry of a list could say is kept. One lower than
+    /// what is held here is left aside: two apps may have read the list at different times.
+    pub fn told(&self, serial: u64, withdrawals: Vec<Withdrawal>) {
         let right = |told: &Withdrawal| crate::plugins::is_id(&told.id);
+        let version = |version: &String| (1..=WITHDRAWN_VERSION).contains(&version.len());
+        let versions = |versions: Vec<String>| -> Vec<String> {
+            let named = versions.into_iter().take(WITHDRAWN_VERSIONS);
+            named.filter(version).collect()
+        };
         let clean = |told: Withdrawal| Withdrawal {
+            id: told.id,
+            versions: told.versions.map(versions),
             why: crate::adapter::clip(&told.why, MESSAGE),
-            ..told
         };
         let told = withdrawals.into_iter().filter(right).take(WITHDRAWALS);
         let told: Vec<_> = told.map(clean).collect();
         let changed = {
             let mut kept = self.kept();
+            if serial < kept.told_serial.max(kept.list.serial) {
+                return;
+            }
             let changed = kept.told != told;
             kept.told = told;
+            kept.told_serial = serial;
             changed
         };
         if changed {

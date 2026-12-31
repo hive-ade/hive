@@ -1973,7 +1973,10 @@ fn a_listed_plugin_with_no_files_is_its_manifest() {
     // Loaded again, what only the list may say is still right.
     let catalog = super::super::Catalog::read(&home.dir, &home.file);
     let plugin = catalog.find("zig").unwrap();
-    assert!(plugin.listed && plugin.enabled().is_some(), "{catalog:?}");
+    assert!(
+        plugin.info.listed && plugin.enabled().is_some(),
+        "{catalog:?}"
+    );
     let languages = catalog.languages();
     let zig = languages.iter().find(|l| l.plugin == "zig").unwrap();
     assert!(zig.stored() && !zig.shipped && zig.reads());
@@ -2045,4 +2048,26 @@ fn review_with(
     git: &dyn Runner,
 ) -> (PluginReview, Option<Pending>) {
     review(&home.dir, &home.file, from, &none, at, git).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn an_install_cancelled_while_git_runs_ends_it() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let hung = git::fake::on("clone", git::fake::Act::Hang);
+    let home = home();
+    let text = manifest_text("dusk", "1.0.0", &json!({}));
+    let list = listed_as("dusk", &text, Some((URL, "v1.0.0", &"0".repeat(40))), false);
+    let asked = AtomicU32::new(0);
+    let cancelled = || asked.fetch_add(1, Ordering::Relaxed) >= 3;
+    let git = Cancellable {
+        system: System { env: &[] },
+        cancelled: &cancelled,
+    };
+    let started = std::time::Instant::now();
+    let why = install_from(&home, &list, "dusk", &git).unwrap_err();
+    assert!(why.ends_with(CANCELLED), "{why}");
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert!(git::fake::ended(hung.hung()));
+    assert_eq!(listed(&home.dir), texts(&[]));
 }

@@ -540,8 +540,11 @@ async fn a_remote_service_has_no_plugins() {
         versions: None,
         why: "Withdrawn from Hive's list on 2026-12-30: Bad.".into(),
     }];
-    app.send(0, Control::PluginWithdrawals { withdrawals })
-        .await;
+    let told = Control::PluginWithdrawals {
+        serial: 1 << 40,
+        withdrawals,
+    };
+    app.send(0, told).await;
     let rust = loop {
         if let Control::StoredServer { server } = app.control().await.1
             && server.plugin == "rust"

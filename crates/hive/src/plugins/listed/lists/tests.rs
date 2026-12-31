@@ -365,7 +365,7 @@ async fn what_is_withdrawn_is_told_whole_and_taken_whole() {
             versions: named,
             why: why.into(),
         };
-        assert_eq!(lists.withdrawals(), std::slice::from_ref(&told));
+        assert_eq!(lists.withdrawals(), (serial, vec![told]));
         assert_eq!(
             lists.withdrawn_server("zig", "0.14.0").as_deref(),
             Some(why)
@@ -376,7 +376,8 @@ async fn what_is_withdrawn_is_told_whole_and_taken_whole() {
     // On a remote host, which reads none, from the app.
     let at = Fixture::new();
     let (there, mut remote) = at.lists();
-    there.told(lists.withdrawals());
+    let (serial, gone) = lists.withdrawals();
+    there.told(serial, gone);
     assert_eq!(told(&mut remote), [Changed::List]);
     assert_eq!(
         there.withdrawn_server("zig", "0.14.0").as_deref(),
@@ -385,7 +386,8 @@ async fn what_is_withdrawn_is_told_whole_and_taken_whole() {
     assert_eq!(there.withdrawn_server("zig", "0.15.0"), None);
     assert_eq!(there.withdrawn_server("rust", "0.14.0"), None);
     // Again the same: nothing changed.
-    there.told(lists.withdrawals());
+    let (serial, gone) = lists.withdrawals();
+    there.told(serial, gone);
     assert_eq!(told(&mut remote), []);
     // Bounded and cleaned, whatever an app says.
     let odd = |id: &str| Withdrawal {
@@ -397,13 +399,30 @@ async fn what_is_withdrawn_is_told_whole_and_taken_whole() {
         .map(|n| odd(&format!("p{n}")))
         .collect();
     many.insert(0, odd("../x"));
-    there.told(many);
+    let long = "9".repeat(WITHDRAWN_VERSION + 1);
+    let versions = (0..WITHDRAWN_VERSIONS + 5).map(|n| n.to_string());
+    let versions = [long, String::new()].into_iter().chain(versions);
+    many[1].versions = Some(versions.collect());
+    there.told(serial, many);
     let kept = there.kept().told.clone();
     assert_eq!((kept.len(), kept[0].id.as_str()), (WITHDRAWALS, "p0"));
     assert!(kept[0].why.chars().count() <= MESSAGE + 1 && !kept[0].why.contains('\u{202e}'));
     assert!(there.withdrawn_server("p1", "any").is_some());
+    let versions = kept[0].versions.as_ref().unwrap();
+    let last = (WITHDRAWN_VERSIONS - 3).to_string();
+    assert_eq!(
+        (versions.len(), versions.last()),
+        (WITHDRAWN_VERSIONS - 2, Some(&last))
+    );
+    // An older list, of another app or on its way late, says less: it is left aside.
+    drop(told(&mut remote));
+    there.told(serial - 1, Vec::new());
+    assert_eq!(told(&mut remote), []);
+    assert!(there.withdrawn_server("p1", "any").is_some());
     // The whole of it each time: what is not said any more is over.
-    there.told(Vec::new());
+    there.told(serial + 1, Vec::new());
+    assert_eq!(there.withdrawn_server("p1", "any"), None);
+    there.told(serial, vec![odd("p1")]);
     assert_eq!(there.withdrawn_server("p1", "any"), None);
     drop(told(&mut changed));
 }
@@ -418,4 +437,23 @@ fn the_list_hive_uses_is_checked_by_its_own_keys_and_kept_beside_its_settings() 
     let (lists, _changed) = Lists::new(copy, at.path("hive-plugins"));
     assert_eq!(*lists.list(), List::carried());
     assert_eq!(lists.inner.time, TIME);
+}
+
+#[test]
+fn a_list_older_than_the_one_a_host_came_with_says_nothing_to_it() {
+    let at = Fixture::new();
+    let (there, _changed) = at.lists();
+    let own = there.list().serial;
+    assert!(own > 1);
+    let gone = || {
+        vec![Withdrawal {
+            id: "zig".into(),
+            versions: None,
+            why: "Bad.".into(),
+        }]
+    };
+    there.told(own - 1, gone());
+    assert_eq!(there.withdrawn_server("zig", "1"), None);
+    there.told(own, gone());
+    assert_eq!(there.withdrawn_server("zig", "1").as_deref(), Some("Bad."));
 }

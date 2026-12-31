@@ -810,6 +810,11 @@ export interface Transport {
    */
   installListed(id: string, shown: string): Promise<void>;
   /**
+   * Ends the install of the plugin `id` of the list, whatever it is doing; `listed_plugin` tells once
+   * it has ended, with no failure.
+   */
+  cancelListed(id: string): Promise<void>;
+  /**
    * Runs the command `command` of the plugin `plugin` (31.2d), the local service's (plugins are
    * this Mac's), with where the user is as its context: `host` the shown host (null: this Mac)
    * and `worktree` the selected worktree's path. Answered by `plugin_command_failed` when it

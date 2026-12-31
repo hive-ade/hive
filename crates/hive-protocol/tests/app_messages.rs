@@ -192,6 +192,7 @@ sort! {
         | PluginGrant
         | ReadPluginList
         | InstallListed
+        | CancelListed
         | ListStoredServers
         | InstallServer
         | CancelServer
@@ -426,6 +427,8 @@ fn listed_plugin() -> plugin::list::ListedPlugin {
         description: s("Zig files."),
         authors: vec![s("Ana")],
         kind: plugin::list::ListedKind::Language,
+        languages: vec![s("zig")],
+        bundled: true,
         notes: s("Newer."),
         added: s("2026-12-01"),
         repository: Some(s("https://github.com/x/zig")),
@@ -439,11 +442,26 @@ fn listed_plugin() -> plugin::list::ListedPlugin {
             reads: true,
             offered: stored_server().offered,
             platforms: vec![s("darwin-arm64")],
-            needs: vec![s("zig")],
+            unpacked: 9,
+            needs: vec![plugin::list::ListedNeed {
+                program: s("zig"),
+                name: s("Zig"),
+                url: s("https://ziglang.org"),
+                found: true,
+            }],
+            mac: Some(plugin::list::ListedMac {
+                name: s("zls"),
+                path: s("/opt/homebrew/bin/zls"),
+                version: Some(s("0.14.0")),
+                settings: true,
+            }),
+            setup: Some(s("zig fetch zls")),
         }),
         refused: Some(s("m")),
         withdrawn: Some(s("m")),
         installed: Some(s("1.0.0")),
+        listed: true,
+        damaged: true,
         update: Some(plugin::list::ListedUpdate {
             version: s("1.1.0"),
             asks: vec![s("run zls")],
@@ -1792,6 +1810,7 @@ fn samples() -> Vec<Control> {
                 ],
                 stopped: Some(m()),
                 withdrawn: Some(m()),
+                listed: true,
                 views: vec![plugin::view::PluginViewInfo {
                     id: s("containers"),
                     label: s("Containers"),
@@ -1866,6 +1885,7 @@ fn samples() -> Vec<Control> {
             plugin: listed_plugin(),
         },
         PluginWithdrawals {
+            serial: 7,
             withdrawals: vec![
                 plugin::list::Withdrawal {
                     id: s("zig"),

@@ -14,6 +14,8 @@ struct Home {
     servers: BTreeMap<String, StoredServer>,
     installs: BTreeMap<String, Option<ServerFailure>>,
     platform: Option<Platform>,
+    damaged: BTreeSet<String>,
+    code: CodeSettings,
 }
 
 impl Home {
@@ -24,6 +26,8 @@ impl Home {
             servers: BTreeMap::new(),
             installs: BTreeMap::new(),
             platform: HERE,
+            damaged: BTreeSet::new(),
+            code: CodeSettings::default(),
         }
     }
 
@@ -62,11 +66,16 @@ impl Home {
         let file = format!("signature\n{}", body(1, entries));
         let list = List::read(file.as_bytes(), |_, _| Ok(())).unwrap();
         catalog.set_withdrawn(&list);
+        let (bin, home) = (at("bin"), at("home"));
         let here = Here {
             catalog: &catalog,
             servers: &self.servers,
             installs: &self.installs,
             platform: self.platform,
+            damaged: &self.damaged,
+            code: &self.code,
+            path: bin.as_os_str(),
+            home: Some(&home),
         };
         plugins(&list, &here)
     }
@@ -111,6 +120,8 @@ fn a_page_says_what_its_manifest_does() {
         description: "Zig files.".into(),
         authors: vec!["Ana".into()],
         kind: hive_protocol::plugin::list::ListedKind::Language,
+        languages: vec!["zig".into()],
+        bundled: false,
         notes: "New.".into(),
         added: "2026-12-01".into(),
         repository: None,
@@ -124,11 +135,16 @@ fn a_page_says_what_its_manifest_does() {
             reads: true,
             offered: version("0.14.0", 10),
             platforms: vec!["darwin-arm64".into(), "linux-x64".into()],
+            unpacked: 100,
             needs: Vec::new(),
+            mac: None,
+            setup: None,
         }),
         refused: None,
         withdrawn: None,
         installed: None,
+        listed: false,
+        damaged: false,
         update: None,
         installing: false,
         failed: None,
@@ -151,6 +167,7 @@ fn what_cannot_be_installed_here_says_why() {
     assert_eq!(page.refused.as_deref(), Some(none));
     let server = page.server.unwrap();
     assert_eq!((server.offered, server.platforms.len()), (None, 2));
+    assert_eq!(server.unpacked, 0);
     home.platform = None;
     let page = home.page(entry_of(&zig("1.0.0"), json!({})));
     assert_eq!(page.refused.as_deref(), Some(none));
@@ -365,4 +382,80 @@ fn the_kinds_of_computer_have_the_lists_names() {
         let name = serde_json::to_value(platform).unwrap();
         assert_eq!(name, json!(platform.name()));
     }
+}
+
+/// The page of Hive's own language `id`, as it is in the list Hive came with.
+fn own(home: &Home, id: &str) -> ListedPlugin {
+    let carried = List::carried();
+    let manifest: Json = serde_json::from_str(&carried.find(id).unwrap().text).unwrap();
+    home.page(entry_of(&manifest, json!({})))
+}
+
+#[cfg(unix)]
+#[test]
+fn a_page_says_what_this_computer_has_already() {
+    let mut home = Home::new();
+    let program = |name: &str| {
+        let path = home.tmp.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        crate::program::write_program(&path, "#!/bin/sh\n");
+        path.to_str().unwrap().to_owned()
+    };
+    let rust = own(&home, "rust");
+    assert!(rust.bundled && rust.languages == ["rust"]);
+    let server = rust.server.unwrap();
+    assert_eq!((server.mac, server.setup), (None, None));
+    assert!(!server.needs.is_empty() && server.needs.iter().all(|need| !need.found));
+
+    let (needed, analyzer) = (&server.needs[0].program, "rust-analyzer");
+    program(&format!("bin/{needed}"));
+    let path = program(&format!("bin/{analyzer}"));
+    let server = own(&home, "rust").server.unwrap();
+    let mut mac = ListedMac {
+        name: analyzer.into(),
+        path,
+        version: None,
+        settings: false,
+    };
+    assert!(server.needs[0].found && server.needs[0].url.starts_with("https://"));
+    assert_eq!(server.mac, Some(mac.clone()));
+    // The settings' own first.
+    mac.path = program("mine");
+    mac.name = "mine".into();
+    mac.settings = true;
+    let entry = json!({"language": "rust", "files": ["*.rs"], "program": mac.path});
+    home.code.servers = vec![serde_json::from_value(entry).unwrap()];
+    assert_eq!(own(&home, "rust").server.unwrap().mac, Some(mac));
+
+    // Hive downloads no server for Go: a command to copy.
+    let server = own(&home, "go").server.unwrap();
+    let setup = server.setup.unwrap();
+    assert!(setup.starts_with("go install "), "{setup}");
+    assert_eq!((server.offered, server.unpacked), (None, 0));
+}
+
+#[test]
+fn a_page_says_who_installed_it_and_when_it_is_not_all_there() {
+    let mut home = Home::new();
+    let page = |home: &Home| {
+        let page = home.page(entry_of(&zig("1.0.0"), json!({})));
+        (page.installed.is_some(), page.listed, page.damaged)
+    };
+    assert_eq!(page(&home), (false, false, false));
+    home.has(&zig("1.0.0"), json!({"source": {"kind": "list"}}));
+    assert_eq!(page(&home), (true, true, false));
+    // Its server's program is not there.
+    home.damaged.insert("zig".into());
+    assert_eq!(page(&home), (true, true, true));
+    home.damaged.clear();
+    // Its folder cannot be read.
+    let manifest = home.tmp.path().join("plugins/zig/hive-plugin.json");
+    std::fs::write(manifest, "{").unwrap();
+    assert_eq!(page(&home), (true, true, true));
+
+    // The user's own, from the same address.
+    let of = json!({"source": git("v1", COMMIT)});
+    home.has(&dusk("1.0.0", json!({})), of);
+    let dusk = home.page(entry_of(&dusk("1.0.0", json!({})), at("v1")));
+    assert_eq!((dusk.installed.is_some(), dusk.listed), (true, false));
 }

@@ -3416,6 +3416,7 @@ test("Hive's list answers its requests (39.12f)", async () => {
   messages.length = 0;
   await transport.readPluginList("opened");
   await transport.installListed("x", "");
+  await transport.cancelListed("x");
   await tick();
   expect(messages).toMatchObject([
     { type: "plugin_list", list: MOCK_LIST },

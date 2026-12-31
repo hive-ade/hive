@@ -61,6 +61,38 @@ const VERSION_LIMIT: u64 = 4096;
 /// The longest `--version` line kept.
 const VERSION_LINE: usize = 200;
 
+/// [`Languages::reach`] of `languages`.
+fn reach<'l>(
+    languages: impl Iterator<Item = &'l Language>,
+    path: &OsStr,
+    home: Option<&Path>,
+) -> OsString {
+    let folders =
+        languages.flat_map(|l| l.server.existing.iter().filter_map(|e| e.folder.as_ref()));
+    let folders = folders.filter_map(|folder| Some(home?.join(folder)));
+    let all = std::env::split_paths(path).chain(folders);
+    // A home with a `:` in its name has none.
+    std::env::join_paths(all).unwrap_or_else(|_| path.to_owned())
+}
+
+/// The server this computer has of its own for `language`, and whether the `settings` name it
+/// (39.12f): theirs, not the plugins' among them, else the first that may serve it on `path` (the
+/// login `PATH`) or in its folder of `home`. Only found: no program is run to check it.
+pub fn of_this_computer(
+    settings: &CodeSettings,
+    language: &Language,
+    path: &OsStr,
+    home: Option<&Path>,
+) -> Option<(PathBuf, bool)> {
+    let own = (settings.servers.iter()).find(|s| !s.plugin && s.language == language.id);
+    if let Some(own) = own {
+        return Some((absolute(&own.program, path)?, true));
+    }
+    let path = reach(std::iter::once(language), path, home);
+    let mut there = candidates(&language.server).filter(|candidate| candidate.on_path);
+    Some((there.find_map(|c| which(c.program, &path))?, false))
+}
+
 /// What serves a file: its language and how to start its server, once found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Server {
@@ -157,12 +189,7 @@ impl Languages {
     pub fn reach(&self, language: Option<&str>, path: &OsStr, home: Option<&Path>) -> OsString {
         let these = (self.iter().map(|l| &l.language))
             .filter(|l| language.is_none_or(|language| l.id == language));
-        let folders =
-            these.flat_map(|l| l.server.existing.iter().filter_map(|e| e.folder.as_ref()));
-        let folders = folders.filter_map(|folder| Some(home?.join(folder)));
-        let all = std::env::split_paths(path).chain(folders);
-        // A home with a `:` in its name has none.
-        std::env::join_paths(all).unwrap_or_else(|_| path.to_owned())
+        reach(these, path, home)
     }
 
     /// The server for `language` in the worktree `root` (without one: on this computer), looked

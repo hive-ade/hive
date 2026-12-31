@@ -26,7 +26,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
   stored_server: { server: true },
   plugin_list: { list: true },
   listed_plugin: { plugin: true },
-  plugin_withdrawals: { withdrawals: true },
+  plugin_withdrawals: { serial: true, withdrawals: true },
   plugin_grammars: { grammars: true },
   layout: { slots: true, changes: true, problems: true },
   plugin_command_failed: { plugin: true, command: true, message: true },

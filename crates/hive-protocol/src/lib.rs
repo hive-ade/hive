@@ -2613,6 +2613,12 @@ pub enum Control {
         id: String,
         shown: String,
     },
+    /// App → service (39.12f): the user clicked Cancel on the page of the listed plugin `id`: its
+    /// install ends wherever it is, the list being read, its files cloned or its server downloaded.
+    /// `ListedPlugin` tells once it has ended, with no failure. Nothing when none is on its way.
+    CancelListed {
+        id: String,
+    },
     /// Service → app (39.12f): one plugin of the list changed: its install starts, ends or fails.
     /// To every app once one asked for the list.
     ListedPlugin {
@@ -2622,8 +2628,10 @@ pub enum Control {
     /// whole of it each time. The local service sends it to each app that connects, before anything
     /// else about plugins, and when it changes; the app gives it as it is to each remote host it is
     /// connected to, first thing. A remote service stops the servers it names and starts none
-    /// of them again; the local one, which reads the list itself, ignores it.
+    /// of them again; the local one, which reads the list itself, ignores it. `serial` is the list's:
+    /// a remote service ignores one lower than what it holds.
     PluginWithdrawals {
+        serial: u64,
         withdrawals: Vec<plugin::list::Withdrawal>,
     },
     /// App → service (31.2h, spike §5.4): the plugin views and status items the app shows now,

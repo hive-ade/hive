@@ -401,8 +401,6 @@ pub struct Plugin {
     pub bounded: bool,
     /// Its grammars, when it is usable (31.2b).
     pub grammars: Vec<PluginGrammar>,
-    /// Whether Hive's list installed it (39.12f), so its server may be downloaded.
-    pub listed: bool,
 }
 
 impl Plugin {
@@ -627,7 +625,7 @@ impl Catalog {
                 let mut language = language.clone();
                 language.server.keep(&plugin.granted().process);
                 // One of Hive's list may have its server downloaded (39.12f).
-                let listed = plugin.listed && !language.server.get.is_empty();
+                let listed = plugin.info.listed && !language.server.get.is_empty();
                 if language.server.is_here() || listed {
                     theirs.push(Plugged {
                         plugin: plugin.info.id.clone(),
@@ -702,6 +700,7 @@ impl Catalog {
                 .collect(),
             stopped: None,
             withdrawn: None,
+            listed,
             views: (read.views.iter()).map(view_info).collect(),
             status: (read.status.iter()).map(status_info).collect(),
         };
@@ -713,7 +712,6 @@ impl Catalog {
             info,
             bounded: checked.bounded,
             grammars,
-            listed,
         }
     }
 

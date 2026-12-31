@@ -63,3 +63,19 @@ test("an install that is refused says why", () => {
     },
   ]);
 });
+
+test("a cancelled install ends with no failure, and its next step does nothing", () => {
+  const { list, news, step, steps } = fake();
+  list.install("zig", "zig-1");
+  list.cancel("zig");
+  const ended = { id: "zig", installing: false, installed: null, failed: null };
+  expect(news()).toMatchObject([{ plugin: { installing: true } }, { plugin: ended }]);
+  list.cancel("zig");
+  // Clicked again before the first one's step came.
+  list.install("zig", "zig-1");
+  expect(steps).toHaveLength(2);
+  step();
+  expect(news()).toMatchObject([{ plugin: { installing: true } }]);
+  step();
+  expect(news()).toMatchObject([{ plugin: { ...ended, installed: "1.0.0", listed: true } }]);
+});

@@ -14,6 +14,8 @@ const plugin = (id: string, name: string, more: Partial<ListedPlugin>): ListedPl
   description: `${name} in Hive.`,
   authors: ["Hive"],
   kind: "language",
+  languages: [id],
+  bundled: false,
   notes: "The first version.",
   added: "2026-12-30",
   repository: null,
@@ -24,6 +26,8 @@ const plugin = (id: string, name: string, more: Partial<ListedPlugin>): ListedPl
   refused: null,
   withdrawn: null,
   installed: null,
+  listed: false,
+  damaged: false,
   update: null,
   installing: false,
   failed: null,
@@ -40,17 +44,20 @@ export const MOCK_LIST: PluginList = {
   plugins: [
     plugin("docker", "Docker", {
       kind: "tool",
+      languages: [],
       version: "1.1.0",
       repository: "https://github.com/hive-ade/docker",
       tag: "v1.1.0",
       adds: "2 commands, 1 view, code",
       asks: ["run docker", "contact registry.hub.docker.com"],
       installed: "1.0.0",
+      listed: true,
       update: { version: "1.1.0", asks: ["contact registry.hub.docker.com"], alone: true },
     }),
     plugin("elixir", "Elixir", { refused: "It needs a newer Hive" }),
     plugin("gleam", "Gleam", {
       installed: "1.0.0",
+      listed: true,
       withdrawn:
         "Withdrawn from Hive's list on 2026-12-29: its server was replaced by another file",
       refused: "Withdrawn from Hive's list on 2026-12-29: its server was replaced by another file",
@@ -64,7 +71,15 @@ export const MOCK_LIST: PluginList = {
         reads: false,
         offered: { version: "0.14.0", bytes: 4_120_554 },
         platforms: ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"],
-        needs: ["zig"],
+        unpacked: 13_400_000,
+        needs: [{ program: "zig", name: "Zig", url: "https://ziglang.org/download", found: true }],
+        mac: {
+          name: "zls",
+          path: "/opt/homebrew/bin/zls",
+          version: null,
+          settings: false,
+        },
+        setup: null,
       },
     }),
   ],
@@ -76,6 +91,8 @@ export function mockList(
   wait: (step: () => void, ms: number) => unknown = setTimeout,
 ) {
   let list = MOCK_LIST;
+  /** The installs on their way, as each page was when it began. */
+  let going: ListedPlugin[] = [];
   const change = (now: ListedPlugin) => {
     const plugins = list.plugins.map((other) => (other.id === now.id ? now : other));
     list = { ...list, plugins };
@@ -103,9 +120,13 @@ export function mockList(
       }
       // One on its way is joined.
       if (now.installing) return;
-      const going = { ...now, installing: true, failed: null };
-      change(going);
+      const begun = { ...now, installing: true, failed: null };
+      going.push(begun);
+      change(begun);
       wait(() => {
+        // Cancelled since.
+        if (!going.includes(begun)) return;
+        going = going.filter((other) => other !== begun);
         if (now.refused) return failed(now, `${now.refused}.`);
         if (now.shown !== shown) {
           return failed(
@@ -113,8 +134,21 @@ export function mockList(
             `${now.name} is not what its page showed any more: look at it again, then install it.`,
           );
         }
-        change({ ...going, installing: false, installed: now.version, update: null });
+        change({
+          ...begun,
+          installing: false,
+          installed: now.version,
+          listed: true,
+          damaged: false,
+          update: null,
+        });
       }, LIST_STEP_MS);
+    },
+    cancel(id: string) {
+      const begun = going.find((other) => other.id === id);
+      if (!begun) return;
+      going = going.filter((other) => other !== begun);
+      change({ ...begun, installing: false });
     },
   };
 }

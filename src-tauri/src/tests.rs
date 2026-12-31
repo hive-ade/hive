@@ -2336,6 +2336,9 @@ async fn project_requests_go_to_the_service_and_answers_to_the_ui() {
         shown: "0f".into(),
     };
     assert_eq!(service.control().await, (0, install));
+    hive.cancel_listed("zig".into()).unwrap();
+    let cancel = Control::CancelListed { id: "zig".into() };
+    assert_eq!(service.control().await, (0, cancel));
     // The servers' store (38.21a).
     hive.list_stored_servers().unwrap();
     assert_eq!(service.control().await, (0, Control::ListStoredServers));
@@ -3135,6 +3138,7 @@ async fn bridge_exit_ends_terminals_then_disconnects() {
     let why = hive_protocol::plugin::list::ListRead::Again;
     assert_eq!(hive.read_plugin_list(why), not_connected);
     assert_eq!(hive.install_listed("d".into(), "0".into()), not_connected);
+    assert_eq!(hive.cancel_listed("d".into()), not_connected);
     assert_eq!(hive.list_stored_servers(), not_connected);
     assert_eq!(hive.install_server("d".into()), not_connected);
     assert_eq!(hive.cancel_server("d".into()), not_connected);
@@ -3631,6 +3635,7 @@ fn commands_reach_the_managed_hive() {
             get_plugin_log,
             read_plugin_list,
             install_listed,
+            cancel_listed,
             list_stored_servers,
             install_server,
             cancel_server,
@@ -3972,6 +3977,7 @@ fn commands_reach_the_managed_hive() {
         ("get_plugin_log", &json!({"id": "dusk"})),
         ("read_plugin_list", &json!({"why": "opened"})),
         ("install_listed", &json!({"id": "zig", "shown": "0f"})),
+        ("cancel_listed", &json!({"id": "zig"})),
         ("list_stored_servers", &json!({})),
         ("install_server", &json!({"plugin": "rust"})),
         ("cancel_server", &json!({"plugin": "rust"})),

@@ -40,6 +40,7 @@ const docker: PluginInfo = {
   commands: [],
   stopped: null,
   withdrawn: null,
+  listed: false,
   views: [],
   status: [],
 };

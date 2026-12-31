@@ -146,6 +146,10 @@ pub struct PluginInfo {
     /// `enabled` says, and nothing turns it on again: it can be removed, or updated.
     #[serde(default)]
     pub withdrawn: Option<String>,
+    /// Whether Hive's list installed it (39.12f), whose versions it follows: one from a folder, its
+    /// Git address or `hive plugin dev` is not.
+    #[serde(default)]
+    pub listed: bool,
     /// Its views (31.2h), in the manifest's order: the rail's and the tabs' of a plugin in use.
     #[serde(default)]
     pub views: Vec<view::PluginViewInfo>,
@@ -447,6 +451,7 @@ mod tests {
                 }],
                 stopped: Some("it crashed".into()),
                 withdrawn: Some("w".into()),
+                listed: true,
                 views: Vec::new(),
                 status: Vec::new(),
             }],
@@ -454,7 +459,7 @@ mod tests {
         let text = serde_json::to_string(&plugins).unwrap();
         assert_eq!(
             text,
-            r#"{"type":"plugins","plugins":[{"id":"dusk-pack","name":"Dusk","version":"1.0.0","description":"d","source":{"kind":"git","url":"https://example.com/dusk","ref":"v1.0.0","commit":"abc"},"enabled":true,"usable":true,"permissions":{"files":false,"network":[],"process":["docker"],"agents":false,"notify":false},"granted":{"files":false,"network":[],"process":[],"agents":false,"notify":false},"contributes":{"grammars":0,"themes":2,"servers":0,"commands":0,"views":0,"status":0,"layout":0,"settings":0,"code":true},"adds":"2 themes, code","asks":[{"permission":"process","text":"Run docker","granted":"part"}],"commands":[{"id":"restart","label":"Restart","view":null}],"stopped":"it crashed","withdrawn":"w","views":[],"status":[]}]}"#
+            r#"{"type":"plugins","plugins":[{"id":"dusk-pack","name":"Dusk","version":"1.0.0","description":"d","source":{"kind":"git","url":"https://example.com/dusk","ref":"v1.0.0","commit":"abc"},"enabled":true,"usable":true,"permissions":{"files":false,"network":[],"process":["docker"],"agents":false,"notify":false},"granted":{"files":false,"network":[],"process":[],"agents":false,"notify":false},"contributes":{"grammars":0,"themes":2,"servers":0,"commands":0,"views":0,"status":0,"layout":0,"settings":0,"code":true},"adds":"2 themes, code","asks":[{"permission":"process","text":"Run docker","granted":"part"}],"commands":[{"id":"restart","label":"Restart","view":null}],"stopped":"it crashed","withdrawn":"w","listed":true,"views":[],"status":[]}]}"#
         );
         assert_eq!(serde_json::from_str::<Control>(&text).unwrap(), plugins);
         let problems = Control::PluginProblems {

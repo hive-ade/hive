@@ -251,7 +251,7 @@ pub struct System<'a> {
 
 impl Runner for System<'_> {
     fn git(&self, dir: &Path, args: &[OsString], time: Duration) -> Result<Vec<u8>, String> {
-        remote_git(dir, args, time, self.env)
+        remote_git(dir, args, time, self.env, &|| false)
     }
 
     fn remove(&self, path: &Path) -> io::Result<()> {
@@ -259,12 +259,34 @@ impl Runner for System<'_> {
     }
 }
 
-/// Runs git `args` in `dir` within `time`, never prompting, `env` added to its environment.
+/// [`System`] for an install the user may cancel (39.12f): what git does then is killed.
+pub struct Cancellable<'a> {
+    pub system: System<'a>,
+    /// Whether it was: asked again and again while git runs.
+    pub cancelled: &'a (dyn Fn() -> bool + Sync),
+}
+
+impl Runner for Cancellable<'_> {
+    fn git(&self, dir: &Path, args: &[OsString], time: Duration) -> Result<Vec<u8>, String> {
+        remote_git(dir, args, time, self.system.env, self.cancelled)
+    }
+
+    fn remove(&self, path: &Path) -> io::Result<()> {
+        self.system.remove(path)
+    }
+}
+
+/// Why an install the user cancelled ended.
+pub const CANCELLED: &str = "It was cancelled";
+
+/// Runs git `args` in `dir` within `time`, never prompting, `env` added to its environment, until
+/// it is `cancelled`.
 fn remote_git(
     dir: &Path,
     args: &[OsString],
     time: Duration,
     env: &[(&str, &OsStr)],
+    cancelled: &dyn Fn() -> bool,
 ) -> Result<Vec<u8>, String> {
     let mut command = git::command(dir).map_err(text)?;
     command
@@ -274,7 +296,15 @@ fn remote_git(
     command.envs(env.iter().copied());
     let shown: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
     let keep = Stdout::Max(OUTPUT_LIMIT);
-    git::limited(command, "git", &shown, &[], &[0], keep, time).map_err(|e| clip_long(&text(e)))
+    let failed = |e| clip_long(&text(e));
+    let mut enough = |_: &[u8]| cancelled();
+    let ran = git::ran_until(command, "git", &shown, &[], keep, time, &mut enough);
+    let ran = ran.map_err(failed)?;
+    if ran.cut {
+        return Err(CANCELLED.into());
+    }
+    let done = git::checked(ran, "git", &shown, &[0], keep).map_err(failed)?;
+    Ok(done.out)
 }
 
 /// An error's text.

@@ -61,6 +61,12 @@ async fn fixture_with(
     let servers = Servers::new(Store::new(dir.path().join("servers")), lists, made);
     let state = Arc::try_unwrap(test_state(dir.path())).ok().unwrap();
     let mut state = state.with_servers(servers, changed);
+    // Never the shell of who runs the tests.
+    let path = crate::wrapper::UserPath {
+        path: dir.path().join("bin").into(),
+        said: true,
+    };
+    state.user_path.send_replace(Some(path));
     change(&mut state);
     let state = Arc::new(state);
     std::fs::create_dir_all(dir.path().join("plugins")).unwrap();
@@ -132,9 +138,7 @@ impl Fixture {
     /// Reads the list of `plugins` now, and gives it.
     async fn reads(&mut self, serial: u64, plugins: &[Json]) -> PluginList {
         self.serves(serial, plugins);
-        self.state
-            .read_plugin_list(&self.app, ListRead::Again)
-            .await;
+        self.state.read_plugin_list(&self.app, ListRead::Again);
         self.list(|list| list.serial == serial && !list.reading)
             .await
     }
@@ -159,13 +163,13 @@ async fn the_list_is_answered_as_it_is_then_as_it_is_read() {
     let mut at = fixture().await;
     at.serves(2, &[entry_of(&zig("1.0.0"), json!({}))]);
     // The app's daily check: nobody asked to see it.
-    at.state.read_plugin_list(&at.app, ListRead::Daily).await;
+    at.state.read_plugin_list(&at.app, ListRead::Daily);
     at.next(|message| matches!(message, Control::PluginWithdrawals { .. }).then_some(()))
         .await;
     assert_eq!(at.state.server_store.lists().list().serial, 2);
 
     // Read a moment ago: only as it is.
-    at.state.read_plugin_list(&at.app, ListRead::Opened).await;
+    at.state.read_plugin_list(&at.app, ListRead::Opened);
     let list = at.list(|_| true).await;
     assert_eq!(
         (list.serial, list.old, list.problem.clone()),
@@ -175,7 +179,7 @@ async fn the_list_is_answered_as_it_is_then_as_it_is_read() {
     assert_eq!((zig.id.as_str(), zig.installed.as_ref()), ("zig", None));
 
     at.serves(1, &[]);
-    at.state.read_plugin_list(&at.app, ListRead::Again).await;
+    at.state.read_plugin_list(&at.app, ListRead::Again);
     let list = at.list(|list| list.problem.is_some()).await;
     let why = "The new list is older than the one Hive has (1, not 2), so it was not used.";
     assert_eq!(list.problem.unwrap().message, why);
@@ -259,8 +263,11 @@ async fn a_click_installs_a_plugin_and_its_server_and_a_withdrawal_stops_both() 
         versions: None,
         why: GONE.into(),
     };
-    let withdrawals = vec![gone];
-    assert_eq!(told, Control::PluginWithdrawals { withdrawals });
+    let expected = Control::PluginWithdrawals {
+        serial: 5,
+        withdrawals: vec![gone],
+    };
+    assert_eq!(told, expected);
 
     // Removed, nothing of it is left, and the list has it no more.
     let remove = crate::daemon::plugins::Change::Remove("zig".into());
@@ -425,7 +432,7 @@ async fn a_second_click_joins_the_first() {
     let mut at = fixture().await;
     let list = at.reads(2, &[entry_of(&zig("1.0.0"), json!({}))]).await;
     let shown = list.plugins[0].shown.clone();
-    at.state.listing.installs().insert("zig".into(), None);
+    let _cancelled = at.state.listing.begin("zig").unwrap().unwrap();
     at.state.install_listed(&at.app, "zig".into(), shown).await;
     // Told of nothing: the first one tells.
     while let Ok(frame) = at.told.try_recv() {
@@ -505,7 +512,7 @@ async fn typescript_is_installed_from_the_app_when_the_list_cannot_be_read() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_remote_service_reads_no_list_and_is_told_what_is_withdrawn() {
     let mut at = fixture_with(|state| state.plugins_dir = None, |_, _| {}).await;
-    at.state.read_plugin_list(&at.app, ListRead::Again).await;
+    at.state.read_plugin_list(&at.app, ListRead::Again);
     assert_eq!(at.failed().await, REMOTE);
     at.state
         .install_listed(&at.app, "zig".into(), String::new())
@@ -517,7 +524,7 @@ async fn a_remote_service_reads_no_list_and_is_told_what_is_withdrawn() {
         versions: Some(vec!["2026-12-21".into()]),
         why: GONE.into(),
     };
-    at.state.withdrawn_there(vec![gone()]);
+    at.state.withdrawn_there(1, vec![gone()]);
     // Each server is told again, so the one withdrawn stops.
     let told = at.next(|message| match message {
         Control::StoredServer { server } => Some(server).filter(|s| s.plugin == "rust"),
@@ -530,7 +537,7 @@ async fn a_remote_service_reads_no_list_and_is_told_what_is_withdrawn() {
 
     // The local one knows its own: an app tells it nothing.
     let local = fixture().await;
-    local.state.withdrawn_there(vec![gone()]);
+    local.state.withdrawn_there(1, vec![gone()]);
     let lists = local.state.server_store.lists();
     assert_eq!(lists.withdrawn_server("rust", "2026-12-21"), None);
 }
@@ -540,9 +547,120 @@ async fn an_app_is_told_what_is_withdrawn_before_its_plugins() {
     let mut at = fixture().await;
     at.state.send_plugins(&at.app).await;
     let first = at.next(Some).await;
-    let withdrawals = Vec::new();
-    assert_eq!(first, Control::PluginWithdrawals { withdrawals });
+    let expected = Control::PluginWithdrawals {
+        serial: 1,
+        withdrawals: Vec::new(),
+    };
+    assert_eq!(first, expected);
     // Its receiver taken by the first, a second drive ends at once.
     let again = tokio::time::timeout(Duration::from_secs(20), drive(at.state.clone()));
     assert!(again.await.is_ok());
+}
+
+impl Fixture {
+    /// Clicks Cancel on the page of `zig`, and gives how its install ends.
+    async fn cancels(&mut self) -> ListedPlugin {
+        self.state.cancel_listed("zig");
+        self.page(|page| page.id == "zig" && !page.installing).await
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_ends_an_install_whatever_it_is_doing_with_no_failure() {
+    let mut at = fixture().await;
+    let dir = at.dir.path().to_owned();
+    let entry = entry_of(&zig("1.0.0"), json!({}));
+    let list = at.reads(2, std::slice::from_ref(&entry)).await;
+    let click = |shown: &str| ("zig".to_owned(), shown.to_owned());
+    let shown = list.plugins[0].shown.clone();
+    // While the list is read, which never ends: from a pipe nobody writes to.
+    let served = dir.join("served");
+    std::fs::remove_file(&served).unwrap();
+    let pipe = std::process::Command::new("mkfifo").arg(&served).status();
+    assert!(pipe.unwrap().success());
+    let (id, page) = click(&shown);
+    at.state.install_listed(&at.app, id, page).await;
+    at.list(|list| list.reading).await;
+    let ended = at.cancels().await;
+    assert_eq!((ended.installed, ended.failed), (None, None));
+    at.list(|list| !list.reading).await;
+    std::fs::remove_file(&served).unwrap();
+
+    // While its files are cloned, from a server that says nothing.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("https://{}/zig", silent.local_addr().unwrap());
+    let source = json!({"source": {"url": url, "tag": "v1", "commit": "0".repeat(40)}});
+    let list = at.reads(3, &[entry_of(&zig("1.0.0"), source)]).await;
+    let (id, page) = click(&list.plugins[0].shown);
+    at.state.install_listed(&at.app, id, page).await;
+    let (mut asked, _) = silent.accept().await.unwrap();
+    let ended = at.cancels().await;
+    assert_eq!((ended.installed, ended.failed), (None, None));
+    // Git is gone: what it opened is closed.
+    let mut rest = Vec::new();
+    let read = tokio::io::AsyncReadExt::read_to_end(&mut asked, &mut rest);
+    tokio::time::timeout(Duration::from_secs(20), read)
+        .await
+        .expect("closed in time")
+        .ok();
+    let left: Vec<_> = std::fs::read_dir(dir.join("plugins")).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+
+    // While its server is downloaded: the plugin is in place by then, and stays.
+    let hangs = "#!/bin/sh\necho '{\"received\":1}'\nexec sleep 30\n";
+    write_program(&dir.join("hive-plugins"), hangs);
+    let list = at.reads(4, std::slice::from_ref(&entry)).await;
+    let (id, page) = click(&list.plugins[0].shown);
+    at.state.install_listed(&at.app, id, page).await;
+    at.next(|message| match message {
+        Control::StoredServer { server } => server.download.filter(|d| d.received == 1),
+        _ => None,
+    })
+    .await;
+    let ended = at.cancels().await;
+    assert_eq!(
+        (ended.installed.as_deref(), ended.failed),
+        (Some("1.0.0"), None)
+    );
+    assert!(!at.state.server_store.holds("zig"));
+    // Nothing on its way: nothing is said.
+    at.state.cancel_listed("zig");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_while_the_last_install_is_being_cancelled_is_refused() {
+    let mut at = fixture().await;
+    let list = at.reads(2, &[entry_of(&zig("1.0.0"), json!({}))]).await;
+    let _cancelled = at.state.listing.begin("zig").unwrap().unwrap();
+    at.state.cancel_listed("zig");
+    let page = ("zig".to_owned(), list.plugins[0].shown.clone());
+    at.state.install_listed(&at.app, page.0, page.1).await;
+    assert_eq!(at.failed().await, "zig is still being cancelled");
+    // One cancelled between its fetch and its place: nothing of it is put there.
+    let lists = at.state.server_store.lists().list();
+    let cancelled = watch::channel(true).1;
+    let placed = at
+        .state
+        .place_listed(lists.find("zig").unwrap(), &cancelled)
+        .await;
+    assert_eq!(placed.unwrap_err(), install::CANCELLED);
+    let left = std::fs::read_dir(at.dir.path().join("plugins")).unwrap();
+    assert_eq!(left.count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_server_shows_on_its_page_and_is_installed_again() {
+    let mut at = fixture().await;
+    let list = at.reads(2, &[entry_of(&zig("1.0.0"), json!({}))]).await;
+    let shown = &list.plugins[0].shown;
+    let done = at.install("zig", shown).await;
+    assert!(done.listed && !done.damaged);
+    let lease = at.state.server_store.lease("zig").ok().unwrap();
+    std::fs::remove_file(lease.program()).unwrap();
+    drop(lease);
+    at.state.read_plugin_list(&at.app, ListRead::Opened);
+    let list = at.list(|_| true).await;
+    assert!(list.plugins[0].damaged && list.plugins[0].update.is_none());
+    let done = at.install("zig", shown).await;
+    assert_eq!((done.damaged, done.failed), (false, None));
 }

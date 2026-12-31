@@ -844,11 +844,15 @@ pub(super) async fn app_frame(
         Ok(Control::InstallServer { plugin }) => state.install_server(session, &plugin),
         Ok(Control::CancelServer { plugin }) => state.server_store.cancel(&plugin),
         Ok(Control::RemoveServer { plugin }) => state.remove_server(session, &plugin),
-        Ok(Control::ReadPluginList { why }) => state.read_plugin_list(session, why).await,
+        Ok(Control::ReadPluginList { why }) => state.read_plugin_list(session, why),
         Ok(Control::InstallListed { id, shown }) => {
             state.install_listed(session, id, shown).await;
         }
-        Ok(Control::PluginWithdrawals { withdrawals }) => state.withdrawn_there(withdrawals),
+        Ok(Control::CancelListed { id }) => state.cancel_listed(&id),
+        Ok(Control::PluginWithdrawals {
+            serial,
+            withdrawals,
+        }) => state.withdrawn_there(serial, withdrawals),
         Ok(Control::PluginConfirm { review }) => {
             state.plugin_change(session, Change::Confirm(review)).await;
         }
@@ -2779,6 +2783,7 @@ mod tests {
         // Then what Hive's list withdrew (39.12f), the plugins, their problems (31.2a), their grammars (31.2b) and the layout
         // (31.2e).
         let withdrawals = Control::PluginWithdrawals {
+            serial: crate::plugins::listed::List::carried().serial,
             withdrawals: Vec::new(),
         };
         let none = crate::plugins::Sent::default();

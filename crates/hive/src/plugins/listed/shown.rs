@@ -1,15 +1,21 @@
 //! What an app is told of the list (39.12f): each plugin as its page shows it, worked out from its
 //! manifest with the words of the install dialog, and against what is installed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::path::Path;
 
+use hive_protocol::CodeSettings;
 use hive_protocol::plugin::PluginSource;
-use hive_protocol::plugin::list::{ListedPlugin, ListedServer, ListedUpdate};
+use hive_protocol::plugin::list::{
+    ListedMac, ListedNeed, ListedPlugin, ListedServer, ListedUpdate,
+};
 use hive_protocol::servers::{ServerFailure, ServerVersion, StoredServer};
 
 use super::{Entry, List, Withdrawn, reads};
+use crate::code::discover;
 use crate::plugins::install::{minus, rank};
-use crate::plugins::manifest::language::Access;
+use crate::plugins::manifest::language::{Access, Language};
 use crate::plugins::{Catalog, Manifest, Plugin, adds, describe};
 use crate::servers::Platform;
 
@@ -18,10 +24,17 @@ pub struct Here<'a> {
     pub catalog: &'a Catalog,
     /// The servers of the store, by plugin.
     pub servers: &'a BTreeMap<String, StoredServer>,
+    /// Those whose files are not all there ([`crate::servers::fetch::Servers::damaged`]).
+    pub damaged: &'a BTreeSet<String>,
     /// The installs from the list on their way (`None`), and why the last ones failed.
     pub installs: &'a BTreeMap<String, Option<ServerFailure>>,
     /// This computer's platform, when Hive can download for it.
     pub platform: Option<Platform>,
+    /// Where this computer's own servers and programs are looked for: the settings' servers, the
+    /// login `PATH` and the user's home.
+    pub code: &'a CodeSettings,
+    pub path: &'a OsStr,
+    pub home: Option<&'a Path>,
 }
 
 /// Every plugin of `list`, by id: one that was withdrawn, only while it is installed.
@@ -66,6 +79,8 @@ pub fn plugin(entry: &Entry, here: &Here) -> Option<ListedPlugin> {
         _ => None,
     };
     let install = here.installs.get(&entry.id);
+    let listed = there.is_some_and(|plugin| plugin.info.listed);
+    let languages = manifest.map(|m| m.languages.iter()).into_iter().flatten();
     let empty = |text: fn(&Manifest) -> &String| manifest.map(text).cloned().unwrap_or_default();
     Some(ListedPlugin {
         id: entry.id.clone(),
@@ -74,6 +89,8 @@ pub fn plugin(entry: &Entry, here: &Here) -> Option<ListedPlugin> {
         description: empty(|m| &m.description),
         authors: manifest.map(|m| m.authors.clone()).unwrap_or_default(),
         kind: entry.kind,
+        languages: languages.map(|language| language.id.clone()).collect(),
+        bundled: entry.shipped(),
         notes: entry.notes.clone(),
         added: entry.added.clone(),
         repository: entry.source.as_ref().map(|source| source.url.clone()),
@@ -82,11 +99,14 @@ pub fn plugin(entry: &Entry, here: &Here) -> Option<ListedPlugin> {
         asks: manifest
             .map(|m| describe(&m.permissions))
             .unwrap_or_default(),
-        server: manifest.and_then(|manifest| listed_server(entry, manifest, here.platform)),
+        server: manifest.and_then(|manifest| listed_server(entry, manifest, here)),
         refused,
         withdrawn,
         update: update.filter(|_| installed.is_some()),
         installed,
+        listed,
+        damaged: here.damaged.contains(&entry.id)
+            || there.is_some_and(|plugin| listed && plugin.manifest.is_none()),
         installing: matches!(install, Some(None)) || server.is_some_and(|s| s.download.is_some()),
         failed: install
             .cloned()
@@ -144,7 +164,7 @@ fn update(
     let there = there?;
     let another = !same(entry, there);
     // Back to an older one only for what the list installed: the user's own Git plugin may be past it.
-    let newer = there.listed || rank(&manifest.version) > rank(&there.info.version);
+    let newer = there.info.listed || rank(&manifest.version) > rank(&there.info.version);
     if !(another && newer || served) {
         return None;
     }
@@ -164,18 +184,16 @@ pub fn same(entry: &Entry, there: &Plugin) -> bool {
         _ => None,
     };
     let named = entry.source.as_ref().map(|source| &source.commit);
-    there.listed && commit == named && there.manifest.as_ref() == entry.manifest.as_ref().ok()
+    there.info.listed && commit == named && there.manifest.as_ref() == entry.manifest.as_ref().ok()
 }
 
-/// The first server of `manifest`'s languages, as Hive downloads it for `platform`.
-fn listed_server(
-    entry: &Entry,
-    manifest: &Manifest,
-    platform: Option<Platform>,
-) -> Option<ListedServer> {
-    let server = &manifest.languages.first()?.server;
+/// The first server of `manifest`'s languages, as Hive downloads it for this computer, and what this
+/// computer has of it already.
+fn listed_server(entry: &Entry, manifest: &Manifest, here: &Here) -> Option<ListedServer> {
+    let language = manifest.languages.first()?;
+    let server = &language.server;
     let pin = entry.pin.as_ref();
-    let build = pin.and_then(|pin| Some((pin, pin.get.get(&platform?)?)));
+    let build = pin.and_then(|pin| Some((pin, pin.get.get(&here.platform?)?)));
     let platforms = pin.map(|pin| pin.get.keys()).into_iter().flatten();
     Some(ListedServer {
         name: server.name.clone(),
@@ -189,11 +207,28 @@ fn listed_server(
         platforms: platforms
             .map(|platform| platform.name().to_owned())
             .collect(),
-        needs: server
-            .needs
-            .iter()
-            .map(|need| need.program.clone())
+        unpacked: build.map_or(0, |(_, download)| download.unpacked),
+        needs: (server.needs.iter())
+            .map(|need| ListedNeed {
+                program: need.program.clone(),
+                name: need.name.clone(),
+                url: need.url.clone(),
+                found: discover::which(&need.program, here.path).is_some(),
+            })
             .collect(),
+        mac: mac(language, here),
+        setup: server.setup.clone(),
+    })
+}
+
+/// The server for `language` this computer has of its own.
+fn mac(language: &Language, here: &Here) -> Option<ListedMac> {
+    let (path, settings) = discover::of_this_computer(here.code, language, here.path, here.home)?;
+    Some(ListedMac {
+        name: path.file_name()?.to_string_lossy().into_owned(),
+        path: path.to_string_lossy().into_owned(),
+        version: None,
+        settings,
     })
 }
 

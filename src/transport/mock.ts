@@ -1296,6 +1296,7 @@ export const MOCK_TIDY: PluginInfo = {
   commands: [],
   stopped: null,
   withdrawn: null,
+  listed: false,
   views: [],
   status: [],
 };
@@ -2541,6 +2542,9 @@ export function createMockTransport(
     },
     async installListed(id, shown) {
       list.install(id, shown);
+    },
+    async cancelListed(id) {
+      list.cancel(id);
     },
     async getDiagnostics() {
       later({ type: "diagnostics", ...MOCK_DIAGNOSTICS });

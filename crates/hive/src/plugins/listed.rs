@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use hive_protocol::plugin::PluginSource;
-use hive_protocol::plugin::list::ListedKind;
+use hive_protocol::plugin::list::{ListedKind, WITHDRAWN_VERSION, WITHDRAWN_VERSIONS};
 use serde::Deserialize;
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
@@ -44,8 +44,6 @@ const SERIAL_MAX: u64 = (1 << 53) - 1;
 /// The most characters of a version's line of notes, and of why a plugin was withdrawn.
 const NOTES_LIMIT: usize = 200;
 const REASON_LIMIT: usize = 300;
-/// The most versions a withdrawal names.
-const VERSIONS_LIMIT: usize = 64;
 /// A list older than this is said to be.
 pub const OLD_DAYS: i64 = 14;
 
@@ -414,9 +412,11 @@ fn withdrawn(written: WrittenWithdrawn) -> Result<Withdrawn, &'static str> {
     }
     let versions = match written.versions {
         Json::String(all) if all == "all" => Versions::All,
-        Json::Array(named) if (1..=VERSIONS_LIMIT).contains(&named.len()) => {
+        Json::Array(named) if (1..=WITHDRAWN_VERSIONS).contains(&named.len()) => {
             let named = named.into_iter().map(|version| match version {
-                Json::String(version) if !version.is_empty() => Ok(version),
+                Json::String(version) if (1..=WITHDRAWN_VERSION).contains(&version.len()) => {
+                    Ok(version)
+                }
                 _ => Err("names what is no version"),
             });
             Versions::These(named.collect::<Result<_, _>>()?)

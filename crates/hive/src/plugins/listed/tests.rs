@@ -240,7 +240,7 @@ fn an_entry_with_no_id_date_or_right_withdrawal_refuses_the_list() {
         ("/withdrawn", withdrawn(day(), json!({})), which),
         (
             "/withdrawn",
-            withdrawn(day(), json!(vec!["1"; VERSIONS_LIMIT + 1])),
+            withdrawn(day(), json!(vec!["1"; WITHDRAWN_VERSIONS + 1])),
             which,
         ),
         (
@@ -253,6 +253,11 @@ fn an_entry_with_no_id_date_or_right_withdrawal_refuses_the_list() {
             withdrawn(day(), json!([""])),
             "zig: withdrawn names what is no version",
         ),
+        (
+            "/withdrawn",
+            withdrawn(day(), json!(["1".repeat(WITHDRAWN_VERSION + 1)])),
+            "zig: withdrawn names what is no version",
+        ),
     ] {
         assert_eq!(broken(with(&right, path, new)), said);
     }
@@ -262,7 +267,7 @@ fn an_entry_with_no_id_date_or_right_withdrawal_refuses_the_list() {
         parse(&[with(
             &right,
             "/withdrawn",
-            withdrawn(day(), json!(vec!["1"; VERSIONS_LIMIT]))
+            withdrawn(day(), json!(vec!["1"; WITHDRAWN_VERSIONS]))
         )])
         .is_ok()
     );

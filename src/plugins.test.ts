@@ -43,6 +43,7 @@ const dusk: PluginInfo = {
   commands: [],
   stopped: null,
   withdrawn: null,
+  listed: false,
   views: [],
   status: [],
 };
@@ -218,6 +219,10 @@ test("Hive's list is kept, and one plugin of it replaced as it changes (39.12f)"
   expect(useHive.getState().pluginList).toEqual({ ...MOCK_LIST, plugins: [installing, zig] });
   // What is withdrawn is for the remote hosts: nothing here changes.
   const before = useHive.getState();
-  apply({ type: "plugin_withdrawals", withdrawals: [{ id: "zig", versions: null, why: "w" }] });
+  apply({
+    type: "plugin_withdrawals",
+    serial: 1,
+    withdrawals: [{ id: "zig", versions: null, why: "w" }],
+  });
   expect(useHive.getState()).toEqual(before);
 });

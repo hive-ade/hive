@@ -1097,7 +1097,7 @@ async fn a_withdrawn_server_is_neither_started_nor_installed() {
         versions: None,
         why: GONE.into(),
     };
-    on.servers.lists().told(vec![told]);
+    on.servers.lists().told(1 << 40, vec![told]);
     assert!(!on.servers.carries("rust") && on.servers.offline("rust").is_none());
     assert_eq!(needed(&on.servers), Err(Missing::NotInstalled));
 }
@@ -1153,4 +1153,32 @@ async fn an_install_is_cancelled_while_the_list_is_read() {
     on.servers.cancel("rust");
     let ended = on.ended().await;
     assert_eq!((ended.failed, ended.installed), (None, None));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_click_forgets_the_last_failure_and_only_a_click_installs_it_still() {
+    let at = Fixture::new();
+    let mut on = at.rust("echo nonsense");
+    on.servers.install("rust").unwrap();
+    assert!(on.ended().await.failed.is_some());
+    on.servers.forget_failure("rust");
+    assert_eq!(on.told.recv().await.unwrap().server.failed, None);
+    assert!(on.servers.jobs().asks("rust"));
+    // None to forget: nothing is told.
+    on.servers.forget_failure("rust");
+    on.servers.forget_failure("nothing");
+    assert!(on.told.try_recv().is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recorded_server_that_is_not_all_there_is_damaged() {
+    let at = Fixture::new();
+    let mut on = at.rust(UNPACK);
+    assert!(!on.servers.damaged("rust"));
+    on.servers.install("rust").unwrap();
+    on.ended().await;
+    assert!(!on.servers.damaged("rust"));
+    let program = on.servers.lease("rust").ok().unwrap().program().to_owned();
+    std::fs::remove_file(program).unwrap();
+    assert!(on.servers.damaged("rust"));
 }

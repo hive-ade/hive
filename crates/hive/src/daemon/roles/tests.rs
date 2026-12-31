@@ -804,8 +804,10 @@ pub(in crate::daemon) fn requests() -> Vec<(Control, Needs)> {
             },
             Owner,
         ),
+        (Control::CancelListed { id: "zig".into() }, Owner),
         (
             Control::PluginWithdrawals {
+                serial: 1,
                 withdrawals: Vec::new(),
             },
             Owner,

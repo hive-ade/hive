@@ -77,7 +77,7 @@ pub(super) fn host(state: &Arc<State>, cache: PathBuf, remote: bool) -> Host {
 }
 
 /// The user's home folder.
-fn home() -> Option<PathBuf> {
+pub(super) fn home() -> Option<PathBuf> {
     std::env::var_os(crate::dirs::HOME).map(PathBuf::from)
 }
 
