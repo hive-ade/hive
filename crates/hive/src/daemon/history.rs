@@ -369,7 +369,8 @@ mod tests {
         assert_eq!(said(next(&mut rx).await), of_work);
         assert!(rx.try_recv().is_err());
         assert!(gone_rx.try_recv().is_err());
-        assert!(state.usage_asks.waiting().is_empty());
+        // Forgotten right after its answer was sent, on another thread.
+        crate::waiting::wait_for(|| state.usage_asks.waiting().is_empty()).await;
         task.abort();
     }
 
