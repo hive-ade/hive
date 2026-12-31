@@ -176,7 +176,7 @@ The built app's webview has no Web Inspector in a release build, and these need 
 | and every other dialog | -24 % [-28, -20]: 4 ms for a "Loading…" in each; not split |
 | both and xterm.js's add-ons | no gain; not split |
 
-**Before and after** (v0.43.0 and this change):
+**Before and after** (v0.43.0 and this change; the first two rows are one run, the others are runs of their own, each with both builds):
 
 | | WebKit | Chromium |
 |---|---|---|
@@ -192,7 +192,7 @@ The built app's webview has no Web Inspector in a release build, and these need 
 
 **Clicked early, some are slower.** The task asked for none of the three slower, also when clicked before the background load ends; that is met since the start of the page in WebKit, not from the click, and not in Chromium:
 
-| From the click, v0.43.0 → this change | WebKit | Chromium |
+| From the click, v0.43.0 → this change (each moment its own run) | WebKit | Chromium |
 |---|---|---|
 | In the instant the rows are made: file | 31 [31-33] → **36** [35-37] | 24 → **57** |
 | the same: Markdown | 13 [12-15] → **26** [25-28] | 31 → **83** |
@@ -213,6 +213,6 @@ WebKit has both parts 33 ms after the first paint, so only a click before that w
 | this change, loading 1 s later | 7 [6-8] | 8 [6-128] |
 | this change, each part in `requestIdleCallback` | 7 [6-8] | 18 [9-56] |
 
-The app's own work after the click takes the same in every build, so running the parts' modules does not hold it up; it is the next frame that comes later when the parts load near the click. Why the frame is late was not found, and the ranges overlap: frames come irregularly in a headless page, also in v0.43.0. The parts already load one at a time with a pause between; waiting for idle time gives no better median. The click here is a timer's, so a task that delays the click itself would not show. In the instant the rows are made, and 1.5 s after them, all five builds agree within their ranges (frame 50 to 63, and 9 to 10). A WebView2 on Windows was not measured. The exception is in `docs/defaults-ledger.md`.
+The app's own work after the click takes the same in every build, so running the parts' modules does not hold it up; it is the next frame that comes later when the parts load near the click. Why the frame is late was not found, and the ranges overlap: frames come irregularly in a headless page, also in v0.43.0. The parts already load one at a time with a pause between; waiting for idle time gives no better median. The click here is a timer's, so a task that delays the click itself would not show. In the instant the rows are made, and 1.5 s after them, all five builds agree within their ranges (frame 50 to 63, and 9 to 10), so the first table's 38 → 85 for Settings did not come back. A WebView2 on Windows was not measured. The exception is in `docs/defaults-ledger.md`.
 
 The code loaded at start: 2,781 → 2,004 kB (JavaScript and CSS), kept by `scripts/start_size.py`.
