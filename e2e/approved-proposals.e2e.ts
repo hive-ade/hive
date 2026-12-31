@@ -93,7 +93,7 @@ for (const theme of ["hive-dark", "hive-light"]) {
       return panelWorktree(useHive.getState()).worktree.path;
     });
     const comments = Array.from({ length: 120 }, (_, i) => comment(i + 1));
-    const icon = page.getByRole("tab", { name: "Comments (120 open)" });
+    const icon = page.getByRole("tab", { name: "Comments, 99+ open" });
     await receive(page, { type: "comments", path, comments });
     await expect(icon).toHaveText("99+");
     await look("comments-closed", [".panel-rail"]);

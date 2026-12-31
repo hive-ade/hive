@@ -1131,10 +1131,10 @@ test("the Comments icon counts the shown worktree's open comments, the view clos
   expect([icon().textContent, icon().title]).toEqual(["", "Comments"]);
   // As the view's "Open" group: neither the resolved nor the outdated.
   const some = [comment(1), comment(2, { resolved: true }), comment(3, { outdated: true })];
-  expect(count(some)).toEqual(["1", "Comments (1 open)"]);
+  expect(count(some)).toEqual(["1", "Comments, 1 open"]);
   const many = Array.from({ length: 100 }, (_, i) => comment(i));
-  expect(count(many.slice(1))).toEqual(["99", "Comments (99 open)"]);
-  expect(count(many)).toEqual(["99+", "Comments (100 open)"]);
+  expect(count(many.slice(1))).toEqual(["99", "Comments, 99 open"]);
+  expect(count(many)).toEqual(["99+", "Comments, 99+ open"]);
   expect(count([])).toEqual(["", "Comments"]);
   // Another worktree's are its own.
   count(some);

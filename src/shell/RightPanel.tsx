@@ -642,9 +642,10 @@ function PanelRail(props: { views: PanelViewEntry[]; view: PanelView; open: bool
       onKeyDown={onKeyDown}
     >
       {views.map((v, i) => {
-        // The open comments, counted on their icon (39.14), and in its name.
-        const count = v.view === "comments" ? comments : 0;
-        const label = count > 0 ? `${v.label} (${count} open)` : v.label;
+        // The open comments, counted on their icon (39.14), and in its name with the same words.
+        const listed = v.view === "comments" ? comments : 0;
+        const count = listed > 99 ? "99+" : listed;
+        const label = count ? `${v.label}, ${count} open` : v.label;
         return (
           <Fragment key={v.view}>
             {i > 0 && views[i - 1]?.group !== v.group && (
@@ -660,7 +661,7 @@ function PanelRail(props: { views: PanelViewEntry[]; view: PanelView; open: bool
               onClick={() => showPanelView(v.view)}
             >
               {v.icon}
-              {count > 0 && <span className="rail-count">{count > 99 ? "99+" : count}</span>}
+              {count ? <span className="rail-count">{count}</span> : null}
             </button>
           </Fragment>
         );
