@@ -121,7 +121,11 @@ export function OutputDialog() {
       </Dialog.Header>
       <Dialog.Body>
         {missing && <p role="note">{MISSING[missing]}</p>}
-        <Late part={editorPart}>{({ OutputText }) => <OutputText text={output.text} />}</Late>
+        <div className="output-text">
+          <Late part={editorPart} takesFocus>
+            {({ OutputText }) => <OutputText text={output.text} />}
+          </Late>
+        </div>
       </Dialog.Body>
       <Dialog.Footer line={exit !== null && <Fact name="exit status">{String(exit)}</Fact>}>
         <Dialog.Cancel>Close</Dialog.Cancel>

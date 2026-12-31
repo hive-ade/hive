@@ -2908,7 +2908,9 @@ div.media-view {
 
 /* Why a file shows no text (binary, too large, unreadable; loading): one line in the middle of
    the view, as the panel's empty views (35.1). */
-.file-view-body > .file-why {
+.file-view-body > .file-why,
+.file-view > .file-why,
+.output-text > .file-why {
   flex: 1;
   display: flex;
   align-items: center;
@@ -10217,6 +10219,8 @@ button.plugin-status:hover {
   height: 60vh;
   min-height: 120px;
   flex: 0 1 auto;
+  display: flex;
+  flex-direction: column;
   border: var(--border-w) solid var(--border-subtle);
   border-radius: var(--radius-md);
   overflow: hidden;

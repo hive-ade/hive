@@ -32,5 +32,5 @@ export function OutputText({ text }: { text: string }) {
     view.focus();
     return () => viewer.destroy();
   }, [text]);
-  return <div className="code-view output-text" ref={parent} />;
+  return <div className="code-view" ref={parent} />;
 }
