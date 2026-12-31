@@ -62,6 +62,16 @@
 #       Every macOS key the updater may look up (`darwin-<arch>` and `darwin-<arch>-app`, TODO 26.5)
 #       has the one universal tarball and its signature. An installed Hive reads only these keys,
 #       never an asset's name, so this is what keeps it updating.
+#   macos-bundle.sh bundle <arguments of `tauri bundle`>
+#       CI only (it drives Finder's windows): `bun tauri bundle`, with the .dmg's window laid out as
+#       bundle.macOS.dmg says (TODO 39.3). Only Finder writes that layout, asked by AppleScript, which
+#       Tauri skips under $CI unless told not to. A runner's Finder can fail or never answer, and a
+#       plain .dmg installs as well: after BUNDLE_TRIES (2) failures, whatever failed, each cut after
+#       BUNDLE_SECONDS (1200; more where Apple notarizes), it bundles without the layout, with a
+#       warning on the run.
+#   macos-bundle.sh check-dmg <dmg>
+#       The .dmg holds the app and the link to Applications, and its window is laid out as configured
+#       (scripts/dmg_layout.py). Mounted read-only in a temporary folder, with no window.
 set -euo pipefail
 
 die() { echo "macos-bundle: $*" >&2; exit 1; }
@@ -504,7 +514,43 @@ release_notes() {
   grep -qF "${FIRST_SIGNED_NOTE%%$'\n'*}" <<<"$earlier" || echo "$FIRST_SIGNED_NOTE"
 }
 
+# within <seconds> <command…>: its status, or 124 once it ran too long and its whole process group
+# (macOS has no `timeout`) was stopped.
+within() {
+  python3 -c '
+import os, signal, subprocess, sys
+run = subprocess.Popen(sys.argv[2:], start_new_session=True)
+try:
+    sys.exit(run.wait(float(sys.argv[1])))
+except subprocess.TimeoutExpired:
+    os.killpg(run.pid, signal.SIGKILL)
+    run.wait()
+    sys.exit(124)' "$@"
+}
+
+bundle() {
+  local try tries=${BUNDLE_TRIES:-2}
+  for ((try = 1; try <= tries; try++)); do
+    if TAURI_BUNDLER_DMG_IGNORE_CI=true within "${BUNDLE_SECONDS:-1200}" bun tauri bundle "$@"; then return; fi
+    echo "macos-bundle: bundling failed or took too long (try $try of $tries)" >&2
+  done
+  echo "::warning title=Bundled without the .dmg's layout::Bundling failed $tries times (why is in this step's log), so it was done again without laying the .dmg's window out. A plain .dmg installs the same."
+  CI=true TAURI_BUNDLER_DMG_IGNORE_CI=false bun tauri bundle "$@"
+}
+
+check_dmg() {
+  [ -f "$1" ] || die "no such .dmg: $1"
+  mount=$(mktemp -d)
+  # A global, as the trap runs at exit.
+  trap 'hdiutil detach "$mount" -quiet 2>/dev/null || true; rmdir "$mount" 2>/dev/null || true' EXIT
+  hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mount" "$1" >/dev/null
+  scripts/dmg_layout.py "$mount" src-tauri/tauri.release.macos.conf.json || die "the .dmg's window is not laid out as configured"
+  echo "$1: the window is laid out as configured"
+}
+
 case ${1:-} in
+  bundle) shift; bundle "$@" ;;
+  check-dmg) [ $# = 2 ] || die "usage: $0 check-dmg <dmg>"; check_dmg "$2" ;;
   signing-mode) [ $# = 1 ] || die "usage: $0 signing-mode"; signing_mode ;;
   new-certificate) [ $# = 2 ] || die "usage: $0 new-certificate <new folder>"; new_certificate "$2" ;;
   import-certificate) [ $# = 2 ] || die "usage: $0 import-certificate <new keychain>"; import_certificate "$2" ;;
@@ -520,5 +566,5 @@ case ${1:-} in
     [ $# -ge 2 ] && [ $# -le 4 ] || die "usage: $0 check <Hive.app> [--developer-id | --self-signed <SHA-1>]"
     check "$2" "${3:-}" "${4:-}"
     ;;
-  *) die "usage: $0 signing-mode | new-certificate <new folder> | import-certificate <new keychain> | sign-hive <hive binary> | sign-plugins <hive-plugins binary> | fetch-typescript <folder> | release-notes <signing mode> | check <Hive.app> [--developer-id | --self-signed <SHA-1>] | dsyms <Hive.app> <folder> | join-dsyms <arm64 folder> <x86_64 folder> <new folder> | check-updater <latest.json> | smoke <Hive.app>" ;;
+  *) die "usage: $0 signing-mode | new-certificate <new folder> | import-certificate <new keychain> | sign-hive <hive binary> | sign-plugins <hive-plugins binary> | fetch-typescript <folder> | release-notes <signing mode> | check <Hive.app> [--developer-id | --self-signed <SHA-1>] | dsyms <Hive.app> <folder> | join-dsyms <arm64 folder> <x86_64 folder> <new folder> | check-updater <latest.json> | smoke <Hive.app> | bundle <arguments of tauri bundle> | check-dmg <dmg>" ;;
 esac

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 660 400" width="660" height="400">
+  <!-- The .dmg window's background (TODO 39.3). scripts/dmg-background.sh makes background.tiff of it.
+       Frame and pane, no colour (docs/review/design/identity.md §5): the frame, Hive Dark's, speaks;
+       the pane holds the two icons Finder draws at the positions in tauri.release.macos.conf.json.
+       Finder writes their names in black or in white, and an image cannot tell which: on the pane's
+       grey both have a contrast of at least 4.5:1. -->
+  <rect width="660" height="400" fill="#1b1c1c"/>
+  <text x="330" y="33" text-anchor="middle" font-family="Atkinson Hyperlegible Next" font-weight="500" font-size="15" fill="#dcdddf">Drag Hive to Applications</text>
+  <path d="M10 400V60a8 8 0 0 1 8-8H642a8 8 0 0 1 8 8V400Z" fill="#757677"/>
+  <path d="M290 196H370M354 180L370 196L354 212" fill="none" stroke="#fdfdfe" stroke-width="3"/>
+</svg>

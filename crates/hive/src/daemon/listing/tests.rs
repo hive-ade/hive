@@ -365,7 +365,7 @@ async fn a_secret_an_update_cannot_delete_is_told() {
     let dir = at.dir.path().to_owned();
     // A Keychain that deletes nothing.
     let program = dir.join("security");
-    write_program(&program, "#!/bin/sh\necho locked >&2\nexit 1\n".into());
+    write_program(&program, "#!/bin/sh\necho locked >&2\nexit 1\n");
     let service = Arc::new(at.state.plugin_service(&program));
     at.state.plugin_hosts.serve(service);
     let mire = |version: &str| {

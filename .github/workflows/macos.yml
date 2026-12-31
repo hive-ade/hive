@@ -46,7 +46,7 @@ jobs:
             grep -qvE '\.md$|^docs/|^\.claude/(skills|agents)/' <<< "$files" ||
               grep -qxE 'docs/(architecture|plugins)\.md' <<< "$files" ||
               code=false
-            grep -qE '^(([^/]*/)?tauri[^/]*\.json$|src-tauri/[^/]*\.(plist|entitlements)$|Cargo\.toml$|scripts/macos-bundle\.sh$|crates/hive/src/servers/pins\.json$|scripts/linux-smoke\.sh$|\.github/workflows/(macos|linux-remote)\.yml$)' <<< "$files" ||
+            grep -qE '^(([^/]*/)?tauri[^/]*\.json$|src-tauri/[^/]*\.(plist|entitlements)$|src-tauri/dmg/|Cargo\.toml$|scripts/(macos-bundle\.sh|dmg_layout\.py)$|crates/hive/src/servers/pins\.json$|scripts/linux-smoke\.sh$|\.github/workflows/(macos|linux-remote)\.yml$)' <<< "$files" ||
               bundle=false
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
@@ -180,11 +180,13 @@ jobs:
       - run: |
           scripts/macos-bundle.sh sign-hive src-tauri/resources/hive
           scripts/macos-bundle.sh sign-plugins src-tauri/resources/hive-plugins
-          bun tauri bundle --target universal-apple-darwin --config src-tauri/tauri.release.macos.conf.json --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          scripts/macos-bundle.sh bundle --target universal-apple-darwin --config src-tauri/tauri.release.macos.conf.json --config '{"bundle":{"createUpdaterArtifacts":false}}'
       # Both architectures are there, the bundle validates (`codesign --verify --deep --strict`), the
       # nested `hive` has the app's signer in each, the JIT entitlement and the folder prompts' texts
       # are there (TODO 17.11, 26.5).
       - run: scripts/macos-bundle.sh check target/universal-apple-darwin/release/bundle/macos/Hive.app
+      # The .dmg's window as Finder left it here: its background, size and icon positions (TODO 39.3).
+      - run: scripts/macos-bundle.sh check-dmg target/universal-apple-darwin/release/bundle/dmg/*.dmg
       # Each joined dSYM's UUIDs are the bundled binary's (`dwarfdump --uuid`).
       - run: |
           scripts/macos-bundle.sh join-dsyms target/aarch64-apple-darwin/release target/x86_64-apple-darwin/release dsym

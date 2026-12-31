@@ -441,6 +441,8 @@ The release workflow first checks that the `ci` and `macos` runs of the tagged c
 
 The macOS app and the `hive` inside it are signed with Hive's self-signed certificate when the `release` environment holds its three secrets (below), and otherwise ad-hoc, with a warning on the run, since each update then loses what macOS allowed Hive; local development builds stay ad-hoc. All six Developer ID secrets come first, and make the workflow sign both with that identity (hardened runtime), notarize and staple the app, and check it with `spctl`: `APPLE_CERTIFICATE` (the "Developer ID Application" certificate and key, a `.p12` in base64), `APPLE_CERTIFICATE_PASSWORD` (its export password), `APPLE_SIGNING_IDENTITY` (e.g. `Developer ID Application: Name (TEAMID)`), and an App Store Connect API key for the notary service: `APPLE_API_ISSUER` (issuer ID), `APPLE_API_KEY` (key ID) and `APPLE_API_KEY_P8` (the `.p8` file's contents). A partial set of either fails the release. Hive has never been notarized: whoever first adds the Developer ID secrets must first see Apple notarize a trial build, since the app carries TypeScript's archives with programs signed by Microsoft inside (38.21c). `scripts/macos-bundle.sh check` is the bundle check `macos.yml` and the release run. The app and its `hive` are universal (Apple Silicon and Intel, `universal-apple-darwin`): one `.dmg` and one updater tarball for both, which `latest.json` offers under the `darwin-aarch64` and `darwin-x86_64` keys. The release also carries `Hive_universal.dSYM.zip`, the dSYMs of the app and its `hive` (line tables, both architectures; `scripts/macos-bundle.sh dsyms` checks their UUIDs are the shipped binaries'), for reading a crash report: `atos -arch <arm64 or x86_64> -o hive-app.dSYM -l <load address> <address>`. Logs on macOS: `~/Library/Logs/Hive/daemon.log` and `app.log`, the previous run's as `.1`.
 
+The last job, `homebrew`, writes the cask of the published `.dmg` (`scripts/homebrew-cask.sh`) and pushes it to the tap [`hive-ade/homebrew-tap`](https://github.com/hive-ade/homebrew-tap), which `brew install --cask hive-ade/tap/hive` reads. It needs the secret `HOMEBREW_TAP_TOKEN` in the `release` environment: a fine-grained personal access token with access to that repository only and the permission **Contents: Read and write**. Without the secret the job says so on the run and changes nothing; the tap stays at the version it had. The release is out before this job starts, so a failure in it (an expired token) leaves only the tap behind: fix it and run the job again.
+
 #### Signing with Hive's certificate
 
 Done once. The certificate is Hive's identity for macOS: its designated requirement names the certificate rather than one build's `cdhash`, so what the user allowed survives updates. A new certificate is a new identity, so keep these files safe.
@@ -467,10 +469,17 @@ Only through the package managers' CLIs, never by editing manifests or lockfiles
 
 ## Status
 
-A personal project in active development (see the [releases](https://github.com/hive-ade/hive/releases)): expect rough edges. Bug reports and ideas are welcome in [issues](https://github.com/hive-ade/hive/issues).
+A personal project in active development (see the [releases](https://github.com/hive-ade/hive/releases)): expect rough edges. Bug reports and ideas are welcome in [issues](https://github.com/hive-ade/hive/issues); [CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change.
 
 ## License
 
-No license has been chosen yet.
+Hive is licensed under either of
+
+- the Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <https://www.apache.org/licenses/LICENSE-2.0>)
+- the MIT license ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/license/mit>)
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
 
 The emoji in the terminal and the editor are [Twemoji](https://github.com/twitter/twemoji), © Twitter, Inc and other contributors, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), in [Mozilla's font](https://github.com/mozilla/twemoji-colr), whose variation selector Hive gives no width. The app carries its fonts' licences in its `licenses` resource folder.

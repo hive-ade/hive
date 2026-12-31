@@ -2,6 +2,7 @@
   "name": "hive",
   "private": true,
   "version": "0.43.0",
+  "license": "MIT OR Apache-2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
