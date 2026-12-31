@@ -401,6 +401,7 @@
       "process": []
     },
     "id": "prisma-dusk",
+    "listed": false,
     "name": "Prisma Dusk",
     "permissions": {
       "agents": false,
