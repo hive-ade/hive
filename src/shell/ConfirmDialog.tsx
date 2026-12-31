@@ -1,8 +1,10 @@
+import { useEffect } from "react";
 import { ask, openModal, useHive } from "../store";
 import { fileTabState } from "../tabs";
 import { transport } from "../transport";
-import { Dialog } from "../ui/Dialog";
+import { Dialog, SUBMIT } from "../ui/Dialog";
 import { isDirty } from "../viewer/buffer";
+import { guardQuestion } from "../viewer/sendEnter";
 
 /** Asks before dropping the unsaved edits of `path`; `then` runs once the user picks Discard. */
 export const askDiscard = (path: string, then: () => void) =>
@@ -42,16 +44,21 @@ export function askRemoveProject(id: string): void {
 
 /**
  * The yes/no question of `ask` (8.20), in the app's look instead of the WebView's `confirm`. Its
- * action is destructive, so Cancel has the focus: Enter cancels, Esc too. Either answer goes back
- * to the dialog it was asked from, if any (`Question.back`).
+ * action is destructive, so Cancel has the focus: Enter cancels, Esc too. One that only asks to go
+ * on (`Question.goOn`, "Commit?") has it on its action, which the Enter that asked cannot press.
+ * Either answer goes back to the dialog it was asked from, if any (`Question.back`).
  */
 export function ConfirmDialog() {
   const question = useHive((s) => s.question);
+  const goOn = !!question?.goOn;
+  useEffect(() => {
+    if (goOn) guardQuestion();
+  }, [goOn]);
   if (!question) return null;
   const cancel = () => openModal(question.back ?? null);
   return (
     <Dialog
-      destructive
+      {...(goOn ? { focus: SUBMIT } : { destructive: true })}
       onClose={cancel}
       onSubmit={() => {
         // Closed first, so `run` may ask again. Only on the host it was asked on (26.18).

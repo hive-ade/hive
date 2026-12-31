@@ -40,9 +40,24 @@ test("every question's action is the primary's plain ink, no red, and opens on C
   asking();
   expect(button("Discard").className).toBe("primary");
   expect(document.activeElement).toBe(button("Cancel"));
-  act(() => ask({ title: "Commit?", text: "t", action: "Commit", run: () => {} }));
-  expect(button("Commit").className).toBe("primary");
+  act(() => ask({ title: "Delete?", text: "t", action: "Delete", run: () => {} }));
+  expect(button("Delete").className).toBe("primary");
   expect(document.activeElement).toBe(button("Cancel"));
+});
+
+test("a question that only asks to go on opens on its action, kept from the Enter that asked", () => {
+  const run = mock(() => {});
+  render(<App />);
+  act(() => apply({ type: "welcome", version: "0.1.0", distro: null }));
+  act(() => ask({ title: "Commit?", text: "t", action: "Commit", goOn: true, run }));
+  expect(document.activeElement).toBe(button("Commit"));
+  // Each key that answers is named: Esc cancels, Enter commits.
+  const keys = [...dialog("Commit?").querySelectorAll(".key-cap")].map((k) => k.parentElement);
+  expect(keys).toEqual([button("Cancel"), button("Commit")]);
+  // The key that asked, still held.
+  expect(fireEvent.keyDown(button("Commit"), { key: "Enter", repeat: true })).toBe(false);
+  fireEvent.click(button("Commit"));
+  expect(run).toHaveBeenCalledTimes(1);
 });
 
 test("the action runs once and closes the dialog", () => {

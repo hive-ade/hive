@@ -660,6 +660,8 @@ export type Question = {
   text: string;
   action: string;
   run: () => void;
+  /** It only asks to go on (39.14): opened on its action, so Enter answers it, not on Cancel. */
+  goOn?: boolean;
   /** The dialog asked from, shown again (still open underneath) once answered. */
   back?: Modal;
   /** The deleted files with unsaved edits it asks about: a later deletion adds to them. */

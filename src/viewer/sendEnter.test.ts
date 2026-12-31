@@ -1,15 +1,17 @@
 import { afterAll, beforeEach, expect, spyOn, test } from "bun:test";
-import { DOUBLE_PRESS, enterRepeats, guardEnter } from "./sendEnter";
+import { DOUBLE_PRESS, enterRepeats, guardEnter, guardQuestion } from "./sendEnter";
 
 const pane = document.createElement("div");
 pane.className = "xterm";
 const terminal = pane.appendChild(document.createElement("textarea"));
 const field = document.createElement("input");
-document.body.append(pane, field);
+const question = document.createElement("dialog");
+const action = question.appendChild(document.createElement("button"));
+document.body.append(pane, field, question);
 
 /** The keys that reached the terminal or the field. */
 const got: string[] = [];
-for (const el of [terminal, field])
+for (const el of [terminal, field, action])
   el.addEventListener("keydown", (event) => got.push((event as KeyboardEvent).key));
 
 // After every send of the test files before, whose own copies of the module listen here too.
@@ -80,6 +82,29 @@ test("only an Enter in a terminal after a send is kept back", () => {
   expect(key(field, "keydown", 50)).toBe(true);
   expect(key(terminal, "keydown", 50)).toBe(false);
   expect(got).toEqual(["a", "Enter"]);
+});
+
+test("the Enter or Space that opened a question on its action never answers it", () => {
+  key(field, "keydown", 0);
+  guardQuestion();
+  // Held, however late its repeats begin, then let go and pressed again at once.
+  expect(key(action, "keydown", DOUBLE_PRESS + 100, { repeat: true })).toBe(false);
+  key(action, "keyup", 30);
+  expect(key(action, "keydown", DOUBLE_PRESS - 1)).toBe(false);
+  key(action, "keyup", 10);
+  // Other keys go through: Esc cancels at once.
+  expect(key(action, "keydown", 10, { key: "Escape" })).toBe(true);
+  expect(key(action, "keydown", DOUBLE_PRESS)).toBe(true);
+  expect(key(action, "keydown", 10)).toBe(true);
+  // Space answers at its release, so its second press counts from the question.
+  now += 10_000;
+  guardQuestion();
+  expect(key(action, "keydown", DOUBLE_PRESS - 1, { key: " " })).toBe(false);
+  expect(key(action, "keydown", 1, { key: " " })).toBe(true);
+  // Outside the question nothing is kept back.
+  guardQuestion();
+  expect(key(terminal, "keydown", 10)).toBe(true);
+  expect(key(field, "keydown", 10, { key: " " })).toBe(true);
 });
 
 test("a held Enter's repeats are told from a press", () => {

@@ -49,6 +49,51 @@ test("commit: stage a file by its box, commit it asked first, then push the bran
   );
 });
 
+test("Commit? opens on Commit: the Enter that asked, held or pressed twice, commits nothing", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("navigation", { name: "Projects" })
+    .getByRole("button", { name: "fix-login" })
+    .click();
+  const panel = page.getByRole("complementary", { name: "Side panel" });
+  await panel.getByRole("tablist", { name: "Panel" }).getByRole("tab", { name: "Diff" }).click();
+  const box = panel.getByRole("region", { name: "Commit" });
+  await box.getByRole("checkbox").click();
+  await expect(box).toContainText("2 of 2 staged");
+  await box.getByLabel("Commit message").fill("Keep the session longer");
+  const ask = box.getByRole("button", { name: "Commit…" });
+  const confirm = page.getByRole("dialog", { name: "Commit?" });
+  const commit = confirm.getByRole("button", { name: "Commit" });
+  const committed = page.getByRole("status", { name: "Messages" }).getByText("Committed 4f2a9c1");
+
+  // Held: each further "down" is a repeat, as the system sends them.
+  await ask.focus();
+  for (let i = 0; i < 5; i++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  // And at once again.
+  await page.keyboard.press("Enter");
+  await expect(commit).toBeFocused();
+  await expect(box.getByLabel("Commit message")).toHaveValue("Keep the session longer");
+  await page.keyboard.press("Escape");
+  await expect(confirm).toHaveCount(0);
+  await expect(ask).toBeFocused();
+  // Space pressed twice.
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Space");
+  await expect(commit).toBeFocused();
+  await expect(committed).toHaveCount(0);
+
+  // An Enter of its own commits: one too soon is kept back, so it is pressed until it does.
+  await expect(async () => {
+    await page.waitForTimeout(600);
+    await page.keyboard.press("Enter");
+    await expect(confirm).toHaveCount(0, { timeout: 200 });
+  }).toPass();
+  await expect(committed).toBeVisible();
+});
+
 test("push: a rejected push shows git's message and pushes nothing", async ({ page }) => {
   await page.goto("/");
   const tree = page.getByRole("navigation", { name: "Projects" });

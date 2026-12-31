@@ -77,6 +77,7 @@ export function askCommit(
     title: "Commit?",
     text: `Commit ${files}${branch ? ` on ${branch}` : ""} as “${subject}”? The repository's hooks run as git runs them.`,
     action: "Commit",
+    goOn: true,
     run: () => {
       setGit(worktree, { busy: "commit", error: null });
       void transport.commit(worktree, message);
