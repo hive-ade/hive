@@ -994,6 +994,7 @@ const SERVICE_MESSAGES: &[&str] = &[
     "Terminals",
     "Badge",
     "UnhookedAgent",
+    "UnhookedAgentOver",
     "TerminalProgress",
     "CommandFinished",
     "TerminalNotification",

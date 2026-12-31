@@ -359,6 +359,9 @@ function reduce(s: HiveState, m: Exclude<HostMessage, PromptMessage>): Partial<H
       const { type: _, ...versions } = m;
       return { connection: { status: "version_mismatch", ...versions } };
     }
+    // Its host's link is back: whether Hive follows its Claude is told again (39.14).
+    case "terminal_reattached":
+      return patchTerminal(s, m.channel, { unhooked: false });
     // A kept terminal (18.21) is open again for this page; its tab comes with `reattachTerminal`.
     case "terminal_kept":
     case "terminal_opened": {
@@ -384,6 +387,8 @@ function reduce(s: HiveState, m: Exclude<HostMessage, PromptMessage>): Partial<H
     }
     case "unhooked_agent":
       return patchTerminal(s, m.channel, { unhooked: true });
+    case "unhooked_agent_over":
+      return patchTerminal(s, m.channel, { unhooked: false });
     case "badge":
       return patchTerminal(s, m.channel, { badge: m.text });
     case "agent_detected": {
@@ -1129,7 +1134,6 @@ function reduce(s: HiveState, m: Exclude<HostMessage, PromptMessage>): Partial<H
     case "terminal_held":
     // Taken before any host's data (`hostLinked`).
     case "host_link":
-    case "terminal_reattached":
     // Kept in the inbox by `notify`.
     case "pull_ended":
     case "command_finished":

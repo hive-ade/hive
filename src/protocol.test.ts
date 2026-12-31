@@ -87,6 +87,7 @@ const FIELDS: { [T in ServiceMessage["type"]]: Fields<Extract<ServiceMessage, { 
   terminal_held: { channel: true, held: true },
   terminal_exited: { channel: true, code: true },
   unhooked_agent: { channel: true },
+  unhooked_agent_over: { channel: true },
   badge: { channel: true, text: true },
   terminal_progress: { channel: true, state: true, value: true },
   command_finished: { channel: true, exit: true, secs: true, quiet: true },

@@ -99,6 +99,9 @@
     "type": "unhooked_agent"
   },
   {
+    "type": "unhooked_agent_over"
+  },
+  {
     "type": "terminal_progress",
     "state": "normal",
     "value": 40

@@ -220,6 +220,7 @@ sort! {
         | Terminals
         | Badge
         | UnhookedAgent
+        | UnhookedAgentOver
         | TerminalProgress
         | CommandFinished
         | TerminalNotification
@@ -530,6 +531,7 @@ fn samples() -> Vec<Control> {
         },
         Badge { text: s("db") },
         UnhookedAgent,
+        UnhookedAgentOver,
         TerminalProgress {
             state: ProgressState::Normal,
             value: 40,

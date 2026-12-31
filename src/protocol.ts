@@ -168,6 +168,7 @@ export type ServiceMessage =
   // 36.20: a closed terminal is held for its Undo, or no longer.
   | { type: "terminal_held"; channel: number; held: boolean }
   | { type: "unhooked_agent"; channel: number }
+  | { type: "unhooked_agent_over"; channel: number }
   // `hive badge` in that terminal; empty clears it.
   | { type: "badge"; channel: number; text: string }
   // 17.25: a program's OSC 9;4 progress (`value` 0–100), sent when it changes.

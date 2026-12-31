@@ -203,6 +203,19 @@ test("terminal messages update only their terminal", () => {
   });
 });
 
+test("a terminal attached again is not followed only once told so again (39.14)", () => {
+  const unhooked = () => useHive.getState().terminals[1]?.unhooked;
+  apply({ type: "terminal_opened", channel: 1, worktree: null, account: "Default" });
+  apply({ type: "unhooked_agent", channel: 1 });
+  expect(unhooked()).toBe(true);
+  // Its Claude may have ended, or be followed, while the link was down.
+  apply({ type: "terminal_reattached", channel: 1 });
+  expect(unhooked()).toBe(false);
+  apply({ type: "unhooked_agent", channel: 1 });
+  apply({ type: "unhooked_agent_over", channel: 1 });
+  expect(unhooked()).toBe(false);
+});
+
 test("a terminal's account line needs two accounts in use by the spaces and its name (21.7, 22.5)", () => {
   const accounts = [{ name: "Work", config_dir: "/w" }];
   const s = useHive.getState();

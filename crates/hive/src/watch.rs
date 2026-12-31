@@ -12,6 +12,15 @@ pub const INTERVAL: Duration = Duration::from_secs(1);
 /// How long a `claude` may run before its `SessionStart` is considered missing.
 pub const UNHOOKED_AFTER: Duration = Duration::from_secs(5);
 
+/// What a tick has to tell of its terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// A `claude` runs without Hive's hooks.
+    Unhooked,
+    /// The one told of ended, or its hooks came after all (39.14).
+    Over,
+}
+
 /// Per-terminal detector state.
 #[derive(Debug, Default)]
 pub struct Watch {
@@ -26,22 +35,30 @@ impl Watch {
         self.hooked = true;
     }
 
-    /// Updates the state; true exactly once per unhooked `claude` run.
-    pub fn tick(&mut self, claude_running: bool, now: Instant) -> bool {
-        if !claude_running {
-            *self = Self::default();
-            return false;
-        }
-        let since = *self.claude_since.get_or_insert(now);
-        let warn = !self.hooked && !self.warned && now.duration_since(since) >= UNHOOKED_AFTER;
-        self.warned |= warn;
-        warn
+    /// Its app starts over (a reload): what it was told, it is told again.
+    pub fn reattached(&mut self) {
+        self.warned = false;
     }
 
-    /// A `claude` runs, unhooked, and may still be warned about: it needs ticks even while
-    /// its terminal is quiet.
+    /// Updates the state: [`Change::Unhooked`] exactly once per unhooked `claude` run, then
+    /// [`Change::Over`] once.
+    pub fn tick(&mut self, claude_running: bool, now: Instant) -> Option<Change> {
+        if !claude_running {
+            return std::mem::take(self).warned.then_some(Change::Over);
+        }
+        let since = *self.claude_since.get_or_insert(now);
+        if self.hooked {
+            return std::mem::take(&mut self.warned).then_some(Change::Over);
+        }
+        let warn = !self.warned && now.duration_since(since) >= UNHOOKED_AFTER;
+        self.warned |= warn;
+        warn.then_some(Change::Unhooked)
+    }
+
+    /// A `claude` runs, unhooked, and may still be warned about, or its hooks came after the
+    /// warning: it needs ticks even while its terminal is quiet.
     pub fn pending(&self) -> bool {
-        self.claude_since.is_some() && !self.hooked && !self.warned
+        self.claude_since.is_some() && self.hooked == self.warned
     }
 }
 
@@ -66,10 +83,10 @@ mod tests {
     fn warns_once_when_no_session_start_arrives_in_time() {
         let start = Instant::now();
         let mut watch = Watch::default();
-        assert!(!watch.tick(true, start));
-        assert!(!watch.tick(true, at(start, 4_999)));
-        assert!(watch.tick(true, at(start, 5_000)));
-        assert!(!watch.tick(true, at(start, 6_000)));
+        assert_eq!(watch.tick(true, start), None);
+        assert_eq!(watch.tick(true, at(start, 4_999)), None);
+        assert_eq!(watch.tick(true, at(start, 5_000)), Some(Change::Unhooked));
+        assert_eq!(watch.tick(true, at(start, 6_000)), None);
     }
 
     #[test]
@@ -92,9 +109,40 @@ mod tests {
     fn a_session_start_prevents_the_warning() {
         let start = Instant::now();
         let mut watch = Watch::default();
-        assert!(!watch.tick(true, start));
+        assert_eq!(watch.tick(true, start), None);
         watch.hooked();
-        assert!(!watch.tick(true, at(start, 10_000)));
+        assert_eq!(watch.tick(true, at(start, 10_000)), None);
+    }
+
+    #[test]
+    fn a_session_start_after_the_warning_takes_it_back() {
+        let start = Instant::now();
+        let mut watch = Watch::default();
+        watch.tick(true, start);
+        assert_eq!(watch.tick(true, at(start, 5_000)), Some(Change::Unhooked));
+        watch.hooked();
+        // Told on the next tick, whether its terminal prints or not, and once.
+        assert!(watch.pending());
+        assert_eq!(watch.tick(true, at(start, 6_000)), Some(Change::Over));
+        assert!(!watch.pending());
+        assert_eq!(watch.tick(true, at(start, 12_000)), None);
+        assert_eq!(watch.tick(false, at(start, 13_000)), None);
+    }
+
+    #[test]
+    fn an_app_that_starts_over_is_told_again() {
+        let start = Instant::now();
+        let mut watch = Watch::default();
+        watch.tick(true, start);
+        assert_eq!(watch.tick(true, at(start, 5_000)), Some(Change::Unhooked));
+        watch.reattached();
+        assert!(watch.pending());
+        assert_eq!(watch.tick(true, at(start, 6_000)), Some(Change::Unhooked));
+        // Hooked meanwhile: it knows of nothing to take back.
+        watch.reattached();
+        watch.hooked();
+        assert!(!watch.pending());
+        assert_eq!(watch.tick(true, at(start, 7_000)), None);
     }
 
     #[test]
@@ -102,15 +150,16 @@ mod tests {
         let start = Instant::now();
         let mut watch = Watch::default();
         watch.hooked();
-        assert!(!watch.tick(true, start));
+        assert_eq!(watch.tick(true, start), None);
         // claude exits: the hook state and the timer reset.
-        assert!(!watch.tick(false, at(start, 1_000)));
-        assert!(!watch.tick(true, at(start, 2_000)));
-        assert!(watch.tick(true, at(start, 7_000)));
-        // After a warned run ends, the next unhooked run warns again.
-        assert!(!watch.tick(false, at(start, 8_000)));
-        assert!(!watch.tick(true, at(start, 9_000)));
-        assert!(watch.tick(true, at(start, 14_000)));
+        assert_eq!(watch.tick(false, at(start, 1_000)), None);
+        assert_eq!(watch.tick(true, at(start, 2_000)), None);
+        assert_eq!(watch.tick(true, at(start, 7_000)), Some(Change::Unhooked));
+        // After a warned run ends, which is told once, the next unhooked run warns again.
+        assert_eq!(watch.tick(false, at(start, 8_000)), Some(Change::Over));
+        assert_eq!(watch.tick(false, at(start, 8_500)), None);
+        assert_eq!(watch.tick(true, at(start, 9_000)), None);
+        assert_eq!(watch.tick(true, at(start, 14_000)), Some(Change::Unhooked));
     }
 
     #[test]

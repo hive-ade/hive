@@ -369,6 +369,7 @@ pub(super) fn rule(request: &Control) -> Rule {
         | Control::Terminals { .. }
         | Control::Badge { .. }
         | Control::UnhookedAgent
+        | Control::UnhookedAgentOver
         | Control::TerminalProgress { .. }
         | Control::CommandFinished { .. }
         | Control::TerminalNotification { .. }
@@ -584,7 +585,7 @@ tables! {
         Status: WorktreeStatus;
         Terminal:
             TerminalOpened | TerminalExited | TerminalHeld | TerminalReset | Driving | DriveAsked
-            | Badge | UnhookedAgent
+            | Badge | UnhookedAgent | UnhookedAgentOver
             | TerminalProgress | CommandFinished | AgentDetected | AgentTitle | AgentUsage
             | AgentCache | AgentRemoved
             // Their `pending`, `notify` and `alert` already the session's own (29.16).

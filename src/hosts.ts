@@ -21,6 +21,7 @@ export const REMOTE_TYPES = [
   "command_finished",
   "terminal_progress",
   "unhooked_agent",
+  "unhooked_agent_over",
   "terminal_notification",
   "agent_detected",
   "agent_removed",

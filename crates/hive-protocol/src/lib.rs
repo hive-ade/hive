@@ -445,6 +445,8 @@ pub enum Control {
     },
     /// A `claude` runs in this terminal without Hive's hooks: its state is not observed.
     UnhookedAgent,
+    /// The `claude` of [`Control::UnhookedAgent`] ended, or its hooks came after all (39.14).
+    UnhookedAgentOver,
     /// Service → app (17.25): the progress a program in this terminal reports with OSC 9;4
     /// (ConEmu's, which Claude Code emits), sent when it changes; `value` 0 to 100.
     TerminalProgress {

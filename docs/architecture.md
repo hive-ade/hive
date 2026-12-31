@@ -1536,7 +1536,7 @@ Diagnostics names the `claude` the wrapper would run (`wrapper::real_claude` on 
 ### Unhooked claude
 1. Every 1 s the watcher lists `/proc`.
 2. A terminal whose session contains a process named `claude`, with no `SessionStart` from that terminal for 5 s, gets one `unhooked_agent`.
-3. The state resets when that `claude` exits. One told of is then taken back with `unhooked_agent_over`, as when its `SessionStart` comes after all.
+3. The state resets when that `claude` exits. One told of is then taken back with `unhooked_agent_over`, as when its `SessionStart` comes after all. An app that attaches the terminal again (`attach_terminal`) is told again at the next tick; the UI forgets it at `terminal_reattached`.
 
 ### Worktree create (CLI and `WorktreeCreate` hook mode)
 1. Find the main repository root, even from inside a linked worktree: the first entry of `git worktree list --porcelain -z`. A bare repository is refused.

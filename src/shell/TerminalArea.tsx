@@ -239,6 +239,10 @@ function TabItem(props: {
   );
 }
 
+/** Why the tab of a `claude` without Hive's hooks says so (39.14): what the user can do. */
+const NOT_FOLLOWED =
+  "Hive cannot follow this Claude: it runs without Hive's hooks, for example when started by its full path. Its state is not known, and it raises no alerts.";
+
 /**
  * A terminal's tab: the worktree's name, or, while a Claude agent runs in it, the agent's state
  * and its session's name (as in Orca). Tabs show only their worktree's, so no project.
@@ -307,6 +311,11 @@ function TerminalTab(props: { tab: Tab; onMenu: (menu: TabMenu) => void; drag: D
       {state?.driving && !state.driving.you && (
         <span className="tab-note" title={`${state.driving.name} is driving this terminal`}>
           {state.driving.name} is typing
+        </span>
+      )}
+      {state?.unhooked && !state.exited && (
+        <span className="tab-note" title={NOT_FOLLOWED}>
+          not followed
         </span>
       )}
       {state?.exited && (

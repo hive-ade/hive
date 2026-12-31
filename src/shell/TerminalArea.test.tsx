@@ -177,12 +177,17 @@ test("tabs switch and show exit and missing hooks", () => {
   act(() => apply({ type: "badge", channel: 2, text: "db" }));
   expect(tabs()[1].textContent).toBe("maindb");
   act(() => apply({ type: "unhooked_agent", channel: 1 }));
+  act(() => apply({ type: "unhooked_agent", channel: 2 }));
   act(() => apply({ type: "terminal_exited", channel: 2, code: 3 }));
   act(() => apply({ type: "terminal_exited", channel: 3, code: null }));
-  // An unhooked terminal's tab shows no badge (24.11); Settings' About still counts it.
-  expect(useHive.getState().terminals[1]?.unhooked).toBe(true);
+  // A terminal whose claude runs without Hive's hooks says so in words (39.14), until that
+  // claude is over; an exited one has only its exit to say.
+  expect(tabs()[0].textContent).toBe("mainnot followed");
+  expect(screen.getByText("not followed").title).toStartWith(
+    "Hive cannot follow this Claude: it runs without Hive's hooks",
+  );
+  act(() => apply({ type: "unhooked_agent_over", channel: 1 }));
   expect(tabs()[0].textContent).toBe("main");
-  expect(screen.queryByText("no hooks")).toBeNull();
   expect(tabs()[1].textContent).toBe("mainexited");
   expect(screen.getAllByText("exited").map((b) => b.getAttribute("title"))).toEqual([
     "Exit code: 3",

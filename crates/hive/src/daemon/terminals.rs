@@ -327,6 +327,10 @@ impl State {
         let output = terminal.and_then(|t| self.inputs().get(&t).map(|(_, output)| output.clone()));
         let reply = match (terminal, output) {
             (Some(terminal), Some(output)) if !self.taken(terminal, Some(session)) => {
+                // Its app forgot whether Hive follows its `claude` (39.14): the next tick says.
+                if let Some(open) = self.terminals.lock().await.get_mut(&terminal) {
+                    open.watch.reattached();
+                }
                 // Another app drives it now (29.14b): this one watches it, as its opener's.
                 if self.attach_watching(session, (channel, terminal), &output, from) {
                     return;
@@ -669,9 +673,10 @@ impl State {
     }
 }
 
-/// Warns the app about terminals running a `claude` that sends no hook events, and applies
-/// the silence rule to agents whose terminal went quiet; sends the session usage when it changed
-/// (12.1: its reset, a space switch). Every `every` while [`State::ticking`], asleep otherwise.
+/// Warns the app about terminals running a `claude` that sends no hook events (and tells it when
+/// that is over), and applies the silence rule to agents whose terminal went quiet; sends the
+/// session usage when it changed (12.1: its reset, a space switch). Every `every` while
+/// [`State::ticking`], asleep otherwise.
 /// Processes are read only when some terminal printed since the last tick (a `claude` that
 /// starts or exits prints) or a watch is still pending.
 pub(super) async fn watch_terminals(
@@ -707,17 +712,20 @@ pub(super) async fn watch_terminals(
             let list = || watch::claude_sessions(&scan.in_sessions(&sessions));
             let running = tokio::task::block_in_place(list);
             // Not of one held for its Undo (36.20): told once it is taken back.
-            let unhooked: Vec<u32> = (state.terminals.lock().await.iter_mut())
+            let changes: Vec<(u32, watch::Change)> = (state.terminals.lock().await.iter_mut())
                 .filter(|(channel, _)| !state.holds.has(**channel))
                 .filter_map(|(channel, t)| {
                     let session = t.session;
-                    t.watch
-                        .tick(running.contains(&session), now)
-                        .then_some(*channel)
+                    let change = t.watch.tick(running.contains(&session), now)?;
+                    Some((*channel, change))
                 })
                 .collect();
-            for channel in unhooked {
-                state.to_app(channel, &Control::UnhookedAgent).await;
+            for (channel, change) in changes {
+                let message = match change {
+                    watch::Change::Unhooked => Control::UnhookedAgent,
+                    watch::Change::Over => Control::UnhookedAgentOver,
+                };
+                state.to_app(channel, &message).await;
             }
         }
         // Not under the terminals lock: placing a new agent holds the agents lock while git runs.
@@ -982,7 +990,7 @@ mod tests {
             .unwrap()
             .watch
             .tick(true, long_ago);
-        assert!(!ticked);
+        assert_eq!(ticked, None);
         state.holds.keep(1);
         let scan = Counting {
             claude: true,
@@ -999,7 +1007,39 @@ mod tests {
             (frame.channel, frame.to_control().unwrap()),
             (1, Control::UnhookedAgent)
         );
+        // It ends, or its hooks come after all: taken back (39.14).
+        (state.terminals.lock().await.get_mut(&1).unwrap().watch).hooked();
+        let over = tokio::time::timeout(Duration::from_secs(5), told.recv()).await;
+        let frame = over.unwrap().unwrap();
+        assert_eq!(
+            (frame.channel, frame.to_control().unwrap()),
+            (1, Control::UnhookedAgentOver)
+        );
         task.abort();
+    }
+
+    /// An app attached again is told again of a `claude` Hive cannot follow (39.14).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_unhooked_claude_is_told_again_to_an_app_attached_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = super::super::test_state(dir.path());
+        let (app, _told, _) = super::super::test_app(&state, None);
+        open(&state).await;
+        let (frames, _queued) = mpsc::unbounded_channel();
+        output(&state, 1, &frames, true).detach(&frames);
+        let start = Instant::now();
+        let tick = async |after: Duration| {
+            let mut terminals = state.terminals.lock().await;
+            let watch = &mut terminals.get_mut(&1).unwrap().watch;
+            watch.tick(true, start + after)
+        };
+        assert_eq!(tick(Duration::ZERO).await, None);
+        let unhooked = Some(watch::Change::Unhooked);
+        assert_eq!(tick(watch::UNHOOKED_AFTER).await, unhooked);
+        assert_eq!(tick(watch::UNHOOKED_AFTER).await, None);
+        state.attach(&app, 1, 0).await;
+        assert!(app.channels().maps(1));
+        assert_eq!(tick(watch::UNHOOKED_AFTER).await, unhooked);
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -3950,6 +3950,7 @@ const REMOTE_TO_UI: &[&str] = &[
     "command_finished",
     "terminal_progress",
     "unhooked_agent",
+    "unhooked_agent_over",
     "terminal_notification",
     "agent_detected",
     "agent_removed",

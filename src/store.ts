@@ -182,6 +182,7 @@ export type Terminal = {
   id: number;
   exited: boolean;
   code: number | null;
+  /** A `claude` runs in it without Hive's hooks (`unhooked_agent`), until it is over. */
   unhooked: boolean;
   /** Set with `hive badge`; cleared when the terminal exits. */
   badge?: string;
