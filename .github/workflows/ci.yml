@@ -113,6 +113,9 @@ jobs:
       - run: bun run lint
       - run: bun run typecheck
       - run: bun test --coverage
+      # The code loaded at start keeps under its limit (TODO 38.26).
+      - run: bun run build
+      - run: scripts/start_size.py
 
   # The browser specs in four jobs (TODO 32.8a: one job on 2 workers took 13-17 min): the `ui`
   # and `webkit` projects split by Playwright's `--shard`, and the timing projects (`load`,

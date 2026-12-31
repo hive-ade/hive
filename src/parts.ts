@@ -72,7 +72,9 @@ export function usePart<T>(part: Part<T>): PartState<T> {
 }
 
 /** Runs `then` once the next frame is painted. */
-const painted = (then: () => void) => requestAnimationFrame(() => setTimeout(then));
+const painted = (then: () => void): void => {
+  requestAnimationFrame(() => setTimeout(then));
+};
 
 /**
  * Loads the parts one after the other once the first screen, with the projects (or why there are
@@ -88,7 +90,8 @@ export function loadParts(parts: Part<unknown>[] = PARTS, after = painted): () =
   };
   const ready = () => {
     const { projects, connection } = useHive.getState();
-    return projects !== null || connection.status !== "connecting";
+    const { status } = connection;
+    return projects !== null || status === "disconnected" || status === "version_mismatch";
   };
   let unsubscribe = () => {};
   const start = () => {

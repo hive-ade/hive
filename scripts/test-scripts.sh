@@ -13,6 +13,7 @@
 #     shards and report; and that no gate's workflow runs a mutant (TODO 37.23)
 #   - e2e_clean.py, the same: it stops one worktree's Playwright processes and no other's, a run past
 #     its limit, and what a killed runner leaves
+#   - start_size.py, the same: what the app loads at start, and its limit (TODO 38.26)
 #   - memwatch.sh reads the available memory, stops a process (by pid, with its group when it
 #     leads one) below its threshold, leaves it alone above, and never touches another run
 #   - energy.sh: its argument checks, and finding Hive's processes in and parsing canned `ps` and
@@ -401,6 +402,11 @@ done
 # --- e2e_clean.py -------------------------------------------------------------------------------
 o=$(python3 scripts/test_e2e_clean.py 2>&1)
 check "e2e clean: scripts/test_e2e_clean.py" 'has "$o" "OK"'
+has "$o" OK || echo "$o"
+
+# --- start_size.py ------------------------------------------------------------------------------
+o=$(python3 scripts/test_start_size.py 2>&1)
+check "start size: scripts/test_start_size.py" 'has "$o" "OK"'
 has "$o" OK || echo "$o"
 
 # --- energy.sh ----------------------------------------------------------------------------------

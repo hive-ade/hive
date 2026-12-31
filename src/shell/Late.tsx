@@ -23,10 +23,13 @@ function Held() {
 
 /** Why a part does not show, for as long as it does not; the button stays while it tries again. */
 function Failed({ part, times, retry }: { part: string; times: number; retry: () => void }) {
-  const again = times > 1 ? ` (tried ${times} times)` : "";
   return (
     <div className="conflict-banner late-failed" role="alert">
-      <span className="conflict-text">{`Hive could not load ${part}${again}.`}</span>
+      <span className="conflict-text">
+        {times === 1
+          ? `Hive could not load ${part}.`
+          : `Hive still could not load ${part} (tried ${times} times). Opening Hive again may help.`}
+      </span>
       <button type="button" className="conflict-choice" onClick={retry}>
         Try again
       </button>

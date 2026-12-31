@@ -1,6 +1,6 @@
 // What `editorPart` (`src/parts.ts`) loads: CodeMirror and all that is built on it. Nothing the
 // first screen shows may import these modules, or CodeMirror's view, other than through that part:
-// `scripts/startup-size.ts` limits what loads at start.
+// `scripts/start_size.py` limits what loads at start.
 
 export { EditorView } from "@codemirror/view";
 export { CodeView } from "./CodeView";
