@@ -153,3 +153,34 @@ The built app's webview has no Web Inspector in a release build, and these need 
 | daemon | 0.1% / 0.8% | 0.3 | 5.5 | 15 MB | 19 MB | 157 |
 | bridge | 0.0% | 0.0 | 0.0 | 3 MB | 3 MB | 12 |
 | **total** | 0.5% / 3.5% | 1.3 | 18.0 | 677 MB | — | 217 |
+
+## 8. The first screen loads only what it shows (38.26, 2026-12-30)
+
+Production builds served by a static server, `/?mock`, a fresh context each time, 30 rounds with the builds taking turns and compared round by round; medians and quartiles, in ms. The Mac was shared with other agents' work, so times are only comparable within one run: the same build gave 97 on a quiet Mac and 192 on a busy one, so 38.16's "220 to 315 ms" (two runs, a month apart) holds more noise than growth.
+
+**What costs.** WebKit has the bytes after 7 ms and spends 54 ms parsing and compiling them before the first line runs; running every module takes 26 ms, React's first render 30. Neither the fonts (asked for after the render) nor the style sheet (30 ms for a page with nothing else) holds it. Same run: v0.33.0 78, v0.37.1 86, v0.40.0 88, v0.43.0 97 for +22 % of code: the growth is the code's.
+
+| Left out of the start (WebKit) | First paint, against v0.43.0's 97 |
+|---|---|
+| Markdown | -8 % [-13, -6] |
+| CodeMirror | -9 % [-12, -4] |
+| both | -16 % [-19, -13] |
+| both and Settings' sections | -18 % [-23, -15]; built for real, 83 with and 83 without: not split |
+| and every other dialog | -24 % [-28, -20]: 4 ms for a "Loading…" in each; not split |
+| both and xterm.js's add-ons | no gain; not split |
+
+**Before and after** (v0.43.0 and this change):
+
+| | WebKit | Chromium |
+|---|---|---|
+| First paint | 107 [101-109] → 93 [87-100] | 132 [108-152] → 124 [104-144] |
+| The page's elements made | 99 [94-100] → 88 [82-93] | 65 [65-66] → 49 [49-51] |
+| First file, from the click | 67 [62-70] → 65 [64-67] | 129 [78-148] → 126 [89-141] |
+| First Markdown preview | 16 [15-17] → 16 [15-18] | 54 [20-92] → 27 [19-46] |
+| Settings | 36 [28-36] → 35 [34-36] | 101 [40-119] → 107 [36-116] |
+| A file open at the last quit, from the start | 125 [101-129] → 128 [127-130] | 139 [111-152] → 147 [140-151] |
+| Clicked in the instant the rows are made: file, shown since the start | 158 [156-162] → 155 [152-158] | 107 [100-132] → 121 [101-133] |
+| the same: Markdown | 145 [141-149] → 148 [144-149] | 114 [91-133] → 148 [99-150] |
+| the same: Settings | 101 [101-102] → 89 [89-93] | 99 [83-118] → 131 [119-146] |
+
+The code loaded at start: 2,781 → 2,002 kB (JavaScript and CSS), kept by `scripts/start_size.py`. Chromium's frames come irregularly in a headless page, hence its spread.
