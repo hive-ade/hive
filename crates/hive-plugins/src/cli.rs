@@ -1,5 +1,5 @@
 //! The command line: `host <id> <plugin.wasm>`, `check <plugin.wasm>`, `fetch <folder>
-//! <download…>`, `unpack <folder> <archive> <download…>`, `--version`. The service is the only
+//! <download…>`, `unpack <folder> <archive> <download…>`, `list`, `--version`. The service is the only
 //! caller of all but `check`, which is what `hive plugin check` asks about a plugin's code.
 
 use std::ffi::OsString;
@@ -22,15 +22,22 @@ pub const MEMORY_LIMIT: u64 = 1_073_741_824;
 
 const USAGE: &str = "usage: hive-plugins host <id> <plugin.wasm> | check <plugin.wasm> | \
                      fetch <folder> <format> <size> <sha256> <unpacked> <program> -- <url> | \
-                     unpack <folder> <archive> <format> <size> <sha256> <unpacked> <program> -- <url>";
+                     unpack <folder> <archive> <format> <size> <sha256> <unpacked> <program> -- <url> | \
+                     list";
 
 /// What caps the memory of the whole process before a plugin runs in it.
 pub type Cap = fn() -> std::io::Result<()>;
 
 /// Runs the command `args` (the program's name first) with `link` as the frames' ends and
 /// `errors` as the log, a plugin within `cap` ([`limit_memory`]; a test, whose process runs others
-/// too, gives its own); the process's exit code: 0 done, 1 a problem, 2 a bad command.
-pub fn run(args: Vec<OsString>, link: Link, errors: &mut dyn Write, cap: Cap) -> u8 {
+/// too, gives its own) and what is downloaded by `fetcher`; the process's exit code: 0 done, 1 a
+/// problem, 2 a bad command.
+pub fn run(
+    args: Vec<OsString>,
+    link: Link,
+    errors: &mut dyn Write,
+    (cap, fetcher): (Cap, &Fetcher),
+) -> u8 {
     let args: Vec<&str> = (args.iter().skip(1))
         .map(|arg| arg.to_str().unwrap_or(""))
         .collect();
@@ -47,7 +54,7 @@ pub fn run(args: Vec<OsString>, link: Link, errors: &mut dyn Write, cap: Cap) ->
         ["fetch", into, download @ ..] => match Download::from_args(download) {
             Ok(download) => {
                 let mut said = link.into_output();
-                return Fetcher::default().run(Path::new(into), &download, &mut said);
+                return fetcher.run(Path::new(into), &download, &mut said);
             }
             Err(why) => (2, format!("{why}\n{USAGE}")),
         },
@@ -58,6 +65,7 @@ pub fn run(args: Vec<OsString>, link: Link, errors: &mut dyn Write, cap: Cap) ->
             }
             Err(why) => (2, format!("{why}\n{USAGE}")),
         },
+        ["list"] => return fetcher.list(&mut link.into_output(), errors),
         _ => (2, USAGE.to_owned()),
     };
     // Nothing more to say if the log is gone.

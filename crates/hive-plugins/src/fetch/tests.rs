@@ -41,7 +41,7 @@ impl Resolve for Routed {
     }
 }
 
-fn fetcher(server: &Server, ip: IpAddr) -> Fetcher {
+pub(crate) fn fetcher(server: &Server, ip: IpAddr) -> Fetcher {
     fetcher_of(server, ip, usize::MAX)
 }
 
@@ -473,4 +473,102 @@ fn what_the_app_carries_is_checked_and_unpacked_with_nothing_asked_of_the_networ
         assert!(why.message.starts_with(start), "{}", why.message);
         assert!(!files.with_file_name(ARCHIVE).exists());
     }
+}
+
+/// What `fetcher` wrote of the list, what it said, and its exit code.
+fn list(fetcher: &Fetcher) -> (Vec<u8>, String, u8) {
+    let (mut out, mut errors) = (Vec::new(), Vec::new());
+    let code = fetcher.list(&mut out, &mut errors);
+    (out, String::from_utf8(errors).unwrap(), code)
+}
+
+/// Why the list was not read: said on the log, with nothing written.
+fn unlisted(fetcher: &Fetcher) -> ServerFailure {
+    let (out, said, code) = list(fetcher);
+    assert_eq!((out.as_slice(), code), (b"".as_slice(), 1));
+    serde_json::from_str(&said).unwrap()
+}
+
+#[test]
+fn the_list_is_read_from_its_one_address_as_it_is() {
+    bounded(|| {
+        let server = serve(|_| answer("200 OK", &[], b"signature\n\xff{}"));
+        let read = list(&fetcher(&server, GLOBAL));
+        assert_eq!(read, (b"signature\n\xff{}".to_vec(), String::new(), 0));
+        let seen = server.seen.lock().unwrap().clone();
+        let asked: Vec<_> = seen.iter().map(|s| (host_of(s), s.line.clone())).collect();
+        let line = "GET /hive-ade/plugins/list/index.json HTTP/1.1".to_owned();
+        assert_eq!(asked, [(LIST_HOST.to_owned(), line)]);
+    });
+}
+
+#[test]
+fn a_list_that_is_not_there_or_elsewhere_is_not_read() {
+    bounded(|| {
+        for (status, headers, said) in [
+            ("404 Not Found", vec![], "404"),
+            // Not even to where a server may be downloaded from.
+            ("302 Found", vec![("location", RELEASE)], "302"),
+        ] {
+            let server = serve(move |_| answer(status, &headers, b"x"));
+            let why = unlisted(&fetcher(&server, GLOBAL));
+            assert_eq!(why, network(&format!("{LIST_HOST} answered {said}.")));
+            assert_eq!(server.seen.lock().unwrap().len(), 1);
+        }
+        let server = serve(|_| answer("200 OK", &[], b"x"));
+        let private = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
+        let why = unlisted(&fetcher(&server, private));
+        let denied =
+            format!("Hive could not download from {LIST_HOST}: it is on a private network.");
+        assert_eq!(why, network(&denied));
+        assert!(server.seen.lock().unwrap().is_empty());
+    });
+}
+
+#[test]
+fn a_list_that_is_too_large_or_too_slow_is_given_up_on() {
+    bounded(|| {
+        let server = serve(|_| answer("200 OK", &[], &vec![b'x'; listed::LIMIT]));
+        assert_eq!(list(&fetcher(&server, GLOBAL)).0.len(), listed::LIMIT);
+        let server = serve(|_| answer("200 OK", &[], &vec![b'x'; listed::LIMIT + 1]));
+        let why = unlisted(&fetcher(&server, GLOBAL));
+        let large = "The new list is larger than 2097152 bytes, so it was not used.";
+        assert_eq!(why, failed(Kind::Mismatch, large));
+
+        // Always something, never all of it: the time is for the whole of it.
+        assert_eq!(LIST_TIME, Duration::from_secs(15));
+        let slow = [&b"ab"[..], TRICKLE, &[b'x'; 200]].concat();
+        let server = serve(move |_| answer("200 OK", &[], &slow));
+        let short = Fetcher {
+            time: Duration::from_millis(500),
+            ..fetcher(&server, GLOBAL)
+        };
+        let late = format!("Hive could not download from {LIST_HOST}: it did not answer in time.");
+        assert_eq!(unlisted(&short), network(&late));
+    });
+}
+
+/// Refuses every byte, or only to be flushed.
+struct Gone;
+
+impl Write for Gone {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("gone"))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_list_nobody_waits_for_is_a_failure() {
+    bounded(|| {
+        let server = serve(|_| answer("200 OK", &[], b"x"));
+        let mut errors = Vec::new();
+        assert_eq!(fetcher(&server, GLOBAL).list(&mut Gone, &mut errors), 1);
+        Gone.flush().unwrap();
+        let why: ServerFailure = serde_json::from_slice(&errors).unwrap();
+        assert_eq!(why, failed(Kind::Other, "Nobody waits for it: gone"));
+    });
 }

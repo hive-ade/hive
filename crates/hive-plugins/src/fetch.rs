@@ -15,6 +15,7 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use hive::plugins::listed;
 use hive::servers::{ARCHIVE, Download, FILES, HOSTS, Said, archive, failure as failed};
 use hive_protocol::servers::{ServerFailure, ServerFailureKind as Kind};
 use reqwest::Url;
@@ -82,6 +83,9 @@ pub const EVERY: Duration = Duration::from_millis(250);
 /// How much is read at a time, and how many of those may wait to be written.
 const CHUNK: usize = 64 << 10;
 const WAITING: usize = 4;
+/// The longest reading Hive's list may take, and the host it is on ([`listed::URL`]).
+pub const LIST_TIME: Duration = Duration::from_secs(15);
+pub const LIST_HOST: &str = "raw.githubusercontent.com";
 
 /// What downloads, and its limits.
 pub struct Fetcher {
@@ -206,14 +210,40 @@ impl Fetcher {
         )
     }
 
-    /// Writes the body of `answer` to `file`, no more than `download` has. It is read on a
-    /// thread of its own, so a server that sends nothing is given up on in time.
+    /// Writes the body of `answer` to `file`, no more than `download` has.
     fn write(
         &self,
-        mut answer: Response,
+        answer: Response,
         download: &Download,
         file: &mut File,
         (mut progress, deadline): (Progress, Instant),
+    ) -> Result<(), ServerFailure> {
+        let mut received = 0;
+        self.read(answer, deadline, &mut |chunk| {
+            received += chunk.len() as u64;
+            // Another file: more of it is not even written.
+            if received > download.size {
+                return Err(archive::mismatch());
+            }
+            let wrote = file.write_all(chunk);
+            wrote.map_err(|e| archive::unwritten(download, &e))?;
+            if chunk.is_empty() || progress.last.elapsed() >= self.every {
+                progress.last = Instant::now();
+                let told = say(progress.said, &Said::Received(received));
+                told.map_err(|e| failed(Kind::Other, format!("Nobody waits for it: {e}")))?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Gives `each` the parts of the body of `answer` as they come, then its end, an empty one;
+    /// what `each` refuses ends it. It is read on a thread of its own, so a server that sends
+    /// nothing is given up on in time.
+    fn read(
+        &self,
+        mut answer: Response,
+        deadline: Instant,
+        each: &mut dyn FnMut(&[u8]) -> Result<(), ServerFailure>,
     ) -> Result<(), ServerFailure> {
         let host = answer.url().domain().unwrap_or_default().to_owned();
         let (tx, rx) = mpsc::sync_channel(WAITING);
@@ -224,28 +254,56 @@ impl Fetcher {
             while (tx.send(answer.read(&mut chunk).map(|n| chunk[..n].to_vec()))).is_ok() {}
         });
         started.map_err(|why| self.said(&host, why))?;
-        let mut received = 0;
         loop {
             let chunk = rx.recv_timeout(self.wait(deadline));
             let chunk = chunk.map_err(|_| self.said(&host, Refusal::Timeout))?;
             let chunk = chunk.map_err(|e| self.said(&host, unread(e)))?;
-            received += chunk.len() as u64;
-            // Another file: more of it is not even written.
-            if received > download.size {
-                return Err(archive::mismatch());
-            }
-            let wrote = file.write_all(&chunk);
-            wrote.map_err(|e| archive::unwritten(download, &e))?;
-            let done = chunk.is_empty();
-            if done || progress.last.elapsed() >= self.every {
-                progress.last = Instant::now();
-                let told = say(progress.said, &Said::Received(received));
-                told.map_err(|e| failed(Kind::Other, format!("Nobody waits for it: {e}")))?;
-            }
-            if done {
+            each(&chunk)?;
+            if chunk.is_empty() {
                 return Ok(());
             }
         }
+    }
+
+    /// Writes Hive's list of plugins ([`listed::URL`]) on `to`, just as its server has it: who
+    /// reads it checks its signature. The process's exit code; why it failed is a line on `errors`,
+    /// with nothing on `to`.
+    pub fn list(&self, to: &mut dyn Write, errors: &mut dyn Write) -> u8 {
+        let done = self.listed().and_then(|list| {
+            let wrote = to.write_all(&list).and_then(|()| to.flush());
+            wrote.map_err(|e| failed(Kind::Other, format!("Nobody waits for it: {e}")))
+        });
+        let Err(why) = done else {
+            return 0;
+        };
+        // Nobody left to tell, else.
+        let line = serde_json::to_string(&why).unwrap_or_default();
+        let _ = writeln!(errors, "{line}");
+        1
+    }
+
+    /// The list, all of it within [`LIST_TIME`] and [`listed::LIMIT`]: from its one address, whose
+    /// host is asked nothing else, and no redirect followed.
+    fn listed(&self) -> Result<Vec<u8>, ServerFailure> {
+        let deadline = Instant::now() + self.time.min(LIST_TIME);
+        let hosts = [LIST_HOST.to_owned()];
+        let url = net::granted(&hosts, listed::URL);
+        let url = url.map_err(|why| self.said(LIST_HOST, why))?;
+        let answer = self.ask(LIST_HOST, &url, deadline);
+        let answer = answer.map_err(|why| self.said(LIST_HOST, why))?;
+        let status = answer.status().as_u16();
+        if status != 200 {
+            let message = format!("{LIST_HOST} answered {status}.");
+            return Err(failed(Kind::Network, message));
+        }
+        let mut list = Vec::new();
+        self.read(answer, deadline, &mut |chunk| {
+            list.extend_from_slice(chunk);
+            let right = list.len() <= listed::LIMIT;
+            let large = || failed(Kind::Mismatch, format!("{}.", listed::Refused::TooLarge));
+            right.then_some(()).ok_or_else(large)
+        })?;
+        Ok(list)
     }
 }
 
@@ -263,4 +321,4 @@ fn say(to: &mut dyn Write, said: &Said) -> std::io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

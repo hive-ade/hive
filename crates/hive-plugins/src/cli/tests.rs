@@ -17,7 +17,7 @@ fn said_within(args: &[&str], cap: Cap) -> (u8, String) {
     crate::bounded(move || {
         let mut errors = Vec::new();
         let link = Link::new(Cursor::new(Vec::new()), Vec::new());
-        let code = run(args, link, &mut errors, cap);
+        let code = run(args, link, &mut errors, (cap, &Fetcher::default()));
         (code, String::from_utf8(errors).unwrap())
     })
 }
@@ -62,6 +62,26 @@ fn check_says_whether_a_component_fits() {
         why.starts_with(&format!("{}: ", dir.path().display())),
         "{why}"
     );
+}
+
+/// Hive's list as its one address has it (39.12f), on standard output alone.
+#[test]
+fn list_is_the_list_of_plugins_as_it_is_served() {
+    use crate::fetch::tests::fetcher;
+    use crate::https::{GLOBAL, answer, serve};
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    let file = std::fs::File::create(&out).unwrap();
+    let code = crate::bounded(move || {
+        let server = serve(|_| answer("200 OK", &[], b"the list"));
+        let link = Link::new(Cursor::new(Vec::new()), file);
+        let args = ["hive-plugins", "list"].map(OsString::from).to_vec();
+        let tools: (Cap, _) = (|| Ok(()), &fetcher(&server, GLOBAL));
+        let mut errors = Vec::new();
+        (run(args, link, &mut errors, tools), errors)
+    });
+    assert_eq!(code, (0, Vec::new()));
+    assert_eq!(std::fs::read(&out).unwrap(), b"the list");
 }
 
 #[test]

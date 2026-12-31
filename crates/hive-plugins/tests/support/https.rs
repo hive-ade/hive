@@ -1,5 +1,5 @@
 //! A local `https` server for the `network` tests (31.2g), on `127.0.0.1` with a certificate
-//! for `api.plugin.test`, and for the hosts `fetch` downloads from (38.21a), signed by a test CA
+//! for `api.plugin.test`, and for the hosts `fetch` reads from (38.21a, 39.12f), signed by a test CA
 //! only these tests trust (`tests/fixtures/tls-*.pem`, made once with `openssl` for 100 years;
 //! the CA's key was not kept). A loopback server is just what
 //! `https-request` refuses, so the tests reach it through a resolver of their own
