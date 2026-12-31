@@ -2593,6 +2593,39 @@ pub enum Control {
         command: String,
         message: String,
     },
+    /// App → service (39.12f): the Plugins window opened, "Try again", or the app's daily check (`why`):
+    /// answered at once by `PluginList` as Hive has it, and again once it was read from the network,
+    /// when it is due. A daily one is not answered: only what changes is told. To the local service
+    /// only.
+    ReadPluginList {
+        why: plugin::list::ListRead,
+    },
+    /// Service → app (39.12f): Hive's signed list: the answer to `ReadPluginList`, and every time it
+    /// or what is installed of it changes, to every app once one asked for it.
+    PluginList {
+        list: plugin::list::PluginList,
+    },
+    /// App → service (39.12f): the user clicked Install or Update of the listed plugin `id`, whose
+    /// page said `shown` ([`plugin::list::ListedPlugin::shown`]). The list is read anew first:
+    /// nothing is installed when it cannot be, when the plugin was withdrawn, or when it no longer
+    /// says what was shown. Told by `ListedPlugin`; its server's download by `StoredServer`.
+    InstallListed {
+        id: String,
+        shown: String,
+    },
+    /// Service → app (39.12f): one plugin of the list changed: its install starts, ends or fails.
+    /// To every app once one asked for the list.
+    ListedPlugin {
+        plugin: plugin::list::ListedPlugin,
+    },
+    /// Service → app, and app → a remote service (39.12f, §8): everything withdrawn from the list, the
+    /// whole of it each time. The local service sends it to each app that connects, before anything
+    /// else about plugins, and when it changes; the app gives it as it is to each remote host it is
+    /// connected to, first thing. A remote service stops the servers it names and starts none
+    /// of them again; the local one, which reads the list itself, ignores it.
+    PluginWithdrawals {
+        withdrawals: Vec<plugin::list::Withdrawal>,
+    },
     /// App → service (31.2h, spike §5.4): the plugin views and status items the app shows now,
     /// each with where the user is (its context): the open panel view, the tab shown, the status
     /// bar's items. Each one newly shown, or shown somewhere else, is rendered and answered by

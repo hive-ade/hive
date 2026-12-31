@@ -1952,6 +1952,7 @@
           }
         ],
         "stopped": "m",
+        "withdrawn": "m",
         "views": [
           {
             "id": "containers",
@@ -2058,7 +2059,8 @@
           "kind": "network",
           "message": "m"
         },
-        "left": 5
+        "left": 5,
+        "withdrawn": "m"
       }
     ]
   },
@@ -2084,8 +2086,144 @@
         "kind": "network",
         "message": "m"
       },
-      "left": 5
+      "left": 5,
+      "withdrawn": "m"
     }
+  },
+  {
+    "type": "plugin_list",
+    "list": {
+      "serial": 7,
+      "made": "2026-12-30",
+      "old": true,
+      "reading": true,
+      "problem": {
+        "kind": "network",
+        "message": "m"
+      },
+      "plugins": [
+        {
+          "id": "zig",
+          "name": "Zig",
+          "version": "1.1.0",
+          "description": "Zig files.",
+          "authors": [
+            "Ana"
+          ],
+          "kind": "language",
+          "notes": "Newer.",
+          "added": "2026-12-01",
+          "repository": "https://github.com/x/zig",
+          "tag": "v1.1.0",
+          "adds": "1 language",
+          "asks": [
+            "run zls"
+          ],
+          "server": {
+            "name": "zls",
+            "license": "MIT",
+            "home": "https://zigtools.org",
+            "reads": true,
+            "offered": {
+              "version": "2026-12-21",
+              "bytes": 9
+            },
+            "platforms": [
+              "darwin-arm64"
+            ],
+            "needs": [
+              "zig"
+            ]
+          },
+          "refused": "m",
+          "withdrawn": "m",
+          "installed": "1.0.0",
+          "update": {
+            "version": "1.1.0",
+            "asks": [
+              "run zls"
+            ],
+            "alone": true
+          },
+          "installing": true,
+          "failed": {
+            "kind": "network",
+            "message": "m"
+          },
+          "shown": "0f"
+        }
+      ]
+    }
+  },
+  {
+    "type": "listed_plugin",
+    "plugin": {
+      "id": "zig",
+      "name": "Zig",
+      "version": "1.1.0",
+      "description": "Zig files.",
+      "authors": [
+        "Ana"
+      ],
+      "kind": "language",
+      "notes": "Newer.",
+      "added": "2026-12-01",
+      "repository": "https://github.com/x/zig",
+      "tag": "v1.1.0",
+      "adds": "1 language",
+      "asks": [
+        "run zls"
+      ],
+      "server": {
+        "name": "zls",
+        "license": "MIT",
+        "home": "https://zigtools.org",
+        "reads": true,
+        "offered": {
+          "version": "2026-12-21",
+          "bytes": 9
+        },
+        "platforms": [
+          "darwin-arm64"
+        ],
+        "needs": [
+          "zig"
+        ]
+      },
+      "refused": "m",
+      "withdrawn": "m",
+      "installed": "1.0.0",
+      "update": {
+        "version": "1.1.0",
+        "asks": [
+          "run zls"
+        ],
+        "alone": true
+      },
+      "installing": true,
+      "failed": {
+        "kind": "network",
+        "message": "m"
+      },
+      "shown": "0f"
+    }
+  },
+  {
+    "type": "plugin_withdrawals",
+    "withdrawals": [
+      {
+        "id": "zig",
+        "versions": [
+          "1.0.0"
+        ],
+        "why": "m"
+      },
+      {
+        "id": "dusk",
+        "versions": null,
+        "why": "m"
+      }
+    ]
   },
   {
     "type": "layout",

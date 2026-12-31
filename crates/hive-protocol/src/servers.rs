@@ -24,6 +24,10 @@ pub struct StoredServer {
     pub failed: Option<ServerFailure>,
     /// The bytes a removal could not delete: tried again when the service starts.
     pub left: u64,
+    /// Why the version installed was withdrawn from Hive's list (39.12f): it never starts again,
+    /// and can only be removed, or updated.
+    #[serde(default)]
+    pub withdrawn: Option<String>,
 }
 
 /// A version of a server and its bytes.

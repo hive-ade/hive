@@ -190,6 +190,8 @@ sort! {
         | PluginRemove
         | PluginEnable
         | PluginGrant
+        | ReadPluginList
+        | InstallListed
         | ListStoredServers
         | InstallServer
         | CancelServer
@@ -356,6 +358,9 @@ sort! {
         | PluginLog
         | StoredServers
         | StoredServer
+        | PluginList
+        | ListedPlugin
+        | PluginWithdrawals
         | Layout
         | PluginGrammars
         | PluginCommandFailed
@@ -408,6 +413,45 @@ fn stored_server() -> servers::StoredServer {
             message: s("m"),
         }),
         left: 5,
+        withdrawn: Some(s("m")),
+    }
+}
+
+/// A listed plugin with an update that asks for more.
+fn listed_plugin() -> plugin::list::ListedPlugin {
+    plugin::list::ListedPlugin {
+        id: s("zig"),
+        name: s("Zig"),
+        version: s("1.1.0"),
+        description: s("Zig files."),
+        authors: vec![s("Ana")],
+        kind: plugin::list::ListedKind::Language,
+        notes: s("Newer."),
+        added: s("2026-12-01"),
+        repository: Some(s("https://github.com/x/zig")),
+        tag: Some(s("v1.1.0")),
+        adds: s("1 language"),
+        asks: vec![s("run zls")],
+        server: Some(plugin::list::ListedServer {
+            name: s("zls"),
+            license: Some(s("MIT")),
+            home: Some(s("https://zigtools.org")),
+            reads: true,
+            offered: stored_server().offered,
+            platforms: vec![s("darwin-arm64")],
+            needs: vec![s("zig")],
+        }),
+        refused: Some(s("m")),
+        withdrawn: Some(s("m")),
+        installed: Some(s("1.0.0")),
+        update: Some(plugin::list::ListedUpdate {
+            version: s("1.1.0"),
+            asks: vec![s("run zls")],
+            alone: true,
+        }),
+        installing: true,
+        failed: stored_server().failed,
+        shown: s("0f"),
     }
 }
 
@@ -1747,6 +1791,7 @@ fn samples() -> Vec<Control> {
                     },
                 ],
                 stopped: Some(m()),
+                withdrawn: Some(m()),
                 views: vec![plugin::view::PluginViewInfo {
                     id: s("containers"),
                     label: s("Containers"),
@@ -1806,6 +1851,33 @@ fn samples() -> Vec<Control> {
         },
         StoredServer {
             server: stored_server(),
+        },
+        PluginList {
+            list: plugin::list::PluginList {
+                serial: 7,
+                made: s("2026-12-30"),
+                old: true,
+                reading: true,
+                problem: stored_server().failed,
+                plugins: vec![listed_plugin()],
+            },
+        },
+        ListedPlugin {
+            plugin: listed_plugin(),
+        },
+        PluginWithdrawals {
+            withdrawals: vec![
+                plugin::list::Withdrawal {
+                    id: s("zig"),
+                    versions: Some(vec![s("1.0.0")]),
+                    why: m(),
+                },
+                plugin::list::Withdrawal {
+                    id: s("dusk"),
+                    versions: None,
+                    why: m(),
+                },
+            ],
         },
         Layout {
             slots: [(s("statusbar.left"), vec![s("statusbar.version")])].into(),
