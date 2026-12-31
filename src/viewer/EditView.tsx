@@ -1,7 +1,5 @@
 import type { ChangeSet } from "@codemirror/state";
 import { useEffect, useRef, useState } from "react";
-import { useFollowTop } from "../following";
-import { trackLine } from "../presence";
 import {
   clearGotoLine,
   codeKey,
@@ -21,17 +19,18 @@ import {
 } from "../store";
 import { paneState } from "../tabs";
 import { transport } from "../transport";
-import { type EditBuffer, isFor, resolve } from "./buffer";
+import { BufferNotes } from "./BufferNotes";
+import { type EditBuffer, isFor } from "./buffer";
 import { type CodeSync, keepCodeSync, startCodeSync } from "./codeSync";
 import { completion } from "./completion";
 import { createEditor, type Editor, restoreView, revealAt, revealLine, snapshot } from "./editor";
+import { useFollowTop } from "./followTop";
 import { hoverInfo } from "./hover";
 import { lineMenu, trackView } from "./lineAuthor";
 import { occurrences } from "./occurrences";
 import { navigation } from "./references";
 import { saveOpenFile } from "./save";
-
-export { saveOpenFile };
+import { trackLine } from "./trackLine";
 
 /**
  * The user's edits to file `f` reach the buffer; ignored once it is gone (the file closed) or
@@ -211,59 +210,6 @@ export function EditView({ edit }: { edit: EditBuffer }) {
     <>
       <BufferNotes edit={edit} comparing={comparing} onCompare={setComparing} />
       <div className="code-view" ref={parent} />
-    </>
-  );
-}
-
-/**
- * Over a view of the buffer: the conflict banner when the file changed on disk under unsaved
- * edits (Reload, Keep mine and, where the text shows, View diff), and why a save failed.
- */
-export function BufferNotes({
-  edit,
-  comparing = false,
-  onCompare,
-}: {
-  edit: EditBuffer;
-  comparing?: boolean;
-  onCompare?: (comparing: boolean) => void;
-}) {
-  const { conflict } = edit;
-  const choose = (keepMine: boolean) => {
-    onCompare?.(false);
-    setEdit(resolve(edit, keepMine, comparing));
-  };
-  return (
-    <>
-      {conflict && (
-        <div className="conflict-banner" role="alert">
-          <span className="conflict-text">
-            {conflict.content === null ? "Deleted on disk." : "Changed on disk."}
-          </span>
-          <button type="button" className="conflict-choice" onClick={() => choose(false)}>
-            Reload
-          </button>
-          <button
-            type="button"
-            className="conflict-choice"
-            title="The next save overwrites the file"
-            onClick={() => choose(true)}
-          >
-            Keep mine
-          </button>
-          {onCompare && (
-            <button
-              type="button"
-              className="conflict-choice"
-              aria-pressed={comparing}
-              onClick={() => onCompare(!comparing)}
-            >
-              View diff
-            </button>
-          )}
-        </div>
-      )}
-      {edit.error && <div className="files-error">{edit.error}</div>}
     </>
   );
 }

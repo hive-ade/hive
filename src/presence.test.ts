@@ -14,7 +14,6 @@ import {
   personKey,
   placeText,
   shownName,
-  trackLine,
   viewAt,
   worktreeAt,
 } from "./presence";
@@ -22,6 +21,7 @@ import type { PresencePerson, Project, ViewAt } from "./protocol";
 import { apply } from "./reduce";
 import { addTab, type HiveState, initialState, useHive } from "./store";
 import { ONE_DARK, ONE_LIGHT } from "./transport/mockThemes";
+import { trackLine } from "./viewer/trackLine";
 
 // 29.15: who else is on a shared Hive and where, as `presence` says; where this app is.
 

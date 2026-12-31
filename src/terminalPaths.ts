@@ -2,7 +2,7 @@ import type { ILink, ILinkProvider, ITerminalAddon, Terminal } from "@xterm/xter
 import type { TerminalPaths } from "./protocol";
 import { transport } from "./transport";
 import { nextQueryId } from "./viewer/codeSync";
-import { openAt } from "./viewer/references";
+import { openAt } from "./viewer/openAt";
 import { commandKey } from "./window";
 
 // 36.19: ⌘-click (Ctrl+click off macOS) on a file's path a terminal printed (`src/a.ts:42:7`)

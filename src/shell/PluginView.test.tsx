@@ -4,11 +4,11 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { pluginInfo } from "../../test/plugins";
 import { detachAfterAll } from "../../test/transport";
 import { DEFAULT_LAYOUT } from "../layout";
+import { pluginUrl } from "../links";
 import { viewKey } from "../pluginViews";
 import type { ShownView, StatusItem, TreeNode, ViewContent, ViewNode } from "../protocol";
 import { initialState, useHive } from "../store";
 import { transport } from "../transport";
-import { pluginUrl } from "./Markdown";
 import { PluginStatusItem, PluginView } from "./PluginView";
 import { StatusBar } from "./StatusBar";
 

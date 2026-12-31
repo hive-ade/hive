@@ -2,6 +2,7 @@ import { bounceFor } from "./dock";
 import { keyed, taken } from "./hosts";
 import { runMenuItem } from "./menu";
 import { goToClicked, notify } from "./notify";
+import { editorPart } from "./parts";
 import { promptAgain } from "./prompts";
 import type { HostMessage } from "./protocol";
 import { apply } from "./reduce";
@@ -23,11 +24,8 @@ import {
   showOpenFailure,
 } from "./terminals";
 import { transport } from "./transport";
-import { completionAnswered } from "./viewer/completion";
 import { openTarget } from "./viewer/external";
-import { hoverAnswered } from "./viewer/hover";
 import { quoteAnswered, quoteShown } from "./viewer/quote";
-import { definitionAnswered, referencesAnswered } from "./viewer/references";
 
 /**
  * Every service message: `notify` first (it compares with the state still stored), then the
@@ -57,11 +55,13 @@ export function onMessage(received: HostMessage): void {
   }
   if (message.type === "restore_sessions") void restore(message.sessions);
   if (message.type === "editor_target") void openTarget(message);
-  if (message.type === "hover_info") hoverAnswered(message);
+  // What an editor asked for: with its code not loaded yet (38.26), none did.
+  const editor = editorPart.now();
+  if (message.type === "hover_info") editor?.hoverAnswered(message);
   if (message.type === "completions" || message.type === "completion_doc")
-    completionAnswered(message);
-  if (message.type === "references") referencesAnswered(message);
-  if (message.type === "definition") definitionAnswered(message);
+    editor?.completionAnswered(message);
+  if (message.type === "references") editor?.referencesAnswered(message);
+  if (message.type === "definition") editor?.definitionAnswered(message);
   if (message.type === "terminal_paths") pathsAnswered(message);
   if (message.type === "quoted") quoteAnswered(message);
   if (message.type === "quote_shown") quoteShown(message);

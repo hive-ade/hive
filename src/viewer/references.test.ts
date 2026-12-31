@@ -7,7 +7,8 @@ import { hostView, initialState, switchedHost, useHive } from "../store";
 import { transport } from "../transport";
 import { isMac } from "../window";
 import { startEdit, toText } from "./buffer";
-import { ask, atCursor, type CodeFile, definitionClick, navigation, openAt } from "./references";
+import { openAt } from "./openAt";
+import { ask, atCursor, type CodeFile, definitionClick, navigation } from "./references";
 
 let view: EditorView | null = null;
 beforeEach(() => useHive.setState(initialState, true));

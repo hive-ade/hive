@@ -6,8 +6,6 @@ import {
   hostView,
   onHost,
   type ReferencesShown,
-  setEditing,
-  setOpenFile,
   showNotice,
   shownRole,
   showPanelView,
@@ -15,9 +13,9 @@ import {
 } from "../store";
 import { transport } from "../transport";
 import { commandKey } from "../window";
-import { isDirty } from "./buffer";
 import { nextQueryId } from "./codeSync";
 import { shownEditor } from "./occurrences";
+import { openAt } from "./openAt";
 
 // 30.3: find all references (Shift+F12) and go to definition (F12, ⌘-click), asked of the
 // file's host about the word at a place of its buffer. References fill the References view,
@@ -174,23 +172,6 @@ export function definitionAnswered(m: {
   if (m.locations.length === 1) return;
   const list = { worktree, symbol: asked.symbol, truncated: false, error: null };
   showList(on, { ...list, kind: "definitions", files: byFile(m.locations) });
-}
-
-/**
- * Opens `path` of `worktree` at the 0-based `line` (null: where it was), as `leaveFile`
- * (RightPanel) opens a search result: editable text, or, outside the worktree (`external`), its
- * read-only text.
- */
-export function openAt(
-  worktree: string,
-  path: string,
-  line: number | null,
-  external = false,
-): void {
-  const editing = !external;
-  setOpenFile({ worktree, path }, editing, line === null ? undefined : line + 1);
-  const s = useHive.getState();
-  if (s.editing !== editing && !(s.edit && isDirty(s.edit))) setEditing(editing);
 }
 
 /**

@@ -5,6 +5,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import ReactMarkdown from "react-markdown";
 import { notice } from "../../test/notice";
+import { openLink, safeUrl } from "../links";
 import { initialState, useHive } from "../store";
 import { VERCEL_COMMENT } from "../transport/mockPulls";
 
@@ -17,7 +18,7 @@ mock.module("react-markdown", () => ({
     return real(props);
   },
 }));
-const { COPIED_MS, Markdown, openLink, safeUrl } = await import("./Markdown");
+const { COPIED_MS, Markdown } = await import("./Markdown");
 
 afterEach(() => {
   cleanup();

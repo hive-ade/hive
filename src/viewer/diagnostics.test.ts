@@ -3,16 +3,15 @@ import { EditorSelection } from "@codemirror/state";
 import type { CodeDiagnostic } from "../protocol";
 import { toText } from "./buffer";
 import {
-  countText,
   diagnosticsAt,
   draw,
   goToDiagnostic,
   said,
   stepDiagnostic,
   tooltipAt,
-  worstOf,
 } from "./diagnostics";
 import { createEditor, type Editor } from "./editor";
+import { countText, worstOf } from "./severity";
 
 const item = (
   from: number,

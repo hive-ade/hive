@@ -3,11 +3,9 @@
 // `view`. The service names only what the shared spaces hold (#37: it sends facts); this picks
 // what each place of the UI shows.
 
-import type { EditorView } from "@codemirror/view";
 import type { PresencePerson, ViewAt, ViewTab, Worktree } from "./protocol";
 import { type HiveState, type OpenFile, panelWorktree, terminalShown, useHive } from "./store";
 import { tabWorktree } from "./tabs";
-import { topOf } from "./viewer/editor";
 
 /** A `view` that names no place. */
 export const NOWHERE: ViewAt = { worktree: null, tab: null, line: null, following: null };
@@ -129,18 +127,10 @@ export function noteLine(f: OpenFile, line: number): void {
   }, LINE_WAIT);
 }
 
-/** Tells `f`'s first line in `view` now and at every scroll; returns the unsubscribe. */
-export function trackLine(view: EditorView, f: OpenFile): () => void {
-  const note = () => noteLine(f, topOf(view));
-  note();
-  view.scrollDOM.addEventListener("scroll", note);
-  return () => {
-    view.scrollDOM.removeEventListener("scroll", note);
-    // A line of this view not told yet is no longer in view.
-    if (pending?.worktree === f.worktree && pending.path === f.path) {
-      clearTimeout(timer);
-      timer = undefined;
-      pending = null;
-    }
-  };
+/** File `f` is shown no more: a line of it not told yet is no longer in view. */
+export function forgetLine(f: OpenFile): void {
+  if (pending?.worktree !== f.worktree || pending.path !== f.path) return;
+  clearTimeout(timer);
+  timer = undefined;
+  pending = null;
 }

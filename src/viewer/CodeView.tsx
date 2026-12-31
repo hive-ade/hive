@@ -1,8 +1,6 @@
 import { useEffect, useRef } from "react";
-import { useFollowTop } from "../following";
 import { hunkBars, type KeptHunks } from "../hunks";
 import { movedIn } from "../moved";
-import { trackLine } from "../presence";
 import type { FileText, MovedBlock } from "../protocol";
 import {
   clearGotoLine,
@@ -15,17 +13,11 @@ import {
 } from "../store";
 import { isFor } from "./buffer";
 import { createViewer, restoreView, revealLine, snapshot, type Viewer } from "./editor";
+import { useFollowTop } from "./followTop";
 import { lineMenu, trackView } from "./lineAuthor";
 import { movedCode, revealMoved } from "./moved";
 import { sendable } from "./review";
-
-/** Why the service sent no text to show, or null. */
-export function notice(text: FileText): string | null {
-  if (text.error) return text.error;
-  if (text.binary) return "Binary file not shown.";
-  if (text.too_large) return "File too large to show.";
-  return null;
-}
+import { trackLine } from "./trackLine";
 
 /**
  * The open file in CodeMirror, read-only: a unified diff against its base when `diff` (a deleted

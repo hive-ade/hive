@@ -5,7 +5,7 @@ import type { ConflictWith, NotCompared, WorktreeConflicts } from "../protocol";
 import { findWorktree, openModal, select, useHive } from "../store";
 import { fileName } from "../tabs";
 import { Picker, PickerGroup, PickerRow } from "../ui/Picker";
-import { openAt } from "../viewer/references";
+import { openAt } from "../viewer/openAt";
 
 // The conflict radar's part of the window (37.11): the service finds which worktrees would
 // conflict if they were merged; a quiet mark on a worktree's row says so and opens the list.

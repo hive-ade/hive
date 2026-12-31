@@ -1,19 +1,13 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { EditorView } from "@codemirror/view";
 import { cleanup, render } from "@testing-library/react";
-import {
-  follow,
-  followed,
-  followPerson,
-  stopFollowing,
-  stopOnInput,
-  useFollowTop,
-} from "./following";
+import { follow, followed, followPerson, stopFollowing, stopOnInput } from "./following";
 import type { HostMessage, PresencePerson, Project } from "./protocol";
 import { apply } from "./reduce";
 import { addTab, type HiveState, initialState, useHive } from "./store";
 import { closeTerminal } from "./terminals";
 import { transport } from "./transport";
+import { useFollowTop } from "./viewer/followTop";
 
 // 29.15: following a person on a shared Hive, as UI state, until a click, a key or a scroll.
 

@@ -1,4 +1,4 @@
-import { openLink } from "./shell/Markdown";
+import { openLink } from "./links";
 import { checkForUpdates } from "./shell/UpdateSlot";
 import { COMMANDS, commandsBlocked } from "./shortcuts";
 import { openModal, toggleSidebar, useHive } from "./store";

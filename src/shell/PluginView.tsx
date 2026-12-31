@@ -4,7 +4,7 @@ import { actOn, runPluginCommand, statusPlace, viewId, viewKey } from "../plugin
 import type { ShownView, TreeNode, ViewNode, ViewRow } from "../protocol";
 import { ask, useHive } from "../store";
 import { ICON } from "./icons";
-import { Markdown } from "./Markdown";
+import { Markdown } from "./Late";
 import { PanelHead } from "./panelParts";
 import { PluginIcon, stateColor } from "./pluginIcons";
 

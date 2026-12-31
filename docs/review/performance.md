@@ -153,3 +153,66 @@ The built app's webview has no Web Inspector in a release build, and these need 
 | daemon | 0.1% / 0.8% | 0.3 | 5.5 | 15 MB | 19 MB | 157 |
 | bridge | 0.0% | 0.0 | 0.0 | 3 MB | 3 MB | 12 |
 | **total** | 0.5% / 3.5% | 1.3 | 18.0 | 677 MB | — | 217 |
+
+## 8. The first screen loads only what it shows (38.26, 2026-12-30)
+
+**How it was measured** (the scripts were not kept):
+
+- Each build is `bunx vite build` of its tag or commit, each served from its own port by a static `Bun.serve`, with no compression and no cache headers. A "left out" build replaces the modules named with empty stubs, by a Vite plugin's `load`.
+- Playwright's headless WebKit and Chromium, one worker, 1440×900, `/?mock`, a new browser context for each load. A round loads every build once, in an order that moves by one each round; the first round is thrown away. 30 rounds for the first paint, 10 for what a click opens.
+- First paint: the `first-contentful-paint` entry. Rows: the first `nav[aria-label="Projects"] .tree-row`, seen by a `MutationObserver` set before the page's scripts. A click: from the event to the first `requestAnimationFrame` in which what it opens is there (`.cm-content .cm-line`, `.markdown-doc > *`, `.dialog.settings .settings-body .field`), made 900 ms after the rows, 100 ms after them, or in the observer's own callback ("in the instant the rows are made").
+- Figures are the median [quartiles], in ms; a percentage is the median of the rounds' own differences. The Mac was shared with other agents' work, so **only figures of one run compare**: v0.43.0's first paint in WebKit was 97, 93, 107 and 192 in four runs. Each table or paragraph below is one run unless it says otherwise.
+
+38.16's "220 to 315 ms" are two runs a month apart, so they do not compare, and how much of that was the Mac is not known. In one run the growth is v0.33.0 78, v0.37.1 86, v0.40.0 88, v0.43.0 97: +24 %, for +22 % of JavaScript, and it is the code's.
+
+**What costs.** One load of v0.43.0 with marks in it, on a busier Mac, whose first paint was 125 (so these do not add up to the 97 above): WebKit has the bytes after 7 ms, runs the first line at 61 (54 of parsing and compiling), has run every module at 87 (26) and has React's first render in the page at 117 (30); the paint follows 8 later. Neither the fonts (asked for after the render) nor the style sheet (30 ms for a page with nothing else) holds it.
+
+| Left out of the start (WebKit) | First paint, against v0.43.0's 97 |
+|---|---|
+| Markdown | -8 % [-13, -6] |
+| CodeMirror | -9 % [-12, -4] |
+| both | -16 % [-19, -13] |
+| both and Settings' sections | -18 % [-23, -15]; built for real, in another run, 83 with and 83 without (v0.43.0: 93): not split |
+| and every other dialog | -24 % [-28, -20]: 4 ms for a "Loading…" in each; not split |
+| both and xterm.js's add-ons | no gain; not split |
+
+**Before and after** (v0.43.0 and this change; the first two rows are one run, the others are runs of their own, each with both builds):
+
+| | WebKit | Chromium |
+|---|---|---|
+| First paint | 107 [101-109] → 93 [87-100] | 132 [108-152] → 124 [104-144] |
+| The page's elements made | 99 [94-100] → 88 [82-93] | 65 [65-66] → 49 [49-51] |
+| First file, from the click | 67 [62-70] → 65 [64-67] | 129 [78-148] → 126 [89-141] |
+| First Markdown preview | 16 [15-17] → 16 [15-18] | 54 [20-92] → 27 [19-46] |
+| Settings | 36 [28-36] → 35 [34-36] | 101 [40-119] → 107 [36-116] |
+| A file open at the last quit, from the start | 125 [101-129] → 128 [127-130] | 139 [111-152] → 147 [140-151] |
+| Clicked in the instant the rows are made: file, shown since the start | 158 [156-162] → 155 [152-158] | 107 [100-132] → 121 [101-133] |
+| the same: Markdown | 145 [141-149] → 148 [144-149] | 114 [91-133] → 148 [99-150] |
+| the same: Settings | 101 [101-102] → 89 [89-93] | 99 [83-118] → 131 [119-146] |
+
+**Clicked early, some are slower.** The task asked for none of the three slower, also when clicked before the background load ends; that is met since the start of the page in WebKit, not from the click, and not in Chromium:
+
+| From the click, v0.43.0 → this change (each moment its own run) | WebKit | Chromium |
+|---|---|---|
+| In the instant the rows are made: file | 31 [31-33] → **36** [35-37] | 24 → **57** |
+| the same: Markdown | 13 [12-15] → **26** [25-28] | 31 → **83** |
+| the same: Settings | 15 → 13 | 38 → **85** |
+| 100 ms after the rows: file | 50 → 51 | 29 [19-118] → **98** [18-119] |
+| the same: Markdown | 14 → 14 | 10 → 11 [8-112] |
+| the same: Settings | 11 → 11 | 9 [6-12] → **99** [8-128] |
+
+WebKit has both parts 33 ms after the first paint, so only a click before that waits for them.
+
+**Why in Chromium** (another run, 16 rounds; Settings, whose code is there from the start, so it waits for no part). "Made" is when its fields are in the page, "frame" the first frame with them:
+
+| 100 ms after the rows | Made | Frame |
+|---|---|---|
+| v0.43.0 | 7 [6-7] | 7 [6-82] |
+| this change | 7 [6-8] | 19 [7-87] |
+| this change, no background load | 7 [6-8] | 7 [6-18] |
+| this change, loading 1 s later | 7 [6-8] | 8 [6-128] |
+| this change, each part in `requestIdleCallback` | 7 [6-8] | 18 [9-56] |
+
+The app's own work after the click takes the same in every build, so running the parts' modules does not hold it up; it is the next frame that comes later when the parts load near the click. Why the frame is late was not found, and the ranges overlap: frames come irregularly in a headless page, also in v0.43.0. The parts already load one at a time with a pause between; waiting for idle time gives no better median. The click here is a timer's, so a task that delays the click itself would not show. In the instant the rows are made, and 1.5 s after them, all five builds agree within their ranges (frame 50 to 63, and 9 to 10), so the first table's 38 → 85 for Settings did not come back. A WebView2 on Windows was not measured. The exception is in `docs/defaults-ledger.md`.
+
+The code loaded at start: 2,781 → 2,004 kB (JavaScript and CSS), kept by `scripts/start_size.py`.

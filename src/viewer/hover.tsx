@@ -2,8 +2,9 @@ import type { Text } from "@codemirror/state";
 import { type EditorView, hoverTooltip, type Tooltip } from "@codemirror/view";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { markdownPart } from "../parts";
 import type { CodeRange } from "../protocol";
-import { Markdown } from "../shell/Markdown";
+import type { Markdown as MarkdownView } from "../shell/Markdown";
 import { transport } from "../transport";
 import { nextQueryId } from "./codeSync";
 
@@ -55,7 +56,7 @@ function within(range: CodeRange | null, word: CodeRange, doc: Text): CodeRange 
 }
 
 /** The tooltip's box: the Markdown drawn at once, so CodeMirror measures it whole. */
-function tooltipView(markdown: string) {
+function tooltipView(markdown: string, Markdown: typeof MarkdownView) {
   const dom = document.createElement("div");
   dom.className = "hover-info";
   const root = createRoot(dom);
@@ -80,9 +81,16 @@ export function hoverSource({ worktree, path, on, seq }: HoverFile) {
     if (!word) return null;
     const doc = view.state.doc;
     const answer = await ask(on, (id) => void transport.hover(id, worktree, path, seq(), pos, on));
-    if (!answer?.markdown || view.state.doc !== doc) return null;
+    if (!answer?.markdown) return null;
+    const code = await markdownPart.load();
+    if (!code || view.state.doc !== doc) return null;
     const { from, to } = within(answer.range, word, doc);
-    return { pos: from, end: to, above: true, create: () => tooltipView(answer.markdown) };
+    return {
+      pos: from,
+      end: to,
+      above: true,
+      create: () => tooltipView(answer.markdown, code.Markdown),
+    };
   };
 }
 
