@@ -1,0 +1,26 @@
+name: Idea
+description: Something Hive could do, or do better.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please look for the same idea in the [issues](https://github.com/hive-ade/hive/issues) first, and write in English if you can. This page is public.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The problem, and what makes it hard in Hive today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Hive to do?
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: What you do today instead, other tools that do it well, pictures.

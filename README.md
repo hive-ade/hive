@@ -467,10 +467,17 @@ Only through the package managers' CLIs, never by editing manifests or lockfiles
 
 ## Status
 
-A personal project in active development (see the [releases](https://github.com/hive-ade/hive/releases)): expect rough edges. Bug reports and ideas are welcome in [issues](https://github.com/hive-ade/hive/issues).
+A personal project in active development (see the [releases](https://github.com/hive-ade/hive/releases)): expect rough edges. Bug reports and ideas are welcome in [issues](https://github.com/hive-ade/hive/issues); [CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change.
 
 ## License
 
-No license has been chosen yet.
+Hive is licensed under either of
+
+- the Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <https://www.apache.org/licenses/LICENSE-2.0>)
+- the MIT license ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/license/mit>)
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
 
 The emoji in the terminal and the editor are [Twemoji](https://github.com/twitter/twemoji), © Twitter, Inc and other contributors, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), in [Mozilla's font](https://github.com/mozilla/twemoji-colr), whose variation selector Hive gives no width. The app carries its fonts' licences in its `licenses` resource folder.

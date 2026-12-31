@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: How to install and use Hive
+    url: https://github.com/hive-ade/hive#readme
+    about: Requirements, installation, the quick start and remote hosts are in the README.
+  - name: How to write a plugin
+    url: https://github.com/hive-ade/hive/blob/main/docs/plugins.md
+    about: The manifest, the permissions and the plugin API.
