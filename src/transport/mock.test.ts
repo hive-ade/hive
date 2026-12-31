@@ -1501,6 +1501,10 @@ test("branches, name checks and new worktrees for the dialog", async () => {
   await tick();
   const path = `${shop.path}/.claude/worktrees/fix-cart`;
   const created = messages[4] as Extract<ServiceMessage, { type: "worktree_created" }>;
+  // With no commit of its own, a new one is not merged (39.14); one whose work is, is.
+  const merged = (name: string) =>
+    created.project.worktrees.find((w) => w.name === name)?.status?.merged;
+  expect([merged("fix-cart"), merged("fix-login")]).toEqual([false, false]);
   expect(messages).toEqual([
     { type: "branches", project: shop.id, ...MOCK_BRANCHES[shop.id], current: "main", error: null },
     {

@@ -4072,7 +4072,8 @@ pub struct WorktreeStatus {
     /// the reverse; `None` for the main worktree itself, or when that one is detached.
     pub ahead: Option<u64>,
     pub behind: Option<u64>,
-    /// Every commit of its `HEAD` is on the main worktree's branch.
+    /// Commits were made on it, and every one of its `HEAD` is on the main worktree's branch
+    /// (39.14: a new worktree is not merged).
     pub merged: bool,
     /// When its `HEAD` was committed, in milliseconds since the Unix epoch.
     pub last_commit_ms: u64,

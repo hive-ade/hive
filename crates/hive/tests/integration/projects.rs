@@ -713,7 +713,7 @@ async fn worktrees_carry_their_health() {
     let clean = (0, 0, 0);
     let expected = vec![
         row("a", Some(1), Some(0), false, clean),
-        row("b", Some(0), Some(0), true, clean),
+        row("b", Some(0), Some(0), false, clean),
         row("main", None, None, false, clean),
     ];
     assert_eq!(health(&added(&mut conn, &root).await), expected);
@@ -732,7 +732,8 @@ async fn worktrees_carry_their_health() {
             break status;
         }
     };
-    assert!(status.merged);
+    // New, with no commit of its own: not merged (39.14).
+    assert!(!status.merged);
     // Its lines too, as the Changes panel counts them.
     assert_eq!((status.added, status.removed), (2, 0));
 
@@ -747,7 +748,7 @@ async fn worktrees_carry_their_health() {
     let Control::WorktreeCreated { project, .. } = created else {
         panic!("expected a new worktree: {created:?}")
     };
-    assert!(health(&project).contains(&row("c", Some(0), Some(0), true, clean)));
+    assert!(health(&project).contains(&row("c", Some(0), Some(0), false, clean)));
     let rename = Control::RenameWorktree {
         path: wt("c"),
         name: "d".into(),
@@ -756,7 +757,7 @@ async fn worktrees_carry_their_health() {
     let Control::WorktreeRenamed { project, .. } = renamed else {
         panic!("expected a rename: {renamed:?}")
     };
-    assert!(health(&project).contains(&row("d", Some(0), Some(0), true, clean)));
+    assert!(health(&project).contains(&row("d", Some(0), Some(0), false, clean)));
     let remove = Control::RemoveWorktree {
         path: wt("d"),
         force: false,
@@ -972,7 +973,7 @@ fn counted_health() -> Vec<Health> {
         |name: &str, ahead, behind, merged| (name.to_owned(), ahead, behind, merged, (0, 0, 0));
     vec![
         row("a", Some(1), Some(0), false),
-        row("b", Some(0), Some(0), true),
+        row("b", Some(0), Some(0), false),
         row("main", None, None, false),
     ]
 }

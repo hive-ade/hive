@@ -406,6 +406,9 @@ const HEALTH: Record<string, [number, number]> = {
   "fix-login": [3, 1],
   "feat-checkout": [1, 0],
   "refactor-auth": [0, 2],
+  // Made by a spec: ones whose work is merged already, with nothing left to lose.
+  done: [0, 0],
+  "a-worktree-with-a-rather-long-name-that-goes-on": [0, 0],
 };
 /** The mock's last commits: 2026-09-20. */
 const LAST_COMMIT_MS = Date.UTC(2026, 8, 20);
@@ -413,6 +416,8 @@ const LAST_COMMIT_MS = Date.UTC(2026, 8, 20);
 const worktree = (root: string, name: string, main = false): Worktree => {
   const path = main ? root : `${root}/.claude/worktrees/${name}`;
   const [ahead, behind] = HEALTH[name] ?? [0, 0];
+  // One not named there is new: no commit of its own, so not merged (39.14).
+  const merged = name in HEALTH && ahead === 0;
   const files = MOCK_CHANGES[path] ?? [];
   const changes = {
     changes: files.length,
@@ -421,7 +426,7 @@ const worktree = (root: string, name: string, main = false): Worktree => {
   };
   const status = main
     ? { ...changes, ahead: null, behind: null, merged: false, last_commit_ms: LAST_COMMIT_MS }
-    : { ...changes, ahead, behind, merged: ahead === 0, last_commit_ms: LAST_COMMIT_MS };
+    : { ...changes, ahead, behind, merged, last_commit_ms: LAST_COMMIT_MS };
   const branch = main ? name : `worktree-${name}`;
   return { id: path, name, path, branch, main, claude: !main, status };
 };

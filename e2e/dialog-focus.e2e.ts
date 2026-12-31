@@ -52,7 +52,7 @@ test("Delete worktree opens on Cancel, and goes back to it on Delete anyway", as
 
 test("Remove merged worktrees opens on Close", async ({ page }) => {
   await page.goto("/");
-  // A new worktree with no terminal counts as merged and clean: one to remove.
+  // The mock's `done` is merged and clean, and has no terminal: one to remove.
   const api = tree(page).getByRole("button", { name: "api", exact: true });
   await api.click({ button: "right" });
   await page.getByRole("menuitem", { name: /^New worktree…/ }).click();

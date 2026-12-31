@@ -1,5 +1,5 @@
 //! Worktree health for the sidebar: files and lines changed, commits ahead of and behind the branch of
-//! the main worktree, whether everything is merged there, and when the last commit was made.
+//! the main worktree, whether its own commits are all merged there, and when the last commit was made.
 //! It only reads: Hive never merges anything (#12).
 
 use std::collections::HashMap;
@@ -35,7 +35,8 @@ pub fn of(project: &Project, w: &Worktree, totals: Option<Totals>) -> Option<Wor
     if project.group {
         return None;
     }
-    read(Path::new(&w.path), branch(project, w), totals).ok()
+    let own = w.branch.as_deref();
+    read(Path::new(&w.path), own, branch(project, w), totals).ok()
 }
 
 /// The branch `project`'s worktree `w` is counted against: the main worktree's, for any other
@@ -104,9 +105,12 @@ fn status(
     let Some(tip) = tip else {
         return of(project, w, totals);
     };
-    let totals = counted(Path::new(&w.path), totals).ok()?;
+    let dir = Path::new(&w.path);
+    let totals = counted(dir, totals).ok()?;
     // The main worktree is counted against nothing.
-    Some(built(tip.seconds, totals, tip.counts.filter(|_| !w.main)))
+    let counts = tip.counts.filter(|_| !w.main);
+    let merged = merged(dir, w.branch.as_deref(), counts);
+    Some(built(tip.seconds, totals, counts, merged))
 }
 
 /// What `git for-each-ref` says of a branch: its last commit's time, and its commits ahead of
@@ -241,7 +245,13 @@ fn share(count: usize, workers: usize, start: &Start<'_>, each: &(dyn Fn(usize) 
     });
 }
 
-fn read(dir: &Path, base: Option<&str>, totals: Option<Totals>) -> io::Result<WorktreeStatus> {
+/// The status of the worktree at `dir`, on the branch `own` (detached: none), against `base`.
+fn read(
+    dir: &Path,
+    own: Option<&str>,
+    base: Option<&str>,
+    totals: Option<Totals>,
+) -> io::Result<WorktreeStatus> {
     let [seconds] = numbers(&git(dir, &["log", "-1", "--format=%ct", "HEAD", "--"])?)?;
     let totals = counted(dir, totals)?;
     let counts = match base {
@@ -254,7 +264,46 @@ fn read(dir: &Path, base: Option<&str>, totals: Option<Totals>) -> io::Result<Wo
         }
         None => None,
     };
-    Ok(built(seconds, totals, counts))
+    let merged = merged(dir, own, counts);
+    Ok(built(seconds, totals, counts, merged))
+}
+
+/// The reflog entries [`merged`] looks for: a commit made (git's own words for each command that
+/// makes one), or where what came before is another branch's.
+const MADE: &str = "^(commit|cherry-pick|revert|am)[ :]";
+const STARTED: &str = "^(branch: (Created|Reset)|checkout:)";
+
+/// Whether the work of the worktree at `dir`, on the branch `own` (detached: none), is all on the
+/// base branch: nothing is ahead of it, and a commit was made on it since it was created. A new
+/// worktree has nothing ahead either, and is not merged. A branch merged by fast-forward is at a
+/// commit of the base as a new one is, so only its reflog tells them apart (git is asked for it
+/// only then). With no such entry (a reflog off or expired, a branch whose commits all came from
+/// a remote) or a git that fails, it is not merged: "merged" is what chooses a worktree for
+/// removal, so it is never a guess.
+fn merged(dir: &Path, own: Option<&str>, counts: Option<(u64, u64)>) -> bool {
+    if counts.is_none_or(|(ahead, _)| ahead > 0) {
+        return false;
+    }
+    // A full ref name: a branch can never be read as an option.
+    let log = own.map_or("HEAD".to_owned(), |own| format!("refs/heads/{own}"));
+    let (made, started) = (
+        format!("--grep-reflog={MADE}"),
+        format!("--grep-reflog={STARTED}"),
+    );
+    let newest = [
+        "log",
+        "-g",
+        "-1",
+        "--no-show-signature",
+        "--extended-regexp",
+        &made,
+        &started,
+        "--format=%gs",
+        &log,
+        "--",
+    ];
+    let found = git(dir, &newest).unwrap_or_default();
+    !found.is_empty() && !found.starts_with(b"branch:") && !found.starts_with(b"checkout:")
 }
 
 /// `totals` when already counted, else the worktree's changes ([`count`]).
@@ -266,7 +315,7 @@ fn counted(dir: &Path, totals: Option<Totals>) -> io::Result<Totals> {
 }
 
 /// A status from its parts; `counts` are the commits ahead of and behind the base branch.
-fn built(seconds: u64, totals: Totals, counts: Option<(u64, u64)>) -> WorktreeStatus {
+fn built(seconds: u64, totals: Totals, counts: Option<(u64, u64)>, merged: bool) -> WorktreeStatus {
     let (ahead, behind) = (counts.map(|c| c.0), counts.map(|c| c.1));
     WorktreeStatus {
         changes: totals.files,
@@ -274,9 +323,7 @@ fn built(seconds: u64, totals: Totals, counts: Option<(u64, u64)>) -> WorktreeSt
         removed: totals.removed,
         ahead,
         behind,
-        // Nothing ahead: every commit of HEAD is on the base branch, which is what
-        // `git merge-base --is-ancestor HEAD <base>` would say, without another git run.
-        merged: ahead == Some(0),
+        merged,
         last_commit_ms: seconds.saturating_mul(1000),
     }
 }
@@ -413,6 +460,7 @@ pub(crate) mod tests {
         }
     }
 
+    /// A status not merged.
     fn status(totals: (u64, u64, u64), counts: Option<(u64, u64)>) -> Option<WorktreeStatus> {
         let (changes, added, removed) = totals;
         Some(WorktreeStatus {
@@ -421,7 +469,7 @@ pub(crate) mod tests {
             removed,
             ahead: counts.map(|c| c.0),
             behind: counts.map(|c| c.1),
-            merged: counts.is_some_and(|c| c.0 == 0),
+            merged: false,
             last_commit_ms: 1_700_000_000_000,
         })
     }
@@ -529,10 +577,85 @@ pub(crate) mod tests {
         project.group = true;
         assert_eq!(of(&project, &project.worktrees[0], None), None);
         // A base branch that no longer exists is an error.
-        let err = read(&wt("ahead"), Some("missing"), None)
+        let err = read(&wt("ahead"), Some("ahead"), Some("missing"), None)
             .unwrap_err()
             .to_string();
         assert!(err.starts_with("git rev-list"), "{err}");
+    }
+
+    #[test]
+    fn a_worktree_is_merged_once_commits_made_on_it_are_on_the_base_and_never_when_new() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, mut project) = branched(tmp.path());
+        let even = PathBuf::from(&project.worktrees[2].path);
+        // What the tips and a worktree read alone both say.
+        let merged = |project: &Project, i: usize| {
+            let w = &project.worktrees[i];
+            let alone = of(project, w, None).unwrap();
+            let found = statuses(&[project], Some((&w.path, None))).remove(0).3;
+            assert_eq!(found, Some(alone.clone()));
+            alone.merged
+        };
+        // New, then only brought up to date: no commit of its own.
+        assert!(!merged(&project, 2), "a new worktree");
+        // Its own commit, not on the base, then there by fast-forward, then with more on it.
+        commit(&even, "own");
+        assert!(!merged(&project, 2), "ahead");
+        run(&root, &["merge", "-q", "--ff-only", "even"]);
+        assert!(merged(&project, 2), "fast-forward");
+        commit(&root, "later");
+        assert!(merged(&project, 2), "behind");
+        // By a merge commit.
+        assert!(!merged(&project, 1), "ahead by two");
+        run(&root, &["merge", "-q", "--no-edit", "ahead"]);
+        assert!(merged(&project, 1), "a merge commit");
+        // Rebased first: its commits are others, and its own.
+        commit(&even, "rebased");
+        run(&even, &["rebase", "-q", "main"]);
+        run(&root, &["merge", "-q", "--ff-only", "even"]);
+        assert!(merged(&project, 2), "rebased");
+        // Two commits to bring over, on a branch of their own.
+        run(&even, &["switch", "-q", "-c", "side"]);
+        commit(&even, "x");
+        commit(&even, "y");
+        let patch = root.with_file_name("patch").display().to_string();
+        run(
+            &even,
+            &["format-patch", "-q", "-1", &format!("--output={patch}")],
+        );
+        run(&even, &["switch", "-q", "even"]);
+        // Each other way git makes a commit; started again from the base first, the branch is a
+        // new one, whatever it was before.
+        let steps: [&[&str]; 3] = [
+            &["revert", "--no-edit", "HEAD"],
+            &["cherry-pick", "side~1"],
+            &["am", "-q", &patch],
+        ];
+        for step in steps {
+            commit(&root, step[0]);
+            run(&even, &["switch", "-q", "-C", "even", "main"]);
+            assert!(!merged(&project, 2), "started again before {step:?}");
+            run(&even, step);
+            assert!(!merged(&project, 2), "ahead by {step:?}");
+            run(&root, &["merge", "-q", "--ff-only", "even"]);
+            assert!(merged(&project, 2), "{step:?}");
+        }
+        // Detached, its own log tells: what it was on before says nothing of it.
+        run(&even, &["switch", "-q", "--detach"]);
+        project.worktrees[2].branch = None;
+        assert!(!merged(&project, 2), "detached");
+        commit(&even, "detached");
+        run(&root, &["merge", "-q", "--ff-only", &head(&even)]);
+        assert!(merged(&project, 2), "a detached one's commit");
+        // Nothing says so without its log.
+        std::fs::remove_file(root.join(".git/logs/refs/heads/ahead")).unwrap();
+        assert!(!merged(&project, 1), "no reflog");
+    }
+
+    /// The commit checked out at `dir`.
+    fn head(dir: &Path) -> String {
+        let id = git::output(dir, &["rev-parse", "HEAD"], &[0]).unwrap();
+        String::from_utf8(id).unwrap().trim().to_owned()
     }
 
     /// A health tick runs no filter driver of the repository, nor of a repository nested in it
@@ -937,7 +1060,7 @@ pub(crate) mod tests {
         let listed = changes::list(dir, None, &crate::git::FiltersOff::NONE).unwrap();
         let panel = totals(listed.changed, listed.added, listed.removed);
         assert_eq!(panel, totals(5, 5, 3));
-        let status = read(dir, None, None).unwrap();
+        let status = read(dir, None, None, None).unwrap();
         assert_eq!((status.changes, status.added, status.removed), (5, 5, 3));
     }
 
@@ -957,14 +1080,14 @@ pub(crate) mod tests {
         assert!(git(dir, &changes::numstat("HEAD")).is_err());
 
         // The files are still counted, and the rest of the status is kept.
-        assert_eq!(read(dir, None, None).ok(), status((2, 0, 0), None));
+        assert_eq!(read(dir, None, None, None).ok(), status((2, 0, 0), None));
     }
 
     #[test]
     fn a_repository_without_commits_has_no_status() {
         let tmp = tempfile::tempdir().unwrap();
         run(tmp.path(), &["init", "-q"]);
-        let err = read(tmp.path(), None, None).unwrap_err().to_string();
+        let err = read(tmp.path(), None, None, None).unwrap_err().to_string();
         assert!(err.starts_with("git log"), "{err}");
     }
 

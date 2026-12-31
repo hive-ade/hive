@@ -587,7 +587,7 @@ state(AREA, "remove merged worktrees", "/", async (page, shot) => {
   await shot("remove-merged-none", dialog, AROUND);
   await page.keyboard.press("Escape");
 
-  // Two new worktrees count as merged and clean; one keeps a terminal, so its removal is refused.
+  // Two the mock has merged and clean; one keeps a terminal, so its removal is refused.
   for (const [name, keep] of [
     ["done", false],
     ["a-worktree-with-a-rather-long-name-that-goes-on", true],

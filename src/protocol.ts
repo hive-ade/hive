@@ -727,7 +727,7 @@ export type BringBackPlan = { path: string; plan: ReviewPlan | null; error: stri
 /**
  * Mirrors `hive_protocol::WorktreeStatus`: files changed and their lines added and removed
  * against HEAD, commits ahead of and behind the main worktree's branch (null for the main
- * worktree), all merged there, and the last commit's time.
+ * worktree), its own commits all merged there, and the last commit's time.
  */
 export type WorktreeStatus = {
   changes: number;
