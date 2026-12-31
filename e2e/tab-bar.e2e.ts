@@ -7,7 +7,7 @@ import { pickTheme } from "./theme";
 // frame, the terminals an inset pane, and the open tab a piece of that pane joined to it; under
 // load the other tabs shrink before the strip scrolls (33.2 Q9 item 4, on probation).
 
-const tabs = (page: Page) => page.getByRole("tablist", { name: "Open terminals and files" });
+const tabs = (page: Page) => page.locator(".tabs");
 const plus = (page: Page) => page.getByRole("button", { name: "New terminal or file" });
 
 /** fix-login selected, with `count` terminals open in it. */
@@ -169,7 +169,7 @@ test("tab bar: under load the other tabs shrink by their names only, the open on
   await expect(all.nth(1)).toHaveAccessibleName("fix-login exited");
   await all.nth(2).click();
   // Nine more: the inactive ones shrink to their least width before anything scrolls, while
-  // the open tab keeps its full width; "+" stays in view, outside the tablist.
+  // the open tab keeps its full width; "+" stays in view, past the strip.
   for (let i = 4; i <= 12; i++) {
     await plus(page).click();
     await page.getByRole("menuitem", { name: "Terminal" }).click();

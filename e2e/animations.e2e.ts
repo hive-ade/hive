@@ -25,7 +25,7 @@ test("animations: the busy tab bar slides on the compositor and rests out of foc
   page,
 }) => {
   await page.goto("/");
-  const tab = page.getByRole("tablist").getByRole("tab", { name: "fix-login" });
+  const tab = page.locator(".tabs").getByRole("tab", { name: "fix-login" });
   await page
     .getByRole("navigation", { name: "Projects" })
     .getByRole("button", { name: "fix-login" })
@@ -93,7 +93,7 @@ async function oneTerminal(page: Page) {
     .click();
   await page.getByTitle("New terminal or file").click();
   await page.getByRole("menuitem", { name: "Terminal" }).click();
-  const tab = page.getByRole("tablist").getByRole("tab", { name: "fix-login" });
+  const tab = page.locator(".tabs").getByRole("tab", { name: "fix-login" });
   await expect(tab).toHaveAttribute("aria-selected", "true");
   return tab;
 }
@@ -133,7 +133,7 @@ const holdArrivals = (page: Page) =>
   page.evaluateHandle(() => {
     const held: { arrival: Animation; state: AnimationPlayState }[] = [];
     new MutationObserver(() => {
-      const cells = document.querySelectorAll("[role=tablist] .state-icon[data-arrive]");
+      const cells = document.querySelectorAll(".tabs .state-icon[data-arrive]");
       for (const arrival of [...cells].flatMap((cell) => cell.getAnimations())) {
         if (held.some((h) => h.arrival === arrival)) continue;
         held.push({ arrival, state: arrival.playState });
@@ -160,7 +160,7 @@ for (const reduced of [false, true]) {
         cwd: null,
       });
     }, "/src/reduce.ts");
-    const cell = page.getByRole("tablist").locator(".state-icon");
+    const cell = page.locator(".tabs").locator(".state-icon");
     // The first state, and one that changes with no alert: drawn at once.
     await status(page, "working", null);
     await expect(cell).toHaveAttribute("data-state", "working");

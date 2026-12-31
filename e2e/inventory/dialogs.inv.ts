@@ -1574,7 +1574,7 @@ async function around(page: Page, ...parts: Locator[]) {
   return page.locator("[data-inventory-frame]");
 }
 
-const tabBar = (page: Page) => page.getByRole("tablist", { name: "Open terminals and files" });
+const tabBar = (page: Page) => page.locator(".tabs");
 
 state(AREA, "menus: a worktree's, its items hovered and focused", "/", async (page, shot) => {
   const row = worktree(page, /^fix-login/);

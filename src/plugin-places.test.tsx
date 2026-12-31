@@ -91,7 +91,7 @@ test("a plugin's panel view is in the rail after Hive's, and shows for the workt
 test("a command opens a plugin's tab over the bar's own; ⌘W and its × close it", () => {
   show();
   const run = spyOn(transport, "runPluginCommand");
-  const bar = () => within(screen.getByRole("tablist", { name: "Open terminals and files" }));
+  const bar = () => within(document.querySelector(".tabs") as HTMLElement);
   act(() => runPluginCommand("docker", "show-logs"));
   expect(run).not.toHaveBeenCalled();
   const logs = bar().getByRole("tab", { name: "Logs" });

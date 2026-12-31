@@ -24,7 +24,7 @@ async function agentIn(page: Page, worktree: string, title: string) {
 async function tell(page: Page, title: string, line: string) {
   const tree = page.getByRole("navigation", { name: "Projects" });
   await tree.getByText(title, { exact: true }).click();
-  await expect(page.getByRole("tablist").getByRole("tab", { name: title })).toHaveAttribute(
+  await expect(page.locator(".tabs").getByRole("tab", { name: title })).toHaveAttribute(
     "aria-selected",
     "true",
   );
@@ -137,7 +137,7 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await expect(lines(page).getByRole("menuitem", { name: /payments failed/ })).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(list(page)).toHaveCount(0);
-    await expect(page.getByRole("tablist").getByRole("tab", { name: "payments" })).toHaveAttribute(
+    await expect(page.locator(".tabs").getByRole("tab", { name: "payments" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -157,7 +157,7 @@ test("a line opened with the mouse goes to its agent, the pull request's to its 
     .getByRole("menuitem", { name: /checkout/ })
     .click();
   await expect(list(page)).toHaveCount(0);
-  await expect(page.getByRole("tablist").getByRole("tab", { name: "checkout" })).toHaveAttribute(
+  await expect(page.locator(".tabs").getByRole("tab", { name: "checkout" })).toHaveAttribute(
     "aria-selected",
     "true",
   );

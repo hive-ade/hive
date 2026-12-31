@@ -28,7 +28,7 @@ test.beforeEach(async ({ page, browserName }) => {
 test("⌃Tab and ⌃⇧Tab cycle the tabs, with the focus in a terminal, and never reach it", async ({
   page,
 }) => {
-  const tabs = page.getByRole("tablist", { name: "Open terminals and files" });
+  const tabs = page.locator(".tabs");
   const plus = page.getByTitle("New terminal or file");
   for (let i = 0; i < 2; i++) {
     await plus.click();

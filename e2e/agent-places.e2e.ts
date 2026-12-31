@@ -12,8 +12,7 @@ const GO = (n: number) => `${mac ? "Control+Meta" : "Control+Shift"}+Digit${n}`;
 const PUT = (n: number) => `Control+Alt+${mac ? "Meta+" : ""}Digit${n}`;
 
 const projects = (page: Page) => page.getByRole("navigation", { name: "Projects" });
-const tab = (page: Page, name: string) =>
-  page.getByRole("tablist", { name: "Open terminals and files" }).getByRole("tab", { name });
+const tab = (page: Page, name: string) => page.locator(".tabs").getByRole("tab", { name });
 const row = (page: Page, worktree: string) =>
   projects(page).getByRole("listitem").filter({ hasText: worktree }).locator(".tree-row.agent");
 

@@ -284,7 +284,7 @@ test("in a narrow split's half the file's header and its strip stay in the pane,
   const view = page.getByRole("region", { name: "src/server.ts" });
   await page.getByTitle("New terminal or file").click();
   await page.getByRole("menuitem", { name: "Terminal" }).click();
-  const tabs = page.getByRole("tablist", { name: "Open terminals and files" });
+  const tabs = page.locator(".tabs");
   await expect(tabs.getByRole("tab")).toHaveCount(2);
   await tabs.getByRole("tab", { name: /^server\.ts/ }).click();
   await page.keyboard.press(`${mod}+Shift+D`);

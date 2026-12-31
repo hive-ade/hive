@@ -10,7 +10,7 @@ test("removed worktrees: the row disappears, its project is selected, its tab st
   await fixLogin.click();
   await page.getByTitle("New terminal or file").click();
   await page.getByRole("menuitem", { name: "Terminal" }).click();
-  const tab = page.getByRole("tablist").getByRole("tab", { name: "fix-login" });
+  const tab = page.locator(".tabs").getByRole("tab", { name: "fix-login" });
   await expect(tab).toHaveAttribute("aria-selected", "true");
   await expect(fixLogin).toHaveAttribute("aria-current", "true");
 

@@ -18,6 +18,7 @@ import { goToAgent } from "../shortcuts";
 import {
   addTab,
   initialState,
+  moveTab,
   select,
   setEdit,
   setOpenFile,
@@ -48,7 +49,7 @@ function show() {
   act(() => apply({ type: "projects", projects: [shop, api] }));
 }
 
-const bar = () => within(screen.getByRole("tablist", { name: "Open terminals and files" }));
+const bar = () => within(document.querySelector(".tabs") as HTMLElement);
 const tab = (name: string) => bar().getByRole("tab", { name: new RegExp(`^${name}`) });
 const plus = () => screen.getByRole("button", { name: "New terminal or file" });
 /** Clicks "+" and the menu's `item`. */
@@ -869,6 +870,37 @@ test("a tab dragged onto the terminals highlights the pane it would take and tak
   expect(useHive.getState().splits).toEqual([{ left: 3, right: 1 }]);
 });
 
+test("the tablist owns every tab, in the strip's order, and nothing else: each × is beside its tab (39.14)", () => {
+  show();
+  const tablist = screen.getByRole("tablist", { name: "Open terminals and files" });
+  const owned = () => {
+    const ids = tablist.getAttribute("aria-owns") ?? "";
+    return ids.split(" ").map((id) => document.getElementById(id));
+  };
+  act(() => {
+    addTab(1, shopMain.path);
+    addTab(2, shopMain.path);
+    setOpenFile({ worktree: shopMain.path, path: "a b/c.ts" });
+    const viewTab = { plugin: "hello", view: "log", worktree: shopMain.path, host: null };
+    const text = toText("t");
+    const prompt = {
+      ...{ prompt: "p", host: null, terminal: 1, worktree: shopMain.path, original: text },
+      ...{ doc: text, saved: text, ended: false, away: false, error: null },
+    };
+    useHive.setState({ viewTabs: [viewTab], prompts: [prompt] });
+  });
+  const tabs = bar().getAllByRole("tab");
+  expect(tabs).toHaveLength(5);
+  expect(owned()).toEqual(tabs);
+  expect(tablist.childElementCount).toBe(0);
+  // Each tab's × follows it in the page, so Tab goes from one to the other.
+  const closes = tabs.map((tab) => tab.nextElementSibling?.className);
+  expect(closes).toEqual(tabs.map(() => "tab-close"));
+  act(() => moveTab("tab:2", "tab:1", false));
+  expect(owned()).toEqual(bar().getAllByRole("tab"));
+  expect(owned()).not.toEqual(tabs);
+});
+
 test("a tab dropped on the bar past the last tab, or on +, goes to the end (34.2)", () => {
   show();
   act(() => {
@@ -889,7 +921,7 @@ test("a tab dropped on the bar past the last tab, or on +, goes to the end (34.2
   const tab = (i: number) => bar().getAllByRole("tab")[i]?.closest(".tab") as HTMLElement;
   const plus = screen.getByRole("button", { name: "New terminal or file" });
   const strip = plus.parentElement as HTMLElement;
-  // "+" sits on the bar, outside the tablist.
+  // "+" sits on the bar, outside the strip.
   expect(bar().queryByRole("button", { name: "New terminal or file" })).toBeNull();
   drag("dragStart", tab(0));
   expect(drag("dragOver", plus).defaultPrevented).toBe(true);
@@ -927,7 +959,7 @@ test("the strip keeps the shown tab in sight as widths change, unless the user s
   try {
     show();
     act(() => addTab(1, fixLogin.path));
-    const strip = screen.getByRole("tablist", { name: "Open terminals and files" });
+    const strip = document.querySelector(".tabs") as HTMLElement;
     const shown = strip.querySelector('.tab[data-active="true"]') as HTMLElement;
     // A strip 100 px wide; the shown tab at 80 of what scrolls in it.
     let wide = 60;

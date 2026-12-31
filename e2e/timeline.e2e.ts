@@ -17,7 +17,7 @@ async function agent(page: Page) {
   await tree(page).getByRole("button", { name: "fix-login", exact: true }).click();
   await page.getByTitle("New terminal or file").click();
   await page.getByRole("menuitem", { name: "Terminal" }).click();
-  const tabs = page.getByRole("tablist", { name: "Open terminals and files" }).getByRole("tab");
+  const tabs = page.locator(".tabs").getByRole("tab");
   await expect(tabs).toHaveCount(1);
   await page.keyboard.type("claude");
   await page.keyboard.press("Enter");

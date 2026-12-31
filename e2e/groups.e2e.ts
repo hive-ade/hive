@@ -42,7 +42,7 @@ test("a folder of repositories is a group: its agents, then its projects one lev
   // projects.
   await tree.getByRole("button", { name: "work", exact: true }).click();
   await page.getByRole("button", { name: "New terminal", exact: true }).click();
-  await expect(page.getByRole("tablist").getByRole("tab", { name: "work" })).toBeVisible();
+  await expect(page.locator(".tabs").getByRole("tab", { name: "work" })).toBeVisible();
   await page.keyboard.type("claude");
   await page.keyboard.press("Enter");
   await expect(tree.locator(".tree-row.agent")).toHaveCount(1);

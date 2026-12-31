@@ -7,7 +7,6 @@ import {
 } from "@phosphor-icons/react";
 import {
   type CSSProperties,
-  Fragment,
   type MouseEvent,
   type ReactNode,
   type RefObject,
@@ -158,6 +157,9 @@ const usePair = (id: PaneId) =>
     }),
   );
 
+/** The DOM id of the tab of `key`, by which the tablist owns it: no space, which would end it. */
+const tabId = (key: string) => `tab-${encodeURIComponent(key)}`;
+
 /** The drag-and-drop props of a tab (`useReorder`), to move it along the bar (8.21). */
 type Drag = ReturnType<ReturnType<typeof useReorder>>;
 
@@ -169,6 +171,8 @@ type Drag = ReturnType<ReturnType<typeof useReorder>>;
  * them), and says "Pinned" after its label.
  */
 function TabItem(props: {
+  /** What its id is made of (`tabId`). */
+  of: string;
   drag: Drag;
   active: boolean;
   /** Its side in a pair (20.5): the pair's two tabs are drawn as one group. */
@@ -204,6 +208,7 @@ function TabItem(props: {
       <button
         type="button"
         role="tab"
+        id={tabId(props.of)}
         aria-selected={props.active}
         className="tab-label"
         aria-description={description}
@@ -263,6 +268,7 @@ function TerminalTab(props: { tab: Tab; onMenu: (menu: TabMenu) => void; drag: D
   const pinned = useHive((s) => isPinned(s, tab));
   return (
     <TabItem
+      of={String(tab.id)}
       drag={props.drag}
       active={active}
       pinned={pinned}
@@ -362,6 +368,7 @@ function FileTab(props: { file: FileTabData; onMenu: (menu: TabMenu) => void; dr
   const tip = preview ? `${file.path}\nPreview: opening another file replaces it` : file.path;
   return (
     <TabItem
+      of={fileKey(file)}
       drag={drag}
       active={active}
       pinned={pinned}
@@ -406,6 +413,7 @@ function PluginTab({ tab }: { tab: ViewTab }) {
   );
   return (
     <TabItem
+      of={viewTabKey(tab)}
       drag={NO_DRAG}
       active={active}
       title={`${name}\n${tab.worktree}`}
@@ -431,6 +439,7 @@ function PromptTabItem({ prompt }: { prompt: PromptTab }) {
   const agent = useHive((s) => promptAgent(s, prompt));
   return (
     <TabItem
+      of={promptKey(prompt)}
       drag={NO_DRAG}
       active={active}
       title={`Prompt to ${agent}`}
@@ -1019,6 +1028,31 @@ export function TerminalArea() {
   const percent = useHive((s) => s.splitPercent);
   const [menu, setMenu] = useState<TabMenu | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
+  const ofPrompt = (p: PromptTab) => {
+    const key = promptKey(p);
+    return { key, element: <PromptTabItem key={key} prompt={p} /> };
+  };
+  // Every tab of the strip, in its order, with what its id is made of (`tabId`).
+  const shown = [
+    ...items.flatMap((item, i) => {
+      const moved = drag(keys[i] as string);
+      if ("path" in item) {
+        const key = fileKey(item);
+        return [{ key, element: <FileTab key={key} file={item} onMenu={setMenu} drag={moved} /> }];
+      }
+      const key = String(item.id);
+      const element = <TerminalTab key={key} tab={item} onMenu={setMenu} drag={moved} />;
+      return [{ key, element }, ...prompts.filter((p) => p.terminal === item.id).map(ofPrompt)];
+    }),
+    // Its terminal's tab closed: what was typed is still here (38.11).
+    ...prompts
+      .filter((p) => !items.some((item) => "id" in item && item.id === p.terminal))
+      .map(ofPrompt),
+    ...viewTabs.map((tab) => {
+      const key = viewTabKey(tab);
+      return { key, element: <PluginTab key={key} tab={tab} /> };
+    }),
+  ];
   return (
     // A press or a key in a tab or pane (a terminal typed in, a file edited) is the user's: the
     // launch restore ends (28.27). Not focus: panes are focused from code too.
@@ -1028,34 +1062,19 @@ export function TerminalArea() {
       onPointerDownCapture={endRestore}
       onKeyDownCapture={endRestore}
     >
-      {/* A drop on the bar's empty part, past the last tab, moves a tab to the end. Only the tabs
-          are the tablist's (WAI-ARIA): "+" follows it, and stays in view while the tabs scroll. */}
+      {/* A drop on the bar's empty part, past the last tab, moves a tab to the end. "+" stays in
+          view while the tabs scroll. */}
       <div className="bar" {...drag.end(keys.at(-1))}>
-        <div ref={strip} className="tabs" role="tablist" aria-label="Open terminals and files">
-          {items.map((item, i) => {
-            const key = keys[i] as string;
-            return "path" in item ? (
-              <FileTab key={fileKey(item)} file={item} onMenu={setMenu} drag={drag(key)} />
-            ) : (
-              <Fragment key={item.id}>
-                <TerminalTab tab={item} onMenu={setMenu} drag={drag(key)} />
-                {prompts
-                  .filter((p) => p.terminal === item.id)
-                  .map((p) => (
-                    <PromptTabItem key={promptKey(p)} prompt={p} />
-                  ))}
-              </Fragment>
-            );
-          })}
-          {/* Its terminal's tab closed: what was typed is still here (38.11). */}
-          {prompts
-            .filter((p) => !items.some((item) => "id" in item && item.id === p.terminal))
-            .map((p) => (
-              <PromptTabItem key={promptKey(p)} prompt={p} />
-            ))}
-          {viewTabs.map((tab) => (
-            <PluginTab key={viewTabKey(tab)} tab={tab} />
-          ))}
+        {/* Only tabs may be in a tablist, and each has its × beside it: it owns them by their ids
+            (39.14), laid over the bar with nothing to see or press. */}
+        <div
+          role="tablist"
+          className="tablist"
+          aria-label="Open terminals and files"
+          aria-owns={shown.map((tab) => tabId(tab.key)).join(" ")}
+        />
+        <div ref={strip} className="tabs">
+          {shown.map((tab) => tab.element)}
         </div>
         <NewTabButton worktree={selected} />
       </div>

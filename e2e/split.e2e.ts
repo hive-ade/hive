@@ -31,7 +31,7 @@ test("split: Ctrl+Shift+D shows two terminals side by side, a click focuses one,
     };
   });
   const tree = page.getByRole("navigation", { name: "Projects" });
-  const tabs = page.getByRole("tablist", { name: "Open terminals and files" });
+  const tabs = page.locator(".tabs");
   await tree.getByRole("button", { name: "fix-login" }).click();
   await page.getByTitle("New terminal or file").click();
   await page.getByRole("menuitem", { name: "Terminal" }).click();
@@ -105,7 +105,7 @@ test("split pairs (20.5): two in a worktree, seen in the bar, rearranged by drag
 }) => {
   await page.goto("/");
   const tree = page.getByRole("navigation", { name: "Projects" });
-  const tabs = page.getByRole("tablist", { name: "Open terminals and files" });
+  const tabs = page.locator(".tabs");
   const tab = (i: number) => tabs.getByRole("tab").nth(i);
   const pairs = () =>
     tabs.locator(".tab").evaluateAll((els) => els.map((el) => el.getAttribute("data-pair")));
@@ -178,7 +178,7 @@ test("a file in a pair (25.1): dragged onto a pane, through the menu, edited and
 }) => {
   await page.goto("/");
   const projects = page.getByRole("navigation", { name: "Projects" });
-  const tabs = page.getByRole("tablist", { name: "Open terminals and files" });
+  const tabs = page.locator(".tabs");
   await projects.getByRole("button", { name: "fix-login" }).click();
   for (let i = 1; i <= 2; i++) {
     await page.getByTitle("New terminal or file").click();

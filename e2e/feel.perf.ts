@@ -133,11 +133,11 @@ test("switching tabs, then agents", async ({ page, browserName }) => {
       await transport.writeTerminal(id, "claude\r");
     }
   }, CWD);
-  const tabs = page.getByRole("tablist", { name: "Open terminals and files" }).getByRole("tab");
+  const tabs = page.locator(".tabs").getByRole("tab");
   await expect(tabs).toHaveCount(10);
   const agents = page.locator('nav[aria-label="Projects"] .tree-row.agent .row-main');
   await expect(agents).toHaveCount(10);
-  const list = `document.querySelector('[role=tablist][aria-label="Open terminals and files"]').querySelectorAll('[role=tab]')`;
+  const list = `document.querySelector('.tabs').querySelectorAll('[role=tab]')`;
   // Far apart, so each is another one's turn; within reach without scrolling the strip.
   const order = (i: number) => [1, 4, 2, 5, 3][i % 5] as number;
   const strip = await measure(page, browserName, 30, (i) => ({

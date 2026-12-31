@@ -8,7 +8,7 @@ async function agentIn(page: Page, worktree: string, state: string) {
   await tree.getByRole("button", { name: worktree, exact: true }).click();
   await page.getByTitle("New terminal or file").click();
   await page.getByRole("menuitem", { name: "Terminal" }).click();
-  const tab = page.getByRole("tablist").getByRole("tab", { name: worktree });
+  const tab = page.locator(".tabs").getByRole("tab", { name: worktree });
   await expect(tab).toHaveAttribute("aria-selected", "true");
   await page.keyboard.type("claude");
   await page.keyboard.press("Enter");
@@ -21,7 +21,7 @@ test("inbox: the bell lists pending agents and past alerts; an item goes to its 
   page,
 }) => {
   await page.goto("/");
-  const tabs = page.getByRole("tablist");
+  const tabs = page.locator(".tabs");
   const bell = page.locator(".pending-bell");
   const badge = bell.locator(".pending-count");
   await expect(bell).toHaveAccessibleName("Notifications");

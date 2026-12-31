@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 test('the "+" menu: from the keyboard, a terminal and a new file', async ({ page }) => {
   await page.goto("/");
   const tree = page.getByRole("navigation", { name: "Projects" });
-  const tabs = page.getByRole("tablist", { name: "Open terminals and files" });
+  const tabs = page.locator(".tabs");
   const plus = page.getByTitle("New terminal or file");
   const item = (name: string) => page.getByRole("menuitem", { name });
   await tree.getByRole("button", { name: "fix-login" }).click();

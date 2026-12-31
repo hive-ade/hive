@@ -10,7 +10,7 @@ const side = (page: Page) => page.getByRole("complementary", { name: "Side panel
 const icon = (page: Page, name: string) =>
   side(page).getByRole("tablist", { name: "Panel" }).getByRole("tab", { name });
 const typed = (page: Page) => page.locator(".terminal-pane:visible textarea");
-const tabs = (page: Page) => page.getByRole("tablist", { name: "Open terminals and files" });
+const tabs = (page: Page) => page.locator(".tabs");
 
 async function terminal(page: Page) {
   const count = await tabs(page).getByRole("tab").count();

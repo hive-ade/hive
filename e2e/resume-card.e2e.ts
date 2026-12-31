@@ -7,8 +7,7 @@ import { pickTheme } from "./theme";
 // The resume card (36.12): over an agent's terminal after ten minutes away, never moving it.
 
 const strip = (page: Page) => page.getByRole("region", { name: "Resume card" });
-const tabs = (page: Page) =>
-  page.getByRole("tablist", { name: "Open terminals and files" }).getByRole("tab");
+const tabs = (page: Page) => page.locator(".tabs").getByRole("tab");
 
 /** Terminal 1's size: its columns and rows, and its element's box. */
 const size = (page: Page) =>

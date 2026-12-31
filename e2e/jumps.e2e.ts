@@ -18,8 +18,7 @@ async function agentIn(page: Page, worktree: string, state: string) {
   await page.keyboard.press("Enter");
 }
 
-const tab = (page: Page, name: string) =>
-  page.getByRole("tablist", { name: "Open terminals and files" }).getByRole("tab", { name });
+const tab = (page: Page, name: string) => page.locator(".tabs").getByRole("tab", { name });
 const BACK = `${mod}+Shift+R`;
 
 test("F8 from the editor and from a terminal, the most urgent first; the way back keeps the caret", async ({

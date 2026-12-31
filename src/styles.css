@@ -1328,6 +1328,17 @@ button.presence-chip:focus-visible {
 
 /* The tabs sit on the pane; with more than fit, the others shrink first (33.2 Q9 item 4, on
    probation until 37.3) and the strip scrolls only past their least width. */
+/* The tabs' tablist (39.14): only its place, for assistive technology; the strip is under it. */
+.terminals > .bar {
+  position: relative;
+}
+
+.tablist {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 .tabs {
   display: flex;
   align-items: flex-end;

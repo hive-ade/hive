@@ -142,7 +142,7 @@ test("state cells: the tree, the tabs and the bell list, in each theme", async (
   // Nine terminals of fix-login's, each an agent in one state, and a plain terminal last.
   await tree.getByRole("button", { name: "fix-login", exact: true }).first().click();
   for (let id = 1; id <= STATES.length + 1; id++) await terminal(page);
-  const tabs = page.getByRole("tablist", { name: "Open terminals and files" });
+  const tabs = page.locator(".tabs");
   await expect(tabs.getByRole("tab")).toHaveCount(STATES.length + 1);
   for (const [i, state] of STATES.entries()) await agent(page, `cell-${i}`, i + 1, state);
   await expect(tabs.locator(".state-icon")).toHaveCount(STATES.length);
@@ -253,7 +253,7 @@ test("state cells: a split pair's left tab is the one plain tab with something b
   await page.goto("/?mock=states");
   const tree = page.getByRole("navigation", { name: "Projects" });
   await tree.getByRole("button", { name: "fix-login", exact: true }).first().click();
-  const tabs = page.getByRole("tablist", { name: "Open terminals and files" });
+  const tabs = page.locator(".tabs");
   for (let i = 1; i <= 2; i++) {
     await terminal(page);
     await expect(tabs.getByRole("tab")).toHaveCount(i);

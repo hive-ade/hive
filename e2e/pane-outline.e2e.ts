@@ -40,7 +40,7 @@ for (const [theme, colour] of Object.entries(COLOURS)) {
     const alone = page.locator(".terminal-pane:visible");
     await expect(alone).toHaveCSS("outline-style", "none");
 
-    const tabs = page.getByRole("tablist", { name: "Open terminals and files" });
+    const tabs = page.locator(".tabs");
     await tabs.getByRole("tab").first().click({ button: "right" });
     await page.getByRole("menuitem", { name: "Split right" }).click();
     await expect(page.locator(".terminal-pane:visible")).toHaveCount(2);

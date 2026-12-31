@@ -111,7 +111,7 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await tree.getByRole("button", { name: "fix-login" }).click();
     await page.getByTitle("New terminal or file").click();
     await page.getByRole("menuitem", { name: "Terminal" }).click();
-    const tab = page.getByRole("tablist").getByRole("tab", { name: "fix-login" });
+    const tab = page.locator(".tabs").getByRole("tab", { name: "fix-login" });
     await expect(tab).toHaveAttribute("aria-selected", "true");
     await page.keyboard.type("claude");
     await page.keyboard.press("Enter");

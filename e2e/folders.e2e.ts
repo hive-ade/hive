@@ -33,7 +33,7 @@ test("a plain folder is a folder project: its files, no diff, then git init make
 
   // A terminal in it, and its agent under its row.
   await page.getByRole("button", { name: "New terminal", exact: true }).click();
-  await expect(page.getByRole("tablist").getByRole("tab", { name: "notes" })).toBeVisible();
+  await expect(page.locator(".tabs").getByRole("tab", { name: "notes" })).toBeVisible();
   await page.keyboard.type("claude");
   await page.keyboard.press("Enter");
   await expect(tree.locator(".tree-row.agent")).toHaveCount(1);

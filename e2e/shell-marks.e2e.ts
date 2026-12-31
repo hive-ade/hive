@@ -22,7 +22,7 @@ test("shell marks: each prompt's bar, a program's progress and notification", as
   await page.goto("/");
   await fontsIn(page);
   const tree = page.getByRole("navigation", { name: "Projects" });
-  const tab = page.getByRole("tablist").getByRole("tab", { name: "fix-login" });
+  const tab = page.locator(".tabs").getByRole("tab", { name: "fix-login" });
   await tree.getByRole("button", { name: "fix-login" }).click();
   await page.getByTitle("New terminal or file").click();
   await page.getByRole("menuitem", { name: "Terminal" }).click();

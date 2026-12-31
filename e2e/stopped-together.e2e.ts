@@ -78,7 +78,7 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await expect(own.nth(1)).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(list).toHaveCount(0);
-    await expect(page.getByRole("tablist").getByRole("tab", { name: "second" })).toHaveAttribute(
+    await expect(page.locator(".tabs").getByRole("tab", { name: "second" })).toHaveAttribute(
       "aria-selected",
       "true",
     );

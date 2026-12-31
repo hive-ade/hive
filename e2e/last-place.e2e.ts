@@ -6,7 +6,7 @@ test("closing a tab shows the one used before it; a worktree and a space shown a
   await page.goto("/");
   const tree = page.getByRole("navigation", { name: "Projects" });
   const space = tree.getByRole("combobox", { name: "Space" });
-  const bar = page.getByRole("tablist", { name: "Open terminals and files" });
+  const bar = page.locator(".tabs");
   const rail = page.getByRole("tablist", { name: "Panel" });
   const shown = bar.getByRole("tab", { selected: true });
   const view = rail.getByRole("tab", { selected: true });

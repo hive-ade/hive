@@ -22,7 +22,7 @@ test("shortcuts: taken with the focus in a terminal; every other key reaches it"
 }) => {
   await page.goto("/");
   const tree = page.getByRole("navigation", { name: "Projects" });
-  const tabs = page.getByRole("tablist", { name: "Open terminals and files" });
+  const tabs = page.locator(".tabs");
   await expect(tree.getByRole("button", { name: "fix-login" })).toBeVisible();
   const writes = await recordWrites(page);
 

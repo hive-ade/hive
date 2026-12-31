@@ -136,7 +136,7 @@ function flow(
 }
 
 const tree = (page: Page) => page.getByRole("navigation", { name: "Projects" });
-const tabs = (page: Page) => page.getByRole("tablist", { name: "Open terminals and files" });
+const tabs = (page: Page) => page.locator(".tabs");
 const side = (page: Page) => page.getByRole("complementary", { name: "Side panel" });
 const toasts = (page: Page) => page.getByRole("status", { name: "Messages" });
 /** The message shown last. */

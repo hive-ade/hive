@@ -57,7 +57,7 @@ test('the "+" menu opens over the editor\'s find bar, every item clickable (23.1
   await menu.getByRole("menuitem", { name: "Terminal" }).click();
   await expect(menu).toHaveCount(0);
   await expect(
-    page.getByRole("tablist", { name: "Open terminals and files" }).getByRole("tab", {
+    page.locator(".tabs").getByRole("tab", {
       name: "fix-login",
     }),
   ).toHaveAttribute("aria-selected", "true");

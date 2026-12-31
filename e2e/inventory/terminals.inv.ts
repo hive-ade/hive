@@ -13,7 +13,7 @@ test.describe.configure({ timeout: 180_000 });
 const AREA = "terminals";
 
 const tree = (page: Page) => page.getByRole("navigation", { name: "Projects" });
-const tabs = (page: Page) => page.getByRole("tablist", { name: "Open terminals and files" });
+const tabs = (page: Page) => page.locator(".tabs");
 /** The tab bar: the tabs' strip, as wide as the terminals. */
 const bar = (page: Page) => page.locator(".terminals > .bar");
 const area = (page: Page) => page.getByRole("region", { name: "Terminals" });

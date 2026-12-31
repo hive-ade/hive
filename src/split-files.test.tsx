@@ -515,7 +515,7 @@ test("a pair's other file is followed as the open one is, its table too", () => 
 
 // The panes themselves.
 
-const bar = () => within(screen.getByRole("tablist", { name: "Open terminals and files" }));
+const bar = () => within(document.querySelector(".tabs") as HTMLElement);
 const pane = (f: typeof a) => screen.getByRole("region", { name: f.path });
 const inPane = (f: typeof a) => within(pane(f));
 const editorOf = (f: typeof a) =>

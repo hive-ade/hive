@@ -60,7 +60,7 @@ test("a command opens a plugin's tab view, which closes as a tab", async ({ page
   const palette = page.getByRole("dialog", { name: "Command palette" });
   await palette.getByRole("combobox", { name: /Search commands/ }).fill("Docker: Show logs");
   await palette.getByRole("option", { name: /Docker: Show logs/ }).click();
-  const tabs = page.getByRole("tablist", { name: "Open terminals and files" });
+  const tabs = page.locator(".tabs");
   const logs = tabs.getByRole("tab", { name: "Logs" });
   await expect(logs).toHaveAttribute("aria-selected", "true");
   const pane = page.locator(".plugin-tab-pane");

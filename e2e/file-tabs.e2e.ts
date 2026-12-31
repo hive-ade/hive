@@ -2,11 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { mod } from "./host";
 
 /** The names of the tab bar's tabs, left to right. */
-const names = (page: Page) =>
-  page
-    .getByRole("tablist", { name: "Open terminals and files" })
-    .locator(".tab-name")
-    .allTextContents();
+const names = (page: Page) => page.locator(".tabs").locator(".tab-name").allTextContents();
 
 /**
  * Opens `name` from the Files tree of the selected worktree, as editable text, and keeps its tab
@@ -30,7 +26,7 @@ test("preview tab: a file opened replaces the preview; a double click keeps it (
     .click();
   const panel = page.getByRole("region", { name: "Files" });
   const row = (name: string) => panel.getByRole("treeitem", { name, exact: true });
-  const bar = page.getByRole("tablist", { name: "Open terminals and files" });
+  const bar = page.locator(".tabs");
   const italic = (name: string) =>
     bar.locator(".tab-name", { hasText: name }).evaluate((e) => getComputedStyle(e).fontStyle);
 

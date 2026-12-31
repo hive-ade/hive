@@ -13,7 +13,7 @@ test("an agent's background commands show under it and their end lands in the in
 }) => {
   await page.goto("/");
   const tree = page.getByRole("navigation", { name: "Projects" });
-  const tab = page.getByRole("tablist").getByRole("tab", { name: "fix-login" });
+  const tab = page.locator(".tabs").getByRole("tab", { name: "fix-login" });
   await tree.getByRole("button", { name: "fix-login" }).click();
   await page.getByTitle("New terminal or file").click();
   await page.getByRole("menuitem", { name: "Terminal" }).click();

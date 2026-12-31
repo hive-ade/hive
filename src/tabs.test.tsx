@@ -585,7 +585,7 @@ test("the bar shows every tab in its order; a drag shows a drop line; the × ask
     keepOpen(file("b.ts"));
   });
   const tabs = () =>
-    within(screen.getByRole("tablist", { name: "Open terminals and files" }))
+    within(document.querySelector(".tabs") as HTMLElement)
       .getAllByRole("tab")
       .map((t) => t.textContent);
   expect(tabs()).toEqual(["a.ts", "b.ts"]);

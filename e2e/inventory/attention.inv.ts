@@ -13,8 +13,7 @@ const AROUND = 28;
 const HANGS = 40;
 
 const tree = (page: Page) => page.getByRole("navigation", { name: "Projects" });
-const tabs = (page: Page) =>
-  page.getByRole("tablist", { name: "Open terminals and files" }).getByRole("tab");
+const tabs = (page: Page) => page.locator(".tabs").getByRole("tab");
 const list = (page: Page) => page.getByRole("menu", { name: "Notifications" });
 const menu = (page: Page) => page.getByRole("menu");
 const space = (page: Page) => page.getByRole("combobox", { name: "Space" });

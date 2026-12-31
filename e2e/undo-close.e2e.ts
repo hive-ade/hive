@@ -38,7 +38,7 @@ async function terminals(page: Page, count: number) {
     await page.getByRole("menuitem", { name: "Terminal" }).click();
     await expect.poll(() => screen(page, id)).toBe("mock$");
   }
-  const bar = page.getByRole("tablist", { name: "Open terminals and files" });
+  const bar = page.locator(".tabs");
   const tabs = bar.getByRole("tab");
   // Typed once all are open: a terminal that scrolls closes the open menu.
   for (let id = 1; id <= count; id++) {

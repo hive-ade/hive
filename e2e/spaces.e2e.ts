@@ -100,7 +100,7 @@ test("switching space shows the place last selected there, with its tabs", async
   await page.goto("/");
   const tree = page.getByRole("navigation", { name: "Projects" });
   const space = tree.getByRole("combobox", { name: "Space" });
-  const tabs = page.getByRole("tablist", { name: "Open terminals and files" });
+  const tabs = page.locator(".tabs");
   const plus = page.getByTitle("New terminal or file");
   const pick = async (name: string) => {
     await space.click();

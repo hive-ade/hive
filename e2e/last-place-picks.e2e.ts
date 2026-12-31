@@ -9,7 +9,7 @@ test("a reload keeps the place, the file tabs and their pair, the diff base, the
 }) => {
   await page.goto("/");
   const tree = page.getByRole("navigation", { name: "Projects" });
-  const bar = page.getByRole("tablist", { name: "Open terminals and files" });
+  const bar = page.locator(".tabs");
   const shown = bar.getByRole("tab", { selected: true });
   const panel = page.getByRole("complementary", { name: "Side panel" });
   const rail = panel.getByRole("tablist", { name: "Panel" });

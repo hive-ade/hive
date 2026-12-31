@@ -16,10 +16,9 @@ async function palette(page: Page, name: string) {
   await expect(dialog).toBeHidden();
 }
 
-// Where the axe checks look: the pinned tabs and the open tab menu. Not the whole tab bar: its
-// tablist has held the tabs' × buttons since stage 1 (axe's aria-required-children; the New tab
-// button left it in 34.2), which is not 29.2's.
-const AXE_PINNED = ".tab[data-pinned]";
+// Where the axe checks look: the whole tab bar, its tablist with the tabs it owns (39.14), and the
+// open tab menu.
+const AXE_PINNED = ".terminals > .bar";
 const AXE_MENU = '[role="menu"]';
 
 for (const theme of ["one-dark", "one-light"]) {
@@ -30,7 +29,7 @@ for (const theme of ["one-dark", "one-light"]) {
     const setTheme = () => pickTheme(page, theme);
     await page.goto("/");
     const tree = page.getByRole("navigation", { name: "Projects" });
-    const bar = page.getByRole("tablist", { name: "Open terminals and files" });
+    const bar = page.locator(".tabs");
     const tabs = bar.getByRole("tab");
     const toasts = page.getByRole("status", { name: "Messages" });
     const menu = page.getByRole("menu");

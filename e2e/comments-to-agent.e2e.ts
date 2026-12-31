@@ -21,7 +21,7 @@ test("review comments go to the agent picked, never the active dev server's term
 }) => {
   await page.goto("/");
   const tree = page.getByRole("navigation", { name: "Projects" });
-  const tabs = page.getByRole("tablist", { name: "Open terminals and files" });
+  const tabs = page.locator(".tabs");
   await tree.getByRole("button", { name: "fix-login" }).click();
   const terminal = async (...lines: string[]) => {
     await page.getByTitle("New terminal or file").click();

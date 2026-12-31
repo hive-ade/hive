@@ -43,7 +43,7 @@ test("a new project is made from Hive: a new folder, the project in it, claude i
   await expect(dialog).toHaveCount(0);
   await expect(tree.locator(".tree-row.project", { hasText: /^acme/ })).toBeVisible();
   // Its terminal, in its main worktree; `claude` was typed in it: its agent is under the project.
-  const terminals = page.getByRole("tablist", { name: "Open terminals and files" });
+  const terminals = page.locator(".tabs");
   await expect(terminals.getByRole("tab", { name: /main$/ })).toBeVisible();
   await expect(tree.locator(".tree-row.agent")).toHaveCount(1);
 

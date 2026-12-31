@@ -71,7 +71,7 @@ test("files dropped on a terminal pane type their quoted paths there; elsewhere 
 
   // On the sidebar, the tab bar or the status bar: nothing typed anywhere.
   const right2 = await screen(page, 2);
-  const outside = ['nav[aria-label="Projects"]', '[role="tablist"]', ".statusbar"];
+  const outside = ['nav[aria-label="Projects"]', ".tabs", ".statusbar"];
   let line = "";
   for (const selector of outside) {
     line = `drop-files ${await middle(page, selector)} /e `;

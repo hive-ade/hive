@@ -285,7 +285,7 @@ test("each host keeps its own pins: the same path on another host is not pinned"
 
 // The tab bar and the menus.
 
-const bar = () => within(screen.getByRole("tablist", { name: "Open terminals and files" }));
+const bar = () => within(document.querySelector(".tabs") as HTMLElement);
 const tabEl = (name: string) =>
   bar()
     .getByRole("tab", { name: new RegExp(`^${name}`) })
