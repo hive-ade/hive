@@ -195,13 +195,13 @@ test("the bell's inbox: pending agents, then the alerts; going to an agent", () 
   expect(bell().getAttribute("aria-expanded")).toBe("true");
   expect(screen.queryAllByRole("menuitem")).toEqual([]);
   const empty = screen.getByRole("menu", { name: "Notifications" });
-  expect(empty.querySelector(".inbox-head")?.textContent).toBe("Nothing pendingnext pending F8");
+  expect(empty.querySelector(".inbox-head")?.textContent).toBe("Nothing pendingnext pending F8 go back Ctrl+Shift+R");
   expect(empty.querySelector(".menu-note")?.textContent).toBe("No notifications");
   // Not items, so read with the menu, which holds the focus with no item to take it (34.1).
   const said = (empty.getAttribute("aria-describedby") ?? "")
     .split(" ")
     .map((id) => document.getElementById(id)?.textContent);
-  expect(said).toEqual(["Nothing pendingnext pending F8", "No notifications"]);
+  expect(said).toEqual(["Nothing pendingnext pending F8 go back Ctrl+Shift+R", "No notifications"]);
   expect(document.activeElement).toBe(empty);
   // A second click closes it.
   fireEvent.pointerDown(bell());
@@ -220,10 +220,10 @@ test("the bell's inbox: pending agents, then the alerts; going to an agent", () 
   expect(dot()).toBeNull();
   const menu = screen.getByRole("menu", { name: "Notifications" });
   // The head counts what is pending; a pending row says since when, as the tree does.
-  expect(menu.querySelector(".inbox-head")?.textContent).toBe("1 pendingnext pending F8");
+  expect(menu.querySelector(".inbox-head")?.textContent).toBe("1 pendingnext pending F8 go back Ctrl+Shift+R");
   // Its head is read with it; with items there is no note.
   const head = menu.getAttribute("aria-describedby") ?? "";
-  expect(document.getElementById(head)?.textContent).toBe("1 pendingnext pending F8");
+  expect(document.getElementById(head)?.textContent).toBe("1 pendingnext pending F8 go back Ctrl+Shift+R");
   expect(items().map((i) => [i.textContent, (i as HTMLButtonElement).disabled])).toEqual([
     ["fix loginwaiting for permission3s", false],
     ["Claude finished5s ago", false],
@@ -470,6 +470,20 @@ test("the tooltips follow the keymap as it changes (28.7)", () => {
   keymap({ "next-pending": [], "add-project": [] });
   expect(bell.title).toBe("Notifications");
   expect(screen.getByTitle("Add project")).toBeTruthy();
+});
+
+test("the bell's list names the keys that go on and back, as the keymap has them (39.14)", () => {
+  render(<App />);
+  fireEvent.click(document.querySelector(".pending-bell") as HTMLButtonElement);
+  const keys = () =>
+    [...document.querySelectorAll(".inbox-next")].map((key) => key.textContent?.trim());
+  expect(keys()).toEqual(["next pending F8", "go back Ctrl+Shift+R"]);
+  const keymap = (k: Record<string, unknown>) =>
+    act(() => useHive.setState((s) => ({ settings: { ...s.settings, keymap: k } })));
+  keymap({ "next-pending": [], "go-back": "Ctrl+Alt+B" });
+  expect(keys()).toEqual(["go back Ctrl+Alt+B"]);
+  keymap({ "next-pending": [], "go-back": [] });
+  expect(keys()).toEqual([]);
 });
 
 test("a host's summary after a reattach shows that host's spaces; its offer, its worktree (26.18)", () => {

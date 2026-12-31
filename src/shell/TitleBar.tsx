@@ -220,6 +220,7 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
   );
   const every = useHive((s) => s.alertEvery);
   const next = useShortcut("next-pending");
+  const back = useShortcut("go-back");
   // A row that comes while the list is open comes with its call: its cell arrives (33.23).
   const calls = useHive((s) => s.agentCalls);
   const [opened] = useState(() => useHive.getState().callSeq);
@@ -329,14 +330,22 @@ function Inbox({ bell, onClose }: { bell: HTMLButtonElement; onClose: () => void
       className="inbox"
       describedBy={empty ? `${id}-head ${id}-note` : `${id}-head`}
     >
-      {/* What is pending now, and the key that goes to the next one (33.2 §5.3). */}
+      {/* What is pending now, the key that goes to the next one (33.2 §5.3), and the one back to
+          where the user was (36.14). */}
       <div className="inbox-head" id={`${id}-head`}>
         <span>{pending.length > 0 ? `${pending.length} pending` : "Nothing pending"}</span>
-        {next && (
-          <span className="inbox-next">
-            next pending <kbd>{next}</kbd>
-          </span>
-        )}
+        <span className="inbox-keys">
+          {next && (
+            <span className="inbox-next">
+              next pending <kbd>{next}</kbd>
+            </span>
+          )}{" "}
+          {back && (
+            <span className="inbox-next">
+              go back <kbd>{back}</kbd>
+            </span>
+          )}
+        </span>
       </div>
       {stopRows(rows, (a) => {
         const stop = states[a.id]?.stop;

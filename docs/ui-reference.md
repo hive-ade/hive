@@ -190,6 +190,7 @@ Labels are lowercase in rows (as in the prototype), sentence case in headings an
 | N pendente / N pendentes | 1 pending / N pending |
 | Ir para o próximo agente pendente (F8) | Go to the next pending agent (F8) |
 | Nenhuma pendência | Nothing pending |
+| (new) As teclas no alto da lista do sino (39.14) | next pending F8 · go back Ctrl+Shift+R |
 | Projeto (button) | Project |
 | Adicionar projeto (tooltip) | Add project (Ctrl+Shift+O) |
 | Nenhum projeto | No projects |

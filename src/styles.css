@@ -793,6 +793,18 @@ button.presence-chip:focus-visible {
   color: var(--text);
 }
 
+.inbox-head > :first-child {
+  flex: none;
+}
+
+/* The two keys, on two lines where the list is too narrow for both. */
+.inbox-keys {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1) var(--space-6);
+}
+
 .inbox-next {
   display: flex;
   align-items: center;
