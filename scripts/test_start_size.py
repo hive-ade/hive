@@ -57,6 +57,25 @@ class StartSize(unittest.TestCase):
         self.write("index.html", INDEX.replace("</head>", twice))
         self.assertEqual(sum(size for _, size in start_size.measure(self.dist)), 10_000)
 
+    def test_counts_what_they_import_however_deep_and_not_what_they_load_later(self) -> None:
+        # Not named by index.html, whatever the build says there; a circle ends.
+        self.write("assets/index.js", 'import{a as b}from"./one.js";import"./two.js";c')
+        self.write("assets/one.js", 'export{d}from"./deep/three.js";import("./editorPart.js")')
+        self.write("assets/two.js", 'import{e}from"./index.js";const f=()=>import(`./editorPart.js`)')
+        (self.dist / "assets/deep").mkdir()
+        self.write("assets/deep/three.js", "import g from '../store.js'")
+        self.assertEqual(
+            sorted(name for name, _ in start_size.measure(self.dist)),
+            [
+                "/assets/deep/three.js",
+                "/assets/index.css",
+                "/assets/index.js",
+                "/assets/one.js",
+                "/assets/store.js",
+                "/assets/two.js",
+            ],
+        )
+
     def test_at_the_limit_passes_and_one_byte_over_fails(self) -> None:
         code, out, err = self.run_main(10)
         self.assertEqual((code, err), (0, ""))
@@ -70,6 +89,7 @@ class StartSize(unittest.TestCase):
 
     def test_a_build_it_cannot_measure_fails(self) -> None:
         for change, why in (
+            (lambda: self.write("assets/store.js", 'import"./gone.js"'), "gone.js"),
             (lambda: (self.dist / "assets/store.js").unlink(), "store.js"),
             (lambda: self.write("index.html", "<!doctype html>"), "loads no script"),
             (lambda: (self.dist / "index.html").unlink(), "index.html"),

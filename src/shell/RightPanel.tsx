@@ -1916,7 +1916,7 @@ export function FileView(props: {
   const media = text && asMedia(text);
   // Before the click it ends in: what a button acts on is the open file, this one by then.
   const take = own && pane ? () => focusFilePane(own) : undefined;
-  // "Try again" is gone once the editor came: the focus goes to the file (35.1).
+  // "Try again" had the focus, and went as the code came: it goes to the file (35.1).
   const toFile = () => focusFile(section.current as HTMLElement);
   return (
     <section
@@ -2113,6 +2113,7 @@ export function FileView(props: {
               key={`${worktree}\n${openFile.path}`}
               table={table}
               text={text}
+              onRetried={toFile}
               readOnly={
                 why ? "Read-only: this file has no text to edit." : change ? null : VIEWER_READ_ONLY
               }
@@ -2134,7 +2135,12 @@ export function FileView(props: {
             <div className="hint file-why">{why}</div>
           ) : // Once there is text to render, so its kept scroll fits in it (21.3).
           edit || text ? (
-            <Late part={markdownPart} onRetried={toFile}>
+            <Late
+              key={markdownPart.name}
+              part={markdownPart}
+              onRetried={toFile}
+              meanwhile={edit && <SaveMeanwhile edit={edit} rendered />}
+            >
               {({ Markdown }) => (
                 <RenderedView
                   file={openFile}
@@ -2147,7 +2153,12 @@ export function FileView(props: {
             LOADING
           )
         ) : edit && change ? (
-          <Late part={editorPart} onRetried={toFile}>
+          <Late
+            key={editorPart.name}
+            part={editorPart}
+            onRetried={toFile}
+            meanwhile={<SaveMeanwhile edit={edit} />}
+          >
             {({ EditView }) => <EditView key={`${worktree}\n${openFile.path}`} edit={edit} />}
           </Late>
         ) : edit ? (
@@ -2261,6 +2272,18 @@ function useSaveKey(file: OpenFile, save: () => void) {
 }
 
 /**
+ * What a buffer has while the code of its view is on its way, or did not come (38.26): ⌘S, as in
+ * that view, and over its text its notes (a `rendered` one's are there already).
+ */
+function SaveMeanwhile({ edit, rendered = false }: { edit: EditBuffer; rendered?: boolean }) {
+  useSaveKey(edit, () => {
+    saveOpenFile();
+    if (rendered) setRendered(false);
+  });
+  return !rendered && <BufferNotes edit={edit} />;
+}
+
+/**
  * A table file's table (23.6), edited in place when it has text to save (25.4): never a workbook
  * (23.7), which has none. ⌘S first closes a cell being edited, so the save holds it.
  */
@@ -2268,8 +2291,9 @@ function EditableTable(props: {
   table: TableText;
   text: FileText | null;
   readOnly: string | null;
+  onRetried: () => void;
 }) {
-  const { table, text, readOnly } = props;
+  const { table, text, readOnly, onRetried } = props;
   const editable = !isWorkbook(table.path) && !readOnly && text?.content != null;
   useSaveKey(table, () => {
     const active = document.activeElement;
@@ -2277,7 +2301,7 @@ function EditableTable(props: {
     saveOpenFile();
   });
   return (
-    <Late part={editorPart}>
+    <Late part={editorPart} onRetried={onRetried}>
       {({ TableView }) => (
         <TableView
           table={table}

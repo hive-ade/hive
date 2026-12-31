@@ -37,7 +37,8 @@ export function part<T>(name: string, fetch: () => Promise<T>): Part<T> {
           set({ code, failed: false });
           return code;
         },
-        () => {
+        (error: unknown) => {
+          console.error(`Hive could not load ${name}`, error);
           // Asked again, it is fetched again.
           coming = null;
           set({ code: null, failed: true });

@@ -75,7 +75,7 @@ function PromptView({ prompt }: { prompt: PromptTab }) {
         </div>
       )}
       <Late part={editorPart} takesFocus>
-        {({ PromptEditor }) => <PromptEditor prompt={prompt} />}
+        {({ PromptEditor }, late) => <PromptEditor prompt={prompt} late={late} />}
       </Late>
     </section>
   );

@@ -31,17 +31,18 @@ function Code({ lang, text }: { lang: string; text: string }) {
       live = false;
     };
   }, [lang, text]);
-  const nodes = parts?.map(({ text, cls }, at) =>
-    cls ? (
-      // biome-ignore lint/suspicious/noArrayIndexKey: a text's tokens never move
-      <span key={at} className={cls}>
-        {text}
-      </span>
-    ) : (
-      text
-    ),
-  );
-  return <code className={`language-${lang}`}>{nodes ?? text}</code>;
+  const nodes: ReactNode[] = [];
+  for (const { text, cls } of parts ?? [])
+    nodes.push(
+      cls ? (
+        <span key={nodes.length} className={cls}>
+          {text}
+        </span>
+      ) : (
+        text
+      ),
+    );
+  return <code className={`language-${lang}`}>{parts ? nodes : text}</code>;
 }
 
 /**

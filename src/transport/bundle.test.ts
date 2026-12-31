@@ -29,9 +29,11 @@ test("the production bundle loads the mock transport and the parts only on deman
   const mock = chunks.filter((c) => holds(c, "mock.ts"));
   expect(mock.map((c) => c.isDynamicEntry)).toEqual([true]);
   const early = [...startup].flatMap((c) => c.moduleIds).map((id) => id.split("\0")[0] ?? "");
-  const late = /@codemirror\/view\/|node_modules\/(react-markdown|parse5)\//;
-  expect(early.filter((id) => late.test(id))).toEqual([]);
-  // The pattern finds them where they are.
   const all = chunks.flatMap((c) => c.moduleIds);
-  expect(all.filter((id) => late.test(id)).length).toBeGreaterThan(3);
+  for (const late of ["@codemirror/view", "react-markdown", "parse5"]) {
+    const of = (ids: string[]) => ids.filter((id) => id.includes(`/node_modules/${late}/`));
+    expect([late, of(early)]).toEqual([late, []]);
+    // It is in the app, under that name.
+    expect([late, of(all).length > 0]).toEqual([late, true]);
+  }
 }, 120_000);

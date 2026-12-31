@@ -1,11 +1,16 @@
-import { afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { act, cleanup, render } from "@testing-library/react";
 import { loadParts, type Part, part, usePart } from "./parts";
 import { initialState, useHive } from "./store";
 
 // 38.26: the code the first screen does not show, loaded once that screen is painted.
 
-beforeEach(() => useHive.setState(initialState, true));
+const said = spyOn(console, "error");
+beforeEach(() => {
+  said.mockReset().mockImplementation(() => {});
+  useHive.setState(initialState, true);
+});
+afterAll(() => said.mockRestore());
 afterEach(() => {
   cleanup();
   useHive.setState(initialState, true);
@@ -53,6 +58,10 @@ test("a part that fails says so, and is fetched again when asked again", async (
     expect(await asked).toBeNull();
     expect(editor.state()).toEqual({ code: null, failed: true });
   }
+  // Why is in the console, each time.
+  expect(said.mock.calls).toEqual(
+    Array(2).fill(["Hive could not load the editor", new Error("chunk failed")]),
+  );
   const asked = editor.load();
   stop();
   calls.at(-1)?.come("code");

@@ -123,7 +123,7 @@ export function OutputDialog() {
         {missing && <p role="note">{MISSING[missing]}</p>}
         <div className="output-text">
           <Late part={editorPart} takesFocus>
-            {({ OutputText }) => <OutputText text={output.text} />}
+            {({ OutputText }, late) => <OutputText text={output.text} late={late} />}
           </Late>
         </div>
       </Dialog.Body>

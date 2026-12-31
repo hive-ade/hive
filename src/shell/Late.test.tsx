@@ -1,10 +1,11 @@
-import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { markdownPart, part } from "../parts";
 import { Late, Markdown } from "./Late";
 
 // 38.26: what shows in the place of a part whose code is on its way, or did not come.
 
+beforeEach(() => void spyOn(console, "error").mockImplementation(() => {}));
 afterEach(() => {
   mock.restore();
   cleanup();
@@ -78,8 +79,9 @@ test("one that cannot be loaded says so, and “Try again” loads it", async ()
   await fail();
   expect(screen.getByRole("alert").textContent).toBe("Hive could not load the editor.Try again");
   const button = screen.getByRole("button", { name: "Try again" });
-  button.focus();
+  // It takes the focus, which WebKit gives no clicked button.
   fireEvent.click(button);
+  expect(document.activeElement).toBe(button);
   await fail();
   // The same button, with the focus still, and other words, so a screen reader says them.
   expect(document.activeElement).toBe(button);
@@ -111,6 +113,70 @@ test("one that failed in the background is tried again as it is needed, and move
   await come();
   expect(container.textContent).toBe("the code");
   expect(onRetried).not.toHaveBeenCalled();
+});
+
+test("tried again, then left: as it comes the focus stays where the user went", async () => {
+  const { editor, come, fail } = late();
+  const onRetried = mock(() => {});
+  const show = () =>
+    render(
+      <>
+        <input />
+        <Late part={editor} onRetried={onRetried}>
+          {(code) => <p>{code.label}</p>}
+        </Late>
+      </>,
+    );
+  const { container } = show();
+  await fail();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await fail();
+  const input = container.querySelector("input") as HTMLInputElement;
+  input.focus();
+  // Another view asks for it.
+  void editor.load();
+  await come();
+  expect(screen.getByText("the code")).toBeTruthy();
+  expect(onRetried).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(input);
+});
+
+test("tried again, what holds the part gets the focus, unless the part took it", async () => {
+  for (const takes of [false, true]) {
+    const { editor, come, fail } = late();
+    render(
+      <section aria-label="holds it">
+        <Late part={editor}>
+          {(code) => (
+            <button type="button" ref={(el) => void (takes && el?.focus())}>
+              {code.label}
+            </button>
+          )}
+        </Late>
+      </section>,
+    );
+    await fail();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await come();
+    const place = screen.getByRole("region", { name: "holds it" });
+    expect(document.activeElement).toBe(takes ? screen.getByText("the code") : place);
+    cleanup();
+  }
+});
+
+test("what needs none of its code shows meanwhile, and goes as it comes", async () => {
+  const { editor, come, fail } = late();
+  const { container } = render(
+    <Late part={editor} meanwhile={<b>unsaved</b>}>
+      {(code) => <p>{code.label}</p>}
+    </Late>,
+  );
+  expect(container.textContent).toBe("unsavedLoading…");
+  await fail();
+  expect(container.textContent).toStartWith("unsavedHive could not load");
+  void editor.load();
+  await come();
+  expect(container.textContent).toBe("the code");
 });
 
 test("Markdown shows once its code came", () => {
