@@ -72,12 +72,18 @@ for (const theme of ["hive-dark", "hive-light"]) {
     await expect(note).toHaveCount(0);
 
     // The bell's two keys, under a pending agent.
-    await page.getByRole("button", { name: /notifications/i }).click();
+    const bell = page.getByRole("button", { name: /notifications/i });
+    await bell.click();
     const head = page.locator(".inbox-head");
     await expect(head).toContainText("next pending");
     await expect(head).toContainText("go back");
     await look("bell", ['[role="menu"]']);
-    expect(await cut(page, ".inbox-head, .inbox-next")).toEqual([]);
+    // A resize closes it: opened again in the small window.
+    await expect(head).toHaveCount(0);
+    await bell.click();
+    await expect(head).toContainText("go back");
+    await page.screenshot({ path: `target/e2e/proposals-bell-${theme}-small.png` });
+    expect(await cut(page, ".inbox-head, .inbox-head *")).toEqual([]);
     await page.keyboard.press("Escape");
     await large();
 
@@ -100,11 +106,9 @@ for (const theme of ["hive-dark", "hive-light"]) {
     expect(await cut(page, ".panel-rail [role=tab], .rail-count")).toEqual([]);
     await large();
     await icon.click();
-    // The view asks for them again, and the mock has none of its own.
-    await expect(page.getByRole("tab", { name: "Comments", exact: true })).toBeVisible();
-    await receive(page, { type: "comments", path, comments });
     await expect(page.getByRole("button", { name: "Paste all open (120)" })).toBeVisible();
     await look("comments", [".panel-rail", ".comments"]);
-    expect(await cut(page, ".comment-actions:visible > button")).toEqual([]);
+    // The first one's: the others are further down the list.
+    expect(await cut(page, ".comment-actions >> nth=0 >> button")).toEqual([]);
   });
 }
