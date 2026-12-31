@@ -40,6 +40,12 @@ fn id(key: &str) -> String {
 
 #[test]
 fn the_keys_are_the_two_the_human_gave_and_never_a_test_one() {
+    // Whole: an id is only what a key says of itself.
+    let given = [
+        "U0xkS5Tg4ARzZ5YfveXtHW+BBV0Ecr/FX6grzj3r0HQYCrzxToLlqAlZ",
+        "U0xEsGFjKlaNgMxgi15zIGqozPsK97pikgZ3reQ8UXvLc3fK9/p84KB9",
+    ];
+    assert_eq!(KEYS, given);
     let ids: Vec<_> = KEYS.iter().map(|key| id(key)).collect();
     assert_eq!(ids, ["677304E0E0944B64", "808D562A6361B044"]);
     for key in KEYS {

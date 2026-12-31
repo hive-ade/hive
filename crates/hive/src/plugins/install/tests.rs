@@ -1941,7 +1941,9 @@ fn a_listed_plugin_is_installed_at_its_commit_with_its_very_manifest() {
         false,
     );
     // Its files are fetched from the list's address, which this test's git does not serve.
-    assert!(install_from(&home, &list, "dusk", &git).is_err());
+    let why = install_from(&home, &list, "dusk", &git).unwrap_err();
+    let start = "Cannot clone https://Plugins.test/dusk.git at v1.1.0: ";
+    assert!(why.starts_with(start), "{why}");
     assert_eq!(entry(&home).source, source("v1.1.0", &second));
     let (mut installed, _) = Installed::load(&home.file);
     let written = PluginSource::Git {

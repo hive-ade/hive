@@ -548,16 +548,19 @@ fn a_list_that_is_too_large_or_too_slow_is_given_up_on() {
     });
 }
 
-/// Refuses every byte, or only to be flushed.
-struct Gone;
+/// Who reads it left: before the first byte, or once it has them all and they are to be flushed.
+struct Gone {
+    takes: bool,
+}
 
 impl Write for Gone {
-    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-        Err(std::io::Error::other("gone"))
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let gone = || std::io::Error::other("gone");
+        self.takes.then_some(bytes.len()).ok_or_else(gone)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
+        Err(std::io::Error::other("gone at the end"))
     }
 }
 
@@ -565,10 +568,15 @@ impl Write for Gone {
 fn a_list_nobody_waits_for_is_a_failure() {
     bounded(|| {
         let server = serve(|_| answer("200 OK", &[], b"x"));
-        let mut errors = Vec::new();
-        assert_eq!(fetcher(&server, GLOBAL).list(&mut Gone, &mut errors), 1);
-        Gone.flush().unwrap();
-        let why: ServerFailure = serde_json::from_slice(&errors).unwrap();
-        assert_eq!(why, failed(Kind::Other, "Nobody waits for it: gone"));
+        for (takes, said) in [(false, "gone"), (true, "gone at the end")] {
+            let mut errors = Vec::new();
+            let code = fetcher(&server, GLOBAL).list(&mut Gone { takes }, &mut errors);
+            assert_eq!(code, 1);
+            let why: ServerFailure = serde_json::from_slice(&errors).unwrap();
+            assert_eq!(
+                why,
+                failed(Kind::Other, format!("Nobody waits for it: {said}"))
+            );
+        }
     });
 }

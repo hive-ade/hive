@@ -1,4 +1,7 @@
+use std::cell::Cell;
+
 use proptest::prelude::*;
+use proptest::test_runner::{RngSeed, TestRunner};
 use serde_json::json;
 
 use super::*;
@@ -650,7 +653,75 @@ fn each_refusal_says_why_in_words() {
     }
 }
 
+/// The same cases each time, and nothing written beside the tests.
+fn cases() -> ProptestConfig {
+    ProptestConfig {
+        rng_seed: RngSeed::Fixed(0x39_12),
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    }
+}
+
+/// Mostly `right`, and what a hostile entry could say in its place.
+fn mostly(right: &'static str, hostile: &'static str) -> impl Strategy<Value = String> {
+    prop_oneof![8 => right, 1 => hostile]
+}
+
+/// Whatever an entry says, what is installable is right: its id, its source, its texts.
+#[test]
+fn what_is_installable_is_always_right() {
+    let parts = (
+        mostly("[a-z][a-z0-9-]{0,7}", "[A-Z0-9./ -]{0,8}"),
+        mostly("[A-Z][a-z]{1,8}", ".{0,8}"),
+        ".{0,400}",
+        mostly(
+            "https://[a-z]{1,8}\\.org/[a-z]{1,8}/[a-z.-]{1,8}",
+            "(https://|http://|ext::|-)[a-z@:./?-]{0,20}",
+        ),
+        mostly("v[0-9]{1,3}", "[a-z0-9./ -]{0,8}"),
+        mostly("[0-9a-f]{40}", "[0-9a-fA-F]{39,41}"),
+    );
+    let (accepted, refused, broken) = (Cell::new(0), Cell::new(0), Cell::new(0));
+    let one_more = |count: &Cell<u32>| count.set(count.get() + 1);
+    let checked = TestRunner::new(cases()).run(&parts, |(id, name, notes, url, tag, commit)| {
+        let mut manifest = dusk();
+        manifest["id"] = json!(id);
+        manifest["name"] = json!(name);
+        let source =
+            json!({ "source": { "url": url, "tag": tag, "commit": commit }, "notes": notes });
+        let Ok(list) = parse(&[entry_of(&manifest, source)]) else {
+            prop_assert!(!is_id(&id));
+            one_more(&broken);
+            return Ok(());
+        };
+        let entry = &list.entries()[0];
+        prop_assert!(entry.notes.chars().count() <= NOTES_LIMIT + 1);
+        prop_assert!(!entry.notes.chars().any(char::is_control));
+        let Ok(manifest) = &entry.manifest else {
+            one_more(&refused);
+            return Ok(());
+        };
+        one_more(&accepted);
+        let source = entry.source.as_ref().unwrap();
+        prop_assert!(manifest.name.is_ascii() && !manifest.name.is_empty());
+        prop_assert!(git_url(&source.url).is_ok() && is_tag(&source.tag));
+        let hex = |c: char| matches!(c, '0'..='9' | 'a'..='f');
+        prop_assert!(source.commit.len() == 40 && source.commit.chars().all(hex));
+        prop_assert!(!source.tag.starts_with('-'));
+        Ok(())
+    });
+    checked.unwrap();
+    // Each of them often enough to mean something.
+    let counts = (accepted.get(), refused.get(), broken.get());
+    assert!(
+        counts.0 >= 64 && counts.1 >= 16 && counts.2 >= 4,
+        "{counts:?}"
+    );
+}
+
 proptest! {
+    #![proptest_config(cases())]
+
     #[test]
     fn any_bytes_are_read_or_refused(bytes in prop::collection::vec(any::<u8>(), 0..400)) {
         let _ = List::read(&bytes, unchecked);
@@ -658,35 +729,6 @@ proptest! {
         let mut file = b"s\n".to_vec();
         file.extend(&bytes);
         let _ = List::read(&file, unchecked);
-    }
-
-    /// Whatever an entry says, what is installable is right: its id, its source, its texts.
-    #[test]
-    fn what_is_installable_is_always_right(
-        id in "[a-z0-9./ -]{0,8}",
-        name in ".{0,8}",
-        notes in ".{0,400}",
-        url in "(https://|http://|ext::|-)[a-z@:./?-]{0,20}",
-        tag in "[a-z0-9./ -]{0,8}",
-        commit in "[0-9a-fA-F]{39,41}",
-    ) {
-        let mut manifest = dusk();
-        manifest["id"] = json!(id);
-        manifest["name"] = json!(name);
-        let source = json!({ "source": { "url": url, "tag": tag, "commit": commit }, "notes": notes });
-        let Ok(list) = parse(&[entry_of(&manifest, source)]) else {
-            prop_assert!(!is_id(&id));
-            return Ok(());
-        };
-        let entry = &list.entries()[0];
-        prop_assert!(entry.notes.chars().count() <= NOTES_LIMIT + 1);
-        prop_assert!(!entry.notes.chars().any(char::is_control));
-        if let Ok(manifest) = &entry.manifest {
-            let source = entry.source.as_ref().unwrap();
-            prop_assert!(manifest.name.is_ascii() && !manifest.name.is_empty());
-            prop_assert!(git_url(&source.url).is_ok() && is_tag(&source.tag));
-            prop_assert!(source.commit.len() == 40 && !source.tag.starts_with('-'));
-        }
     }
 
     /// The same day, whichever way it is counted.
