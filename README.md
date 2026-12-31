@@ -159,7 +159,7 @@ taskkill /F /IM hive.exe
 
 ### macOS
 
-1. Download the `.dmg`, open it and drag Hive to **Applications**. Open Hive from Applications, not from the `.dmg` or Downloads.
+1. Download the `.dmg`, open it and drag Hive to **Applications**, or run `brew install --cask hive-ade/tap/hive` with [Homebrew](https://brew.sh). Open Hive from Applications, not from the `.dmg` or Downloads.
 2. The app is not notarized (no Apple Developer account), so on macOS 15 and 26 the first open is blocked ("Hive" cannot be opened / Apple could not verify it; Control-click → Open no longer bypasses it). Click **Done**, then go to **System Settings → Privacy & Security**, scroll to **Security**, click **Open Anyway** next to the message about Hive, confirm with **Open Anyway** and your password (or Touch ID). macOS remembers the choice; later opens and updates need nothing.
 3. If Hive says it runs from a temporary read-only copy, macOS "translocated" it: it was opened where it was downloaded, and updates cannot install there. Quit Hive, move it to Applications and run, in Terminal:
 

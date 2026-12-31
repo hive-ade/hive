@@ -2,8 +2,9 @@
 # with the Linux `hive` and `hive.exe` (12.5.4) inside it, the universal macOS app (.dmg, TODO 26.5) with the macOS `hive` inside it, their
 # updater signatures and `latest.json`, which the app's updater reads (TODO 4.17–4.19, 5.3).
 # Windows and macOS build in parallel; only `publish` touches the release, so `latest.json` is
-# written once, with every platform, in the shape tauri-action used to produce.
-# `workflow_dispatch` is a dry run: everything but the release, printing `latest.json`.
+# written once, with every platform, in the shape tauri-action used to produce. Then `homebrew` puts
+# the published .dmg in the tap (TODO 39.3).
+# `workflow_dispatch` is a dry run: everything but the release and the tap, printing `latest.json`.
 name: release
 
 on:
@@ -201,7 +202,7 @@ jobs:
         run: |
           scripts/macos-bundle.sh sign-hive src-tauri/resources/hive
           scripts/macos-bundle.sh sign-plugins src-tauri/resources/hive-plugins
-          bun tauri bundle --target universal-apple-darwin --config src-tauri/tauri.release.macos.conf.json
+          scripts/macos-bundle.sh bundle --target universal-apple-darwin --config src-tauri/tauri.release.macos.conf.json
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -231,7 +232,7 @@ jobs:
           export APPLE_API_KEY_PATH=$RUNNER_TEMP/api-key.p8
           scripts/macos-bundle.sh sign-hive src-tauri/resources/hive
           scripts/macos-bundle.sh sign-plugins src-tauri/resources/hive-plugins
-          bun tauri bundle --target universal-apple-darwin --config src-tauri/tauri.release.macos.conf.json \
+          scripts/macos-bundle.sh bundle --target universal-apple-darwin --config src-tauri/tauri.release.macos.conf.json \
             --config "$(jq -cn --arg id "$APPLE_SIGNING_IDENTITY" '{bundle: {macOS: {signingIdentity: $id}}}')"
       # The nested `hive` and the app with the certificate, by its SHA-1. No APPLE_* variable is
       # set, so Tauri neither imports a certificate nor notarizes.
@@ -243,7 +244,7 @@ jobs:
         run: |
           scripts/macos-bundle.sh sign-hive src-tauri/resources/hive
           scripts/macos-bundle.sh sign-plugins src-tauri/resources/hive-plugins
-          bun tauri bundle --target universal-apple-darwin --config src-tauri/tauri.release.macos.conf.json \
+          scripts/macos-bundle.sh bundle --target universal-apple-darwin --config src-tauri/tauri.release.macos.conf.json \
             --config "$(jq -cn --arg id "$HIVE_CERTIFICATE_SHA1" '{bundle: {macOS: {signingIdentity: $id}}}')"
       - if: always()
         run: |
@@ -347,3 +348,45 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release create "$TAG" --verify-tag --title "Hive $TAG" --notes-file notes.md out/*
+
+  # The cask of `brew install --cask hive-ade/tap/hive` (TODO 39.3), in hive-ade/homebrew-tap. The
+  # release is already out, and nothing here fails it: without the token the job says so and stops,
+  # and a failure (`continue-on-error`) leaves the run green, with the tap one version behind.
+  homebrew:
+    needs: publish
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 15
+    # HOMEBREW_TAP_TOKEN: a fine-grained token with contents write on the tap only. Here it is open
+    # only to `v*` tags; a secret of the repository's is read too.
+    environment: release
+    steps:
+      # Only whether there is a token, never the token.
+      - id: token
+        env:
+          THERE: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+        run: |
+          echo "there=$THERE" >> "$GITHUB_OUTPUT"
+          [ "$THERE" = true ] ||
+            echo "::notice title=The Homebrew tap was not updated::There is no HOMEBREW_TAP_TOKEN secret: a fine-grained token with contents write on hive-ade/homebrew-tap only."
+      - if: steps.token.outputs.there == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      # The SHA-256 of what the cask's own address serves, as Homebrew will download it.
+      - if: steps.token.outputs.there == 'true'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#v}
+          curl -fsSL --proto '=https' --retry 5 --retry-all-errors --max-time 300 -o Hive.dmg \
+            "https://github.com/${{ github.repository }}/releases/download/$TAG/Hive_${version}_universal.dmg"
+          sha256=$(sha256sum Hive.dmg | cut -d ' ' -f 1)
+          scripts/homebrew-cask.sh cask "$version" "$sha256" > hive.rb
+          cat hive.rb
+      # The only step that has the token: contents write on the tap, nothing else.
+      - if: steps.token.outputs.there == 'true'
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: scripts/homebrew-cask.sh push https://github.com/hive-ade/homebrew-tap.git hive.rb
