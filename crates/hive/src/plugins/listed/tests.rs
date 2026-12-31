@@ -283,6 +283,7 @@ fn two_that_look_the_same_refuse_the_list() {
         (("dusk", "Dusk"), ("dusk", "Other")),
         (("solar", "A"), ("so1ar", "B")),
         (("solar", "A"), ("s0lar", "B")),
+        (("dusk", "A"), ("du5k", "B")),
         (("modern", "A"), ("modem", "B")),
         (("a-b", "One"), ("ab", "Two")),
         (("one", "Solar"), ("two", "S o l a r")),

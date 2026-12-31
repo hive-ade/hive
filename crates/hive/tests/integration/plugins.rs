@@ -6,6 +6,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
+use hive_protocol::plugin::list::Withdrawal;
 use hive_protocol::plugin::{
     PluginFrom, PluginGrammar, PluginInfo, PluginPermission, PluginProblem, PluginReview,
     PluginSource,
@@ -533,6 +534,22 @@ async fn a_remote_service_has_no_plugins() {
         message: "Plugins are this Mac's: a remote host has none".into(),
     };
     assert_eq!(app.control().await, (0, failed));
+    // It reads no list, so the app tells it what is withdrawn (39.12f): its servers are said anew.
+    let withdrawals = vec![Withdrawal {
+        id: "rust".into(),
+        versions: None,
+        why: "Withdrawn from Hive's list on 2026-12-30: Bad.".into(),
+    }];
+    app.send(0, Control::PluginWithdrawals { withdrawals })
+        .await;
+    let rust = loop {
+        if let Control::StoredServer { server } = app.control().await.1
+            && server.plugin == "rust"
+        {
+            break server;
+        }
+    };
+    assert_eq!((rust.offered, rust.installed), (None, None));
     drop(app);
     assert!(daemon.wait_exit().success());
 }
