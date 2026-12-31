@@ -4,7 +4,7 @@ import { openLink } from "../links";
 import { ISSUE_URL } from "../menu";
 import type { CodeStatus as Status } from "../protocol";
 import { copy } from "../sessions";
-import { openSettings } from "../settings";
+import { openSettings } from "../shell/SettingsDialog";
 import { closeCodeLog, codeStatusOf, diagnosticsOf, showNotice, useHive } from "../store";
 import { transport } from "../transport";
 import { CANCEL, Dialog } from "../ui/Dialog";

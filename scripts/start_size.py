@@ -7,7 +7,7 @@ Start is what `index.html` names: its scripts, the modules they import (Vite nam
 `modulepreload`, however deep) and its stylesheets. A part loaded later (`src/parts.ts`) is not
 there, so one imported by the first screen again shows here as the size going up. The limit is
 the size it had, with some room: raise it only for code the first screen shows; for anything else
-see `src/parts.ts`. The first paint grows with it (about 1 ms for 40 kB on the Mac, 38.26).
+see `src/parts.ts`. The first paint grows with it: 780 kB less was 10 of 93 ms on the Mac (38.26).
 
 Bytes as the app has them on disk: it reads them from itself, so nothing is compressed on the way.
 """
@@ -18,7 +18,7 @@ import sys
 from html.parser import HTMLParser
 from pathlib import Path
 
-LIMIT_KB = 2000
+LIMIT_KB = 2100
 
 
 class Start(HTMLParser):

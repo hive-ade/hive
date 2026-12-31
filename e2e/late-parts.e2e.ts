@@ -1,14 +1,11 @@
 import { expect, type Page, test } from "@playwright/test";
-import { mod } from "./host";
 
-// 38.26: the editor, Markdown and Settings' sections load after the first paint. Opened before
-// their code came, a view shows its frame at once, with the keyboard right and nothing moving as
+// 38.26: the editor and the Markdown view load after the first paint. Opened before their code came, a view shows its frame at once, with the keyboard right and nothing moving as
 // the code comes; one whose code does not come says so, and loads it when asked again.
 
 const PARTS = {
   editor: "**/src/viewer/editorPart.ts*",
   markdown: "**/src/shell/Markdown.tsx*",
-  settings: "**/src/shell/SettingsSections.tsx*",
 };
 
 /** Holds a part's code until `come`, or refuses it until then (`fail`). */
@@ -50,7 +47,7 @@ test("the parts load by themselves, after the projects show", async ({ page }) =
   const asked: string[] = [];
   page.on("request", (request) => {
     const { pathname } = new URL(request.url());
-    if (/editorPart|shell\/Markdown|SettingsSections/.test(pathname)) asked.push(pathname);
+    if (/editorPart|shell\/Markdown/.test(pathname)) asked.push(pathname);
   });
   const early = page.evaluate.bind(page);
   await page.addInitScript(() => {
@@ -60,18 +57,12 @@ test("the parts load by themselves, after the projects show", async ({ page }) =
       observer.disconnect();
       // None of them was asked for before the rows were there.
       const names = performance.getEntriesByType("resource").map((entry) => entry.name);
-      w.rowsFirst = !names.some((name) => /editorPart|SettingsSections/.test(name));
+      w.rowsFirst = !names.some((name) => /editorPart|shell\/Markdown/.test(name));
     }).observe(document, { subtree: true, childList: true });
   });
   await page.goto("/");
   await expect(tree(page).locator(".tree-row").first()).toBeVisible();
-  await expect
-    .poll(() => asked)
-    .toEqual([
-      "/src/viewer/editorPart.ts",
-      "/src/shell/Markdown.tsx",
-      "/src/shell/SettingsSections.tsx",
-    ]);
+  await expect.poll(() => asked).toEqual(["/src/viewer/editorPart.ts", "/src/shell/Markdown.tsx"]);
   expect(await early(() => (window as unknown as { rowsFirst?: boolean }).rowsFirst)).toBe(true);
 });
 
@@ -103,31 +94,6 @@ test("a file opened before the editor came: its header at once, then its text in
   await expect(file.getByRole("button", { name: "Save" })).toBeEnabled();
 });
 
-test("Settings opened before its sections came: searched at once, and Esc closes it", async ({
-  page,
-}) => {
-  const come = await hold(page, PARTS.settings);
-  await page.goto("/");
-  await expect(tree(page).locator(".tree-row").first()).toBeVisible();
-  const settings = page.getByRole("dialog", { name: "Settings" });
-  await page.keyboard.press(`${mod}+Comma`);
-  await expect(settings.getByText("Loading…")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(settings).toHaveCount(0);
-
-  await page.keyboard.press(`${mod}+Comma`);
-  const search = settings.getByRole("searchbox", { name: "Search settings" });
-  await expect(search).toBeFocused();
-  await page.keyboard.type("cursor");
-  const before = await box(page, ".dialog.settings");
-  await come();
-  await expect(settings.getByText("Loading…")).toHaveCount(0);
-  await expect(settings.locator(".settings-body .field").first()).toContainText(/cursor/i);
-  await expect(search).toBeFocused();
-  await expect(search).toHaveValue("cursor");
-  expect(await box(page, ".dialog.settings")).toEqual(before);
-});
-
 test("a file rendered before Markdown came shows once it did", async ({ page }) => {
   const come = await hold(page, PARTS.markdown);
   await page.goto("/");
@@ -143,7 +109,6 @@ test("a part that does not come says so in its place, and comes when tried again
   page,
 }) => {
   const editor = await hold(page, PARTS.editor, true);
-  const settings = await hold(page, PARTS.settings, true);
   await page.goto("/");
   const file = await openFile(page, "package.json");
   const why = file.getByRole("alert");
@@ -160,12 +125,4 @@ test("a part that does not come says so in its place, and comes when tried again
   await page.keyboard.press("Enter");
   await expect(file.locator(".cm-content")).toBeFocused();
   await expect(why).toHaveCount(0);
-
-  await page.keyboard.press(`${mod}+Comma`);
-  const dialog = page.getByRole("dialog", { name: "Settings" });
-  await expect(dialog.getByRole("alert")).toContainText("Hive could not load the settings.");
-  await page.screenshot({ path: "target/e2e/late-parts-settings.png" });
-  await settings();
-  await dialog.getByRole("button", { name: "Try again" }).click();
-  await expect(dialog.locator(".settings-body .field").first()).toBeVisible();
 });

@@ -2,7 +2,6 @@ import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { promptsAtStake, sendAll } from "../prompts";
 import type { AgentState } from "../protocol";
-import { saveNow } from "../settings";
 import { type HiveState, hostView, knownHosts, openModal, useHive } from "../store";
 import { type PromptTab, promptKey } from "../tabs";
 import { transport } from "../transport";
@@ -10,6 +9,7 @@ import { CANCEL, Dialog } from "../ui/Dialog";
 import { type EditBuffer, isDirty, isFor } from "../viewer/buffer";
 import { closeWindow } from "../window";
 import { promptAgent } from "./PromptView";
+import { saveNow } from "./SettingsDialog";
 
 const AT_RISK = new Set<AgentState>([
   "working",

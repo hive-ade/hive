@@ -1,8 +1,8 @@
 import type { PluginReview } from "../protocol";
-import { openSettings } from "../settings";
 import { useHive } from "../store";
 import { transport } from "../transport";
 import { CANCEL, Dialog } from "../ui/Dialog";
+import { openSettings } from "./SettingsDialog";
 
 // The install dialog (31.2i, `docs/spike/plugins.md` §6): the plugin the service fetched and
 // checked, what it adds and every permission it asks for, by name, before anything is

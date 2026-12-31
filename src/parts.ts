@@ -58,11 +58,9 @@ export function part<T>(name: string, fetch: () => Promise<T>): Part<T> {
 export const editorPart = part("the editor", () => import("./viewer/editorPart"));
 /** The Markdown renderer, with its parser and the sanitiser of the HTML in it. */
 export const markdownPart = part("the Markdown view", () => import("./shell/Markdown"));
-/** What Settings' sections hold. */
-export const settingsPart = part("the settings", () => import("./shell/SettingsSections"));
 
 /** Every part, the one needed soonest first. */
-export const PARTS: Part<unknown>[] = [editorPart, markdownPart, settingsPart];
+export const PARTS: Part<unknown>[] = [editorPart, markdownPart];
 
 /** `part`'s state; shown, it loads now if it has not yet (or failed to, in the background). */
 export function usePart<T>(part: Part<T>): PartState<T> {
