@@ -67,6 +67,7 @@ import {
   isTable,
   isWorkbook,
   keepFile,
+  linkDown,
   mayChange,
   mayOwn,
   type OpenFile,
@@ -106,7 +107,7 @@ import { openInEditor } from "../viewer/external";
 import { asMedia, isPage, MediaView, PagePreview, SvgPreview } from "../viewer/MediaView";
 import { useRenderedPlace } from "../viewer/place";
 import { noSelection, sendReference } from "../viewer/reference";
-import { CommentButton, CommentInput, CommentsView } from "../viewer/review";
+import { CommentButton, CommentInput, CommentsView, openComments } from "../viewer/review";
 import { SendButton } from "../viewer/SendButton";
 import { TableView } from "../viewer/TableView";
 import { commandKey, isMac, keyText } from "../window";
@@ -481,7 +482,7 @@ function WorktreeInfo(props: { worktree: Worktree; folder: boolean; children?: R
 /**
  * The worktree the files views show (the selected worktree, or the selected agent's, or the
  * shown terminal's); its changes are asked for when it is shown and whenever it or its base
- * changes, and its review comments (27.3) when it is shown.
+ * changes.
  */
 function useShownWorktree() {
   const target = useHive(useShallow(panelWorktree));
@@ -492,10 +493,25 @@ function useShownWorktree() {
   useEffect(() => {
     if (path && base) void transport.listChanges(path, base);
   }, [path, base]);
+  return target;
+}
+
+/**
+ * Asks for the review comments (27.3) of the worktree the panel is about: when it is another one,
+ * when its service is back, and when a view opens (each comment is found where its code is now).
+ * With the view closed too, for the count on the Comments icon (39.14).
+ */
+function useCommentsListed(open: boolean): void {
+  const shown = useHive((s) => {
+    const up = s.connection.status === "connected" && !linkDown(s, s.host);
+    return up ? panelWorktree(s)?.worktree.path : undefined;
+  });
+  const host = useHive((s) => s.host);
+  // On another host too, which may have the same path.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: listed again as a view opens
   useEffect(() => {
     if (shown) void transport.listComments(shown);
-  }, [shown]);
-  return target;
+  }, [shown, host, open]);
 }
 
 const NOTHING_SHOWN = "Select a project or agent to see its files.";
@@ -600,6 +616,7 @@ const railId = (view: PanelView) => (isPluginView(view) ? view : `panel.${view}`
  */
 function PanelRail(props: { views: PanelViewEntry[]; view: PanelView; open: boolean }) {
   const { views, view, open } = props;
+  const comments = useHive((s) => openComments(s).comments.length);
   // The view shown may have no icon here (31.2e: hidden, opened by a command): the first one
   // keeps the Tab stop, and the arrows start from the ends.
   const at = views.findIndex((v) => v.view === view);
@@ -624,24 +641,30 @@ function PanelRail(props: { views: PanelViewEntry[]; view: PanelView; open: bool
       aria-orientation="vertical"
       onKeyDown={onKeyDown}
     >
-      {views.map((v, i) => (
-        <Fragment key={v.view}>
-          {i > 0 && views[i - 1]?.group !== v.group && (
-            <span className="panel-rail-separator" aria-hidden="true" />
-          )}
-          <button
-            type="button"
-            role="tab"
-            aria-selected={open && view === v.view}
-            aria-label={v.label}
-            title={v.label}
-            tabIndex={view === v.view || (at < 0 && i === 0) ? 0 : -1}
-            onClick={() => showPanelView(v.view)}
-          >
-            {v.icon}
-          </button>
-        </Fragment>
-      ))}
+      {views.map((v, i) => {
+        // The open comments, counted on their icon (39.14), and in its name.
+        const count = v.view === "comments" ? comments : 0;
+        const label = count > 0 ? `${v.label} (${count} open)` : v.label;
+        return (
+          <Fragment key={v.view}>
+            {i > 0 && views[i - 1]?.group !== v.group && (
+              <span className="panel-rail-separator" aria-hidden="true" />
+            )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={open && view === v.view}
+              aria-label={label}
+              title={label}
+              tabIndex={view === v.view || (at < 0 && i === 0) ? 0 : -1}
+              onClick={() => showPanelView(v.view)}
+            >
+              {v.icon}
+              {count > 0 && <span className="rail-count">{count > 99 ? "99+" : count}</span>}
+            </button>
+          </Fragment>
+        );
+      })}
     </div>
   );
 }
@@ -735,6 +758,7 @@ export function RightPanel() {
     rail[0] ??
     views[0]) as PanelViewEntry;
   const width = useHive((s) => s.panelWidth);
+  useCommentsListed(open);
   // Closed with the keyboard in it (its X, its key, or for want of room), the view leaves it to
   // what shows beside it, not to the page (38.15).
   const wasOpen = useRef(open);

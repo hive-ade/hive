@@ -256,6 +256,7 @@ Refusals are the service's `message`, shown as is (e.g. "cannot open /x: No such
 | Sem alterações | No changes |
 | Nenhuma alteração nesta worktree. | No changes in this worktree. |
 | Fechar diff | Close diff |
+| (new) Comentários abertos (the count under the Comments icon, 39.14) | Comments (3 open); past 99, "99+" under the icon |
 | Sem alterações neste arquivo. | No changes in this file. |
 | Selecione um projeto ou agente para ver os arquivos. | Select a project or agent to see its files. |
 | M / A / D | M / A / D (git status letters, unchanged) |

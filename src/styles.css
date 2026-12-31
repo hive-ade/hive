@@ -1171,6 +1171,20 @@ button.presence-chip:focus-visible {
   color: var(--text-3);
 }
 
+/* The open comments, under their icon: the bell's count at a badge's size, inside the icon's
+   square so no other icon moves. */
+.panel-rail [role="tab"]:has(> .rail-count) {
+  flex-direction: column;
+}
+
+.rail-count {
+  color: var(--text);
+  font-size: var(--fs-badge);
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
 .panel-rail [role="tab"]:hover {
   color: var(--text);
   background: var(--frame-hover);

@@ -1101,6 +1101,65 @@ function panelOnFiles() {
   });
 }
 
+test("the Comments icon counts the shown worktree's open comments, the view closed too (39.14)", () => {
+  const listed = spyOn(transport, "listComments").mockImplementation(async () => {});
+  panel();
+  act(() => {
+    select(refactor.id);
+    setRightPanel(null);
+  });
+  const paths = () => listed.mock.calls.map((call) => call[0]);
+  // Not while there is no service to ask.
+  expect(paths()).toEqual([]);
+  act(() => apply({ type: "welcome", version: "0.1.0", distro: null }));
+  expect(paths()).toEqual([refactor.path]);
+  // A view opened finds each comment where its code is now.
+  act(() => setRightPanel("files"));
+  expect(paths()).toEqual([refactor.path, refactor.path]);
+
+  const icon = () => screen.getByRole("tab", { name: /^Comments/ });
+  const comment = (id: number, change = {}) => ({
+    ...{ id, file: "a.ts", from: 1, to: 1, body: "b", code: [], before: [], after: [] },
+    ...{ author: "you", ms: 0, resolved: false, outdated: false, ...change },
+  });
+  const count = (comments: ReturnType<typeof comment>[]) => {
+    act(() => apply({ type: "comments", path: refactor.path, comments }));
+    const { textContent, title } = icon();
+    expect(icon().getAttribute("aria-label")).toBe(title);
+    return [textContent, title];
+  };
+  expect([icon().textContent, icon().title]).toEqual(["", "Comments"]);
+  // As the view's "Open" group: neither the resolved nor the outdated.
+  const some = [comment(1), comment(2, { resolved: true }), comment(3, { outdated: true })];
+  expect(count(some)).toEqual(["1", "Comments (1 open)"]);
+  const many = Array.from({ length: 100 }, (_, i) => comment(i));
+  expect(count(many.slice(1))).toEqual(["99", "Comments (99 open)"]);
+  expect(count(many)).toEqual(["99+", "Comments (100 open)"]);
+  expect(count([])).toEqual(["", "Comments"]);
+  // Another worktree's are its own.
+  count(some);
+  act(() => select(fixLogin.id));
+  expect(icon().title).toBe("Comments");
+  expect(paths().at(-1)).toBe(fixLogin.path);
+});
+
+test("a remote host's comments are asked for once its link is back (39.14)", () => {
+  const listed = spyOn(transport, "listComments").mockImplementation(async () => {});
+  const link = (state: "connected" | "reconnecting") =>
+    act(() =>
+      useHive.setState((s) => ({ links: { ...s.links, box: { ...s.links.box, state } as never } })),
+    );
+  link("reconnecting");
+  panel();
+  act(() => {
+    apply({ type: "welcome", version: "0.1.0", distro: null });
+    useHive.setState({ host: "box", projects: { [api.id]: api }, selection: refactor.id });
+  });
+  expect(listed).not.toHaveBeenCalled();
+  link("connected");
+  expect(listed.mock.calls.map((call) => call[0])).toEqual([refactor.path]);
+});
+
 test("the rail and the bar's title follow a view selected from outside (25.3)", () => {
   panelOnFiles();
   expect(shownView()).toBe("Files");
