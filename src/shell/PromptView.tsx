@@ -1,12 +1,11 @@
-import { EditorView } from "@codemirror/view";
-import { useEffect, useRef } from "react";
 import { useShortcut } from "../keymap";
 import { terminalName } from "../notify";
-import { closePrompt, promptService, promptText, promptTyped, sendNow } from "../prompts";
+import { editorPart } from "../parts";
+import { closePrompt, promptService, promptText } from "../prompts";
 import { copy } from "../sessions";
 import { type HiveState, hostView, useHive } from "../store";
 import { type PromptTab, promptKey, shownPrompt } from "../tabs";
-import { createEditor } from "../viewer/editor";
+import { Late } from "./Late";
 
 /** Who the prompt is for: its agent's session, else its terminal's worktree. */
 export function promptAgent(s: HiveState, p: PromptTab): string {
@@ -27,25 +26,8 @@ export function PromptPane() {
  * keeps the text until closed; while its service cannot be reached, that too, and the tab stays.
  */
 function PromptView({ prompt }: { prompt: PromptTab }) {
-  const parent = useRef<HTMLDivElement>(null);
-  const latest = useRef(prompt);
   const agent = useHive((s) => promptAgent(s, prompt));
   const keys = useShortcut("close-tab");
-  useEffect(() => {
-    const p = latest.current;
-    const on = {
-      change: (doc: PromptTab["doc"]) => promptTyped(p, doc),
-      save: () => sendNow(p),
-      select: () => {},
-    };
-    const label = EditorView.contentAttributes.of({ "aria-label": "Prompt" });
-    const extra = [EditorView.lineWrapping, label];
-    const { view, destroy } = createEditor(parent.current as HTMLElement, "p.md", p.doc, on, extra);
-    // At the end, where the text goes on.
-    view.dispatch({ selection: { anchor: p.doc.length }, scrollIntoView: true });
-    view.focus();
-    return destroy;
-  }, []);
   const close = keys && ` (${keys})`;
   return (
     <section className="file-view" aria-label={`Prompt to ${agent}`}>
@@ -92,7 +74,9 @@ function PromptView({ prompt }: { prompt: PromptTab }) {
           {prompt.error}
         </div>
       )}
-      <div ref={parent} className="code-view" />
+      <Late part={editorPart} takesFocus>
+        {({ PromptEditor }) => <PromptEditor prompt={prompt} />}
+      </Late>
     </section>
   );
 }

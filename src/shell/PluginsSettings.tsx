@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import type { PluginFrom, PluginInfo, PluginProblem, PluginUpdate } from "../protocol";
+import { checkUpdates, installPlugin } from "../pluginInstalls";
+import type { PluginInfo, PluginProblem, PluginUpdate } from "../protocol";
 import { ask, openModal, useHive } from "../store";
 import { transport } from "../transport";
 import { CodeProjects } from "./CodeProjects";
@@ -10,21 +11,6 @@ import { FolderField } from "./FolderField";
 // with its switch, its permissions (each a switch), its problems and its log, Remove, and the
 // installs: from a folder, from a Git URL, and the check for updates. The service checks,
 // fetches and installs; the UI sends what the user picked and shows the answers.
-
-/** Asks the service for the install dialog of `from`; the answer opens it. */
-export function installPlugin(from: PluginFrom): void {
-  useHive.setState((s) => ({ plugins: { ...s.plugins, waiting: "install", error: null } }));
-  transport.installPlugin(from).catch(() => stopWaiting());
-}
-
-/** A request whose answer will not come (the command failed, already shown). */
-const stopWaiting = () => useHive.setState((s) => ({ plugins: { ...s.plugins, waiting: null } }));
-
-/** Asks each Git plugin for a newer tag (also the palette's "Plugins: Check for updates"). */
-export function checkUpdates(): void {
-  useHive.setState((s) => ({ plugins: { ...s.plugins, waiting: "updates", error: null } }));
-  transport.checkPluginUpdates().catch(() => stopWaiting());
-}
 
 /** Asks before removing plugin `plugin` (8.20); its folder goes, never a dev plugin's own. */
 export function askRemovePlugin(plugin: PluginInfo): void {

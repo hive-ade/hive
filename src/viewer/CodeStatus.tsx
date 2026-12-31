@@ -1,14 +1,14 @@
 import { useEffect, useRef } from "react";
 import { installServer, megabytes } from "../codeInstall";
+import { openLink } from "../links";
 import { ISSUE_URL } from "../menu";
 import type { CodeStatus as Status } from "../protocol";
 import { copy } from "../sessions";
-import { openLink } from "../shell/Markdown";
-import { openSettings } from "../shell/SettingsDialog";
+import { openSettings } from "../settings";
 import { closeCodeLog, codeStatusOf, diagnosticsOf, showNotice, useHive } from "../store";
 import { transport } from "../transport";
 import { CANCEL, Dialog } from "../ui/Dialog";
-import { countText, worstOf } from "./diagnostics";
+import { countText, worstOf } from "./severity";
 
 // The file's language server under its header (30.2a, spike §6.6): nothing while it is ready,
 // else the line the service wrote and what the user can do about it, and the count of the file's

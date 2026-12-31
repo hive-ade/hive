@@ -1,8 +1,4 @@
-import { defaultKeymap } from "@codemirror/commands";
-import { search } from "@codemirror/search";
-import type { Extension } from "@codemirror/state";
-import { EditorView, keymap } from "@codemirror/view";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
   copyText,
@@ -14,14 +10,14 @@ import {
   worktreeOf,
 } from "../commandOutput";
 import type { Block, Output } from "../marks";
+import { editorPart } from "../parts";
 import { mayOwn, openModal, useHive } from "../store";
 import { terminal } from "../terminals";
 import { Dialog, Fact } from "../ui/Dialog";
-import { createViewer, editorSearchKeymap } from "../viewer/editor";
 import { AgentItem, SendButton } from "../viewer/SendButton";
-import { createSearchPanel } from "../viewer/searchPanel";
 import { guardEnter } from "../viewer/sendEnter";
 import { agentsIn, NO_AGENT, pickOrder, savePick } from "../viewer/target";
+import { Late } from "./Late";
 import { ContextMenu, MenuLabel } from "./WorktreeMenu";
 
 // What can be done with a command's output (38.12): the menu of its bar (17.25), and the dialog
@@ -110,35 +106,6 @@ export function OutputMenu({ at, onClose }: { at: OutputAt; onClose: () => void 
   );
 }
 
-/** The editor's keys and find bar over a text that is no file. */
-const READING: Extension = [
-  keymap.of([...editorSearchKeymap, ...defaultKeymap]),
-  search({ top: true, createPanel: createSearchPanel }),
-  EditorView.contentAttributes.of({
-    "aria-label": "Output",
-    "aria-readonly": "true",
-    // Focusable as what scrolls it, by any browser's rule.
-    tabindex: "0",
-  }),
-];
-
-/** `text` in Hive's editor, read-only, shown from its end, where a command says how it went. */
-function OutputText({ text }: { text: string }) {
-  const parent = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const viewer = createViewer(parent.current as HTMLDivElement, "", undefined, READING);
-    viewer.show({ content: text, original: null });
-    const { view } = viewer;
-    view.dispatch({
-      selection: { anchor: text.length },
-      effects: EditorView.scrollIntoView(text.length, { y: "end" }),
-    });
-    view.focus();
-    return () => viewer.destroy();
-  }, [text]);
-  return <div className="code-view output-text" ref={parent} />;
-}
-
 /** A command's output, as it was when it was opened. */
 export function OutputDialog() {
   const shown = useHive((s) => s.commandOutput);
@@ -154,7 +121,7 @@ export function OutputDialog() {
       </Dialog.Header>
       <Dialog.Body>
         {missing && <p role="note">{MISSING[missing]}</p>}
-        <OutputText text={output.text} />
+        <Late part={editorPart}>{({ OutputText }) => <OutputText text={output.text} />}</Late>
       </Dialog.Body>
       <Dialog.Footer line={exit !== null && <Fact name="exit status">{String(exit)}</Fact>}>
         <Dialog.Cancel>Close</Dialog.Cancel>

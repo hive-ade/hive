@@ -1,6 +1,6 @@
-import { EditorView } from "@codemirror/view";
 import { useEffect, useRef, useState } from "react";
 import { useKeymap, withKeys } from "../keymap";
+import { editorPart } from "../parts";
 import type { ReviewComment } from "../protocol";
 import { ago } from "../sessions";
 import { CloseIcon } from "../shell/icons";
@@ -99,7 +99,7 @@ export function CommentInput({ worktree, path }: { worktree: string; path: strin
   const end = (text?: string) => {
     const file = input.current?.closest<HTMLElement>(".file-view");
     endComment(text);
-    if (file) EditorView.findFromDOM(file)?.focus();
+    if (file) editorPart.now()?.EditorView.findFromDOM(file)?.focus();
   };
   if (at?.worktree !== worktree || at.path !== path) return null;
   return (

@@ -4,14 +4,11 @@
 // the service only knows whom this app follows (`view.following`, for 29.16's alerts). It moves
 // only to what this app was sent, so never past what its role may see.
 
-import type { EditorView } from "@codemirror/view";
-import { useEffect } from "react";
 import { people, personKey, worktreeAt } from "./presence";
 import type { PresencePerson } from "./protocol";
-import { activateTab, type HiveState, type OpenFile, select, setOpenFile, useHive } from "./store";
+import { activateTab, type HiveState, select, setOpenFile, useHive } from "./store";
 import { tabWorktree } from "./tabs";
 import { watchTerminal } from "./terminals";
-import { restoreView } from "./viewer/editor";
 
 /** The person this app follows, while the host it follows them on is shown and they are there. */
 export function followed(s: HiveState): PresencePerson | null {
@@ -116,23 +113,4 @@ export function stopOnInput(target: Window = window): () => void {
   return () => {
     for (const e of events) target.removeEventListener(e, stop, { capture: true });
   };
-}
-
-/**
- * Brings the followed line (`followTop`) to the top of the view `viewOf` gives, the view of file
- * `f`, once its text is there (`ready` changes with it); then it is taken. Called after the
- * effects that make the view and show its text.
- */
-export function useFollowTop(
-  viewOf: () => EditorView | undefined,
-  f: OpenFile,
-  ready: unknown,
-): void {
-  const top = useHive((s) => s.followTop);
-  useEffect(() => {
-    const view = viewOf();
-    if (!view || !top || !ready || top.worktree !== f.worktree || top.path !== f.path) return;
-    restoreView(view, null, top.line);
-    useHive.setState({ followTop: null });
-  }, [viewOf, top, f.worktree, f.path, ready]);
 }

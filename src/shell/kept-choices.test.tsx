@@ -3,11 +3,11 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { App } from "../App";
 import type { HostLink, ServiceMessage, Space } from "../protocol";
 import { apply } from "../reduce";
+import { openSettings } from "../settings";
 import { initialState, openModal, select, setPanelView, setRightPanel, useHive } from "../store";
 import { transport } from "../transport";
 import { MOCK_REPOS } from "../transport/mock";
 import { CHOICES_LIMIT, useKept, viewKey } from "./panelPlace";
-import { openSettings } from "./SettingsDialog";
 
 // 28.27 (rows 11, 12, 13, 15, 16 of docs/review/last-place.md): choices kept for this run only
 // as UI state: each worktree's Files search and Sessions search and Actions branch filter, the

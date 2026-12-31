@@ -14,8 +14,9 @@ import { type ChangeSpec, Prec, type Text } from "@codemirror/state";
 import { EditorView, keymap, type Rect } from "@codemirror/view";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { markdownPart } from "../parts";
 import type { CodeChange, CompletionItem } from "../protocol";
-import { Markdown } from "../shell/Markdown";
+import type { Markdown as MarkdownView } from "../shell/Markdown";
 import { nextQueryId } from "./codeSync";
 import { shownEditor } from "./occurrences";
 
@@ -116,7 +117,7 @@ const imports = (edits: readonly CodeChange[], at: number, doc: Text): ChangeSpe
   before(edits, at, doc) ? edits.map((e) => ({ from: e.from, to: e.to, insert: e.text })) : [];
 
 /** The docs' box: the Markdown drawn at once, so CodeMirror measures it whole. */
-function docsView(markdown: string) {
+function docsView(markdown: string, Markdown: typeof MarkdownView) {
   const dom = document.createElement("div");
   dom.className = "completion-doc";
   const root = createRoot(dom);
@@ -197,9 +198,9 @@ function result(
         sortText: rank(index),
         info: async () => {
           const got = await docsOf(index).answer;
-          return got?.markdown && !onlyLabel(got.markdown, item.label)
-            ? docsView(got.markdown)
-            : null;
+          if (!got?.markdown || onlyLabel(got.markdown, item.label)) return null;
+          const code = await markdownPart.load();
+          return code && docsView(got.markdown, code.Markdown);
         },
         apply: (view, completion, start, end) => {
           // The text typed since moved what is past the cursor; nothing before the word.

@@ -10,10 +10,10 @@ import {
   WHEN,
 } from "../alertRules";
 import type { AlertRule } from "../protocol";
+import { saveSettings } from "../settings";
 import { useHive } from "../store";
 import { NumberInput } from "../ui/NumberInput";
 import { Select, type SelectOption } from "../ui/Select";
-import { saveSettings } from "./SettingsDialog";
 
 type When = AlertRule["when"];
 

@@ -1,6 +1,7 @@
 import { ArrowLeftIcon } from "@phosphor-icons/react";
 import { type ReactNode, useEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { openLink } from "../links";
 import type { Project, Worktree } from "../protocol";
 import {
   actOnPull,
@@ -27,7 +28,7 @@ import { openWith, showOpenFailure } from "../terminals";
 import { transport } from "../transport";
 import { Select } from "../ui/Select";
 import { ExternalIcon, RefreshIcon } from "./icons";
-import { Markdown, openLink } from "./Markdown";
+import { Markdown } from "./Late";
 import { PullThreads } from "./PullThreads";
 import { ListError, Meta, PanelHead } from "./panelParts";
 import { useKept, viewKey } from "./panelPlace";

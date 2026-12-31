@@ -1,7 +1,7 @@
 import { useKeymap, withKeys } from "../keymap";
 import type { ReferenceMatch } from "../protocol";
 import { type ReferencesShown, useHive } from "../store";
-import { openAt } from "../viewer/references";
+import { openAt } from "../viewer/openAt";
 import { TreeFileIcon } from "./RightPanel";
 
 // 30.3: the References view of the side panel: what the last "Find all references" or a

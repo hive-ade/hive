@@ -18,6 +18,7 @@ import {
   type Tooltip,
 } from "@codemirror/view";
 import type { CodeDiagnostic, CodeSeverity } from "../protocol";
+import { NAMES, rank, SEVERITIES } from "./severity";
 
 // An open file's diagnostics in the editor (30.4b): a mark in the gutter per line (its most
 // serious), a wavy underline per range and the messages in a tooltip over it, or at the cursor
@@ -25,18 +26,6 @@ import type { CodeDiagnostic, CodeSeverity } from "../protocol";
 // screen reader). Each message names its severity, never shown by colour alone. The service
 // found them and turned them into this text's offsets (#37); this only draws them, and moves
 // them with the text typed until the next ones come.
-
-/** From the most serious down. */
-const SEVERITIES: CodeSeverity[] = ["error", "warning", "info", "hint"];
-const rank = (s: CodeSeverity) => SEVERITIES.indexOf(s);
-
-/** Each severity's name, as a message starts with it and the header counts it. */
-const NAMES: Record<CodeSeverity, [string, string]> = {
-  error: ["Error", "errors"],
-  warning: ["Warning", "warnings"],
-  info: ["Note", "notes"],
-  hint: ["Hint", "hints"],
-};
 
 /** Shows `items` (about the text as it is) instead of the diagnostics shown. */
 export const setDiagnostics = StateEffect.define<readonly CodeDiagnostic[]>();
@@ -266,17 +255,3 @@ export const diagnostics = (): Extension => [
   hoverTooltip(tooltipAt),
   look,
 ];
-
-/** The most serious severity of `items`, or null for none. */
-export const worstOf = (items: readonly CodeDiagnostic[]): CodeSeverity | null =>
-  SEVERITIES.find((s) => items.some((d) => d.severity === s)) ?? null;
-
-/** What the file header says of `items`: "2 errors, 1 warning", or null for none. */
-export function countText(items: readonly CodeDiagnostic[]): string | null {
-  const parts = SEVERITIES.flatMap((s) => {
-    const n = items.filter((d) => d.severity === s).length;
-    const word = n === 1 ? NAMES[s][0].toLowerCase() : NAMES[s][1];
-    return n === 0 ? [] : [`${n} ${word}`];
-  });
-  return parts.length === 0 ? null : parts.join(", ");
-}

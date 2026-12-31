@@ -10,10 +10,10 @@ import {
   HostPicker,
   HostSaid,
   HostsItem,
-  HostsSettings,
   hostsSummary,
   linkText,
 } from "./Hosts";
+import { HostsSettings } from "./HostsSettings";
 import { SettingsDialog } from "./SettingsDialog";
 
 // 26.18: a remote host's link in the interface: its chip, the sidebar's note and the terminals'

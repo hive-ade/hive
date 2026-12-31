@@ -1,93 +1,46 @@
-import { LanguageDescription } from "@codemirror/language";
-import { languages } from "@codemirror/language-data";
-import { highlightCode } from "@lezer/highlight";
 import { CheckIcon, CopyIcon } from "@phosphor-icons/react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { Element, ElementContent, Root } from "hast";
 import { memo, type ReactNode, useEffect, useRef, useState } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { type Options as Schema } from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
+import { openLink, pluginUrl, safeUrl } from "../links";
+import { editorPart } from "../parts";
 import { showNotice } from "../store";
-import { codeHighlighter } from "../viewer/languages";
+import type { Coloured } from "../viewer/coloured";
 import { ICON } from "./icons";
 import { Scroller } from "./Scroller";
 
 /**
- * Only these links open (8.6): anything else (`javascript:`, `file:`, relative) is plain text.
- * A `mailto:` keeps its address only: no prefilled body or `attach=` for the mail app.
- */
-export function safeUrl(url: string): string {
-  const trimmed = url.trim();
-  if (/^mailto:/i.test(trimmed)) return trimmed.split("?")[0] as string;
-  return /^https?:/i.test(trimmed) ? trimmed : "";
-}
-
-/**
- * A plugin's links (31.2h): only an `https` one opens (the service refused every other scheme
- * already); anything else is its text.
- */
-export function pluginUrl(url: string): string {
-  const trimmed = url.trim();
-  return /^https:\/\//i.test(trimmed) ? trimmed : "";
-}
-
-/**
- * A link opens outside the app, in the default browser or mail app; the webview never navigates.
- * The app opens only an `https://` URL (26.19), or also an `http://` or `mailto:` one when it is
- * a link in Markdown or a terminal (`markdown`, 8.6). Outside Tauri (browser, mock transport)
- * nothing opens and the status bar says so.
- */
-export async function openLink(
-  url: string,
-  { markdown = false, tauri = isTauri() }: { markdown?: boolean; tauri?: boolean } = {},
-): Promise<void> {
-  if (!tauri) return showNotice("error", "Only the Hive app opens links", url);
-  try {
-    await invoke("open_url", { url, markdown });
-  } catch (error) {
-    showNotice("error", String(error));
-  }
-}
-
-/**
  * A fenced block's code coloured by the editor's own parsers (`tok-*` classes, coloured by the
- * theme's tokens in styles.css); plain until its language loads, and plain for an unknown one
- * or one whose parser fails to load.
+ * theme's tokens in styles.css); plain until the editor's code and its language have loaded, and
+ * plain for an unknown one or one whose parser fails to load.
  */
 function Code({ lang, text }: { lang: string; text: string }) {
-  const [nodes, setNodes] = useState<ReactNode[] | null>(null);
+  const [parts, setParts] = useState<Coloured | null>(null);
   useEffect(() => {
     let live = true;
-    void LanguageDescription.matchLanguageName(languages, lang, true)
-      ?.load()
-      .then(({ language }) => {
-        const out: ReactNode[] = [];
-        highlightCode(
-          text,
-          language.parser.parse(text),
-          codeHighlighter,
-          (part, cls) =>
-            out.push(
-              cls ? (
-                <span key={out.length} className={cls}>
-                  {part}
-                </span>
-              ) : (
-                part
-              ),
-            ),
-          () => out.push("\n"),
-        );
-        if (live) setNodes(out);
-      })
-      // A parser that fails to load leaves the block plain: the code still reads.
-      .catch(() => {});
+    const colour = async () => {
+      const editor = editorPart.now() ?? (await editorPart.load());
+      const found = await editor?.coloured(lang, text);
+      if (live && found) setParts(found);
+    };
+    void colour();
     return () => {
       live = false;
     };
   }, [lang, text]);
+  const nodes = parts?.map(({ text, cls }, at) =>
+    cls ? (
+      // biome-ignore lint/suspicious/noArrayIndexKey: a text's tokens never move
+      <span key={at} className={cls}>
+        {text}
+      </span>
+    ) : (
+      text
+    ),
+  );
   return <code className={`language-${lang}`}>{nodes ?? text}</code>;
 }
 

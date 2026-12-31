@@ -8,6 +8,7 @@ import { detachAfterAll } from "../../test/transport";
 import { App } from "../App";
 import type { AccountInstructions } from "../protocol";
 import { apply } from "../reduce";
+import { requestSettings, SAVE_DELAY_MS, SECTIONS, saveSettings } from "../settings";
 import { COMMANDS } from "../shortcuts";
 import { DEFAULT_SETTINGS, initialState, openModal, useHive } from "../store";
 import { shownTheme } from "../theme";
@@ -25,16 +26,7 @@ import {
 import { mockThemes } from "../transport/mockThemes";
 import { isMac } from "../window";
 import { confirmClose } from "./CloseAppDialog";
-import {
-  projectChoices,
-  requestSettings,
-  SAVE_DELAY_MS,
-  SECTIONS,
-  saveSettings,
-  themeId,
-  themeOptions,
-  withMissing,
-} from "./SettingsDialog";
+import { projectChoices, themeId, themeOptions, withMissing } from "./SettingsSections";
 
 detachAfterAll();
 

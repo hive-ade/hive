@@ -4,6 +4,10 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 GlobalRegistrator.register();
 // Loaded once the DOM is there: React looks for it as it loads.
 const { forgetViewPlaces } = await import("../src/shell/panelPlace");
+// The parts loaded after the first paint (38.26), as they nearly always are when a view shows; the
+// tests of what shows before make parts of their own.
+const { PARTS } = await import("../src/parts");
+await Promise.all(PARTS.map((part) => part.load()));
 const storage = Object.getOwnPropertyDescriptor(window, "localStorage") ?? {};
 
 // Every test starts with happy-dom's own (Linux) user agent, whatever `asMac` (mac.ts) set,

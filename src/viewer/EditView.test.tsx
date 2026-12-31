@@ -11,8 +11,8 @@ import { TerminalArea } from "../shell/TerminalArea";
 import { codeKey, initialState, setOpenFile, useHive } from "../store";
 import { transport } from "../transport";
 import { FLUSH_MS } from "./codeSync";
-import { saveOpenFile } from "./EditView";
 import { atCursor } from "./references";
+import { saveOpenFile } from "./save";
 
 afterEach(() => {
   mock.restore();

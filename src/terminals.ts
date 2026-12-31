@@ -5,9 +5,9 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { type ITerminalOptions, type ITheme, Terminal } from "@xterm/xterm";
 import LIGATURES from "./assets/fonts/ligatures.json";
 import { forgetTerminals, offerUndo, rememberTerminal } from "./closed";
+import { openLink, safeUrl } from "./links";
 import { type Block, Marks } from "./marks";
 import type { AccountDir, HostMessage, SharedTerminal } from "./protocol";
-import { openLink, safeUrl } from "./shell/Markdown";
 import {
   addTab,
   focusPane,

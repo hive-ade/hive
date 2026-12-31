@@ -105,3 +105,11 @@ export function resolve(b: EditBuffer, keepMine: boolean, compared = false): Edi
 
 /** Both name the same file. */
 export const isFor = (a: OpenFile, b: OpenFile) => a.worktree === b.worktree && a.path === b.path;
+
+/** Why the service sent no text to show, or null. */
+export function notice(text: FileText): string | null {
+  if (text.error) return text.error;
+  if (text.binary) return "Binary file not shown.";
+  if (text.too_large) return "File too large to show.";
+  return null;
+}

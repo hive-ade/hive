@@ -1,4 +1,3 @@
-import { EditorView } from "@codemirror/view";
 import {
   ChatTextIcon,
   ClockCounterClockwiseIcon,
@@ -35,6 +34,7 @@ import { drawnHunks, hunksAwaited } from "../hunks";
 import { useKeymap, withKeys } from "../keymap";
 import { inSlot } from "../layout";
 import { movedNote, movedSaid } from "../moved";
+import { editorPart, markdownPart, usePart } from "../parts";
 import { LIMITS } from "../persist";
 import { inUse, isPluginView, viewId } from "../pluginViews";
 import type {
@@ -97,18 +97,17 @@ import { dropFile, fileTabState, paneState } from "../tabs";
 import { terminal } from "../terminals";
 import { transport } from "../transport";
 import { Select, type SelectOption } from "../ui/Select";
+import { BufferNotes } from "../viewer/BufferNotes";
 import { useBlockEdit } from "../viewer/blockEdit";
-import { type EditBuffer, isDirty, isFor } from "../viewer/buffer";
+import { type EditBuffer, isDirty, isFor, notice } from "../viewer/buffer";
 import { CodeStatusLine } from "../viewer/CodeStatus";
-import { CodeView, notice } from "../viewer/CodeView";
-import { BufferNotes, EditView, saveOpenFile } from "../viewer/EditView";
 import { openInEditor } from "../viewer/external";
 import { asMedia, isPage, MediaView, PagePreview, SvgPreview } from "../viewer/MediaView";
 import { useRenderedPlace } from "../viewer/place";
 import { noSelection, sendReference } from "../viewer/reference";
 import { CommentButton, CommentInput, CommentsView } from "../viewer/review";
 import { SendButton } from "../viewer/SendButton";
-import { TableView } from "../viewer/TableView";
+import { saveOpenFile } from "../viewer/save";
 import { commandKey, isMac, keyText } from "../window";
 import { CommitBox } from "./CommitBox";
 import { CommitPicker } from "./CommitPicker";
@@ -126,7 +125,8 @@ import {
   TableIcon,
   TerminalIcon,
 } from "./icons";
-import { Markdown } from "./Markdown";
+import { Late } from "./Late";
+import type { Markdown as MarkdownView } from "./Markdown";
 import { PluginView } from "./PluginView";
 import { PullsView } from "./PullsView";
 import { keepViewPlace, useKept, useKeptScroll, viewKey, viewPlace } from "./panelPlace";
@@ -1819,7 +1819,7 @@ const awaiting = new WeakSet<HTMLElement>();
  * `preventScroll` or not.
  */
 function focusFile(el: HTMLElement) {
-  const editor = EditorView.findFromDOM(el);
+  const editor = editorPart.now()?.EditorView.findFromDOM(el);
   // Alone, a click leaves the focus where it is: only this gives it to the view.
   if (!editor) {
     el.tabIndex = -1;
@@ -1895,15 +1895,18 @@ export function FileView(props: {
     if (!focused || !el || el.contains(document.activeElement)) return;
     focusFile(el);
   }, [focused]);
-  // The focus given to the view while its text was on its way goes to the text (38.15), unless the
-  // user took it elsewhere. Once every effect ran: React's strict mode makes the editor twice.
+  // The editor's code loads after the first paint (38.26), or now.
+  const { code: editor } = usePart(editorPart);
+  // The focus given to the view while its text, or the editor, was on its way goes to the text
+  // (38.15), unless the user took it elsewhere. Once every effect ran: React's strict mode makes
+  // the editor twice.
   useEffect(() => {
     const el = section.current;
-    if (!el || !(text || edit) || !awaiting.delete(el)) return;
+    if (!el || !editor || !(text || edit) || !awaiting.delete(el)) return;
     queueMicrotask(() => {
       if (document.activeElement === el) focusFile(el);
     });
-  }, [text, edit]);
+  }, [text, edit, editor]);
   if (openFile?.worktree !== worktree) return null;
   const why = text && notice(text);
   const external = !!text?.external;
@@ -1913,6 +1916,8 @@ export function FileView(props: {
   const media = text && asMedia(text);
   // Before the click it ends in: what a button acts on is the open file, this one by then.
   const take = own && pane ? () => focusFilePane(own) : undefined;
+  // "Try again" is gone once the editor came: the focus goes to the file (35.1).
+  const toFile = () => focusFile(section.current as HTMLElement);
   return (
     <section
       ref={section}
@@ -2129,21 +2134,32 @@ export function FileView(props: {
             <div className="hint file-why">{why}</div>
           ) : // Once there is text to render, so its kept scroll fits in it (21.3).
           edit || text ? (
-            <RenderedView
-              file={openFile}
-              text={edit ? edit.doc.toString() : (text?.content ?? "")}
-            />
+            <Late part={markdownPart} onRetried={toFile}>
+              {({ Markdown }) => (
+                <RenderedView
+                  file={openFile}
+                  text={edit ? edit.doc.toString() : (text?.content ?? "")}
+                  Markdown={Markdown}
+                />
+              )}
+            </Late>
           ) : (
             LOADING
           )
         ) : edit && change ? (
-          <EditView key={`${worktree}\n${openFile.path}`} edit={edit} />
+          <Late part={editorPart} onRetried={toFile}>
+            {({ EditView }) => <EditView key={`${worktree}\n${openFile.path}`} edit={edit} />}
+          </Late>
         ) : edit ? (
           // A Viewer of a joined Hive (29.13c): its text, said to be read-only as the table is.
           text && (
             <>
               <div className="hint">{VIEWER_READ_ONLY}</div>
-              <CodeView key={`${worktree}\n${openFile.path}`} text={text} diff={false} />
+              <Late part={editorPart} onRetried={toFile}>
+                {({ CodeView }) => (
+                  <CodeView key={`${worktree}\n${openFile.path}`} text={text} diff={false} />
+                )}
+              </Late>
             </>
           )
         ) : media ? (
@@ -2159,14 +2175,18 @@ export function FileView(props: {
               !file && <div className="hint">No changes in this file.</div>
             )}
             <HunkNotes file={own} />
-            <CodeView
-              key={`${worktree}\n${openFile.path}`}
-              text={text}
-              diff={!!file}
-              hunks={hunks}
-              awaited={awaited}
-              onMoved={goToMoved}
-            />
+            <Late part={editorPart} onRetried={toFile}>
+              {({ CodeView }) => (
+                <CodeView
+                  key={`${worktree}\n${openFile.path}`}
+                  text={text}
+                  diff={!!file}
+                  hunks={hunks}
+                  awaited={awaited}
+                  onMoved={goToMoved}
+                />
+              )}
+            </Late>
           </>
         ) : (
           LOADING
@@ -2257,11 +2277,15 @@ function EditableTable(props: {
     saveOpenFile();
   });
   return (
-    <TableView
-      table={table}
-      onEdit={editable ? editOpenTable : undefined}
-      readOnly={isWorkbook(table.path) ? null : readOnly}
-    />
+    <Late part={editorPart}>
+      {({ TableView }) => (
+        <TableView
+          table={table}
+          onEdit={editable ? editOpenTable : undefined}
+          readOnly={isWorkbook(table.path) ? null : readOnly}
+        />
+      )}
+    </Late>
   );
 }
 
@@ -2270,7 +2294,8 @@ function EditableTable(props: {
  * click on a block edits its source there (25.4). Ctrl+S saves any unsaved edits and shows the
  * text again; after a block was edited here, it stays.
  */
-function RenderedView({ file, text }: { file: OpenFile; text: string }) {
+function RenderedView(props: { file: OpenFile; text: string; Markdown: typeof MarkdownView }) {
+  const { file, text, Markdown } = props;
   const { shown, used, onClick, editor } = useBlockEdit(text);
   // Its scroll kept per file, and the text's place when switched (21.3).
   const scroller = useRenderedPlace(file, shown);

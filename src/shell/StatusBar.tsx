@@ -1,6 +1,7 @@
 import { WarningCircleIcon } from "@phosphor-icons/react";
 import { type ReactNode, useEffect } from "react";
 import { version } from "../../package.json";
+import { loggedIn, useClaudeLogins, useLogIn } from "../logins";
 import type { ShareRole } from "../protocol";
 import {
   currentSpace,
@@ -17,7 +18,6 @@ import { isMac } from "../window";
 import { HostsItem, LOCAL_LABEL } from "./Hosts";
 import { LayoutSlot } from "./LayoutSlot";
 import { PluginStatusItem } from "./PluginView";
-import { loggedIn, useClaudeLogins, useLogIn } from "./SettingsDialog";
 
 /**
  * The current space's Claude account (22.5, D22.15), read-only: the space's terminals get it.

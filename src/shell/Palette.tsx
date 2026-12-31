@@ -7,12 +7,15 @@ import { installLanguage, megabytes } from "../codeInstall";
 import { follow } from "../following";
 import { drawnHunks, hunkCommands } from "../hunks";
 import { shortcutText } from "../keymap";
+import { editorPart } from "../parts";
+import { checkUpdates } from "../pluginInstalls";
 import { people, placeText, shownName } from "../presence";
 import { type AgentState, type Changes, pluginLabel } from "../protocol";
 import { whoWrote } from "../provenance";
 import { grouped } from "../reading";
 import { openTurnHistory } from "../restore";
 import { runScript, worktreeScripts } from "../scripts";
+import { openSettings, saveSettings } from "../settings";
 import { commandHolds, commandsOf, currentProject, goToAgent, jumpToAgent } from "../shortcuts";
 import {
   askToPoint,
@@ -42,13 +45,11 @@ import { transport } from "../transport";
 import { Picker, PickerGroup, PickerRow } from "../ui/Picker";
 import { codeSyncOf, nextQueryId } from "../viewer/codeSync";
 import { openTheme, openThemesFolder } from "../viewer/external";
-import { cursorAsk } from "../viewer/lineAuthor";
 import { commentsTarget, openComments, sendOpenComments } from "../viewer/review";
 import { isMac } from "../window";
 import { askRemoveProject } from "./ConfirmDialog";
 import { showConflicts } from "./Conflicts";
 import { BranchIcon } from "./icons";
-import { checkUpdates } from "./PluginsSettings";
 import {
   focusPanel,
   leaveFile,
@@ -58,7 +59,6 @@ import {
   sinceSeenOffered,
   unseenFiles,
 } from "./RightPanel";
-import { openSettings, saveSettings } from "./SettingsDialog";
 import { STATE_LABEL, StateCell } from "./StateCell";
 
 // The command palette (Ctrl+Shift+P, 6.3): one filtered list of commands, agents and worktrees,
@@ -240,7 +240,7 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
   }
   // The change at the cursor of the diff shown (37.15), as its buttons.
   const hunks = s.fileShown ? drawnHunks(s) : null;
-  const at = hunks && cursorAsk(hunks);
+  const at = hunks && editorPart.now()?.cursorAsk(hunks);
   for (const command of hunkCommands(hunks, at?.line ?? 1, !!s.undoRestore?.undoing)) {
     extra.push({ ...command, detail: hunks?.path });
   }
@@ -249,7 +249,7 @@ export function paletteCommands(s: HiveState): PaletteItem[] {
     extra.push({ label: "Send open comments", run: sendOpenComments });
   }
   // The cursor's line of the editor shown (27.5); no shortcut (Q8).
-  const line = s.openFile && s.fileShown ? cursorAsk(s.openFile) : null;
+  const line = s.openFile && s.fileShown ? editorPart.now()?.cursorAsk(s.openFile) : null;
   if (line) {
     extra.push({
       label: "Who wrote this line?",

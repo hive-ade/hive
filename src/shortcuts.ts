@@ -12,6 +12,7 @@ import {
   effective,
   presses,
 } from "./keymap";
+import { editorPart } from "./parts";
 import { PLACE_NUMBERS } from "./persist";
 import { closeViewTab, runPluginCommand } from "./pluginViews";
 import { closePrompt, showPrompt } from "./prompts";
@@ -69,11 +70,7 @@ import {
   splitTerminal,
   zoomTerminals,
 } from "./terminals";
-import { completeHere } from "./viewer/completion";
-import { goToDiagnostic } from "./viewer/diagnostics";
-import { goToOccurrence } from "./viewer/occurrences";
 import { sendReference } from "./viewer/reference";
-import { atCursor } from "./viewer/references";
 import { startComment } from "./viewer/review";
 import { composing } from "./window";
 
@@ -333,13 +330,14 @@ const RUNS: Record<string, () => void> = {
   "font-bigger": () => zoomTerminals(1),
   "font-smaller": () => zoomTerminals(-1),
   "font-reset": () => zoomTerminals(0),
-  "next-occurrence": () => goToOccurrence(1),
-  "previous-occurrence": () => goToOccurrence(-1),
-  "go-to-definition": () => atCursor("definition"),
-  "find-references": () => atCursor("references"),
-  "next-diagnostic": () => goToDiagnostic(1),
-  "previous-diagnostic": () => goToDiagnostic(-1),
-  complete: completeHere,
+  // The shown editor's: none is until its code has loaded (38.26).
+  "next-occurrence": () => editorPart.now()?.goToOccurrence(1),
+  "previous-occurrence": () => editorPart.now()?.goToOccurrence(-1),
+  "go-to-definition": () => editorPart.now()?.atCursor("definition"),
+  "find-references": () => editorPart.now()?.atCursor("references"),
+  "next-diagnostic": () => editorPart.now()?.goToDiagnostic(1),
+  "previous-diagnostic": () => editorPart.now()?.goToDiagnostic(-1),
+  complete: () => editorPart.now()?.completeHere(),
 };
 
 /**

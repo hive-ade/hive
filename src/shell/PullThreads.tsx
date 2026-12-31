@@ -1,10 +1,11 @@
 import { CaretRightIcon } from "@phosphor-icons/react";
+import { openLink } from "../links";
 import type { OpenPull, PullThread, ThreadLines } from "../pulls";
 import { ago } from "../sessions";
 import { mayOwn, useHive } from "../store";
 import { sendQuote } from "../viewer/quote";
 import { SendButton } from "../viewer/SendButton";
-import { Markdown, openLink } from "./Markdown";
+import { Markdown } from "./Late";
 import { Meta, PanelHead } from "./panelParts";
 
 /** Why a run's log or a pull request's thread has no agent to go to: its branch is not here. */

@@ -15,6 +15,7 @@ import {
   followView,
 } from "./follow";
 import { followPerson, stopOnInput } from "./following";
+import { loadParts } from "./parts";
 import { followSessionFocus } from "./provenance";
 import { followReturns } from "./resumeCard";
 import { followUnsaved } from "./shell/CloseAppDialog";
@@ -62,3 +63,5 @@ root.render(
     <App />
   </StrictMode>,
 );
+// The code the first screen does not show, once that screen is painted (38.26).
+export const stopParts = loadParts();
