@@ -625,10 +625,12 @@ impl Servers {
         // Whether the list was read for this install: without that nothing is downloaded.
         let mut read = by == By::Listed;
         if by == By::Click {
+            // The plugin's, as its page says it; before it may leave the list.
+            let name = self.inner.lists.name(&pin.plugin);
             tokio::select! {
                 anew = self.inner.lists.anew() => {
                     read = anew.is_ok();
-                    self.again(pin, anew)?;
+                    self.again((pin, &name), anew)?;
                 }
                 () = asked(&mut cancelled) => return Err(Ended::Cancelled),
             }
@@ -678,19 +680,20 @@ impl Servers {
     }
 
     /// `pin` as the list, just `read` anew, names it now; as Hive itself does when it could not be
-    /// read and the app carries the server; else why nothing is installed.
-    fn again(&self, pin: &mut Pin, read: Result<(), ServerFailure>) -> Result<(), ServerFailure> {
+    /// read and the app carries the server; else why nothing is installed of the plugin `name`.
+    fn again(
+        &self,
+        (pin, name): (&mut Pin, &str),
+        read: Result<(), ServerFailure>,
+    ) -> Result<(), ServerFailure> {
         let now = match &read {
             Ok(()) => self.pin(&pin.plugin),
             Err(_) => tokio::task::block_in_place(|| self.offline(&pin.plugin)),
         };
         let Some(now) = now else {
             return Err(match read {
-                Ok(()) => failure(
-                    Kind::Other,
-                    format!("{} is not in Hive's list any more.", pin.name),
-                ),
-                Err(why) => unchecked(&pin.name, why),
+                Ok(()) => unlisted(name),
+                Err(why) => unchecked(name, why),
             });
         };
         *pin = now;
@@ -822,7 +825,15 @@ impl Servers {
     }
 }
 
-/// Why `name` is not installed when the list could not be read anew.
+/// Why the plugin `name` is not installed when the list, read anew, has it no more.
+pub fn unlisted(name: &str) -> ServerFailure {
+    failure(
+        Kind::Other,
+        format!("{name} is not in Hive's list any more."),
+    )
+}
+
+/// Why the plugin `name` is not installed when the list could not be read anew.
 pub fn unchecked(name: &str, why: ServerFailure) -> ServerFailure {
     let message = format!(
         "Hive could not check that {name} is still in its list. {}",

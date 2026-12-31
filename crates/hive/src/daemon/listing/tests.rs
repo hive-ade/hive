@@ -67,6 +67,8 @@ async fn fixture_with(
         said: true,
     };
     state.user_path.send_replace(Some(path));
+    // The day after the tests' lists were made, whenever they run.
+    state.listing.today = || 20_818;
     change(&mut state);
     let state = Arc::new(state);
     std::fs::create_dir_all(dir.path().join("plugins")).unwrap();
@@ -184,6 +186,13 @@ async fn the_list_is_answered_as_it_is_then_as_it_is_read() {
     let why = "The new list is older than the one Hive has (1, not 2), so it was not used.";
     assert_eq!(list.problem.unwrap().message, why);
     assert_eq!((list.serial, list.plugins.len()), (2, 1));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_made_long_ago_is_said_to_be_old() {
+    let much_later = |state: &mut State| state.listing.today = || 20_818 + 14;
+    let mut at = fixture_with(much_later, |_, _| {}).await;
+    assert!(at.reads(2, &[]).await.old);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -322,7 +331,7 @@ async fn nothing_is_installed_that_the_list_read_anew_does_not_say() {
             5,
             linux.clone(),
             page(&linux),
-            "zls has no build for this computer",
+            "zls has no build for this computer.",
         ),
         (6, newer.clone(), page(&newer), "It needs a newer Hive."),
     ] {
@@ -343,13 +352,15 @@ async fn nothing_is_installed_that_the_list_read_anew_does_not_say() {
         .await
         .failed
         .unwrap();
+    let start = "Cannot clone https://127.0.0.1:1/zig at v1: ";
+    assert!(failed.message.starts_with(start), "{failed:?}");
     assert_eq!(failed.kind, Kind::Other);
     // It left the list, or the list cannot be read.
     at.serves(8, &[]);
     at.state
         .install_listed(&at.app, "zig".into(), shown.clone())
         .await;
-    let left = "zig is not in Hive's list any more.";
+    let left = "Zig is not in Hive's list any more.";
     crate::waiting::wait_for(|| {
         let installs = at.state.listing.installs();
         matches!(installs.get("zig"), Some(Some(failed)) if failed.message == left)
@@ -413,7 +424,13 @@ async fn a_secret_an_update_cannot_delete_is_told() {
 async fn changes_that_came_together_are_told_once() {
     let mut at = fixture().await;
     let (changes, changed) = mpsc::unbounded_channel();
-    for change in [Changed::Reading, Changed::List, Changed::Reading] {
+    // The list twice: with each change told apart, so would they be.
+    for change in [
+        Changed::Reading,
+        Changed::List,
+        Changed::List,
+        Changed::Reading,
+    ] {
         changes.send(change).unwrap();
     }
     drop(changes);
@@ -432,13 +449,13 @@ async fn a_second_click_joins_the_first() {
     let mut at = fixture().await;
     let list = at.reads(2, &[entry_of(&zig("1.0.0"), json!({}))]).await;
     let shown = list.plugins[0].shown.clone();
-    let _cancelled = at.state.listing.begin("zig").unwrap().unwrap();
+    let first = at.state.listing.begin("zig").unwrap().unwrap();
     at.state.install_listed(&at.app, "zig".into(), shown).await;
-    // Told of nothing: the first one tells.
-    while let Ok(frame) = at.told.try_recv() {
-        let control = frame.to_control().unwrap();
-        assert!(!matches!(control, Control::ListedPlugin { .. }));
-    }
+    // The one on its way is still the first: another would have taken its place, and with it what
+    // Cancel ends.
+    assert_eq!(first.has_changed().ok(), Some(false));
+    at.state.cancel_listed("zig");
+    assert!(*first.borrow());
     assert_eq!(at.state.listing.installs()["zig"], None);
 }
 
@@ -646,6 +663,90 @@ async fn a_click_while_the_last_install_is_being_cancelled_is_refused() {
     assert_eq!(placed.unwrap_err(), install::CANCELLED);
     let left = std::fs::read_dir(at.dir.path().join("plugins")).unwrap();
     assert_eq!(left.count(), 0);
+}
+
+fn broke() -> Option<ServerFailure> {
+    Some(failure(Kind::Disk, "It broke."))
+}
+
+/// Clicked in the editor: it is the same server.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_install_from_the_editor_ends_what_the_page_said_of_the_last_one() {
+    let mut at = fixture().await;
+    let list = at.reads(2, &[entry_of(&zig("1.0.0"), json!({}))]).await;
+    at.install("zig", &list.plugins[0].shown).await;
+    (at.state.listing.installs()).insert("zig".into(), broke());
+    at.state.server_store.install("zig").unwrap();
+    let begun = at.page(|page| page.installing).await;
+    assert_eq!(begun.failed, None);
+    let ended = at.page(|page| !page.installing).await;
+    assert_eq!(
+        (ended.failed, ended.installed.as_deref()),
+        (None, Some("1.0.0"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_follows_a_removal_and_an_install_made_elsewhere() {
+    use crate::daemon::plugins::{Change, Fetch};
+    let mut at = fixture().await;
+    let list = at.reads(2, &[entry_of(&zig("1.0.0"), json!({}))]).await;
+    at.install("zig", &list.plugins[0].shown).await;
+    let settled = |at: &Fixture| !at.state.listing.installs().contains_key("zig");
+    (at.state.listing.installs()).insert("zig".into(), broke());
+    let remove = Change::Remove("zig".into());
+    at.state.plugin_change(&at.app, remove).await;
+    let list = at.list(|list| list.plugins[0].installed.is_none()).await;
+    assert_eq!(list.plugins[0].failed, None);
+    assert!(settled(&at));
+
+    // From the install dialog: a folder of the same id.
+    let folder = at.dir.path().join("zig");
+    std::fs::create_dir(&folder).unwrap();
+    let mut mine = zig("2.0.0");
+    let server = mine["languages"][0]["server"].as_object_mut().unwrap();
+    server.remove("get");
+    server.insert("access".into(), json!("project"));
+    server.insert("existing".into(), json!(["zls"]));
+    mine["permissions"] = json!({"process": ["zls"]});
+    std::fs::write(folder.join("hive-plugin.json"), mine.to_string()).unwrap();
+    let path = folder.to_string_lossy().into_owned();
+    let from = Fetch::Install(hive_protocol::plugin::PluginFrom::Folder { path });
+    at.state.plugin_fetch(&at.app, from);
+    let review = at.next(|message| match message {
+        Control::PluginReview { review } => Some(review),
+        _ => None,
+    });
+    let review = review.await;
+    assert_eq!(review.problems, Vec::<String>::new());
+    (at.state.listing.installs()).insert("zig".into(), broke());
+    at.state
+        .plugin_change(&at.app, Change::Confirm(review.review))
+        .await;
+    // The plugins first, then the list.
+    at.next(|message| matches!(message, Control::Plugins { .. }).then_some(()))
+        .await;
+    let list = at.list(|_| true).await;
+    assert_eq!(
+        (&list.plugins[0].installed, &list.plugins[0].failed),
+        (&None, &None)
+    );
+    assert!(settled(&at));
+}
+
+/// The list of who asked for none is never sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_nobody_asked_for_is_not_sent() {
+    let mut at = fixture().await;
+    at.state.tell_list().await;
+    at.state.listing.asked.store(true, Ordering::SeqCst);
+    at.state.tell_list().await;
+    let mut lists = 0;
+    while let Ok(frame) = at.told.try_recv() {
+        let control = frame.to_control().unwrap();
+        lists += usize::from(matches!(control, Control::PluginList { .. }));
+    }
+    assert_eq!(lists, 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

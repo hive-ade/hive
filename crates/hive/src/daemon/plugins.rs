@@ -127,8 +127,17 @@ impl State {
                 tokio::task::block_in_place(|| changes.cancel(review));
                 return None;
             }
-            Change::Confirm(review) => return self.plugin_confirmed(&dir, &file, review).await,
-            Change::Remove(id) => return self.plugin_removed([&dir, &file, &data], &id).await,
+            Change::Confirm(review) => {
+                let told = self.plugin_confirmed(&dir, &file, review).await;
+                self.tell_list().await;
+                return told;
+            }
+            Change::Remove(id) => {
+                let told = self.plugin_removed([&dir, &file, &data], &id).await;
+                self.listing.settled(&id);
+                self.tell_list().await;
+                return told;
+            }
             Change::Enable(id, enabled) => {
                 let _changing = self.plugin_changes.lock().await;
                 let done = tokio::task::block_in_place(|| install::enable(&file, &id, enabled));
@@ -233,6 +242,7 @@ impl State {
                 Err(message) => return Some(failed(message)),
             }
         };
+        self.listing.settled(&id);
         self.plugin_replaced(file, id, dropped).await
     }
 

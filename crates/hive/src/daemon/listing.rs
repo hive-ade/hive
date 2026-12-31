@@ -19,7 +19,7 @@ use crate::plugins::install;
 use crate::plugins::listed::lists::{Changed, DAY, now};
 use crate::plugins::listed::{Entry, List, shown};
 use crate::servers::failure;
-use crate::servers::fetch::{asked, unchecked};
+use crate::servers::fetch::{asked, unchecked, unlisted};
 
 /// Why a remote service reads no list.
 const REMOTE: &str = "Hive's list of plugins is this Mac's: a remote host has none";
@@ -37,6 +37,8 @@ pub(super) struct Listing {
     cancels: Mutex<BTreeMap<String, watch::Sender<bool>>>,
     /// Held from working out what an app is told to sending it, so the last one told is as it is.
     telling: tokio::sync::Mutex<()>,
+    /// Days since 1970, today: by the clock, but in a test.
+    today: fn() -> i64,
 }
 
 impl Listing {
@@ -47,6 +49,7 @@ impl Listing {
             installs: Mutex::default(),
             cancels: Mutex::default(),
             telling: tokio::sync::Mutex::default(),
+            today,
         }
     }
 
@@ -73,6 +76,15 @@ impl Listing {
         let (cancel, cancelled) = watch::channel(false);
         cancels.insert(id.to_owned(), cancel);
         Ok(Some(cancelled))
+    }
+
+    /// Why the last install of `id` failed is over: it was installed, updated or removed another
+    /// way since, or that has begun. One on its way stays.
+    pub(super) fn settled(&self, id: &str) {
+        let mut installs = self.installs();
+        if matches!(installs.get(id), Some(Some(_))) {
+            installs.remove(id);
+        }
     }
 
     /// The install of `id` ended: `why` it failed is kept; a cancelled one did not.
@@ -172,20 +184,22 @@ impl State {
     ) -> Result<(), ServerFailure> {
         let other = |why: String| failure(Kind::Other, why);
         let servers = &self.server_store;
+        // Before it may leave the list.
+        let name = servers.lists().name(id);
         let read = tokio::select! {
             read = servers.lists().anew() => read,
             () = asked(cancelled) => return Err(other(install::CANCELLED.into())),
         };
         let list = servers.lists().list();
         let Some(entry) = list.find(id) else {
-            return Err(other(format!("{id} is not in Hive's list any more.")));
+            return Err(unlisted(&name));
         };
         let manifest = entry.manifest.as_ref();
         if let Err(why) = read {
             // The one exception: a language that comes with Hive, by the server the app carries.
             let carried = tokio::task::block_in_place(|| servers.offline(id));
             if carried.is_none() {
-                return Err(unchecked(manifest.map_or(id, |m| &m.name), why));
+                return Err(unchecked(&name, why));
             }
             return tokio::task::block_in_place(|| servers.install_carried(id)).map_err(other);
         }
@@ -196,7 +210,8 @@ impl State {
             return Err(other(format!("{} {changed}", manifest.name)));
         }
         let platform = servers.platform();
-        if let Some(why) = shown::taken(entry).or_else(|| shown::unbuilt(entry, platform)) {
+        let unbuilt = || shown::unbuilt(entry, platform).map(|why| format!("{why}."));
+        if let Some(why) = shown::taken(entry).or_else(unbuilt) {
             return Err(other(why));
         }
         if !entry.shipped() && !self.has_listed(entry).await {
@@ -262,7 +277,7 @@ impl State {
         PluginList {
             serial: list.serial,
             made: list.made.clone(),
-            old: list.old(today()),
+            old: list.old((self.listing.today)()),
             reading: reading.reading,
             problem: reading.problem,
             plugins,
@@ -324,6 +339,10 @@ impl State {
 
     /// `server` of the store changed: so did its plugin's page, but not with each part that arrives.
     pub(super) async fn listed_server(self: &Arc<Self>, server: StoredServer) {
+        if server.download.is_some() {
+            // Clicked in the editor, it may be: another install began.
+            self.listing.settled(&server.plugin);
+        }
         if server
             .download
             .is_none_or(|download| download.received == 0)
@@ -361,6 +380,12 @@ impl State {
                 self.to_app(0, &self.withdrawals()).await;
             }
         }
+        self.tell_list().await;
+    }
+
+    /// Tells every app the list as it is now, once one asked for it: the plugins of it that are
+    /// installed may have changed.
+    pub(super) async fn tell_list(self: &Arc<Self>) {
         if self.listing.asked.load(Ordering::SeqCst) {
             let _telling = self.listing.telling.lock().await;
             let list = self.plugin_list().await;

@@ -186,10 +186,11 @@ impl Lists {
     }
 
     /// The server Hive downloads for `plugin`, and whether the signed list says so: the list's when
-    /// this Hive can use it, else, for a plugin that comes with Hive, Hive's own.
+    /// it is meant for this Hive, else, for a plugin that comes with Hive, Hive's own.
     pub fn pin(&self, plugin: &str) -> Option<(Pin, bool)> {
         let kept = self.kept();
-        let listed = kept.list.find(plugin).and_then(|entry| entry.pin.clone());
+        let listed = kept.list.find(plugin).filter(|entry| !entry.carried);
+        let listed = listed.and_then(|entry| entry.pin.clone());
         let listed = listed.map(|pin| (pin, kept.signed.is_some()));
         listed.or_else(|| Some((self.own(plugin)?.clone(), false)))
     }
@@ -197,6 +198,15 @@ impl Lists {
     /// Hive's own server for `plugin`.
     pub fn own(&self, plugin: &str) -> Option<&Pin> {
         self.inner.own.iter().find(|pin| pin.plugin == plugin)
+    }
+
+    /// The name `plugin` is shown by: the list's, or its own manifest's.
+    pub fn name(&self, plugin: &str) -> String {
+        let listed = |entry: &Entry| Some(entry.manifest.as_ref().ok()?.name.clone());
+        let listed = self.kept().list.find(plugin).and_then(listed);
+        let own = || crate::plugins::shipped::manifests().find(|own| own.id == plugin);
+        let name = listed.or_else(|| Some(own()?.name));
+        name.unwrap_or_else(|| crate::plugins::clip(plugin))
     }
 
     /// The plugins Hive has a server of its own for.

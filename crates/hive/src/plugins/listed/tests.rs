@@ -299,17 +299,26 @@ fn two_that_look_the_same_refuse_the_list() {
         assert_eq!(list, Err(Refused::Broken(same)));
     }
     assert!(parse(&[named("dusk", "Dusk"), named("dawn", "Dawn")]).is_ok());
-    // One Hive cannot install has its id for a name.
-    let bad = |id: &str| {
-        json!({
-            "id": id, "kind": "tool", "added": "2026-12-01", "manifest": "{}",
-        })
+}
+
+/// Whatever a newer Hive's entry is called, it never makes this one refuse the list, and with it what
+/// the list withdraws.
+#[test]
+fn an_entry_this_hive_cannot_read_is_like_another_by_its_id_alone() {
+    let newer = |id: &str, name: &str| {
+        let manifest = with(&dusk(), "/id", json!(id));
+        let manifest = with(&manifest, "/name", json!(name));
+        entry_of(&with(&manifest, "/api", json!("1.99")), at("v1", COMMIT))
     };
-    let list = parse(&[bad("dusk"), named("other", "Dusk")]);
-    assert_eq!(
-        list,
-        Err(Refused::Broken("dusk and other look the same".into()))
-    );
+    let right = || entry_of(&with(&dusk(), "/id", json!("other")), at("v1", COMMIT));
+    for (id, name) in [("dusk", "Twilight"), ("third", "Dusk"), ("du5k", "x")] {
+        let list = parse(&[newer(id, name), right()]).unwrap();
+        assert!(list.find(id).unwrap().manifest.is_err());
+        assert!(list.find("other").unwrap().manifest.is_ok());
+    }
+    let list = parse(&[newer("0ther", "x"), right()]);
+    let same = Refused::Broken("0ther and other look the same".into());
+    assert_eq!(list, Err(same));
 }
 
 #[test]
@@ -394,63 +403,86 @@ fn an_entry_that_is_not_right_is_listed_and_never_installed() {
     }
 }
 
+/// The languages that come with Hive are in the list that does, each as Hive has it; plugins of others,
+/// and what was withdrawn, come and go.
 #[test]
-fn the_list_that_came_with_hive_is_what_hive_ships() {
+fn the_list_that_came_with_hive_has_what_hive_ships() {
     let list = List::carried();
     assert!(list.serial > 0);
-    let own: Vec<_> = shipped::manifests().map(|own| own.id).collect();
-    let mut ids: Vec<_> = list
-        .entries()
-        .iter()
-        .map(|entry| entry.id.clone())
-        .collect();
-    ids.sort();
-    assert_eq!(
-        ids,
-        own.iter()
-            .cloned()
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect::<Vec<_>>()
-    );
-    // Each server the very one of `pins.json`.
+    let pins = crate::servers::pins();
+    let own = shipped::ids();
+    assert!(own.len() >= 5);
     for id in own {
-        let entry = list.find(&id).unwrap();
-        let manifest = entry.manifest.as_ref();
-        assert!(
-            manifest.is_ok() && entry.shipped() && entry.withdrawn.is_none(),
-            "{id}: {manifest:?}"
+        let entry = list.find(id).unwrap();
+        assert!(entry.manifest.is_ok() && !entry.carried, "{id}");
+        assert!(entry.shipped(), "{id}");
+        // The very server of `pins.json`, and not taken back.
+        assert_eq!(
+            entry.pin.as_ref(),
+            pins.iter().find(|pin| pin.plugin == *id)
         );
-        let pins = crate::servers::pins();
-        let pin = pins.iter().find(|pin| pin.plugin == id);
-        assert_eq!(entry.pin.as_ref(), pin, "{id}");
+        let gone = shown::taken(entry);
+        assert_eq!(gone, None, "{id}");
     }
 }
 
-#[test]
-fn an_entry_for_one_of_hives_own_may_only_name_another_build() {
+/// The manifest of Rust in the list Hive came with.
+fn rust() -> Json {
     let list = List::carried();
-    let text = &list.find("rust").unwrap().text;
-    let rust: Json = serde_json::from_str(text).unwrap();
+    serde_json::from_str(&list.find("rust").unwrap().text).unwrap()
+}
+
+#[test]
+fn an_entry_for_one_of_hives_own_may_name_another_build() {
     let server = "/languages/0/server";
-    let newer = with(&rust, &format!("{server}/version"), json!("2027-01-04"));
+    let newer = with(&rust(), &format!("{server}/version"), json!("2027-01-04"));
     let entry = one(entry_of(&newer, json!({})));
+    assert_eq!((entry.carried, entry.notes.as_str()), (false, "New."));
     assert_eq!(entry.pin.unwrap().version, "2027-01-04");
-    // Another program, rights or files are a newer Hive's.
-    for (path, new) in [
-        ("/languages/0/files".to_owned(), json!(["*.rs", "*.toml"])),
-        (format!("{server}/access"), json!("read")),
-        (format!("{server}/args"), json!(["--other"])),
-        (
-            format!("{server}/existing"),
+    // Not right for any Hive: said, as another plugin's.
+    let wrong = with(&rust(), "/languages/0/server/access", json!("all"));
+    let entry = one(entry_of(&wrong, json!({})));
+    assert!(!entry.carried && entry.pin.is_none());
+    let why = entry.manifest.unwrap_err();
+    assert!(why.starts_with("Its entry is not right: "), "{why}");
+}
+
+/// Another program, rights, files or shape are those of another version of Hive, older or newer: this
+/// one has its own.
+#[test]
+fn an_entry_of_hives_own_for_another_hive_is_what_this_one_carries() {
+    let server = "/languages/0/server";
+    let version = format!("{server}/version");
+    let other = |path: &str, new: Json| {
+        let other = with(&rust(), path, new);
+        entry_of(&with(&other, &version, json!("2027-01-04")), json!({}))
+    };
+    let own = shipped::manifests().find(|own| own.id == "rust").unwrap();
+    let pin = crate::servers::pins()
+        .into_iter()
+        .find(|pin| pin.plugin == "rust");
+    for entry in [
+        other("/languages/0/files", json!(["*.rs", "*.toml"])),
+        other(&format!("{server}/access"), json!("read")),
+        other(&format!("{server}/args"), json!(["--other"])),
+        other(
+            &format!("{server}/existing"),
             json!([{ "program": "other" }]),
         ),
+        other("/api", json!("1.99")),
+        other("/schema", json!(2)),
+        entry_of(&rust(), at("v1", COMMIT)),
     ] {
-        let said = why(entry_of(&with(&rust, &path, new), json!({})));
-        assert_eq!(said, "It needs a newer Hive", "{path}");
+        let entry = one(entry);
+        assert_eq!(entry.manifest.as_ref(), Ok(&own));
+        assert_eq!((&entry.pin, entry.carried), (&pin, true));
+        // The entry's line is about the other version.
+        assert_eq!(entry.notes, "");
     }
-    let elsewhere = entry_of(&rust, at("v1", COMMIT));
-    assert_eq!(why(elsewhere), "It needs a newer Hive");
+    // Never another author's plugin.
+    let newer = with(&zig("1.0.0"), "/api", json!("1.99"));
+    let entry = one(entry_of(&newer, json!({})));
+    assert!(!entry.carried && entry.manifest.is_err());
 }
 
 #[test]

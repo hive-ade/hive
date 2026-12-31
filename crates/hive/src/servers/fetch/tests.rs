@@ -967,7 +967,7 @@ async fn a_click_installs_what_the_list_names_once_it_is_read_anew() {
     at.serves(&crate::plugins::listed::tests::body(5, &[]));
     on.servers.install("zig").unwrap();
     let ended = on.ended().await;
-    let left = failure(Kind::Other, "zls is not in Hive's list any more.");
+    let left = failure(Kind::Other, "Zig is not in Hive's list any more.");
     assert_eq!(
         (ended.failed, ended.installed),
         (Some(left), version("1.1", 3))
@@ -989,7 +989,7 @@ async fn with_no_list_nothing_is_downloaded() {
     let own = || vec![pin("rust", "1", None)];
     let mut on = at.listed(own(), at.config(&script));
     on.servers.install("rust").unwrap();
-    let why = "Hive could not check that rust-server is still in its list. \
+    let why = "Hive could not check that Rust is still in its list. \
                Reading it ended before it was done.";
     assert_eq!(on.ended().await.failed, Some(failure(Kind::Other, why)));
     assert!(!runs.exists());
@@ -1024,7 +1024,7 @@ async fn with_no_list_a_click_installs_what_the_app_carries_and_nothing_else() {
     assert_eq!(older.servers.offline("rust"), None);
     older.servers.install("rust").unwrap();
     let ended = older.ended().await;
-    let why = "Hive could not check that rust-server is still in its list. ";
+    let why = "Hive could not check that Rust is still in its list. ";
     assert!(ended.failed.unwrap().message.starts_with(why));
     assert_eq!(ended.installed, version("2", 3));
 

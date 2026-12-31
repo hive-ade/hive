@@ -9,6 +9,8 @@
 //!   is worked out here from it, never in its author's words, and what is installed must be it.
 //! - **One that is not right**, or needs a newer Hive, is listed with why and never installed; it
 //!   may still be withdrawn. Two that share an id, or a name that looks the same, refuse the list.
+//! - **One of Hive's own languages** whose entry is meant for another version of Hive is what this
+//!   Hive carries: its own manifest, and the server it names.
 //! - **When it is read** and what is kept on disk is [`lists`]'; what an app is told, [`shown`]'s.
 
 pub mod keys;
@@ -156,6 +158,8 @@ pub struct Entry {
     pub manifest: Result<Manifest, String>,
     /// Its server as Hive downloads it, when it has one.
     pub pin: Option<Pin>,
+    /// Whether both are this Hive's own, the entry being for another version of it.
+    pub carried: bool,
 }
 
 impl Entry {
@@ -406,7 +410,14 @@ fn entry(written: Written) -> Result<Entry, String> {
     };
     let source = written.source;
     let made = installable(&id, &written.manifest, source.as_ref());
-    let (manifest, pin) = match made {
+    // For another version of Hive: this one has its own.
+    let own = made
+        .as_ref()
+        .is_err_and(|why| why == NEWER)
+        .then(|| own(&id));
+    let own = own.flatten();
+    let carried = own.is_some();
+    let (manifest, pin) = match own.map_or(made, Ok) {
         Ok((manifest, pin)) => (Ok(manifest), pin),
         Err(why) => (Err(why), None),
     };
@@ -414,13 +425,27 @@ fn entry(written: Written) -> Result<Entry, String> {
         id,
         kind: written.kind,
         added: written.added,
-        notes: crate::adapter::clip(&written.notes, NOTES_LIMIT),
+        // Of the version of that Hive.
+        notes: match carried {
+            true => String::new(),
+            false => crate::adapter::clip(&written.notes, NOTES_LIMIT),
+        },
         text: written.manifest,
         source,
         withdrawn,
         manifest,
         pin,
+        carried,
     })
+}
+
+/// The plugin `id` of those that come with Hive, and the server this Hive downloads for it.
+fn own(id: &str) -> Option<(Manifest, Option<Pin>)> {
+    let own = shipped::manifests().find(|own| own.id == id)?;
+    let pin = crate::servers::pins()
+        .into_iter()
+        .find(|pin| pin.plugin == id);
+    Some((own, pin))
 }
 
 /// The withdrawal `written`. Its versions are said, never left out: none at all is a mistake.
@@ -578,12 +603,15 @@ pub fn reads(manifest: &Manifest) -> bool {
 }
 
 /// Why two of `entries` could be taken for one another: an id, or a name, that is the same or
-/// looks it. One whose manifest is not read has its id for a name.
+/// looks it. One whose manifest this Hive cannot read has no name to compare, and is never
+/// installed: a newer Hive reads it, and the list's repository compared all of them. Else that one
+/// entry could make this Hive refuse every later list, and what they withdraw.
 fn alike(entries: &[Entry]) -> Option<String> {
     let (mut ids, mut names) = (BTreeMap::new(), BTreeMap::new());
     for entry in entries {
-        let name = entry.manifest.as_ref().map_or(&entry.id, |m| &m.name);
-        for (seen, what) in [(&mut ids, &entry.id), (&mut names, name)] {
+        let name = entry.manifest.as_ref().ok().map(|manifest| &manifest.name);
+        for (seen, what) in [(&mut ids, Some(&entry.id)), (&mut names, name)] {
+            let Some(what) = what else { continue };
             if let Some(other) = seen.insert(looks(what), &entry.id) {
                 return Some(format!("{other} and {} look the same", entry.id));
             }

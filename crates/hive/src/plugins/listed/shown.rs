@@ -76,6 +76,8 @@ pub fn plugin(entry: &Entry, here: &Here) -> Option<ListedPlugin> {
         _ => None,
     };
     let install = here.installs.get(&entry.id);
+    let installing =
+        matches!(install, Some(None)) || server.is_some_and(|server| server.download.is_some());
     let listed = there.is_some_and(|plugin| plugin.info.listed);
     let languages = manifest.map(|m| m.languages.iter()).into_iter().flatten();
     let empty = |text: fn(&Manifest) -> &String| manifest.map(text).cloned().unwrap_or_default();
@@ -104,11 +106,10 @@ pub fn plugin(entry: &Entry, here: &Here) -> Option<ListedPlugin> {
         listed,
         damaged: here.damaged.contains(&entry.id)
             || there.is_some_and(|plugin| listed && plugin.manifest.is_none()),
-        installing: matches!(install, Some(None)) || server.is_some_and(|s| s.download.is_some()),
-        failed: install
-            .cloned()
-            .flatten()
-            .or_else(|| server?.failed.clone()),
+        installing,
+        failed: (install.cloned().flatten())
+            .or_else(|| server?.failed.clone())
+            .filter(|_| !installing),
         shown: entry.digest(),
     })
 }

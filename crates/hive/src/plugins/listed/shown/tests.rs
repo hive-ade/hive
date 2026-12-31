@@ -309,6 +309,29 @@ fn one_of_hives_own_is_its_server() {
         server.update = true;
     });
     assert_eq!(home.page(entry()).update.unwrap().version, "2026-12-21");
+
+    // An entry for another Hive: this one offers what it carries, unless that was withdrawn.
+    let other = |more: Json| {
+        let mut other = rust.clone();
+        other["languages"][0]["files"] = json!(["*.rs", "*.toml"]);
+        other["languages"][0]["server"]["version"] = json!("2027-01-04");
+        home.page(entry_of(&other, more))
+    };
+    let page = other(json!({}));
+    assert_eq!((page.refused, page.notes.as_str()), (None, ""));
+    let offered = page.server.unwrap().offered.unwrap();
+    assert_eq!(
+        (offered.version.as_str(), page.update.unwrap().version),
+        ("2026-12-21", "2026-12-21".to_owned())
+    );
+    let gone = |version: &str| {
+        let more =
+            json!({"withdrawn": {"date": "2026-12-30", "reason": "Bad.", "versions": [version]}});
+        other(more).refused
+    };
+    assert_eq!(gone("2027-01-04"), None);
+    let why = "Withdrawn from Hive's list on 2026-12-30: Bad.";
+    assert_eq!(gone("2026-12-21").as_deref(), Some(why));
 }
 
 #[test]
@@ -337,6 +360,20 @@ fn an_install_shows_until_its_server_is_there() {
     );
     home.installs.insert("zig".into(), Some(failed("plugin")));
     assert_eq!(home.page(entry()).failed, Some(failed("plugin")));
+    // Tried again, from here or from the editor: how the last one ended is no news.
+    home.server("zig", |server| {
+        server.failed = Some(failed("server"));
+        server.download = Some(hive_protocol::servers::ServerDownload {
+            received: 1,
+            size: 2,
+        });
+    });
+    let page = home.page(entry());
+    assert_eq!((page.installing, page.failed), (true, None));
+    home.server("zig", |server| server.failed = Some(failed("server")));
+    home.installs.insert("zig".into(), None);
+    let page = home.page(entry());
+    assert_eq!((page.installing, page.failed), (true, None));
 }
 
 #[test]
