@@ -1990,6 +1990,22 @@ fn a_listed_plugin_with_no_files_is_its_manifest() {
     assert!(why.starts_with("Cannot write the plugin: "), "{why}");
 }
 
+#[test]
+fn the_list_does_not_replace_a_plugin_from_elsewhere() {
+    let home = home();
+    let elsewhere = home.root.join("src");
+    plugin_of(&elsewhere, "zig");
+    let (_, pending) = review_folder(&home, &elsewhere, &none, 3);
+    confirm(&home.dir, &home.file, &pending.unwrap()).unwrap();
+    let kept = listed(&home.dir);
+    let zig = super::super::listed::tests::zig("1.0.0").to_string();
+    let list = listed_as("zig", &zig, None, false);
+    let why = install_from(&home, &list, "zig", &System { env: &[] }).unwrap_err();
+    let start = "zig is already installed from ";
+    assert!(why.starts_with(start), "{why}");
+    assert_eq!(listed(&home.dir), kept);
+}
+
 /// The plugin `id` with nothing asked in the folder `dir`.
 fn plugin_of(dir: &Path, id: &str) {
     plugin(dir, id, "1.0.0", json!({}));

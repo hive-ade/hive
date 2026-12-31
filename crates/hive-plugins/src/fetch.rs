@@ -287,9 +287,8 @@ impl Fetcher {
     fn listed(&self) -> Result<Vec<u8>, ServerFailure> {
         let deadline = Instant::now() + self.time.min(LIST_TIME);
         let hosts = [LIST_HOST.to_owned()];
-        let url = net::granted(&hosts, listed::URL);
-        let url = url.map_err(|why| self.said(LIST_HOST, why))?;
-        let answer = self.ask(LIST_HOST, &url, deadline);
+        let answer =
+            net::granted(&hosts, listed::URL).and_then(|url| self.ask(LIST_HOST, &url, deadline));
         let answer = answer.map_err(|why| self.said(LIST_HOST, why))?;
         let status = answer.status().as_u16();
         if status != 200 {
