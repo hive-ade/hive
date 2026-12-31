@@ -208,8 +208,8 @@ So a plugin's language comes before Hive's for the same files, and a language wi
 
 **What a plugin from a folder or a Git repository may not do**, since a server is a program outside the WebAssembly sandbox:
 
-- `get` is refused: only plugins of Hive's list may download a program. A folder loaded with `hive plugin dev` may name a file already on this disk (`"url": "file:///…"`, a path of letters, digits and `._+-@` between `/`, at most 256 characters), so its shape can be tried; nothing downloads or starts it yet.
-- `access` is `"project"`: `"read"`, a server that works inside a sandbox, is only for what comes with Hive.
+- `get` is refused: only plugins of Hive's list may download a program. In [Hive's list](https://github.com/hive-ade/plugins), check yours with `hive plugin check --listed <folder>`. A folder loaded with `hive plugin dev` may name a file already on this disk (`"url": "file:///…"`, a path of letters, digits and `._+-@` between `/`, at most 256 characters), so its shape can be tried; nothing downloads or starts it yet.
+- `access` is `"project"`: `"read"`, a server that works inside a sandbox, is only for what comes with Hive or from its list.
 - `init` is refused: a server's options can name a program to start (rust-analyzer's `cargo.buildScripts.overrideCommand`), one that no permission would show. So is `setup`: a command to paste into a terminal. So is `told`, which would have Hive watch the disk for the server.
 - Every program of `existing` and the file name of `project` must be one `permissions.process` names, so the install dialog says the plugin runs it. One you did not grant is not looked for.
 
