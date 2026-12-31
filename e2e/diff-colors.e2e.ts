@@ -188,6 +188,6 @@ for (const theme of ["hive-dark", "hive-light"]) {
     const plain = view.locator(".cm-line:not(.cm-changedLine) .tok-comment").first();
     await expect(plain).toHaveCSS("color", await color(page, "--syn-comment"));
     expect(await color(page, "--diff-comment")).not.toBe(await color(page, "--syn-comment"));
-    await expectNoAxeViolations(page, [".cm-changedLine"]);
+    await expectNoAxeViolations(page, [".cm-changedLine .tok-comment"]);
   });
 }

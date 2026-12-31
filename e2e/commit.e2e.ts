@@ -77,7 +77,8 @@ test("Commit? opens on Commit: the Enter that asked, held or pressed twice, comm
   await expect(commit).toBeFocused();
   await expect(box.getByLabel("Commit message")).toHaveValue("Keep the session longer");
   await page.keyboard.press("Escape");
-  await expect(confirm).toHaveCount(0);
+  // Gone from the page, not only hidden: its `close` event is a frame behind the key.
+  await expect(page.locator("dialog")).toHaveCount(0);
   await expect(ask).toBeFocused();
   // Space pressed twice.
   await page.keyboard.press("Space");
