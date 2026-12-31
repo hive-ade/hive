@@ -522,7 +522,7 @@ mod tests {
         for var in &blind {
             assert!(vars.contains(var), "{var}");
         }
-        assert_eq!((vars.len(), blind.len(), fields.len()), (145, 16, 29));
+        assert_eq!((vars.len(), blind.len(), fields.len()), (146, 16, 29));
     }
 
     #[test]

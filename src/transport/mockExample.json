@@ -507,6 +507,7 @@
         "--diff-added": "#a4c384",
         "--diff-added-line": "#a1c1811f",
         "--diff-added-text": "#a1c18140",
+        "--diff-comment": "#9a92b0",
         "--diff-hunk": "#74ade814",
         "--diff-hunk-text": "#74ade8",
         "--diff-modified": "#dec184",
