@@ -43,6 +43,7 @@ export function pluginInfo(
     asks: [],
     commands: commands.map((c) => ({ ...c, view: c.view ?? null })),
     stopped: state.stopped ?? null,
+    withdrawn: null,
     views: state.views ?? [],
     status: state.status ?? [],
   };
