@@ -1,0 +1,67 @@
+name: Bug report
+description: Something in Hive does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please look for the same bug in the [open issues](https://github.com/hive-ade/hive/issues) first, and write in English if you can.
+
+        **This page is public.** Take secrets, tokens, private paths and private code out of everything you paste, pictures included.
+  - type: input
+    id: version
+    attributes:
+      label: Hive's version
+      description: In Settings → About.
+      placeholder: 0.43.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Your system
+      description: Its version, and on a Mac whether it is Apple Silicon or Intel.
+      placeholder: macOS 26.1, Apple Silicon
+    validations:
+      required: true
+  - type: dropdown
+    id: service
+    attributes:
+      label: Where does the service run?
+      description: Where the terminal or project with the bug lives.
+      options:
+        - On this Mac
+        - On a remote Linux host, over ssh
+        - On Windows, inside WSL
+        - On Windows, natively
+        - I do not know
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open …
+        2. Click …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: A picture or a short recording helps.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "The lines from around the time of the bug, with secrets and private paths taken out. On macOS they are in `~/Library/Logs/Hive`: `app.log` and `daemon.log`, and the previous run's as `app.log.1` and `daemon.log.1`."
+      render: text
